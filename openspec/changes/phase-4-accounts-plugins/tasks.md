@@ -1,0 +1,35 @@
+# Tasks
+
+## 1. Base
+
+- [ ] 1.1 [model:haiku] [after:phase-3-link-grabber#5.1] Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,premiumize}`, and the four suites, each with an empty World; verify: `scripts/verify` exits 0
+- [ ] 1.2 [model:sonnet] [after:phase-1-foundation#5.1] Read the official API documentation of Real-Debrid, TorBox and Premiumize, and record sign-in, supported hosts, link requests, errors and limits in `docs/protocols/`. Check each service's terms for use by third-party apps; verify: every claim links to an official page, and open points are listed for the owner
+- [ ] 1.3 [model:opus] [after:phase-2-engine#6.2] Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin against a script; verify: a sample plugin with a wait, a captcha and an account passes
+
+## 2. Plugin host
+
+- [ ] 2.1 [model:sonnet] [after:1.1,1.3] Choose plugins and generate the registry. Cover "Choosing a plugin"; verify: those scenarios pass
+- [ ] 2.2 [model:opus] [after:2.1] Run plugins within their limits. Cover "Limited plugins"; verify: those scenarios pass
+- [ ] 2.3 [model:sonnet] [after:1.1] Extend `apps/fakehost` with pages, waits, limits, accounts and captchas; verify: a script walks through each
+- [ ] 2.4 [model:sonnet] [after:2.2,2.3] Write the fake host's plugin. Cover "Clear results"; verify: those scenarios pass
+
+## 3. Accounts
+
+- [ ] 3.1 [model:opus] [after:1.1] Write `bd.secrets` for Keychain and file, with the passphrase. Cover "Credentials are protected"; verify: those scenarios pass, and a container test checks the file's mode
+- [ ] 3.2 [model:sonnet] [after:2.2,3.1] Manage accounts. Cover "Managing accounts"; verify: those scenarios pass
+- [ ] 3.3 [model:sonnet] [after:2.4,3.2] Use accounts for downloads. Cover "Using accounts"; verify: those scenarios pass
+
+## 4. Captchas
+
+- [ ] 4.1 [model:sonnet] [after:2.2] Write the captcha queue. Cover both captcha requirements; verify: those scenarios pass
+
+## 5. Services
+
+- [ ] 5.1 [model:sonnet] [after:1.2,3.3] Choose between services, show the notice and keep to limits. Cover "The user's order", "Agreement to share links" and "Service limits" with a scripted service; verify: those scenarios pass
+- [ ] 5.2 [model:sonnet] [after:5.1] Write the Real-Debrid plugin. Cover "Link through Real-Debrid"; verify: it passes with recorded answers
+- [ ] 5.3 [model:sonnet] [after:5.1] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
+- [ ] 5.4 [model:sonnet] [after:5.1] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
+
+## 6. Gate
+
+- [ ] 6.1 [model:opus] [after:4.1,5.2,5.3,5.4] Review secrets, plugin limits and redirects for security, and fix what is found; verify: `scripts/verify --docker` exits 0 with trace strict for this change

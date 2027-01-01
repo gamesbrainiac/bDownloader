@@ -1,0 +1,69 @@
+schema: spec-driven
+
+context: |
+  bDownloader is a desktop download manager for macOS and Linux, written in Blood, that JDownloader 2
+  users can switch to. It is built from JDownloader's observable behaviour. Never copy or translate
+  JDownloader source code: it is GPL, and this project is MIT.
+
+  Decisions made by the project owner (do not relitigate in artifacts):
+  - v1 is the core workflow plus accounts: link grabber, packages and queue, multi-connection
+    resume, Click'n'Load, watch folder, extraction, JDownloader import, premium accounts, and
+    captchas that the user solves.
+  - Native desktop app using Blood's `ui` package.
+  - Platforms: macOS arm64, Linux x86-64 and Linux arm64. No Windows build.
+  - Networking is pure Blood over TLS 1.3. libcurl is used ONLY for servers that do not support
+    TLS 1.3, and for connections through a proxy.
+  - Site plugins are compiled Blood packages.
+  - First services: a fake host for tests, Real-Debrid, TorBox and Premiumize.
+  - bDownloader collects no user information unless the user explicitly agrees to it.
+  - Every Gherkin step and its code must score above 0.7 with Jev.
+  - Most testing runs in Docker. CI is used sparingly.
+
+  Toolchain: Blood 0.0.30, OpenSpec 2.5.0, Boardy CLI 1.0.1, and Haemoglobin 0.1.0 from its `main` at
+  commit 05fc30424655710681977557dff42ea7bdf1719a. Upgrading any of them is a task of its own.
+  Verified platform facts are in docs/findings.md. Do not guess Blood syntax: use
+  `blood guide <topic>`, `blood show --docs <name>` and `blood map --sig <glob>`, and follow
+  the official skill in .claude/skills/blood.
+
+  Workspace layout. `caps` is the package's host access, and the compiler enforces it:
+  - pkg/model        bd.model        []              links, packages, states, settings
+  - pkg/engine       bd.engine       []              segments, scheduling, retries, speed limits
+  - pkg/net          bd.net          [Net, ...]      transfer service and routing between backends
+  - pkg/curl         bd.curl         FFI             the only package that touches libcurl
+  - pkg/store        bd.store        [Fs]            saved state
+  - pkg/grabber      bd.grabber      []              link finding, grouping, .crawljob, Click'n'Load
+  - pkg/importer     bd.importer     []              reads JDownloader's files
+  - pkg/plugin       bd.plugin       []              plugin interface and registry
+  - plugins/*        bd.plugins.*    []              one package per service
+  - pkg/accounts     bd.accounts     []              accounts, captcha queue
+  - pkg/secrets      bd.secrets      [Fs, Random]    Keychain and protected file
+  - pkg/extract      bd.extract      [Fs, Process]   unpacking
+  - pkg/consent      bd.consent      []              consent records and the outbound request gate
+  - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
+  - apps/fakehost    bd.fakehost     [Net, ...]      fake file host for tests, never shipped
+  - acceptance       root package with features/, steps/ and haemo_gen/, one suite per capability
+
+  BDD is mandatory. Every spec scenario has a Gherkin scenario with the same name in
+  features/<capability>/, whose Feature is tagged @<capability>.
+
+rules:
+  proposal:
+    - Always include an explicit "Out of scope" list.
+    - Keep under 600 words.
+  specs:
+    - Scenario names MUST be unique within a capability; they join specs to Gherkin.
+    - Include error and edge-case scenarios, not just happy paths.
+    - Say what users can observe. Implementation belongs in design.md.
+  design:
+    - Name the test layer (unit, acceptance, container, manual) for each capability.
+    - Any claim about Blood must cite docs/findings.md or name the spike that will check it.
+  tasks:
+    - |
+      Every task line MUST use this exact shape so it can be synced to the board:
+      `- [ ] N.M [model:<haiku|sonnet|opus>] [after:<ids or ->] <description>; verify: <how>`
+      where `after` lists task ids (`1.2,2.1`, or `phase-1-foundation#3.1` across changes).
+    - Tasks are atomic - one agent, one concern, ideally touching fewer than 6 files.
+    - Tasks that can run at the same time MUST NOT edit the same file.
+    - Write the failing scenario first, then implement it, in the same task.
+    - Model tiers - haiku for scaffolding, fixtures and docs; sonnet for features with clear specs; opus for concurrency, FFI, security and unclear designs.
+    - The last task of every phase is a gate that every other task leads to.

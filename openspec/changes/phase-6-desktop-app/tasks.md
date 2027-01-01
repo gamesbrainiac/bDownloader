@@ -1,0 +1,26 @@
+# Tasks
+
+## 1. Base
+
+- [ ] 1.1 [model:opus] [after:phase-4-accounts-plugins#6.1,phase-5-extraction-import#4.1] Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine, all real layers in `main`, and three suites that draw into `ui.FakeShell`; verify: the app downloads one file in the container, and a test reads it from the view
+- [ ] 1.2 [model:sonnet] [after:1.1] Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark; verify: tests check names, roles and contrast
+
+## 2. Views
+
+- [ ] 2.1 [model:sonnet] [after:1.2] Write the downloads view. Cover "Downloads view"; verify: those scenarios pass
+- [ ] 2.2 [model:sonnet] [after:1.2] Write the link grabber view and add dialog. Cover "Adding links"; verify: those scenarios pass
+- [ ] 2.3 [model:sonnet] [after:1.2] Write the accounts view with the notice for services; verify: tests add, check and remove an account
+- [ ] 2.4 [model:sonnet] [after:1.2] Write the settings view. Cover "Settings" and "Private defaults"; verify: those scenarios pass
+- [ ] 2.5 [model:sonnet] [after:1.2] Write the privacy view. Cover "Privacy view"; verify: those scenarios pass
+- [ ] 2.6 [model:sonnet] [after:1.2] Write the questions. Cover "Questions"; verify: those scenarios pass
+- [ ] 2.7 [model:sonnet] [after:1.2] Write the import view; verify: tests go from folder to preview to result
+
+## 3. System
+
+- [ ] 3.1 [model:sonnet] [after:1.1] Use dialogs, notifications and the clipboard on macOS, with replacements on Linux; verify: tests pass with `Host.Memory` and with `Unsupported`
+- [ ] 3.2 [model:sonnet] [after:1.1] Write the command line. Cover "Commands" and "Only the same user"; verify: those scenarios pass, and a container test uses two users
+
+## 4. Gate
+
+- [ ] 4.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,2.5,2.6,2.7] Check keyboard use and names in every view. Cover "Keyboard and readability"; verify: those scenarios pass
+- [ ] 4.2 [model:opus] [after:3.1,3.2,4.1] Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view; verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change

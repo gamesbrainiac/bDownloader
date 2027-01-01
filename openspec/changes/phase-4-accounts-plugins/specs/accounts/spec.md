@@ -1,0 +1,73 @@
+## ADDED Requirements
+
+### Requirement: Managing accounts
+The user SHALL be able to add, check, disable and remove accounts for each service.
+
+#### Scenario: Valid account
+- **WHEN** the user adds a valid account
+- **THEN** it is listed with its type and expiry date
+
+#### Scenario: Wrong password
+- **WHEN** the user adds an account with a wrong password
+- **THEN** it is not saved, and the service's reason is shown
+
+#### Scenario: Service not reachable
+- **WHEN** an account cannot be checked because the service does not answer
+- **THEN** it is not called invalid, and the user can try again
+
+#### Scenario: Removed account
+- **WHEN** the user removes an account
+- **THEN** its credentials are deleted from the device
+
+### Requirement: Using accounts
+Downloads SHALL use a working account for their host if there is one.
+
+#### Scenario: Premium account is used
+- **GIVEN** a premium account for `fakehost.test`
+- **WHEN** a file from it is downloaded
+- **THEN** there is no wait and no captcha
+
+#### Scenario: Two accounts
+- **GIVEN** two accounts for one host, the first of which has no traffic left
+- **WHEN** a file is downloaded
+- **THEN** the second account is used
+
+#### Scenario: Account expired
+- **GIVEN** an expired account
+- **WHEN** a file is downloaded
+- **THEN** the user is told once, and the download goes on as a free one if the host allows that
+
+#### Scenario: Session ended
+- **GIVEN** an account whose session has ended
+- **WHEN** a file is downloaded
+- **THEN** the app signs in again once and goes on
+
+#### Scenario: Repeated sign-in failure
+- **WHEN** signing in fails twice in a row
+- **THEN** the account is paused, so that the service does not lock it
+
+### Requirement: Credentials are protected
+Credentials SHALL be stored in the system's keychain, or in a file that only the user can read, and SHALL NOT appear anywhere else.
+
+#### Scenario: Keychain on macOS
+- **WHEN** an account is added on macOS
+- **THEN** its credentials are in the Keychain and not in the app's files
+
+#### Scenario: File on Linux
+- **WHEN** an account is added on Linux
+- **THEN** its credentials are in a file with mode 0600, and the app says how they are stored
+
+#### Scenario: Passphrase
+- **GIVEN** a passphrase for stored credentials
+- **WHEN** the app starts
+- **THEN** accounts are locked until the passphrase is entered
+
+#### Scenario: File open to others
+- **GIVEN** a credentials file that other users can read
+- **WHEN** the app starts
+- **THEN** it makes the file private again and tells the user
+
+#### Scenario: Not in logs or state
+- **GIVEN** an account with the password `hunter2`
+- **WHEN** it is added, used and fails
+- **THEN** `hunter2` is not in the log, the saved state or any message

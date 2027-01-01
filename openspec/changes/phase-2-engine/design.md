@@ -1,0 +1,35 @@
+# Design
+
+## Engine
+`bd.engine` decides and never acts. It is a state machine: events go in (bytes written, connection failed, time passed), and commands come out (open range, write, wait). That makes resume, retries and limits testable with a fake clock and no network. `apps/bdownloader` runs the commands.
+
+## Segments
+The first request asks for bytes from 0 and learns the size, the validator (`ETag` or `Last-Modified`) and whether ranges work. Only then does the engine split the rest. When a connection finishes, it takes half of the largest remaining segment, but never less than 1 MiB.
+
+Data goes to `<name>.part` in the target folder, and progress to the state folder. Progress is recorded only after the data is flushed, so after a crash we repeat some bytes but never skip any. The finished file is renamed into place.
+
+## Backends
+`bd.net` has one service, `Transfer`, with two layers:
+1. **Native**: `http.Client.Reactor` with `tls.awslc`. TLS 1.3 only.
+2. **Curl**: `bd.curl`. TLS 1.2 and later, and proxies.
+
+Routing:
+| Case | Backend |
+|---|---|
+| A proxy applies to the host | Curl |
+| The native handshake fails because the server has no TLS 1.3 | Curl, and for that host until the app closes |
+| Everything else | Native |
+
+Any other TLS error, such as a bad certificate, is final. It must never lead to a second try with curl, because that could turn a refused connection into an accepted one. Spike phase-1 2.1 found the exact error to test for. Curl has certificate checks on and a minimum of TLS 1.2. An attacker on the network can force the fallback, but still needs a valid certificate.
+
+The list of hosts that needed curl is kept in memory only, because it shows which sites the user visits.
+
+## Saved state
+JSON files with a version number, written to a temporary file, flushed and renamed. The previous good copy is kept. A database would be faster, but these files are small, easy to inspect and simple to recover.
+
+## Fake host
+`apps/fakehost` serves deterministic files and misbehaves on request: no ranges, changed file, cut connection, slow answer, TLS 1.2 only, wrong length. It runs in Docker, and is never part of a release.
+
+## Test layers
+- `transfers` and `queue`: acceptance with a fake `Transfer` and clock, plus container tests against the fake host for both backends
+- `saved-state`: acceptance with the in-memory file system, plus a container test that kills the process at random moments

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Syncs openspec/changes/*/tasks.md with bdownloader.board.md, in both directions.
+# Needs a checkout of gamesbrainiac/boardy with its packages installed; BOARDY_HOME says where.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+home=${BOARDY_HOME:-$HOME/Code/boardy}
+tool=$home/tools/openspec-board-sync/src/cli.ts
+[ -f "$tool" ] || { echo "board-sync: no Boardy checkout at $home; set BOARDY_HOME" >&2; exit 2; }
+cd "$home"
+exec node --import tsx "$tool" --root "$root" --board "$root/bdownloader.board.md" "$@"

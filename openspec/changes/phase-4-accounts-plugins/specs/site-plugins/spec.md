@@ -1,0 +1,66 @@
+## ADDED Requirements
+
+### Requirement: Choosing a plugin
+Each link SHALL go to the plugin that declares its host, or be treated as a direct link if there is none.
+
+#### Scenario: Known host
+- **GIVEN** a plugin for `fakehost.test`
+- **WHEN** `https://fakehost.test/f/123` is added
+- **THEN** that plugin handles it
+
+#### Scenario: Subdomain
+- **GIVEN** a plugin for `fakehost.test`
+- **WHEN** `https://www.fakehost.test/f/123` is added
+- **THEN** that plugin handles it
+
+#### Scenario: Similar host name
+- **GIVEN** a plugin for `fakehost.test`
+- **WHEN** `https://notfakehost.test/f/123` is added
+- **THEN** it is treated as a direct link
+
+#### Scenario: Two plugins for one host
+- **WHEN** two plugins declare the same host
+- **THEN** the build fails and names both
+
+### Requirement: Limited plugins
+A plugin SHALL have no access to files, network, processes, other plugins' data or the user's credentials, except through the host.
+
+#### Scenario: Request to an undeclared host
+- **GIVEN** a plugin that declares `fakehost.test`
+- **WHEN** it asks for a request to `tracker.test`
+- **THEN** the request is refused, and the link fails with `plugin error`
+
+#### Scenario: Credentials stay with their host
+- **GIVEN** a final download link on another host
+- **WHEN** the download starts
+- **THEN** the account's credentials and cookies are not sent to it
+
+#### Scenario: Redirect to another host
+- **GIVEN** a declared host that redirects to an undeclared one
+- **WHEN** the plugin's request follows it
+- **THEN** credentials and cookies are not sent on
+
+#### Scenario: Endless plugin
+- **WHEN** a plugin asks for a 51st request for one link
+- **THEN** it is stopped, and other downloads go on
+
+### Requirement: Clear results
+A plugin SHALL end in a download or in a reason that the user can act on.
+
+#### Scenario: Free download with a wait
+- **GIVEN** a host that makes free users wait 30 seconds
+- **WHEN** a download starts
+- **THEN** the remaining wait is shown, and the download starts after it
+
+#### Scenario: Daily limit reached
+- **WHEN** a host says that the limit is reached for 2 hours
+- **THEN** downloads from it wait for 2 hours, and others go on
+
+#### Scenario: Site has changed
+- **WHEN** a page does not have what the plugin expects
+- **THEN** the link fails with `plugin out of date` and names the plugin
+
+#### Scenario: Link expires during a pause
+- **GIVEN** a paused download whose direct link is no longer valid
+- **WHEN** it continues
+- **THEN** the plugin gets a new link, and the download resumes from its progress

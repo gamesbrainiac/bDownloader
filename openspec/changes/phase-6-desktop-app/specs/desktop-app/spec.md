@@ -1,0 +1,83 @@
+## ADDED Requirements
+
+### Requirement: Downloads view
+The app SHALL show packages and files with their progress, speed, time left and state.
+
+#### Scenario: Running download
+- **GIVEN** a download at 50 of 100 MiB with 10 MiB per second
+- **WHEN** the view is shown
+- **THEN** it has 50%, 10 MiB/s and 5 seconds left
+
+#### Scenario: Package sums up its files
+- **GIVEN** a package with one finished file and one at half, both of 100 MiB
+- **WHEN** it is closed
+- **THEN** its row shows 75%
+
+#### Scenario: Failed download
+- **WHEN** a download has failed
+- **THEN** its row shows the reason and offers to try again
+
+#### Scenario: Empty list
+- **GIVEN** a list without downloads
+- **WHEN** the view is shown
+- **THEN** it says how to add the first link
+
+#### Scenario: Long list
+- **GIVEN** 10,000 downloads
+- **WHEN** the user scrolls
+- **THEN** only visible rows are drawn
+
+### Requirement: Adding links
+The user SHALL be able to add links by pasting them anywhere or through a dialog.
+
+#### Scenario: Paste in the window
+- **WHEN** the user pastes text with links into the window
+- **THEN** the link grabber opens and has them
+
+#### Scenario: Add dialog
+- **WHEN** the user adds links with a folder, a package name and a password
+- **THEN** the new package has all three
+
+### Requirement: Questions
+Questions SHALL wait for the user without stopping downloads that do not need an answer.
+
+#### Scenario: Captcha question
+- **WHEN** a download needs a captcha
+- **THEN** the picture, the host and the number of waiting captchas are shown
+
+#### Scenario: Several questions
+- **GIVEN** a captcha and a question for a password
+- **WHEN** the user answers the first
+- **THEN** the other is shown
+
+#### Scenario: Closing during downloads
+- **GIVEN** running downloads
+- **WHEN** the user closes the window
+- **THEN** the app asks first, and says which downloads cannot resume
+
+### Requirement: Privacy view
+The app SHALL show its consents, and the hosts it has contacted and why.
+
+#### Scenario: Activity list
+- **GIVEN** a download from `files.test`
+- **WHEN** the user opens the activity list
+- **THEN** it has `files.test` and the link it was for
+
+#### Scenario: Consents in one place
+- **WHEN** the user opens the privacy settings
+- **THEN** every consent is listed with its text and a switch
+
+### Requirement: Keyboard and readability
+Every action SHALL be possible with the keyboard, and state SHALL NOT be shown by colour alone.
+
+#### Scenario: Keyboard only
+- **WHEN** the user presses Tab repeatedly in any view
+- **THEN** each control gets the focus once, in reading order, and the focus is visible
+
+#### Scenario: State without colour
+- **WHEN** a download is running, paused, finished or failed
+- **THEN** each has its own word or symbol
+
+#### Scenario: Names for screen readers
+- **WHEN** a view is drawn
+- **THEN** each control has a name and a role

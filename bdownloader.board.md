@@ -1,0 +1,1048 @@
+---
+boardy: 1
+title: bDownloader
+lease: 45m
+id_prefix: X
+agents:
+  haiku-1: { model: haiku, role: scaffolding }
+  haiku-2: { model: haiku, role: scaffolding }
+  sonnet-1: { model: sonnet, role: features }
+  sonnet-2: { model: sonnet, role: features }
+  sonnet-3: { model: sonnet, role: features }
+  opus-1: { model: opus, role: hard parts }
+  opus-2: { model: opus, role: hard parts }
+  architect: { model: opus, role: architect }
+x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
+---
+
+# bDownloader
+
+Every task in `openspec/changes`. Change it only through the `boardy` CLI and `scripts/board-sync`.
+
+### P1F-101 Create the Blood workspace: `workspace.blood` pinned to 0.0.30, the root…
+status: ready
+group: phase-1-foundation
+x-model: haiku
+x-openspec: phase-1-foundation#1.1
+
+Create the Blood workspace: `workspace.blood` pinned to 0.0.30, the root `acceptance` package, and `pkg/model`, `pkg/consent` and `pkg/plugin` with explicit `caps`. Add LICENSE (MIT), README, .gitignore and .editorconfig
+
+verify: `blood check` exits 0
+
+### P1F-102 Write `docker/Dockerfile`: base image by digest, and Blood 0.0.30, `haemo`…
+status: ready
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#1.2
+
+Write `docker/Dockerfile`: base image by digest, and Blood 0.0.30, `haemo` built from commit 05fc30424655710681977557dff42ea7bdf1719a, Node 22, OpenSpec 2.5.0, Boardy 1.0.1 and gitleaks, each with a version and checksum. Add `scripts/docker-build`
+
+verify: the image builds and prints every tool's version
+
+### P1F-103 Write `scripts/verify` with `--docker`
+status: ready
+depends: P1F-101, P1F-102
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#1.3
+
+Write `scripts/verify` with `--docker`. Cover "One verify command" and "Verify in Docker" in `tools/tests/verify.test.mjs`
+
+verify: those tests pass and `scripts/verify --docker` exits 0
+
+### P1F-201 Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local…
+status: ready
+depends: P1F-101
+group: phase-1-foundation
+x-model: opus
+x-openspec: phase-1-foundation#2.1
+
+Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local TLS 1.2-only server and find the exact error that means "no TLS 1.3". Record it in `docs/findings/tls.md`
+
+verify: a runnable snippet tells TLS 1.2-only, expired certificate and refused connection apart
+
+### P1F-202 Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half…
+status: ready
+depends: P1F-101
+group: phase-1-foundation
+x-model: opus
+x-openspec: phase-1-foundation#2.2
+
+Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half way, with the smallest possible C shim. Record it in `docs/findings/curl.md`
+
+verify: the snippet passes under AddressSanitizer
+
+### P1F-203 Spike the native UI in Docker: what Linux needs, whether a window opens under…
+status: ready
+depends: P1F-101
+group: phase-1-foundation
+x-model: opus
+x-openspec: phase-1-foundation#2.3
+
+Spike the native UI in Docker: what Linux needs, whether a window opens under a virtual display with a software Vulkan driver, and how headless tests work. Record it in `docs/findings/ui.md`
+
+verify: a screenshot and a headless test from the container
+
+### P1F-204 Spike plugin isolation: show that a `caps: []` package cannot reach files…
+status: ready
+depends: P1F-101
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#2.4
+
+Spike plugin isolation: show that a `caps: []` package cannot reach files, network, processes or the clock, including through a service its caller provides. Record it in `docs/findings/plugins.md`
+
+verify: each attempt has the compiler's refusal
+
+### P1F-301 Write `tools/trace.mjs` and its tests
+status: ready
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#3.1
+
+Write `tools/trace.mjs` and its tests. Cover "Traceability"
+
+verify: `node --test tools/tests/trace.test.mjs` passes
+
+### P1F-302 Write the part of `tools/conformance` that reads haemo's generated files and…
+status: ready
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#3.2
+
+Write the part of `tools/conformance` that reads haemo's generated files and step sources into pairs, with helpers and stable keys, and its tests against the `examples/cart` fixture from Haemoglobin
+
+verify: each pair has the right step, function, source and place
+
+### P1F-303 Write the Jev client, the report and the command
+status: ready
+depends: P1F-302
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#3.3
+
+Write the Jev client, the report and the command. Cover every `step-conformance` scenario against a local fake API
+
+verify: `node --test tools/tests/conformance.test.mjs` passes without network access
+
+### P1F-304 Write `tools/access.mjs`, which compares each package's `caps` with…
+status: ready
+group: phase-1-foundation
+x-model: haiku
+x-openspec: phase-1-foundation#3.4
+
+Write `tools/access.mjs`, which compares each package's `caps` with `tools/access.json`. Cover "Limited package access"
+
+verify: `node --test tools/tests/access.test.mjs` passes
+
+### P1F-305 Write the hooks in `.githooks` and the secret rules, including TypeSafe keys
+status: ready
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#3.5
+
+Write the hooks in `.githooks` and the secret rules, including TypeSafe keys. Cover "Commit guardrails"
+
+verify: `node --test tools/tests/hooks.test.mjs` passes
+
+### P1F-306 Write `.github/workflows/verify.yml` and `tools/workflows.mjs`
+status: ready
+group: phase-1-foundation
+x-model: haiku
+x-openspec: phase-1-foundation#3.6
+
+Write `.github/workflows/verify.yml` and `tools/workflows.mjs`. Cover "Sparing CI"
+
+verify: `node --test tools/tests/workflows.test.mjs` passes
+
+### P1F-401 Write `bd.consent`: consent records, versions of their text, and the request…
+status: ready
+depends: P1F-103, P1F-301, P1F-303
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#4.1
+
+Write `bd.consent`: consent records, versions of their text, and the request gate. Cover "Explicit consent" and "Every request has a reason" as features
+
+verify: `haemo test --suite privacy` passes, and every step scores above 0.7
+
+### P1F-402 Write log redaction and data deletion in `bd.consent`
+status: ready
+depends: P1F-401
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#4.2
+
+Write log redaction and data deletion in `bd.consent`. Cover "Logs stay private"
+
+verify: `haemo test --suite privacy` passes
+
+### P1F-403 Write the container test that runs a program in a network where a recorder…
+status: ready
+depends: P1F-401
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#4.3
+
+Write the container test that runs a program in a network where a recorder answers every name. Cover "Nothing is collected by default" with a stand-in program until the app exists
+
+verify: the test fails for a program that makes one request
+
+### P1F-501 Add every check to `scripts/verify`, join the findings in `docs/findings.md`…
+status: ready
+depends: P1F-201, P1F-202, P1F-203, P1F-204, P1F-304, P1F-305, P1F-306, P1F-402, P1F-403
+group: phase-1-foundation
+x-model: sonnet
+x-openspec: phase-1-foundation#5.1
+
+Add every check to `scripts/verify`, join the findings in `docs/findings.md`, and write AGENTS.md and CONTRIBUTING.md
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P2E-101 Define links, packages, download states and their allowed changes in `pkg/model`
+status: ready
+depends: P1F-501
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#1.1
+
+Define links, packages, download states and their allowed changes in `pkg/model`
+
+verify: unit tests cover each allowed change and refuse the others
+
+### P2E-102 Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost`…
+status: ready
+depends: P1F-501
+group: phase-2-engine
+x-model: haiku
+x-openspec: phase-2-engine#1.2
+
+Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost` with their `caps`, and the suites `transfers`, `queue` and `saved-state` with an empty World each
+
+verify: `scripts/verify` exits 0
+
+### P2E-103 Build the fake host: deterministic files, ranges, validators, and each fault…
+status: ready
+depends: P2E-102
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#1.3
+
+Build the fake host: deterministic files, ranges, validators, and each fault from the design, with TLS 1.3, 1.2 and 1.1 ports and a compose file
+
+verify: a curl script gets the expected answer for each fault
+
+### P2E-104 Define the `Transfer` service, its errors, and a scripted fake layer for…
+status: ready
+depends: P2E-101, P2E-102
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#1.4
+
+Define the `Transfer` service, its errors, and a scripted fake layer for tests, including the request reason from `bd.consent`
+
+verify: a test streams, cancels and fails through the fake
+
+### P2E-201 Write the download state machine for one connection
+status: ready
+depends: P2E-104
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#2.1
+
+Write the download state machine for one connection. Cover "Correct files"
+
+verify: those scenarios pass
+
+### P2E-202 Plan segments and split them while running
+status: ready
+depends: P2E-201
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#2.2
+
+Plan segments and split them while running. Cover "Several connections"
+
+verify: those scenarios pass, and a property test shows that segments never overlap or leave a gap
+
+### P2E-203 Add resume and validators
+status: ready
+depends: P2E-202
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#2.3
+
+Add resume and validators. Cover "Resume"
+
+verify: those scenarios pass
+
+### P2E-204 Add retries and waits
+status: ready
+depends: P2E-203
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#2.4
+
+Add retries and waits. Cover "Retries"
+
+verify: those scenarios pass with a fixed clock
+
+### P2E-205 Choose file names in their own module
+status: ready
+depends: P2E-101
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#2.5
+
+Choose file names in their own module. Cover "Safe names and places"
+
+verify: those scenarios pass, and a property test shows that no name leaves the folder
+
+### P2E-206 Check checksums
+status: ready
+depends: P2E-201
+group: phase-2-engine
+x-model: haiku
+x-openspec: phase-2-engine#2.6
+
+Check checksums (MD5, SHA-1, SHA-256) as a stream. Cover "Checksums"
+
+verify: those scenarios pass
+
+### P2E-301 Write the native layer over `http.Client.Reactor` and `tls.awslc`
+status: ready
+depends: P2E-103, P2E-104
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#3.1
+
+Write the native layer over `http.Client.Reactor` and `tls.awslc`
+
+verify: container tests download from the TLS 1.3 port with 4 connections
+
+### P2E-302 Write `bd.curl` and its layer, from the phase 1 spike
+status: ready
+depends: P2E-103, P2E-104
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#3.2
+
+Write `bd.curl` and its layer, from the phase 1 spike
+
+verify: container tests pass for TLS 1.2, HTTP proxy and SOCKS5, under AddressSanitizer
+
+### P2E-303 Route between the backends
+status: ready
+depends: P2E-301, P2E-302
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#3.3
+
+Route between the backends. Cover "Backend choice"
+
+verify: those scenarios pass, and a container test confirms each against real servers
+
+### P2E-401 Choose what runs next
+status: ready
+depends: P2E-101, P2E-102
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#4.1
+
+Choose what runs next. Cover "Limits" and "Order"
+
+verify: those scenarios pass
+
+### P2E-402 Add control of downloads, packages and the queue
+status: ready
+depends: P2E-401
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#4.2
+
+Add control of downloads, packages and the queue. Cover "Control"
+
+verify: those scenarios pass
+
+### P2E-403 Write the shared speed limiter
+status: ready
+depends: P2E-104
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#4.3
+
+Write the shared speed limiter. Cover "Speed limit"
+
+verify: those scenarios pass with a fixed clock
+
+### P2E-501 Write versioned files with a previous copy
+status: ready
+depends: P2E-101, P2E-102
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#5.1
+
+Write versioned files with a previous copy. Cover "State survives a restart" and "Damaged state"
+
+verify: those scenarios pass
+
+### P2E-502 Add the lock and hand-over to a running app
+status: ready
+depends: P2E-501
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#5.2
+
+Add the lock and hand-over to a running app. Cover "One app at a time"
+
+verify: those scenarios pass
+
+### P2E-601 Run engine, queue, backends and state together in a headless program for tests
+status: ready
+depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#6.1
+
+Run engine, queue, backends and state together in a headless program for tests
+
+verify: in the container, 50 downloads survive 20 random kills and every file is identical
+
+### P2E-602 Close the phase
+status: ready
+depends: P2E-502, P2E-601
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#6.2
+
+Close the phase
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P3LG-101 Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and…
+status: ready
+depends: P2E-602
+group: phase-3-link-grabber
+x-model: haiku
+x-openspec: phase-3-link-grabber#1.1
+
+Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and `watch-folder`, each with an empty World
+
+verify: `scripts/verify` exits 0
+
+### P3LG-102 Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public…
+status: ready
+depends: P1F-501
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#1.2
+
+Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public descriptions only, with a source for each claim. Note what could not be confirmed
+
+verify: every scenario of both specs is backed by a source or marked for the owner
+
+### P3LG-201 Find, clean up and compare links
+status: ready
+depends: P3LG-101
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#2.1
+
+Find, clean up and compare links. Cover "Finding links"
+
+verify: those scenarios pass, and a property test finds links in random text
+
+### P3LG-202 Group links into packages
+status: ready
+depends: P3LG-201
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#2.2
+
+Group links into packages. Cover "Packages"
+
+verify: those scenarios pass
+
+### P3LG-203 Check links online
+status: ready
+depends: P3LG-201
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#2.3
+
+Check links online. Cover "Online check"
+
+verify: those scenarios pass
+
+### P3LG-204 Move packages to the queue
+status: ready
+depends: P3LG-202, P3LG-203
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#2.4
+
+Move packages to the queue. Cover "Starting downloads"
+
+verify: those scenarios pass
+
+### P3LG-205 Add clipboard watching behind its setting
+status: ready
+depends: P3LG-201
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#2.5
+
+Add clipboard watching behind its setting. Cover "Clipboard watching"
+
+verify: those scenarios pass
+
+### P3LG-301 Read requests: forms, the key literal and decryption
+status: ready
+depends: P3LG-101, P3LG-102
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#3.1
+
+Read requests: forms, the key literal and decryption. Cover "Compatible with existing pages" and "Refused input"
+
+verify: those scenarios pass
+
+### P3LG-302 Serve port 9666 with its limits and host check
+status: ready
+depends: P3LG-301
+group: phase-3-link-grabber
+x-model: opus
+x-openspec: phase-3-link-grabber#3.2
+
+Serve port 9666 with its limits and host check. Cover "Local only"
+
+verify: those scenarios pass, and a container test posts from a page in Chromium
+
+### P3LG-401 Read both `.crawljob` forms
+status: ready
+depends: P3LG-101, P3LG-102
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#4.1
+
+Read both `.crawljob` forms. Cover "Problems with jobs"
+
+verify: those scenarios pass
+
+### P3LG-402 Watch the folder
+status: ready
+depends: P3LG-401
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#4.2
+
+Watch the folder. Cover "Reading jobs"
+
+verify: those scenarios pass, and a container test uses a real folder
+
+### P3LG-501 Connect all three to the engine in the headless test program
+status: ready
+depends: P3LG-204, P3LG-205, P3LG-302, P3LG-402
+group: phase-3-link-grabber
+x-model: sonnet
+x-openspec: phase-3-link-grabber#5.1
+
+Connect all three to the engine in the headless test program
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P4AP-101 Scaffold `pkg/accounts`, `pkg/secrets` and…
+status: ready
+depends: P3LG-501
+group: phase-4-accounts-plugins
+x-model: haiku
+x-openspec: phase-4-accounts-plugins#1.1
+
+Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,premiumize}`, and the four suites, each with an empty World
+
+verify: `scripts/verify` exits 0
+
+### P4AP-102 Read the official API documentation of Real-Debrid, TorBox and Premiumize, and…
+status: ready
+depends: P1F-501
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#1.2
+
+Read the official API documentation of Real-Debrid, TorBox and Premiumize, and record sign-in, supported hosts, link requests, errors and limits in `docs/protocols/`. Check each service's terms for use by third-party apps
+
+verify: every claim links to an official page, and open points are listed for the owner
+
+### P4AP-103 Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin…
+status: ready
+depends: P2E-602
+group: phase-4-accounts-plugins
+x-model: opus
+x-openspec: phase-4-accounts-plugins#1.3
+
+Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin against a script
+
+verify: a sample plugin with a wait, a captcha and an account passes
+
+### P4AP-201 Choose plugins and generate the registry
+status: ready
+depends: P4AP-101, P4AP-103
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#2.1
+
+Choose plugins and generate the registry. Cover "Choosing a plugin"
+
+verify: those scenarios pass
+
+### P4AP-202 Run plugins within their limits
+status: ready
+depends: P4AP-201
+group: phase-4-accounts-plugins
+x-model: opus
+x-openspec: phase-4-accounts-plugins#2.2
+
+Run plugins within their limits. Cover "Limited plugins"
+
+verify: those scenarios pass
+
+### P4AP-203 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
+status: ready
+depends: P4AP-101
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#2.3
+
+Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
+
+verify: a script walks through each
+
+### P4AP-204 Write the fake host's plugin
+status: ready
+depends: P4AP-202, P4AP-203
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#2.4
+
+Write the fake host's plugin. Cover "Clear results"
+
+verify: those scenarios pass
+
+### P4AP-301 Write `bd.secrets` for Keychain and file, with the passphrase
+status: ready
+depends: P4AP-101
+group: phase-4-accounts-plugins
+x-model: opus
+x-openspec: phase-4-accounts-plugins#3.1
+
+Write `bd.secrets` for Keychain and file, with the passphrase. Cover "Credentials are protected"
+
+verify: those scenarios pass, and a container test checks the file's mode
+
+### P4AP-302 Manage accounts
+status: ready
+depends: P4AP-202, P4AP-301
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#3.2
+
+Manage accounts. Cover "Managing accounts"
+
+verify: those scenarios pass
+
+### P4AP-303 Use accounts for downloads
+status: ready
+depends: P4AP-204, P4AP-302
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#3.3
+
+Use accounts for downloads. Cover "Using accounts"
+
+verify: those scenarios pass
+
+### P4AP-401 Write the captcha queue
+status: ready
+depends: P4AP-202
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#4.1
+
+Write the captcha queue. Cover both captcha requirements
+
+verify: those scenarios pass
+
+### P4AP-501 Choose between services, show the notice and keep to limits
+status: ready
+depends: P4AP-102, P4AP-303
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#5.1
+
+Choose between services, show the notice and keep to limits. Cover "The user's order", "Agreement to share links" and "Service limits" with a scripted service
+
+verify: those scenarios pass
+
+### P4AP-502 Write the Real-Debrid plugin
+status: ready
+depends: P4AP-501
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#5.2
+
+Write the Real-Debrid plugin. Cover "Link through Real-Debrid"
+
+verify: it passes with recorded answers
+
+### P4AP-503 Write the TorBox plugin
+status: ready
+depends: P4AP-501
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#5.3
+
+Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"
+
+verify: they pass with recorded answers
+
+### P4AP-504 Write the Premiumize plugin
+status: ready
+depends: P4AP-501
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#5.4
+
+Write the Premiumize plugin. Cover "Link through Premiumize"
+
+verify: it passes with recorded answers
+
+### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
+status: ready
+depends: P4AP-401, P4AP-502, P4AP-503, P4AP-504
+group: phase-4-accounts-plugins
+x-model: opus
+x-openspec: phase-4-accounts-plugins#6.1
+
+Review secrets, plugin limits and redirects for security, and fix what is found
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P5EI-101 Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and…
+status: ready
+depends: P3LG-501
+group: phase-5-extraction-import
+x-model: haiku
+x-openspec: phase-5-extraction-import#1.1
+
+Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and `jdownloader-import`, each with an empty World
+
+verify: `scripts/verify` exits 0
+
+### P5EI-102 Describe JDownloader's settings and list files in…
+status: ready
+depends: P1F-501
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#1.2
+
+Describe JDownloader's settings and list files in `docs/protocols/jdownloader-files.md`, from files of a real installation made for the purpose, and not from its source. Add small made-up fixtures
+
+verify: each field has a fixture, and nothing personal is in them
+
+### P5EI-201 Unpack zip and tar formats through a staging folder
+status: ready
+depends: P5EI-101
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#2.1
+
+Unpack zip and tar formats through a staging folder. Cover "Harmful archives"
+
+verify: those scenarios pass, and container tests pass with harmful samples
+
+### P5EI-202 Run 7-Zip and read its results
+status: ready
+depends: P5EI-201
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#2.2
+
+Run 7-Zip and read its results. Cover "Passwords"
+
+verify: those scenarios pass, and container tests pass with real 7-Zip
+
+### P5EI-203 Start unpacking when packages are complete
+status: ready
+depends: P5EI-202
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#2.3
+
+Start unpacking when packages are complete. Cover "Automatic unpacking"
+
+verify: those scenarios pass
+
+### P5EI-301 Find and read a JDownloader folder
+status: ready
+depends: P5EI-101, P5EI-102
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#3.1
+
+Find and read a JDownloader folder. Cover "Finding and reading"
+
+verify: those scenarios pass
+
+### P5EI-302 Turn its data into ours
+status: ready
+depends: P5EI-301
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#3.2
+
+Turn its data into ours. Cover "What is imported"
+
+verify: those scenarios pass
+
+### P5EI-303 Add the preview and the import itself
+status: ready
+depends: P5EI-302
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#3.3
+
+Add the preview and the import itself. Cover "The user decides"
+
+verify: those scenarios pass
+
+### P5EI-401 Close the phase
+status: ready
+depends: P5EI-203, P5EI-303
+group: phase-5-extraction-import
+x-model: sonnet
+x-openspec: phase-5-extraction-import#4.1
+
+Close the phase
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
+status: ready
+depends: P4AP-601, P5EI-401
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#1.1
+
+Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine, all real layers in `main`, and three suites that draw into `ui.FakeShell`
+
+verify: the app downloads one file in the container, and a test reads it from the view
+
+### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
+status: ready
+depends: P6DA-101
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#1.2
+
+Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark
+
+verify: tests check names, roles and contrast
+
+### P6DA-201 Write the downloads view
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.1
+
+Write the downloads view. Cover "Downloads view"
+
+verify: those scenarios pass
+
+### P6DA-202 Write the link grabber view and add dialog
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.2
+
+Write the link grabber view and add dialog. Cover "Adding links"
+
+verify: those scenarios pass
+
+### P6DA-203 Write the accounts view with the notice for services
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.3
+
+Write the accounts view with the notice for services
+
+verify: tests add, check and remove an account
+
+### P6DA-204 Write the settings view
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.4
+
+Write the settings view. Cover "Settings" and "Private defaults"
+
+verify: those scenarios pass
+
+### P6DA-205 Write the privacy view
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.5
+
+Write the privacy view. Cover "Privacy view"
+
+verify: those scenarios pass
+
+### P6DA-206 Write the questions
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.6
+
+Write the questions. Cover "Questions"
+
+verify: those scenarios pass
+
+### P6DA-207 Write the import view
+status: ready
+depends: P6DA-102
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.7
+
+Write the import view
+
+verify: tests go from folder to preview to result
+
+### P6DA-301 Use dialogs, notifications and the clipboard on macOS, with replacements on…
+status: ready
+depends: P6DA-101
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#3.1
+
+Use dialogs, notifications and the clipboard on macOS, with replacements on Linux
+
+verify: tests pass with `Host.Memory` and with `Unsupported`
+
+### P6DA-302 Write the command line
+status: ready
+depends: P6DA-101
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#3.2
+
+Write the command line. Cover "Commands" and "Only the same user"
+
+verify: those scenarios pass, and a container test uses two users
+
+### P6DA-401 Check keyboard use and names in every view
+status: ready
+depends: P6DA-201, P6DA-202, P6DA-203, P6DA-204, P6DA-205, P6DA-206, P6DA-207
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#4.1
+
+Check keyboard use and names in every view. Cover "Keyboard and readability"
+
+verify: those scenarios pass
+
+### P6DA-402 Run the whole app in the container, replace the stand-in in the privacy test…
+status: ready
+depends: P6DA-301, P6DA-302, P6DA-401
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#4.2
+
+Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view
+
+verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P7R-101 Build libcurl from a pinned source with the smallest set of features, and…
+status: ready
+depends: P6DA-402
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.1
+
+Build libcurl from a pinned source with the smallest set of features, and check it for known problems
+
+verify: "Known security problem in libcurl" passes
+
+### P7R-102 Build the Linux archives in Docker with licences
+status: ready
+depends: P7R-101
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.2
+
+Build the Linux archives in Docker with licences. Cover the rest of "Archives"
+
+verify: those scenarios pass in empty containers on both architectures
+
+### P7R-103 Write the release job for macOS, with optional signing
+status: ready
+depends: P7R-101
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.3
+
+Write the release job for macOS, with optional signing
+
+verify: a run by hand builds an archive that starts
+
+### P7R-104 Add the update check
+status: ready
+depends: P6DA-402
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.4
+
+Add the update check. Cover "Update check by choice"
+
+verify: those scenarios pass
+
+### P7R-105 Write the user guide: install, first download, accounts, privacy, and moving…
+status: ready
+depends: P6DA-402
+group: phase-7-release
+x-model: haiku
+x-openspec: phase-7-release#1.5
+
+Write the user guide: install, first download, accounts, privacy, and moving from JDownloader with what is missing
+
+verify: every command in it runs in the container
+
+### P7R-106 Write `scripts/prepare-release`
+status: ready
+depends: P7R-102, P7R-103
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.6
+
+Write `scripts/prepare-release`. Cover "Released by a person"
+
+verify: those scenarios pass
+
+### P7R-107 Review the whole app against the privacy and security specs, and list what the…
+status: ready
+depends: P7R-104, P7R-105, P7R-106
+group: phase-7-release
+x-model: opus
+x-openspec: phase-7-release#1.7
+
+Review the whole app against the privacy and security specs, and list what the owner must check by hand, real service accounts included
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+

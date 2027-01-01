@@ -1,0 +1,39 @@
+# Tasks
+
+## 1. Base
+
+- [ ] 1.1 [model:sonnet] [after:phase-1-foundation#5.1] Define links, packages, download states and their allowed changes in `pkg/model`; verify: unit tests cover each allowed change and refuse the others
+- [ ] 1.2 [model:haiku] [after:phase-1-foundation#5.1] Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost` with their `caps`, and the suites `transfers`, `queue` and `saved-state` with an empty World each; verify: `scripts/verify` exits 0
+- [ ] 1.3 [model:sonnet] [after:1.2] Build the fake host: deterministic files, ranges, validators, and each fault from the design, with TLS 1.3, 1.2 and 1.1 ports and a compose file; verify: a curl script gets the expected answer for each fault
+- [ ] 1.4 [model:opus] [after:1.1,1.2] Define the `Transfer` service, its errors, and a scripted fake layer for tests, including the request reason from `bd.consent`; verify: a test streams, cancels and fails through the fake
+
+## 2. One download
+
+- [ ] 2.1 [model:opus] [after:1.4] Write the download state machine for one connection. Cover "Correct files"; verify: those scenarios pass
+- [ ] 2.2 [model:opus] [after:2.1] Plan segments and split them while running. Cover "Several connections"; verify: those scenarios pass, and a property test shows that segments never overlap or leave a gap
+- [ ] 2.3 [model:sonnet] [after:2.2] Add resume and validators. Cover "Resume"; verify: those scenarios pass
+- [ ] 2.4 [model:sonnet] [after:2.3] Add retries and waits. Cover "Retries"; verify: those scenarios pass with a fixed clock
+- [ ] 2.5 [model:sonnet] [after:1.1] Choose file names in their own module. Cover "Safe names and places"; verify: those scenarios pass, and a property test shows that no name leaves the folder
+- [ ] 2.6 [model:haiku] [after:2.1] Check checksums (MD5, SHA-1, SHA-256) as a stream. Cover "Checksums"; verify: those scenarios pass
+
+## 3. Backends
+
+- [ ] 3.1 [model:opus] [after:1.3,1.4] Write the native layer over `http.Client.Reactor` and `tls.awslc`; verify: container tests download from the TLS 1.3 port with 4 connections
+- [ ] 3.2 [model:opus] [after:1.3,1.4] Write `bd.curl` and its layer, from the phase 1 spike; verify: container tests pass for TLS 1.2, HTTP proxy and SOCKS5, under AddressSanitizer
+- [ ] 3.3 [model:opus] [after:3.1,3.2] Route between the backends. Cover "Backend choice"; verify: those scenarios pass, and a container test confirms each against real servers
+
+## 4. Queue
+
+- [ ] 4.1 [model:sonnet] [after:1.1,1.2] Choose what runs next. Cover "Limits" and "Order"; verify: those scenarios pass
+- [ ] 4.2 [model:sonnet] [after:4.1] Add control of downloads, packages and the queue. Cover "Control"; verify: those scenarios pass
+- [ ] 4.3 [model:sonnet] [after:1.4] Write the shared speed limiter. Cover "Speed limit"; verify: those scenarios pass with a fixed clock
+
+## 5. State
+
+- [ ] 5.1 [model:sonnet] [after:1.1,1.2] Write versioned files with a previous copy. Cover "State survives a restart" and "Damaged state"; verify: those scenarios pass
+- [ ] 5.2 [model:sonnet] [after:5.1] Add the lock and hand-over to a running app. Cover "One app at a time"; verify: those scenarios pass
+
+## 6. Gate
+
+- [ ] 6.1 [model:opus] [after:2.4,2.5,2.6,3.3,4.2,4.3,5.1] Run engine, queue, backends and state together in a headless program for tests; verify: in the container, 50 downloads survive 20 random kills and every file is identical
+- [ ] 6.2 [model:sonnet] [after:5.2,6.1] Close the phase; verify: `scripts/verify --docker` exits 0 with trace strict for this change
