@@ -1,0 +1,344 @@
+// Reads Click'n'Load requests. The input comes from any web page. Nothing here runs or evaluates
+// it. The protocol is recorded in docs/protocols/click-n-load.md.
+namespace bd.grabber
+
+/// The largest request body that is read.
+pub const CNL_MAX_BODY: u64 = 10 * 1024 * 1024
+
+priv const MAX_LINKS: u64 = 10000
+priv const MAX_LINK_LEN: u64 = 8192
+priv const MAX_NAME_LEN: u64 = 255
+priv const MAX_SOURCE_LEN: u64 = 2048
+priv const MAX_PASSWORDS: u64 = 100
+priv const MAX_PASSWORD_LEN: u64 = 256
+priv const MAX_KEY_SCRIPT_LEN: u64 = 256
+
+/// What came with the links.
+@derive(Eq, Show)
+pub struct CnlDetails {
+    /// The package name that the page asks for.
+    pub package: Option<str>
+    /// Passwords to try when unpacking.
+    pub passwords: Vec<str>
+    /// How the page names itself. It is the page's own claim.
+    pub source: Option<str>
+}
+
+/// Links that a page sent, ready for the grabber.
+@derive(Eq, Show)
+pub struct CnlBatch {
+    pub links: Vec<str>
+    pub details: CnlDetails
+}
+
+/// What a request asks for.
+@derive(Show)
+pub enum CnlAction {
+    /// The page looks for the app.
+    Check
+    /// The Flash cross-domain policy.
+    Policy
+    Greeting
+    /// A browser asks before it sends the real request.
+    Preflight
+    /// Links, which the page sent plain or encrypted.
+    Add(CnlBatch)
+}
+
+/// Why a request is refused.
+@derive(Eq, Show)
+pub enum CnlRefusal {
+    TooLarge
+    UnknownRequest
+    /// The body is not a form.
+    BadForm
+    Missing { field: str }
+    /// A field, or the number of its entries, is over its limit.
+    FieldTooLong { field: str }
+    NoLinks
+    UnsupportedKey
+    BadCrypted
+    /// The decrypted data is not text, which is what a wrong key gives.
+    NotText
+}
+
+/// The reason in words for the user.
+pub fn CnlRefusal.reason(r: CnlRefusal) -> str {
+    match r {
+        .TooLarge => "The page sent more than 10 MiB.",
+        .UnknownRequest => "The page asked for something that bDownloader does not support.",
+        .BadForm => "The page sent data that cannot be read.",
+        .Missing { field } => "The page did not send the field \"$field\".",
+        .FieldTooLong { field } => "The page sent too much in the field \"$field\".",
+        .NoLinks => "The page sent no links.",
+        .UnsupportedKey => "This page is not supported: its key is not one plain text value.",
+        .BadCrypted => "The page sent encrypted links that are damaged.",
+        .NotText => "The links could not be decrypted: the page's key does not fit them.",
+    }
+}
+
+/// Reads one request, and decrypts links that came encrypted. `path` is without a query. The caller checks the `Host` header.
+pub fn cnl_read(method: str, path: str, body: [u8]) -> CnlAction fails { CnlRefusal } {
+    if body.len() > CNL_MAX_BODY {
+        fail .TooLarge
+    }
+    if method == "OPTIONS" {
+        return .Preflight
+    }
+    if method == "GET" {
+        match path {
+            "/jdcheck.js" => return .Check,
+            "/crossdomain.xml" => return .Policy,
+            "/" | "/flash/" => return .Greeting,
+            _ => fail .UnknownRequest,
+        }
+    }
+    if method != "POST" {
+        fail .UnknownRequest
+    }
+    match path {
+        "/flash/add" => .Add(read_plain(read_form(body)?)?),
+        "/flash/addcrypted2" => .Add(read_encrypted(read_form(body)?)?),
+        _ => fail .UnknownRequest,
+    }
+}
+
+/// What the grabber is given for links from a page. `address` names the page to the user.
+pub fn CnlBatch.to_grabber(b: CnlBatch, address: str) -> Batch {
+    Batch {
+        text: std.text.join(b.links, "\n"),
+        source: .Page { address: address.clone() },
+        package_name: b.details.package.clone(),
+        passwords: b.details.passwords.clone(),
+    }
+}
+
+/// An answer to the page.
+@derive(Eq, Show)
+pub struct CnlReply {
+    pub status: u64
+    pub content_type: str
+    pub body: str
+}
+
+/// The answer to a request that was read.
+pub fn cnl_reply(action: CnlAction) -> CnlReply {
+    match action {
+        .Check => reply(200, "text/javascript", "jdownloader=true; var version='42707';\r\n"),
+        .Policy => reply(
+            200,
+            "text/xml",
+            "<?xml version=\"1.0\"?><cross-domain-policy><allow-access-from domain=\"*\"/></cross-domain-policy>",
+        ),
+        .Greeting => reply(200, "text/plain", "JDownloader\r\n"),
+        .Preflight => reply(200, "text/plain", ""),
+        .Add(_) => reply(200, "text/plain", "success\r\n"),
+    }
+}
+
+/// The answer to a refused request. Pages take a body that starts with `failed` as a failure.
+pub fn cnl_refusal_reply(refusal: CnlRefusal) -> CnlReply {
+    let status: u64 = match refusal {
+        .TooLarge => 413,
+        .UnknownRequest => 404,
+        _ => 500,
+    }
+    let reason = refusal.reason()
+    reply(status, "text/plain", "failed $reason\r\n")
+}
+
+priv fn reply(status: u64, content_type: str, body: str) -> CnlReply {
+    CnlReply { status, content_type: content_type.clone(), body: body.clone() }
+}
+
+/// The fields of a form body that are used. The first of a repeated field counts.
+priv struct Form {
+    urls: Option<str> = .None
+    crypted: Option<str> = .None
+    jk: Option<str> = .None
+    package: Option<str> = .None
+    passwords: Option<str> = .None
+    source: Option<str> = .None
+}
+
+priv fn read_form(body: [u8]) -> Form fails { CnlRefusal } {
+    let text = std.text.from_utf8_slice(body) catch { std.Malformed { .. } => fail .BadForm }
+    let form = Form {}
+    let at: u64 = 0
+    loop {
+        let field = std.url.next_param(text, mut at) catch {
+            NotFound { .. } => break,
+            std.Malformed { .. } => fail .BadForm,
+        }
+        let slot = match field.key {
+            "urls" => 0u8,
+            "crypted" => 1,
+            "jk" => 2,
+            "package" => 3,
+            "passwords" => 4,
+            "source" => 5,
+            _ => continue,
+        }
+        let value: Option<str> = .Some(field.value.clone())
+        match slot {
+            0 => if form.urls.is_none() { form.urls = value },
+            1 => if form.crypted.is_none() { form.crypted = value },
+            2 => if form.jk.is_none() { form.jk = value },
+            3 => if form.package.is_none() { form.package = value },
+            4 => if form.passwords.is_none() { form.passwords = value },
+            _ => if form.source.is_none() { form.source = value },
+        }
+    }
+    form
+}
+
+priv fn read_plain(form: Form) -> CnlBatch fails { CnlRefusal } {
+    let urls = form.urls ?? fail .Missing { field: "urls" }
+    CnlBatch { links: read_links(urls)?, details: read_details(form)? }
+}
+
+priv fn read_encrypted(form: Form) -> CnlBatch fails { CnlRefusal } {
+    let jk = form.jk ?? fail .Missing { field: "jk" }
+    let key = read_key(jk)?
+    let sent = form.crypted ?? fail .Missing { field: "crypted" }
+    // Form decoding made a space of each `+`. Line breaks may be there to wrap the base64.
+    let base64 = sent.replace(" ", "+").replace("\r", "").replace("\n", "")
+    let crypted = std.enc.base64_decode_vec(std.bytes.of_str(base64), .Standard) catch {
+        std.Malformed { .. } => fail .BadCrypted,
+    }
+    if crypted.is_empty() || crypted.len() % 16 != 0 {
+        fail .BadCrypted
+    }
+    // The key is also the IV.
+    let plain = aes128_cbc_decrypt(key, key, crypted) ?? fail .BadCrypted
+    CnlBatch { links: read_decrypted(plain)?, details: read_details(form)? }
+}
+
+/// The links in decrypted data. Valid PKCS#7 padding is removed, and else the NUL bytes at the
+/// end. Fails `NotText` when what is left is not text, which is what a wrong key gives.
+fn read_decrypted(plain: [u8]) -> Vec<str> fails { CnlRefusal } {
+    let end = unpadded_len(plain)
+    let text = std.text.from_utf8_slice(plain[0..end]) catch { std.Malformed { .. } => fail .NotText }
+    for i in 0..end {
+        let b = plain[i]
+        if (b < 0x20 && b != '\t' && b != '\r' && b != '\n') || b == 0x7f {
+            fail .NotText
+        }
+    }
+    read_links(text)?
+}
+
+/// The 16 key bytes. The only form accepted is a function `f` that returns one literal of 32 hex
+/// digits: `function f(){ return '…';}`. Anything else is refused. The script is never run.
+priv fn read_key(jk: str) -> Vec<u8> fails { CnlRefusal } {
+    if jk.len() > MAX_KEY_SCRIPT_LEN {
+        fail .UnsupportedKey
+    }
+    let rest = jk.trim()
+    for token in ["function", " ", "f", "(", ")", "{", "return"] {
+        if token == " " {
+            // `functionf` is another word.
+            if rest.trim().len() == rest.len() {
+                fail .UnsupportedKey
+            }
+        } else {
+            rest = after(rest, token)?
+        }
+    }
+    rest = rest.trim().clone()
+    let quote = if rest.starts_with("\"") { "\"" } else { "'" }
+    rest = after(rest, quote)?
+    let end = rest.find(quote) catch { NotFound { .. } => fail .UnsupportedKey }
+    if end != 32 || !rest.is_char_boundary(end) {
+        fail .UnsupportedKey
+    }
+    let key = std.enc.hex_decode_vec(rest[0..end]) catch { std.Malformed { .. } => fail .UnsupportedKey }
+    let tail: str = rest[end + 1..rest.len()].trim().clone()
+    if tail.starts_with(";") {
+        tail = after(tail, ";")?
+    }
+    if after(tail, "}")?.trim() != "" {
+        fail .UnsupportedKey
+    }
+    key
+}
+
+/// What follows `token`, which must be next apart from white space before it.
+priv fn after(text: str, token: str) -> str fails { CnlRefusal } {
+    let t = text.trim()
+    if !t.starts_with(token) {
+        fail .UnsupportedKey
+    }
+    t[token.len()..t.len()].clone()
+}
+
+priv fn read_links(text: str) -> Vec<str> fails { CnlRefusal } {
+    let links = lines_of("urls", text, MAX_LINKS, MAX_LINK_LEN)?
+    if links.is_empty() {
+        fail .NoLinks
+    }
+    links
+}
+
+/// The lines that are not blank, without white space around them.
+priv fn lines_of(field: str, text: str, max_count: u64, max_len: u64) -> Vec<str> fails { CnlRefusal } {
+    let found: Vec<str> = []
+    for line in text.lines() {
+        let line = line.trim()
+        if line.is_empty() {
+            continue
+        }
+        if line.len() > max_len || found.len() == max_count {
+            fail .FieldTooLong { field: field.clone() }
+        }
+        found.push(line.clone())
+    }
+    found
+}
+
+priv fn read_details(form: Form) -> CnlDetails fails { CnlRefusal } {
+    let passwords: Vec<str> = []
+    if form.passwords is .Some(text) {
+        passwords = lines_of("passwords", text, MAX_PASSWORDS, MAX_PASSWORD_LEN)?
+    }
+    CnlDetails {
+        package: short_text("package", form.package, MAX_NAME_LEN)?,
+        passwords,
+        source: short_text("source", form.source, MAX_SOURCE_LEN)?,
+    }
+}
+
+/// A one-line text without white space around it, or `.None` when it is blank.
+priv fn short_text(field: str, value: Option<str>, max_len: u64) -> Option<str> fails { CnlRefusal } {
+    let text = value ?? return .None
+    let text = text.trim()
+    if text.len() > max_len {
+        fail .FieldTooLong { field: field.clone() }
+    }
+    if text.contains("\n") || text.contains("\r") {
+        fail .BadForm
+    }
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+/// The length without the padding.
+priv fn unpadded_len(data: [u8]) -> u64 {
+    let len = data.len()
+    if len > 0 {
+        let n = data[len - 1].to_u64()
+        if n >= 1 && n <= 16 && n <= len {
+            let padded = true
+            for i in len - n..len {
+                padded = padded && data[i] == data[len - 1]
+            }
+            if padded {
+                return len - n
+            }
+        }
+    }
+    let end = len
+    while end > 0 && data[end - 1] == 0 {
+        end -= 1
+    }
+    end
+}

@@ -1,0 +1,51 @@
+namespace acceptance.steps.link_grabber
+
+/// @when the user starts a package
+pub fn user_starts(mut w: World) fails { haemo.Mismatch, NotFound } {
+    // Not in the order of their names, so that a sorted list would show.
+    w.start.addresses = [
+        "https://files.test/film.part2.rar",
+        "https://files.test/film.part3.rar",
+        "https://files.test/film.part1.rar",
+    ]
+    w.paste(std.text.join(w.start.addresses.clone(), "\n"))
+    let packages = w.grabber.packages()
+    haemo.equal("packages in the grabber", packages.len(), 1)?
+    let _ = w.grabber.start_package(packages[0].id, mut w.start.queue, 1)?
+}
+
+/// @then its files move to the download list in the same order
+pub fn moved_in_order(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("files of the package", w.start.addresses.len(), 3)?
+    haemo.is_true("the download list has them in the same order", w.download_addresses() == w.start.addresses)?
+    haemo.equal("links left in the grabber", w.grabber.len(), 0)?
+}
+
+/// @given automatic start is on
+pub fn automatic_start_on(mut w: World) fails { haemo.Mismatch } {
+    let values = w.settings.values()
+    values.start_automatically = true
+    haemo.is_true("the setting is accepted", (try w.settings.change(move values)).is_ok())?
+    haemo.is_true("automatic start is on", w.settings.values().start_automatically)?
+}
+
+/// @when all links of a package are checked and online
+pub fn all_checked_online(mut w: World) needs { bd.engine.Transfer, bd.engine.Transfer.FakeControl } fails { haemo.Mismatch } {
+    w.start.addresses = ["https://files.test/film.part1.rar", "https://files.test/film.part2.rar"]
+    for address in w.start.addresses {
+        bd.engine.Transfer.FakeControl.serve(address, bd.engine.Transfer.File { bytes: [1, 2, 3] })
+    }
+    w.paste(std.text.join(w.start.addresses.clone(), "\n"))
+    haemo.equal("packages in the grabber", w.grabber.packages().len(), 1)?
+    w.check_all()
+    for id in w.last_added() {
+        haemo.is_true("the link is online", w.check.checks.state(id) == .Some(.Online))?
+    }
+}
+
+/// @then the package moves to the download list
+pub fn package_moved(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("files of the package", w.start.addresses.len(), 2)?
+    haemo.is_true("the download list has the package's files", w.download_addresses() == w.start.addresses)?
+    haemo.equal("links left in the grabber", w.grabber.len(), 0)?
+}

@@ -188,7 +188,7 @@ If a checksum is known, the finished file SHALL be checked against it.
 The app SHALL download from an address in a private network, such as a NAS, only if the user added that link by hand. It SHALL refuse a redirect from a public address to a private one, and private addresses in links that a web page or a plugin gave.
 
 #### Scenario: Link to the user's own server
-- **WHEN** the user adds a link to a server in their own network
+- **WHEN** the user adds `https://192.168.1.20/film.bin`, a file in their own network
 - **THEN** the file from that private address is downloaded
 
 #### Scenario: Redirect into the user's network

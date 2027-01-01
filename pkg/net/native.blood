@@ -14,31 +14,61 @@ pub struct Limits {
 /// The settings that [[Native]] needs of `http.Client.Reactor`.
 ///
 /// Connections are not reused: Blood sends a request again when a reused connection turns out to be
-/// closed, and a `Transfer` never sends a request twice. Addresses in private networks are refused,
-/// because a web page could suggest such a link.
+/// closed, and a `Transfer` never sends a request twice.
+///
+/// This one refuses private addresses. The reactor looks a name up once, refuses it if any of its
+/// addresses is private, and connects to one of those same addresses. So a name that gets another address
+/// in the meantime cannot get around it.
 pub fn reactor_config() -> http.ClientReactorConfig {
     http.ClientReactorConfig.default().with_allow_http(true).with_max_idle_per_host(0)
 }
 
+/// The same for [[OwnNetwork]]: private addresses are allowed too.
+pub fn own_network_config() -> http.ClientReactorConfig {
+    reactor_config().with_allow_private_ips(true)
+}
+
+/// A second `http.Client`, which may connect to the user's own network. A reactor has one rule for all
+/// its requests, so [[Native]] needs two of them.
+pub shareable service OwnNetwork {
+    fn open(request: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError }
+    fn close_body(move handle: http.BodyHandle)
+}
+
+/// Passes everything to the `http.Client` around it, which needs [[own_network_config]].
+pub layer OwnNetwork.Over: OwnNetwork needs { http.Client } {
+    fn open(request: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } { http.Client.open(request)? }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) { http.Client.close_body_quiet(move handle) }
+}
+
 /// Transfers with Blood's own HTTP/1.1 client and TLS 1.3. Wire it like this:
 ///
-///     provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup,
-///         http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(bd.net.Limits {}) } { .. }
+///     provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(bd.net.own_network_config()) } {
+///         provide { bd.net.OwnNetwork.Over } {
+///             provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(bd.net.Limits {}) } { .. }
+///         }
+///     }
 ///
+/// A request reaches private addresses only if its permit allows that.
 /// It trusts the certificates of `std.sys.TlsRoots`, which is the system's store in `std.sys.Host`.
 /// It has no proxy support, so a request with a proxy fails with `Invalid`.
-pub layer Native(limits: Limits): bd.engine.Transfer needs { http.Client } {
+pub layer Native(limits: Limits): bd.engine.Transfer needs { http.Client, OwnNetwork } {
     let bodies: std.sync.Mutex<Bodies> = std.sync.Mutex.new<Bodies>(Bodies.new())
     defer close_all(move bodies)
 
     fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
         fails { bd.engine.Transfer.Error } {
         let wire = wire_request(request, limits)?
-        let opened = http.Client.open(wire) catch { err => fail error_of(err) }
+        let own = request.permit.allows_private()
+        let opened = (if own { OwnNetwork.open(wire)? } else { http.Client.open(wire)? }) catch { err => fail error_of(err) }
         let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
         let body = bd.engine.Transfer.Body.new()
         let id = body.id()
-        std.sync.Mutex.with(bodies, |mut b: Bodies| { b.put(id, move handle) })
+        std.sync.Mutex.with(bodies, |mut b: Bodies| { b.put(id, OpenBody { handle, own }) })
         (head_of(status, headers), move body)
     }
 
@@ -50,52 +80,67 @@ pub layer Native(limits: Limits): bd.engine.Transfer needs { http.Client } {
         // read of this one away.
         let id = body.id()
         let taken = std.sync.Mutex.with(bodies, |mut b: Bodies| { b.take(id) })
-        let .Some(handle) = move taken else { fail .Invalid { detail: "this body is not open here" } }
-        let part = read_part(mut handle, max_bytes)
-        std.sync.Mutex.with(bodies, |mut b: Bodies| { b.put(id, move handle) })
+        let .Some(open) = move taken else { fail .Invalid { detail: "this body is not open here" } }
+        let part = read_part(mut open, max_bytes)
+        std.sync.Mutex.with(bodies, |mut b: Bodies| { b.put(id, move open) })
         part?
     }
 
     fn close(move body: bd.engine.Transfer.Body) {
         let id = bd.engine.Transfer.Body.into_id(move body)
         let taken = std.sync.Mutex.with(bodies, |mut b: Bodies| { b.take(id) })
-        if move taken is .Some(handle) {
-            http.Client.close_body_quiet(move handle)
+        if move taken is .Some(open) {
+            close_one(move open)
         }
     }
 }
 
+/// A body, and whether it came from [[OwnNetwork]]: only the client that opened it can read it.
+linear struct OpenBody {
+    handle: http.BodyHandle
+    own: bool
+}
+
 /// The open bodies, by the id of their `Transfer.Body`.
 struct Bodies {
-    keys: Map<u64, std.SlotMap.Key<http.BodyHandle>>
-    handles: std.SlotMap<http.BodyHandle>
+    keys: Map<u64, std.SlotMap.Key<OpenBody>>
+    handles: std.SlotMap<OpenBody>
 }
 
 fn Bodies.new() -> Bodies {
-    Bodies { keys: Map.new(), handles: std.SlotMap.new<http.BodyHandle>() }
+    Bodies { keys: Map.new(), handles: std.SlotMap.new<OpenBody>() }
 }
 
-fn Bodies.put(mut b: Bodies, id: u64, move handle: http.BodyHandle) {
-    b.keys.insert(id, b.handles.insert(move handle))
+fn Bodies.put(mut b: Bodies, id: u64, move open: OpenBody) {
+    b.keys.insert(id, b.handles.insert(move open))
 }
 
-fn Bodies.take(mut b: Bodies, id: u64) -> Option<http.BodyHandle> {
+fn Bodies.take(mut b: Bodies, id: u64) -> Option<OpenBody> {
     let .Some(key) = b.keys.remove(id) else { return .None }
     b.handles.remove(key)
 }
 
-fn close_all(move bodies: std.sync.Mutex<Bodies>) needs { http.Client } {
+fn close_one(move open: OpenBody) needs { http.Client, OwnNetwork } {
+    let OpenBody { handle, own } = move open
+    if own { OwnNetwork.close_body(move handle) } else { http.Client.close_body_quiet(move handle) }
+}
+
+fn close_all(move bodies: std.sync.Mutex<Bodies>) needs { http.Client, OwnNetwork } {
     let Bodies { keys: _, handles } = std.sync.Mutex.into_inner<Bodies>(move bodies)
-    for handle in move std.SlotMap.into_values(move handles) {
-        http.Client.close_body_quiet(move handle)
+    for open in move std.SlotMap.into_values(move handles) {
+        close_one(move open)
     }
 }
 
 /// The next part, `.None` at the end.
-fn read_part(mut handle: http.BodyHandle, max_bytes: u64) -> Result<Option<Vec<u8>>, bd.engine.Transfer.Error>
-    needs { http.Client } {
+fn read_part(mut open: OpenBody, max_bytes: u64) -> Result<Option<Vec<u8>>, bd.engine.Transfer.Error>
+    needs { http.Client, OwnNetwork } {
     loop {
-        let chunk = http.Client.read_body(mut handle, max_bytes) catch { err => return .Err(error_of(err)) }
+        let chunk = (if open.own {
+            OwnNetwork.read_body(mut open.handle, max_bytes)?
+        } else {
+            http.Client.read_body(mut open.handle, max_bytes)?
+        }) catch { err => return .Err(error_of(err)) }
         if !chunk.data.is_empty() {
             return .Ok(.Some(chunk.data))
         }

@@ -1,0 +1,69 @@
+namespace bd.consent
+
+/// Whether this host can only be in a private network: an address that the internet does not route, or
+/// a name that it does not have. `host` is as in [[std.url.Url]], so an address has one spelling.
+///
+/// It looks nothing up. Another name can still lead to a private address, which the layers of
+/// `bd.engine.Transfer` check when they connect.
+pub fn is_private_host(host: str) -> bool {
+    let name = if host.ends_with(".") { "${host[0..host.len() - 1]}" } else { host.clone() }
+    let bare = if name.starts_with("[") && name.ends_with("]") { "${name[1..name.len() - 1]}" } else { name.clone() }
+    let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(bare)
+    match address {
+        .Some(.V4(ip)) => return is_private_v4(ip),
+        .Some(.V6(ip)) => return is_private_v6(ip),
+        .None => {},
+    }
+    // Names without a dot, and the endings that are kept for local use. `lan` is not reserved, but
+    // many routers use it and the internet has no such names.
+    if !name.contains(".") {
+        return true
+    }
+    for ending in [".localhost", ".local", ".internal", ".home.arpa", ".lan"] {
+        if name.ends_with(ending) {
+            return true
+        }
+    }
+    false
+}
+
+/// The same ranges as Blood's `http` and the curl shim, which decide for the address that is really
+/// connected to: private, loopback, link-local, shared, documentation, multicast and reserved.
+fn is_private_v4(ip: std.sys.Ipv4Addr) -> bool {
+    let o = ip.octets()
+    let (a, b, c) = (o[0], o[1], o[2])
+    a == 0
+        || a == 10
+        || (a == 100 && b >= 64 && b <= 127)
+        || a == 127
+        || (a == 169 && b == 254)
+        || (a == 172 && b >= 16 && b <= 31)
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 192 && b == 168)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+        || a >= 224
+}
+
+/// As [[is_private_v4]], with every form that can hold an IPv4 address inside.
+fn is_private_v6(ip: std.sys.Ipv6Addr) -> bool {
+    let o = ip.octets()
+    let words: Vec<u64> = []
+    for i in 0..8 { words.push(o[2 * i].to_u64() * 256 + o[2 * i + 1].to_u64()) }
+    let zeros: u64 = 0
+    while zeros < 8 && words[zeros] == 0 { zeros += 1 }
+    zeros >= 6
+        || (zeros == 5 && words[5] == 0xffff)
+        || (zeros == 4 && words[4] == 0xffff && words[5] == 0)
+        || (words[0] == 0x64 && words[1] == 0xff9b && words[2] <= 1)
+        || (words[0] == 0x100 && words[1] == 0 && words[2] == 0 && words[3] == 0)
+        || (words[0] == 0x2001 && words[1] == 0)
+        || (words[0] == 0x2001 && words[1] == 2 && words[2] == 0)
+        || (words[0] == 0x2001 && words[1] >= 0x10 && words[1] <= 0x2f)
+        || (words[0] == 0x2001 && words[1] == 0xdb8)
+        || words[0] == 0x2002
+        || (words[0] >= 0xfc00 && words[0] <= 0xfdff)
+        || words[0] >= 0xfe80
+}

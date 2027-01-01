@@ -1,0 +1,57 @@
+/// The steps of features/transfers/checksums.feature. The file that the server sends is "abc", and
+/// the download runs with the files steps' server and engine, in the suite's in-memory file system.
+namespace acceptance.steps.transfers
+
+/// The SHA-256 of "abc", which is the file that the server sends.
+const RIGHT_SHA256: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+/// A SHA-256 that is not the one of "abc".
+const OTHER_SHA256: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+/// The folder that the files steps download to, and the name of the file on the server.
+const CHECKED_FOLDER: str = "/downloads"
+const CHECKED_NAME: str = "film.bin"
+
+pub struct ChecksumsWorld {
+    /// The checksum that the link was given, if it was given one.
+    pub expected: Option<bd.model.Checksum>
+}
+
+pub fn ChecksumsWorld.new() -> ChecksumsWorld {
+    ChecksumsWorld { expected: .None }
+}
+
+/// The download after it ran.
+fn checked_download(files: FilesWorld) -> bd.model.Download fails { haemo.Mismatch } {
+    haemo.some("the download", files.download.clone())?
+}
+
+/// @given a link with the right SHA-256
+pub fn link_with_right_sha256(mut w: World) fails { haemo.Mismatch } {
+    w.checksums.expected = .Some(bd.model.Checksum { algorithm: .Sha256, hex: RIGHT_SHA256 })
+    w.files.server = .{ bytes: std.bytes.of_str("abc") }
+    haemo.equal("the file the server sends", w.files.server.bytes.len(), 3)?
+}
+
+/// @given a link with another SHA-256
+pub fn link_with_other_sha256(mut w: World) fails { haemo.Mismatch } {
+    w.checksums.expected = .Some(bd.model.Checksum { algorithm: .Sha256, hex: OTHER_SHA256 })
+    w.files.server = .{ bytes: std.bytes.of_str("abc") }
+    haemo.equal("the file the server sends", w.files.server.bytes.len(), 3)?
+}
+
+/// @then it is marked as checked
+pub fn marked_as_checked(mut w: World) fails { haemo.Mismatch } {
+    let d = checked_download(w.files)?
+    haemo.is_true("the download is checked", d.state.phase == (bd.model.Phase.Finished { checked: true }))?
+}
+
+/// @then it is marked `checksum failed`, and is not unpacked
+pub fn marked_checksum_failed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let d = checked_download(w.files)?
+    haemo.is_true(
+        "the download failed with a checksum",
+        d.state.phase == (bd.model.Phase.Failed { reason: .ChecksumFailed }),
+    )?
+    haemo.is_false("the file is not in its final place", std.sys.Fs.exists("$CHECKED_FOLDER/$CHECKED_NAME")?)?
+}

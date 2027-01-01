@@ -1,0 +1,51 @@
+// Unpacks one archive on a real file system and prints what came of it, for docker/extract/check.
+//   extract ARCHIVE INTO STAGING [key=value...]
+// Keys: bytes, entries, seconds (limits), blood (above this size 7-Zip is used), password, list
+// (a password of the user's list, may repeat), cancel (cancel once this many bytes are written).
+//   extract clean PARENT
+namespace bd.extracttest
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        provide { bd.extract.SevenZip.Installed } {
+            let args = std.os.args()
+            if args[0] == "clean" {
+                say("${bd.extract.clean_up_staging(args[1])?}")?
+                return
+            }
+            let limits = bd.extract.Limits {}
+            let blood_max: u64 = 67_108_864
+            let password: Option<str> = .None
+            let list: Vec<str> = []
+            let cancel: u64 = std.u64.MAX
+            for i in 3..args.len() {
+                let pair = args[i].split("=")
+                let value = pair[1].clone()
+                match pair[0] {
+                    "bytes" => limits.max_bytes = std.num.parse_u64(value)?,
+                    "entries" => limits.max_entries = std.num.parse_u64(value)?,
+                    "seconds" => limits.max_seconds = std.num.parse_u64(value)?,
+                    "blood" => blood_max = std.num.parse_u64(value)?,
+                    "password" => password = .Some(value),
+                    "list" => list.push(value),
+                    "cancel" => cancel = std.num.parse_u64(value)?,
+                    _ => {},
+                }
+            }
+            let job = bd.extract.Job {
+                archive: args[0].clone(),
+                into: args[1].clone(),
+                staging: args[2].clone(),
+                limits,
+                password,
+                passwords: list,
+                blood_max,
+            }
+            say("${bd.extract.unpack(job) { written => written < cancel }?}")?
+        }
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n").view_of())?
+}

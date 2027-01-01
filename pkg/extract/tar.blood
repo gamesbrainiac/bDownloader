@@ -1,0 +1,69 @@
+namespace bd.extract
+
+/// A tar stream that is being unpacked, fed piece by piece.
+struct TarStream {
+    reader: tar.Reader
+    /// The file that the data goes to.
+    current: Option<str>
+}
+
+fn TarStream.new() -> TarStream {
+    // The file system says whether two names are one, so nothing is folded here.
+    TarStream {
+        reader: tar.Reader.with_options(tar.Options { members: .Extract, fold_ascii_case: false }),
+        current: .None,
+    }
+}
+
+fn TarStream.feed(mut t: TarStream, mut s: Staging, chunk: [u8], keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    t.reader.push(chunk)
+    loop {
+        let step = try { t.reader.next()? } catch { e => fail tar_stop(e) }
+        match step {
+            .Entry { header } => {
+                t.current = .None
+                if !keep_going(s.written) {
+                    fail Stop.Cancelled
+                }
+                let .Some(path) = safe_path(header.path) else {
+                    fail Stop.Refused(.UnsafeName { name: header.path.clone() })
+                }
+                match header.kind {
+                    .Directory => s.folder(path)?,
+                    .Regular => t.current = .Some(s.file(path)?),
+                    .Symlink | .Hardlink => fail Stop.Refused(.Link { name: path }),
+                }
+            },
+            .Data { at, len } => {
+                if t.current is .Some(file) {
+                    s.append(file, t.reader.buffer()[at..at + len], keep_going)?
+                }
+            },
+            .EntryEnd => t.current = .None,
+            .NeedMore | .End => break,
+        }
+    }
+}
+
+/// Fails if the stream ended in the middle.
+fn TarStream.end(mut t: TarStream) fails { Stop } {
+    try { t.reader.expect_end()? } catch { e => fail tar_stop(e) }
+}
+
+fn tar_stop(e: tar.Error) -> Stop {
+    match e {
+        .PathRejected { fault, .. } => match fault {
+            .Duplicate | .Conflict => .Refused(.SameName { name: "" }),
+            _ => .Refused(.UnsafeName { name: "" }),
+        },
+        .LinkRejected { .. } => .Refused(.Link { name: "" }),
+        // 3 and 4 are devices, 6 is a pipe.
+        .UnsupportedType { flag, .. } => if flag == '3' || flag == '4' || flag == '6' {
+            .Refused(.Device { name: "" })
+        } else {
+            .Refused(.Unsupported)
+        },
+        _ => .Damaged,
+    }
+}

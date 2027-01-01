@@ -1,0 +1,89 @@
+namespace acceptance.steps.link_grabber
+
+/// The address under which the scenarios pretend that a file of this name is.
+fn address_of(file: str) -> str {
+    "https://files.test/$file"
+}
+
+/// @when `{word}`, `{word}` and `{word}` are added
+pub fn three_added(mut w: World, first: str, second: str, third: str) {
+    w.paste("${address_of(first)}\n${address_of(second)}\n${address_of(third)}")
+    w.subjects = w.last_added()
+}
+
+/// @when `{word}` and `{word}` are added in separate steps
+pub fn added_separately(mut w: World, first: str, second: str) {
+    w.paste(address_of(first))
+    w.subjects = w.last_added()
+    w.paste(address_of(second))
+    for id in w.last_added() {
+        w.subjects.push(id)
+    }
+}
+
+/// @when links arrive with the package name `{}`
+pub fn arrive_named(mut w: World, name: str) {
+    let batch = bd.grabber.Batch {
+        text: "${address_of("beach.jpg")}\n${address_of("tickets.pdf")}",
+        source: .Page { address: "https://pages.test/holiday" },
+        package_name: .Some(name.clone()),
+    }
+    w.added = .Some(w.grabber.add(move batch, w.downloads.view_of()))
+    w.subjects = w.last_added()
+}
+
+/// @then they are in one package called `{}`
+pub fn in_one_package(mut w: World, name: str) fails { haemo.Mismatch } {
+    haemo.is_true("several links were added", w.subjects.len() > 1)?
+    let packages = w.grabber.packages()
+    haemo.equal("packages", packages.len(), 1)?
+    haemo.equal("the name of the package", packages[0].name, name.clone())?
+    haemo.is_true("all the added links are in it, in order", packages[0].downloads == w.subjects)?
+}
+
+/// @then they are in separate packages
+pub fn in_separate_packages(mut w: World) fails { haemo.Mismatch, NotFound } {
+    haemo.equal("added links", w.subjects.len(), 2)?
+    let first = haemo.some("the first link", w.grabber.link(w.subjects.get(0)?))?
+    let second = haemo.some("the second link", w.grabber.link(w.subjects.get(1)?))?
+    haemo.is_false("they are in the same package", first.package == second.package)?
+    haemo.equal("packages", w.grabber.packages().len(), 2)?
+}
+
+/// @when parts 1 and 3 of an archive are added, but not part 2
+pub fn parts_with_a_gap(mut w: World) {
+    w.paste("${address_of("film.part1.rar")}\n${address_of("film.part3.rar")}")
+    w.subjects = w.last_added()
+}
+
+/// @then the package is marked as incomplete
+pub fn marked_incomplete(mut w: World) fails { haemo.Mismatch } {
+    let packages = w.grabber.packages()
+    haemo.equal("packages", packages.len(), 1)?
+    haemo.equal("links in the package", packages[0].downloads.len(), 2)?
+    haemo.is_true("it is marked as incomplete", w.grabber.is_incomplete(packages[0].id))?
+}
+
+/// @when the user moves a file to another package
+pub fn user_moves(mut w: World) fails { haemo.Mismatch, NotFound } {
+    w.paste("${address_of("download?id=7")}\n${address_of("film.part1.rar")}")
+    let added = w.last_added()
+    let moved = added.get(0)?
+    let target = haemo.some("the other file", w.grabber.link(added.get(1)?))?.package
+    haemo.is_false("it is there already", haemo.some("the file", w.grabber.link(moved))?.package == target)?
+    w.grabber.move_link(moved, target)?
+    w.subjects = [moved]
+    w.target = .Some(target)
+}
+
+/// @then it stays there after later checks
+pub fn stays_after_checks(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let moved = w.subjects.get(0)?
+    let target = haemo.some("the package the user chose", w.target)?
+    haemo.equal("it is there before the checks", haemo.some("the file", w.grabber.link(moved))?.package.n, target.n)?
+    // A check learns a name that would put an unmoved file in a package of its own.
+    w.grabber.learn(moved, .Some("holiday.mp4"), .Some(1000))?
+    haemo.equal("after the first check", haemo.some("the file", w.grabber.link(moved))?.package.n, target.n)?
+    w.grabber.learn(moved, .Some("other.iso"), .Some(2000))?
+    haemo.equal("after another check", haemo.some("the file", w.grabber.link(moved))?.package.n, target.n)?
+}

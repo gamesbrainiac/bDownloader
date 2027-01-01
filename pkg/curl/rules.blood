@@ -10,6 +10,8 @@ struct Failure {
     verify: i64
     /// curl's number for what a SOCKS proxy said.
     proxy: i64
+    /// Whether a private address was refused.
+    private_address: bool = false
     text: str
 }
 
@@ -24,6 +26,9 @@ struct Route {
 fn Failure.error(f: Failure, route: Route) -> bd.engine.Transfer.Error {
     let numbers = if f.verify != 0 { " (verify ${f.verify})" } else if f.proxy != 0 { " (proxy ${f.proxy})" } else { "" }
     let detail = "curl ${f.code}$numbers: ${without_host(f.text, route.host)}"
+    if f.code == 7 && f.private_address {
+        return .Invalid { detail: "the host is in a private network" }
+    }
     match f.code {
         60 => .Certificate { detail },
         35 => handshake_error(f.text, detail),

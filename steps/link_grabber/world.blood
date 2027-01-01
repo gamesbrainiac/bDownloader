@@ -2,9 +2,59 @@ namespace acceptance.steps.link_grabber
 
 /// The state shared by the steps of the link_grabber suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub grabber: bd.grabber.Grabber
+    /// The download list of the app.
+    pub downloads: Vec<bd.model.Download>
+    /// What the last paste did.
+    pub added: Option<bd.grabber.Added>
+    /// The address that the scenario is about.
+    pub subject: str
+    /// The links that the scenario added, as the grabber knows them.
+    pub subjects: Vec<bd.model.DownloadId>
+    /// The package that the user chose.
+    pub target: Option<bd.model.PackageId>
+    /// How long the last paste took.
+    pub elapsed_ms: u64
+    pub settings: bd.model.Settings
+    pub clipboard: ClipboardWorld
+    pub check: CheckWorld
+    pub start: StartWorld
+}
 
 pub fn World.new() -> World {
-    World {}
+    World {
+        grabber: bd.grabber.Grabber.new(),
+        downloads: [],
+        added: .None,
+        subject: "",
+        subjects: [],
+        target: .None,
+        elapsed_ms: 0,
+        settings: bd.model.Settings.new(),
+        clipboard: ClipboardWorld.new(),
+        check: CheckWorld.new(),
+        start: StartWorld.new(),
+    }
+}
+
+/// The user pastes the text, or a page or job sends it.
+pub fn World.paste(mut w: World, text: str) {
+    let batch = bd.grabber.Batch { text: text.clone(), source: .User }
+    w.added = .Some(w.grabber.add(move batch, w.downloads.view_of()))
+}
+
+/// The addresses that the grabber has, in the order of the list.
+pub fn World.addresses(w: World) -> Vec<str> {
+    let addresses: Vec<str> = []
+    for entry in w.grabber.links() {
+        addresses.push(entry.link.url.clone())
+    }
+    addresses
+}
+
+/// The links that the last paste added.
+pub fn World.last_added(w: World) -> Vec<bd.model.DownloadId> {
+    if w.added is .Some(added) { return added.added.clone() }
+    []
 }

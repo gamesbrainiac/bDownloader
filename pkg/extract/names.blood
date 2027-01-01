@@ -1,0 +1,42 @@
+namespace bd.extract
+
+const MAX_NAME_BYTES: u64 = 255
+const MAX_PATH_BYTES: u64 = 4_096
+const MAX_DEPTH: u64 = 64
+
+/// The name of an entry as a relative path that stays inside the folder, or `.None`. Empty and `.`
+/// parts are dropped. Refused: a leading `/`, a `..` part, a backslash, a drive letter, control
+/// characters, and names that are too long or too deep.
+pub fn safe_path(name: str) -> Option<str> {
+    if name.starts_with("/") || name.len() > MAX_PATH_BYTES {
+        return .None
+    }
+    for c in name.chars() {
+        let code: u32 = c
+        if code < 32 || code == 127 || c == '\\' {
+            return .None
+        }
+    }
+    let parts: Vec<str> = []
+    for part in name.split("/") {
+        if part == "" || part == "." {
+            continue
+        }
+        if part == ".." || part.len() > MAX_NAME_BYTES || is_drive(part) {
+            return .None
+        }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() || parts.len() > MAX_DEPTH {
+        return .None
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+fn is_drive(part: str) -> bool {
+    if part.len() < 2 || part.byte(1) != ':' {
+        return false
+    }
+    let c = part.byte(0)
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}

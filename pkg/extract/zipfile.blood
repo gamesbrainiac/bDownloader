@@ -1,0 +1,139 @@
+namespace bd.extract
+
+/// The zip reader holds the whole archive in memory.
+const ZIP_MAX_INPUT: u64 = 1_073_741_824
+
+/// Unpacks a zip with Blood's package. `false` says that the archive needs 7-Zip, which is found
+/// out before anything is written.
+fn unpack_zip(archive: str, mut s: Staging, keep_going: |u64| -> bool)
+    -> bool needs { std.sys.Fs, SevenZip } fails { Stop, std.sys.IoError } {
+    if s.archive_len > ZIP_MAX_INPUT {
+        fail Stop.NeedsSevenZip(.Size)
+    }
+    let input = std.sys.Fs.read(archive)?
+    // Names are checked below, and sizes are counted while writing.
+    let options = zip.Options {
+        max_entries: s.limits.max_entries,
+        max_archive_bytes: ZIP_MAX_INPUT,
+        max_entry_bytes: std.u64.MAX,
+        max_inflated_bytes: std.u64.MAX,
+        max_inflate_bytes: std.u64.MAX,
+        validate_paths: false,
+    }
+    let read = try zip.Archive.from_bytes_with(input.view_of(), options)
+    let parsed = match move read {
+        .Ok(found) => found,
+        .Err(e) => {
+            if needs_seven_zip(e) {
+                if SevenZip.installed() {
+                    return false
+                }
+                fail Stop.NeedsSevenZip(.Format)
+            }
+            fail zip_stop(e)
+        },
+    }
+    for entry in parsed.entries() {
+        if !keep_going(s.written) {
+            fail Stop.Cancelled
+        }
+        let .Some(path) = safe_path(entry.path) else {
+            fail Stop.Refused(.UnsafeName { name: entry.path.clone() })
+        }
+        refuse_special(entry)?
+        if entry.path.ends_with("/") {
+            s.folder(path)?
+            continue
+        }
+        let file = s.file(path)?
+        zip_data(entry, file, mut s, keep_going)?
+    }
+    true
+}
+
+/// Encryption and the other methods of compression. Entries that share their bytes are not here:
+/// they are refused.
+fn needs_seven_zip(e: zip.Error) -> bool {
+    match e {
+        .Unsupported { feature } => match feature {
+            .Encrypted | .CompressionMethod { .. } | .EnhancedDeflate => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// An entry made on Unix or macOS says in its attributes what it is.
+fn refuse_special(entry: zip.Entry) fails { Stop } {
+    let host = entry.version_made_by / 256
+    if host != 3 && host != 19 {
+        return
+    }
+    let kind = entry.external_attrs / 65_536 / 4_096
+    if kind == 10 {
+        fail Stop.Refused(.Link { name: entry.path.clone() })
+    }
+    // 8 is a regular file, 4 a folder, and 0 says nothing.
+    if kind != 0 && kind != 4 && kind != 8 {
+        fail Stop.Refused(.Device { name: entry.path.clone() })
+    }
+}
+
+fn zip_data(entry: zip.Entry, file: str, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let raw = entry.raw_compressed.view_of()
+    let before = s.written
+    match entry.method {
+        .Stored => {
+            if std.hash.crc32(raw) != entry.crc32 {
+                fail Stop.Damaged
+            }
+            let at: u64 = 0
+            while at < raw.len() {
+                let end = std.num.min(at + CHUNK, raw.len())
+                s.append(file, raw[at..end], keep_going)?
+                at = end
+            }
+        },
+        .Deflated => inflate_into(raw, entry.crc32, entry.uncompressed_size, file, mut s, keep_going)?,
+    }
+    if s.written - before != entry.uncompressed_size {
+        fail Stop.Damaged
+    }
+}
+
+/// `std` inflates only a whole buffer at once, but its gzip decoder works piece by piece. So the
+/// entry is handed to it as a gzip member: a header, the entry's deflate data, its CRC and its size.
+fn inflate_into(raw: [u8], crc: u32, size: u64, file: str, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let header: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]
+    let trailer = std.bytes.Bytes.new()
+    trailer.push_u32_le(crc)
+    trailer.push_u32_le((size % 4_294_967_296).to_u32())
+    let target = Target { is_tar: false, tar: TarStream.new(), file: file.clone() }
+    let out: Vec<u8> = []
+    gzip_step(mut decoder, header.view_of(), mut out, mut target, mut s, keep_going)?
+    let at: u64 = 0
+    while at < raw.len() {
+        let end = std.num.min(at + CHUNK, raw.len())
+        gzip_step(mut decoder, raw[at..end], mut out, mut target, mut s, keep_going)?
+        at = end
+    }
+    gzip_step(mut decoder, trailer.view_of(), mut out, mut target, mut s, keep_going)?
+    out.clear()
+    try { decoder.finish(mut out)? } catch { _ => fail Stop.Damaged }
+    s.append(file, out.view_of(), keep_going)?
+}
+
+fn zip_stop(e: zip.Error) -> Stop {
+    match e {
+        .InvalidName { .. } => .Refused(.NotText),
+        .DuplicateEntry => .Refused(.SameName { name: "" }),
+        // Entries that share their bytes are how a small zip claims a huge size.
+        .Overlap => .Refused(.Unsupported),
+        .Unsupported { .. } => .Refused(.Unsupported),
+        .TooManyEntries { .. } => .Over(.Entries),
+        _ => .Damaged,
+    }
+}

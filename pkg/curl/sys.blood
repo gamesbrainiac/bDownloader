@@ -22,11 +22,11 @@ struct RawFd { fd: i32, events: u32 }
 
 @derive(Copy)
 @repr(C)
-struct RawErr { code: i32, tunnel_status: i32, verify: i64, proxy: i64 }
+struct RawErr { code: i32, tunnel_status: i32, verify: i64, proxy: i64, private_address: i64 }
 
 /// The shim around libcurl, in `shim.c`. Only this package can call it.
 pub shareable extern service Sys {
-    priv fn open(url: [u8], headers: [u8], proxy: [u8], user: [u8], password: [u8], ca: [u8], connect_ms: i64) -> Option<Handle> = "bd_curl_open"
+    priv fn open(url: [u8], headers: [u8], proxy: [u8], user: [u8], password: [u8], ca: [u8], connect_ms: i64, allow_private: i32) -> Option<Handle> = "bd_curl_open"
     priv fn step(h: Handle, mut buf: [u8], mut out: RawOut) -> i32 = "bd_curl_step"
     priv fn fds(h: Handle, mut out: [RawFd]) -> i32 = "bd_curl_fds"
     priv fn head(h: Handle, mut buf: [u8]) -> std.ffi.CSize = "bd_curl_head"

@@ -1,0 +1,169 @@
+/// Finds web addresses in text that anyone may have written. Every function here takes time in
+/// proportion to its input, and gives up on what is over a limit.
+namespace bd.grabber
+
+/// Text after this many bytes is not searched.
+pub const MAX_TEXT_BYTES: u64 = 16777216
+
+/// A longer address is not a link.
+pub const MAX_URL_BYTES: u64 = 8192
+
+/// The most links that one text gives.
+pub const MAX_LINKS_PER_TEXT: u64 = 20000
+
+/// The links in a text.
+pub struct Found {
+    /// Each as [[clean_link]] writes it, in the order of the text. One that is there twice is here
+    /// twice.
+    pub links: Vec<str>
+    /// Whether a limit was reached, so that the text may hold more.
+    pub left_out: bool
+}
+
+/// The link as it is kept and compared: the host in lower case, no default port, and what is not
+/// allowed in an address encoded. `.None` unless it is an HTTP or HTTPS address with a host.
+pub fn clean_link(url: str) -> Option<str> {
+    if url.len() > MAX_URL_BYTES { return .None }
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    if parsed.scheme != "http" && parsed.scheme != "https" { return .None }
+    if parsed.host.is_empty() { return .None }
+    .Some(parsed.text.clone())
+}
+
+/// Every HTTP and HTTPS link in the text, whatever surrounds it.
+pub fn find_links(text: str) -> Found {
+    let found = Found { links: [], left_out: text.len() > MAX_TEXT_BYTES }
+    let end = if found.left_out { MAX_TEXT_BYTES } else { text.len() }
+    let i: u64 = 0
+    while i < end {
+        if !starts_link(text, i) {
+            i += 1
+            continue
+        }
+        let stop = link_end(text, i, end)
+        if stop - i <= MAX_URL_BYTES && text.is_char_boundary(stop) {
+            if clean_link(without_entities(trimmed(text, i, stop))) is .Some(link) {
+                if found.links.len() == MAX_LINKS_PER_TEXT {
+                    found.left_out = true
+                    break
+                }
+                found.links.push(link.clone())
+            }
+        }
+        i = stop
+    }
+    found
+}
+
+/// Whether `http://` or `https://`, in any letter case, is at `at`.
+fn starts_link(text: str, at: u64) -> bool {
+    let b = text.byte(at)
+    if b != 'h' && b != 'H' { return false }
+    matches_fold(text, at, "http://") || matches_fold(text, at, "https://")
+}
+
+fn matches_fold(text: str, at: u64, lower: str) -> bool {
+    if text.len() - at < lower.len() { return false }
+    for i in 0..lower.len() {
+        if std.text.ascii_lower(text.byte(at + i)) != lower.byte(i) { return false }
+    }
+    true
+}
+
+/// Where the link that starts at `from` ends.
+fn link_end(text: str, from: u64, end: u64) -> u64 {
+    // A link in single quotes ends at the next one. Elsewhere `'` is part of an address.
+    let quoted = from > 0 && text.byte(from - 1) == '\''
+    let i = from
+    while i < end {
+        let b = text.byte(i)
+        if b <= ' ' || b == 127 || b == '"' || b == '<' || b == '>' || b == '`' { break }
+        if quoted && b == '\'' { break }
+        if b >= 128 && is_wide_break(text, i) { break }
+        if b == '&' && starts_end_entity(text, i) { break }
+        // The next link of a list, or the end of a BBCode or Markdown link.
+        if (b == ',' || b == ';' || b == '|') && i + 1 < end && starts_link(text, i + 1) { break }
+        if b == '[' && i + 1 < end && text.byte(i + 1) == '/' { break }
+        if b == ']' && i + 1 < end && text.byte(i + 1) == '(' { break }
+        i += 1
+    }
+    i
+}
+
+/// Whether the character that starts at `at` is a space or a quotation mark outside ASCII.
+fn is_wide_break(text: str, at: u64) -> bool {
+    if !text.is_char_boundary(at) { return false }
+    let b = text.byte(at)
+    if b == 0xC2 {
+        // No-break space and `«`, `»`.
+        let next = text.byte(at + 1)
+        return next == 0xA0 || next == 0xAB || next == 0xBB
+    }
+    if b == 0xE2 {
+        // Spaces of every width, and curly quotation marks.
+        let second = text.byte(at + 1)
+        let third = text.byte(at + 2)
+        return second == 0x80 && (third <= 0x8B || (third >= 0x98 && third <= 0x9F) || third == 0xA8 || third == 0xA9)
+    }
+    if b == 0xE3 {
+        // The ideographic space, comma and full stop.
+        return text.byte(at + 1) == 0x80 && text.byte(at + 2) <= 0x82
+    }
+    false
+}
+
+/// Whether an HTML entity that stands for a quotation mark or angle bracket is at `at`.
+fn starts_end_entity(text: str, at: u64) -> bool {
+    for entity in ["&quot;", "&lt;", "&gt;", "&apos;", "&#34;", "&#39;", "&nbsp;"] {
+        if matches_fold(text, at, entity) { return true }
+    }
+    false
+}
+
+/// The link without the punctuation of the sentence around it. A closing bracket stays if the link
+/// has its opening one.
+fn trimmed(text: str, from: u64, to: u64) -> str {
+    let round: i64 = 0
+    let square: i64 = 0
+    let curly: i64 = 0
+    for i in from..to {
+        let b = text.byte(i)
+        if b == '(' { round += 1 }
+        if b == ')' { round -= 1 }
+        if b == '[' { square += 1 }
+        if b == ']' { square -= 1 }
+        if b == '{' { curly += 1 }
+        if b == '}' { curly -= 1 }
+    }
+    let end = to
+    while end > from {
+        let b = text.byte(end - 1)
+        if b == '.' || b == ',' || b == ':' || b == '!' || b == '?' || b == '\'' || b == '*' {
+            end -= 1
+        } else if b == ';' && !ends_amp(text, from, end) {
+            end -= 1
+        } else if b == ')' && round < 0 {
+            round += 1
+            end -= 1
+        } else if b == ']' && square < 0 {
+            square += 1
+            end -= 1
+        } else if b == '}' && curly < 0 {
+            curly += 1
+            end -= 1
+        } else {
+            break
+        }
+    }
+    text[from..end].clone()
+}
+
+fn ends_amp(text: str, from: u64, end: u64) -> bool {
+    end - from >= 5 && matches_fold(text, end - 5, "&amp;")
+}
+
+/// `&amp;` and its numeric forms, which HTML writes for `&`, turned back.
+fn without_entities(link: str) -> str {
+    if !link.contains("&") { return link.clone() }
+    link.replace("&amp;", "&").replace("&#38;", "&").replace("&#x26;", "&")
+}

@@ -7,11 +7,13 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <curl/curl.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 
 enum { WAIT = 0, HEAD = 1, DATA = 2, DONE = 3, FAILED = 4 };
 enum { BODY_CAP = 256 * 1024, HEAD_CAP = 64 * 1024 };
@@ -22,6 +24,7 @@ typedef struct {
     struct curl_slist *headers;
     size_t body_pos, body_len, head_len;
     int head_ready, head_told, paused, done;
+    int any_address, refused; /* may it connect to private addresses, and was one refused */
     CURLcode result;
     char error[CURL_ERROR_SIZE];
     char head[HEAD_CAP];
@@ -31,7 +34,7 @@ typedef struct {
 /* sent: 1 once the connection is ready and the request goes out. */
 typedef struct { uint64_t written; int64_t timeout_ms, sent; } bd_curl_out;
 typedef struct { int32_t fd; uint32_t events; } bd_curl_fd; /* events: 1 read, 2 write */
-typedef struct { int32_t code, tunnel_status; int64_t verify, proxy; } bd_curl_err;
+typedef struct { int32_t code, tunnel_status; int64_t verify, proxy, private_address; } bd_curl_err;
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static CURLcode global_result;
@@ -65,6 +68,48 @@ static size_t on_head(char *p, size_t size, size_t n, void *user) {
     return n;
 }
 
+/* The ranges of `is_private_host` in bd.consent, for the address itself. */
+static int private_v4(const unsigned char *a) {
+    return a[0] == 0 || a[0] == 10 || a[0] == 127 || a[0] >= 224
+        || (a[0] == 100 && a[1] >= 64 && a[1] <= 127)
+        || (a[0] == 169 && a[1] == 254)
+        || (a[0] == 172 && a[1] >= 16 && a[1] <= 31)
+        || (a[0] == 192 && a[1] == 0 && (a[2] == 0 || a[2] == 2))
+        || (a[0] == 192 && a[1] == 88 && a[2] == 99)
+        || (a[0] == 192 && a[1] == 168)
+        || (a[0] == 198 && (a[1] == 18 || a[1] == 19))
+        || (a[0] == 198 && a[1] == 51 && a[2] == 100)
+        || (a[0] == 203 && a[1] == 0 && a[2] == 113);
+}
+
+static int private_v6(const unsigned char *a) {
+    unsigned w[8], zeros = 0;
+    for (int i = 0; i < 8; i++) w[i] = (unsigned)a[2 * i] << 8 | a[2 * i + 1];
+    while (zeros < 8 && w[zeros] == 0) zeros++;
+    return zeros >= 6
+        || (zeros == 5 && w[5] == 0xffff)
+        || (zeros == 4 && w[4] == 0xffff && w[5] == 0)
+        || (w[0] == 0x64 && w[1] == 0xff9b && w[2] <= 1)
+        || (w[0] == 0x100 && w[1] == 0 && w[2] == 0 && w[3] == 0)
+        || (w[0] == 0x2001 && (w[1] == 0 || (w[1] == 2 && w[2] == 0) || (w[1] >= 0x10 && w[1] <= 0x2f) || w[1] == 0xdb8))
+        || w[0] == 0x2002
+        || (w[0] >= 0xfc00 && w[0] <= 0xfdff)
+        || w[0] >= 0xfe80;
+}
+
+/* curl calls this with the address that it is about to connect to, after the name lookup, so a name
+ * that gets another address in the meantime cannot get around it. */
+static curl_socket_t on_socket(void *user, curlsocktype purpose, struct curl_sockaddr *to) {
+    bd_curl *t = user;
+    int refuse = 1;
+    (void)purpose;
+    if (t->any_address) refuse = 0;
+    else if (to->family == AF_INET) refuse = private_v4((const unsigned char *)&((struct sockaddr_in *)(void *)&to->addr)->sin_addr);
+    else if (to->family == AF_INET6) refuse = private_v6(((struct sockaddr_in6 *)(void *)&to->addr)->sin6_addr.s6_addr);
+    if (refuse) { t->refused = 1; return CURL_SOCKET_BAD; }
+    return socket(to->family, to->socktype, to->protocol);
+}
+
 static char *text(const char *p, size_t n) { /* NULL if it has a NUL or a line break */
     for (size_t i = 0; i < n; i++)
         if (p[i] == 0 || p[i] == '\r' || p[i] == '\n') return NULL;
@@ -80,15 +125,18 @@ void bd_curl_close(bd_curl *t) {
 }
 
 /* headers: "Name: value\n" lines. proxy: "" for none, or http:// or socks5h:// with host and port.
- * user: "" for no proxy login. ca: PEM, the only trusted roots. NULL if a value is refused. */
+ * user: "" for no proxy login. ca: PEM, the only trusted roots. NULL if a value is refused.
+ * allow_private: 0 to refuse private addresses. With a proxy only the proxy is connected to, and the
+ * user chose that, so then it has no effect. */
 bd_curl *bd_curl_open(const char *url, size_t url_n, const char *headers, size_t headers_n,
                       const char *proxy, size_t proxy_n, const char *user, size_t user_n,
                       const char *password, size_t password_n, const char *ca, size_t ca_n,
-                      int64_t connect_ms) {
+                      int64_t connect_ms, int32_t allow_private) {
     pthread_once(&once, global_init);
     if (global_result != CURLE_OK) return NULL;
     bd_curl *t = calloc(1, sizeof *t);
     if (!t) return NULL;
+    t->any_address = allow_private || proxy_n;
     t->multi = curl_multi_init();
     t->easy = curl_easy_init();
     char *url_c = text(url, url_n), *proxy_c = text(proxy, proxy_n);
@@ -122,6 +170,8 @@ bd_curl *bd_curl_open(const char *url, size_t url_n, const char *headers, size_t
         SET(CURLOPT_CONNECTTIMEOUT_MS, (long)connect_ms);
         /* cancel must not wait for getaddrinfo */
         SET(CURLOPT_QUICK_EXIT, 1L);
+        SET(CURLOPT_OPENSOCKETFUNCTION, on_socket);
+        SET(CURLOPT_OPENSOCKETDATA, t);
         SET(CURLOPT_WRITEFUNCTION, on_body);
         SET(CURLOPT_WRITEDATA, t);
         SET(CURLOPT_HEADERFUNCTION, on_head);
@@ -232,7 +282,7 @@ size_t bd_curl_error(bd_curl *t, bd_curl_err *out, char *buf, size_t cap) {
     curl_easy_getinfo(t->easy, CURLINFO_SSL_VERIFYRESULT, &verify);
     curl_easy_getinfo(t->easy, CURLINFO_PROXY_ERROR, &proxy);
     curl_easy_getinfo(t->easy, CURLINFO_HTTP_CONNECTCODE, &status);
-    *out = (bd_curl_err){ (int32_t)t->result, (int32_t)status, verify, proxy };
+    *out = (bd_curl_err){ (int32_t)t->result, (int32_t)status, verify, proxy, t->refused };
     const char *why = t->error[0] ? t->error : curl_easy_strerror(t->result);
     size_t n = strlen(why);
     memcpy(buf, why, n < cap ? n : cap);

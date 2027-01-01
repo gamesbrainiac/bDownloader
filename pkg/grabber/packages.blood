@@ -1,0 +1,250 @@
+/// Which links go together: the parts of an archive and files of one name.
+namespace bd.grabber
+
+/// A package of the grabber, with what the model's package does not hold.
+struct Pack {
+    package: bd.model.Package
+    passwords: Vec<str>
+    /// Where the links came from that it was made for, as [[origin_of]] writes it.
+    origin: str
+    /// The user moved in a link from somewhere else, so no page's link joins it any more.
+    mixed: bool
+}
+
+/// Tells sources apart: the user, and each page by its address.
+fn origin_of(source: bd.model.Source) -> str {
+    match source {
+        .User => "user",
+        .Page { address } => "page $address",
+    }
+}
+
+fn Pack.take(mut p: Pack, id: bd.model.DownloadId, passwords: [str]) {
+    p.package.downloads.push(id)
+    for password in passwords {
+        if p.passwords.len() == MAX_PACKAGE_PASSWORDS { break }
+        if !p.passwords.contains(password.clone()) { p.passwords.push(password.clone()) }
+    }
+    if p.package.password.is_none() && !p.passwords.is_empty() {
+        p.package.password = .Some(p.passwords[0].clone())
+    }
+}
+
+fn Pack.drop_member(mut p: Pack, id: bd.model.DownloadId) {
+    let kept: Vec<bd.model.DownloadId> = []
+    for member in p.package.downloads {
+        if member != id { kept.push(member) }
+    }
+    p.package.downloads = kept
+}
+
+/// The packages that have links, each with its links in order.
+pub fn Grabber.packages(g: Grabber) -> Vec<bd.model.Package> {
+    let packages: Vec<bd.model.Package> = []
+    for p in g.packs {
+        if !p.package.downloads.is_empty() { packages.push(p.package.clone()) }
+    }
+    packages
+}
+
+/// All archive passwords that arrived for the package.
+pub fn Grabber.passwords(g: Grabber, id: bd.model.PackageId) -> Vec<str> {
+    if id.n == 0 || id.n > g.packs.len() { return [] }
+    g.packs[id.n - 1].passwords.clone()
+}
+
+/// The user moves a link to another package. It stays there.
+pub fn Grabber.move_link(mut g: Grabber, id: bd.model.DownloadId, to: bd.model.PackageId) fails { NotFound } {
+    let e = g.link(id) ?? fail NotFound {}
+    if to.n == 0 || to.n > g.packs.len() { fail NotFound {} }
+    g.entries[id.n - 1].placed = true
+    if to == e.package { return }
+    if origin_of(e.link.source) != g.packs[to.n - 1].origin { g.packs[to.n - 1].mixed = true }
+    g.packs[e.package.n - 1].drop_member(id)
+    g.packs[to.n - 1].take(id, [])
+    g.entries[id.n - 1].package = to
+}
+
+/// Takes what a check found out about a link. A link that nobody placed moves to the package that
+/// fits its new name.
+pub fn Grabber.learn(mut g: Grabber, id: bd.model.DownloadId, name: Option<str>, size: Option<u64>) fails { NotFound } {
+    let e = g.link(id) ?? fail NotFound {}
+    let renamed = false
+    if name is .Some(found) {
+        renamed = (e.link.name ?? "") != found
+        g.entries[id.n - 1].link.name = .Some(found.clone())
+    }
+    if size.is_some() { g.entries[id.n - 1].link.size = size }
+    if !renamed || e.placed { return }
+    let link = g.entries[id.n - 1].link.clone()
+    let old = g.packs[e.package.n - 1].package.clone()
+    let to = g.package_for(link, .None, old.folder)
+    if to == e.package { return }
+    let passwords = g.packs[e.package.n - 1].passwords.clone()
+    g.packs[e.package.n - 1].drop_member(id)
+    g.packs[to.n - 1].take(id, passwords)
+    g.entries[id.n - 1].package = to
+}
+
+/// Whether a part of one of the package's archives is missing. Parts after the last one cannot be
+/// known.
+pub fn Grabber.is_incomplete(g: Grabber, id: bd.model.PackageId) -> bool {
+    if id.n == 0 || id.n > g.packs.len() { return false }
+    let numbers: std.BTreeSet<str> = std.BTreeSet.new()
+    let sets: std.BTreeMap<str, ArchiveSet> = std.BTreeMap.new()
+    for member in g.packs[id.n - 1].package.downloads {
+        let part = part_of(file_name(g.entries[member.n - 1].link))
+        if part.number is .Some(n) {
+            let set = sets.get_cloned(part.set.clone()) ?? ArchiveSet { count: 0, first: part.first, last: 0, closed: part.first != .Zip }
+            if numbers.insert("$n ${part.set}") {
+                set.count += 1
+                if n > set.last { set.last = n }
+            }
+            sets.insert(part.set.clone(), move set)
+        } else if part.first == .Zip {
+            // The `.zip` that ends a split zip.
+            let set = sets.get_cloned(part.set.clone()) ?? ArchiveSet { count: 0, first: .Zip, last: 0, closed: false }
+            set.closed = true
+            sets.insert(part.set.clone(), move set)
+        }
+    }
+    let gap = false
+    for set in sets.into_values() {
+        if set.count == 0 { continue }
+        let expected = if set.first == .Zero { set.last + 1 } else { set.last }
+        if set.count != expected || !set.closed { gap = true }
+    }
+    gap
+}
+
+/// What is known of one archive in a package.
+@derive(Copy)
+struct ArchiveSet {
+    count: u64
+    first: First
+    last: u64
+    /// Whether the file that every set needs is there: the `.zip` of a split zip.
+    closed: bool
+}
+
+/// How the parts of an archive are counted.
+@derive(Copy, Eq)
+enum First {
+    /// `.rar`, `.r00`, `.r01`.
+    Zero
+    /// `.part1.rar` or `.001`.
+    One
+    /// `.z01`, `.z02`, `.zip`.
+    Zip
+}
+
+/// What a file name says about the archive that it is a part of.
+struct Part {
+    /// The name that all files of the set share.
+    base: str
+    /// Tells sets of one package apart.
+    set: str
+    number: Option<u64>
+    first: First
+    /// Whether the name is one of an archive part at all.
+    archive: bool
+}
+
+fn part_of(name: str) -> Part {
+    let dot = last_dot(name)
+    let stem = name[0..dot].clone()
+    let ext = std.text.ascii_lower_str(name[dot..name.len()].clone())
+    if ext == ".rar" || ext == ".exe" {
+        let before = last_dot(stem)
+        let middle = std.text.ascii_lower_str(stem[before..stem.len()].clone())
+        if middle.starts_with(".part") {
+            if number(middle, 5) is .Some(n) {
+                let base = stem[0..before].clone()
+                return Part { base, set: "part ${stem[0..before]}", number: .Some(n), first: .One, archive: true }
+            }
+        }
+        if ext == ".rar" { return Part { base: stem.clone(), set: "r ${stem}", number: .Some(0), first: .Zero, archive: true } }
+    } else if ext == ".zip" {
+        return Part { base: stem.clone(), set: "z ${stem}", number: .None, first: .Zip, archive: true }
+    } else if ext.len() >= 4 && ext.starts_with(".r") {
+        if number(ext, 2) is .Some(n) { return Part { base: stem.clone(), set: "r ${stem}", number: .Some(n + 1), first: .Zero, archive: true } }
+    } else if ext.len() >= 4 && ext.starts_with(".z") {
+        if number(ext, 2) is .Some(n) { return Part { base: stem.clone(), set: "z ${stem}", number: .Some(n), first: .Zip, archive: true } }
+    } else if ext.len() == 4 && number(ext, 1) is .Some(n) {
+        let inner = last_dot(stem)
+        let kind = std.text.ascii_lower_str(stem[inner..stem.len()].clone())
+        let base = if kind == ".7z" || kind == ".zip" || kind == ".rar" { stem[0..inner].clone() } else { stem.clone() }
+        return Part { base, set: "split $stem", number: .Some(n), first: .One, archive: true }
+    }
+    Part { base: "", set: "", number: .None, first: .One, archive: false }
+}
+
+/// The number that the rest of `ext` is, from byte `from` on.
+fn number(ext: str, from: u64) -> Option<u64> {
+    if ext.len() <= from || ext.len() - from > 6 { return .None }
+    let n: u64 = 0
+    for i in from..ext.len() {
+        let b = ext.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// Where the last extension starts, or the length of the name if it has none.
+fn last_dot(name: str) -> u64 {
+    let dot = name.len()
+    for i in 1..name.len() {
+        if name.byte(i) == '.' { dot = i }
+    }
+    dot
+}
+
+/// The name that the file would get, safe to use.
+fn file_name(link: bd.model.Link) -> str {
+    bd.engine.choose_name(.None, link.name, link.url)
+}
+
+/// The name of the package for a file that arrives without one, and whether others may join.
+struct Auto {
+    name: str
+    shared: bool
+}
+
+fn auto_name(file: str) -> Auto {
+    let part = part_of(file)
+    if part.archive { return Auto { name: part.base.clone(), shared: true } }
+    let dot = last_dot(file)
+    let stem = file[0..dot].clone()
+    if dot == file.len() { return Auto { name: stem, shared: false } }
+    let tar = last_dot(stem)
+    if std.text.eq_ignore_ascii_case(stem[tar..stem.len()].clone(), ".tar") {
+        return Auto { name: stem[0..tar].clone(), shared: true }
+    }
+    Auto { name: stem, shared: true }
+}
+
+/// The package that the link belongs in, which is made if it is not there. Links of different
+/// sources never share one this way, so that a page's links do not start with the user's.
+fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, given: Option<str>, folder: str) -> bd.model.PackageId {
+    let wanted = if given is .Some(name) {
+        Auto { name: name.clone(), shared: true }
+    } else {
+        auto_name(file_name(link))
+    }
+    // A package name can become a folder, so it is made safe like a file name.
+    let name = bd.engine.safe_name(wanted.name)
+    let origin = origin_of(link.source)
+    // A safe name has no line break, and the length says where the folder ends.
+    let key = "$name\n${folder.len()}\n$folder$origin"
+    if wanted.shared {
+        if g.by_name.get_cloned(key.clone()) is .Some(n) {
+            if link.source is .User || !g.packs[n - 1].mixed { return .{ n } }
+        }
+    }
+    let id = bd.model.PackageId { n: g.packs.len() + 1 }
+    let package = bd.model.Package { id, name, folder: folder.clone(), password: .None, downloads: [] }
+    g.packs.push(Pack { package, passwords: [], origin, mixed: false })
+    if wanted.shared { g.by_name.insert(key, id.n) }
+    id
+}

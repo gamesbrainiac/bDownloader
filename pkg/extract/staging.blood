@@ -1,0 +1,109 @@
+namespace bd.extract
+
+/// Why unpacking stops before the end.
+enum Stop {
+    Refused(Refusal)
+    Damaged
+    Over(Limit)
+    /// It needs a 7-Zip that is not there.
+    NeedsSevenZip(Need)
+    /// This password does not open it.
+    WrongPassword
+    UnknownFormat
+    Cancelled
+}
+
+/// The folder that an archive is unpacked into, and the count of what went into it. Every byte is
+/// counted here before it is written; nothing that an archive says about its sizes is used.
+struct Staging {
+    root: str
+    limits: Limits
+    /// The size of the archive, for the ratio limit.
+    archive_len: u64
+    written: u64
+    entries: u64
+}
+
+fn Staging.count_entry(mut s: Staging) fails { Stop } {
+    if s.entries >= s.limits.max_entries {
+        fail Stop.Over(.Entries)
+    }
+    s.entries += 1
+}
+
+/// Makes the folder `path`, which `safe_path` accepted.
+fn Staging.folder(mut s: Staging, path: str) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    s.count_entry()?
+    s.parents(path)?
+    let _ = make_folder("${s.root}/$path", path)?
+}
+
+/// Makes a new, empty file and the folders above it. Two names that this file system takes for one
+/// meet here, because a file is only ever created, never opened again.
+fn Staging.file(mut s: Staging, path: str) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    s.count_entry()?
+    s.parents(path)?
+    let target = "${s.root}/$path"
+    let fd = try { std.sys.Fs.open(target, .CreateNew)? } catch {
+        std.sys.IoError { kind, path: at } => {
+            if kind == .Exists || kind == .IsDir {
+                fail Stop.Refused(.SameName { name: path.clone() })
+            }
+            fail std.sys.IoError { kind, path: at }
+        }
+    }
+    std.sys.Fs.close(move fd)?
+    target
+}
+
+/// Makes the folders above `path`. Each new one counts as an entry.
+fn Staging.parents(mut s: Staging, path: str) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let parts = path.split("/")
+    let folder = s.root.clone()
+    for i in 0..parts.len() - 1 {
+        folder.push("/")
+        folder.push(parts[i])
+        if make_folder(folder, path)? {
+            s.count_entry()?
+        }
+    }
+}
+
+/// Makes one folder, and says whether it is new. A file of that name is a clash.
+fn make_folder(folder: str, name: str) -> bool needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    try {
+        std.sys.Fs.create_dir(folder)?
+        true
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if kind == .Exists || kind == .NotDir {
+                let stat = std.sys.Fs.stat(folder)?
+                if stat.kind == .Dir {
+                    return false
+                }
+                fail Stop.Refused(.SameName { name: name.clone() })
+            }
+            fail std.sys.IoError { kind, path }
+        }
+    }
+}
+
+/// Appends to a file that `Staging.file` made, unless that would pass a limit.
+fn Staging.append(mut s: Staging, file: str, bytes: [u8], keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if !keep_going(s.written) {
+        fail Stop.Cancelled
+    }
+    let len = bytes.len()
+    if len > s.limits.max_bytes - s.written {
+        fail Stop.Over(.Size)
+    }
+    let total = s.written + len
+    if total > s.limits.ratio_floor && total / std.num.max(s.archive_len, 1) >= s.limits.max_ratio {
+        fail Stop.Over(.Ratio)
+    }
+    let fd = std.sys.Fs.open(file, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    s.written = total
+}

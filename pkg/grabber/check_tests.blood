@@ -1,0 +1,268 @@
+namespace bd.grabber
+
+/// How many requests were open at once, and to which hosts they went, in the order of their end.
+struct Traffic {
+    running: Map<str, u64>
+    most_in_total: u64
+    most_for_a_host: u64
+    asked: u64
+    answered: Vec<str>
+}
+
+shareable service TrafficControl {
+    fn traffic() -> (u64, u64, u64, Vec<str>)
+}
+
+/// Makes every server take its time: `slow.test` ten seconds, and the others a millisecond.
+layer SlowServers: bd.engine.Transfer, TrafficControl needs { bd.engine.Transfer } {
+    let state: std.sync.Shared<std.sync.Mutex<Traffic>> = std.sync.Shared.new_mutex<Traffic>(
+        Traffic { running: Map.new(), most_in_total: 0, most_for_a_host: 0, asked: 0, answered: [] })
+
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let host = request.permit.host()
+        std.sync.Shared.with_mutex(state, |mut t: Traffic| {
+            let n = (t.running.lookup(host) ?? 0) + 1
+            t.running.insert(host.clone(), n)
+            t.asked += 1
+            let total: u64 = 0
+            t.running.for_each { _, here => total += here }
+            t.most_in_total = std.num.max(t.most_in_total, total)
+            t.most_for_a_host = std.num.max(t.most_for_a_host, n)
+        })
+        let time: u64 = if host == "slow.test" { 10_000_000_000 } else { 1_000_000 }
+        std.tasks.fiber_sleep(time)
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        std.sync.Shared.with_mutex(state, |mut t: Traffic| {
+            let n = t.running.lookup(host) ?? 0
+            t.running.insert(host.clone(), n - 1)
+            t.answered.push(host.clone())
+        })
+        bd.engine.Transfer.open(request)?
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        bd.engine.Transfer.read(mut body, max_bytes)?
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) { bd.engine.Transfer.close(move body) }
+
+    fn traffic() -> (u64, u64, u64, Vec<str>) {
+        std.sync.Shared.with_mutex(state, |mut t: Traffic| {
+            (t.most_in_total, t.most_for_a_host, t.asked, t.answered.clone())
+        })
+    }
+}
+
+fn grabber_with(urls: [str], source: bd.model.Source) -> Grabber {
+    let g = Grabber.new()
+    let _ = g.add(Batch { text: std.text.join(urls.to_vec(), "\n"), source: source.clone() }, [])
+    g
+}
+
+/// Checks all links of the grabber and records what was found.
+fn checked(mut g: Grabber, limits: CheckLimits) -> Checks needs { bd.engine.Transfer, std.tasks.Tasks } {
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+    let results: std.sync.Channel<Checked> = std.sync.Channel.unbounded()
+    check_links(gate, g.links(), limits, results)
+    let checks = Checks.new()
+    while results.try_recv() is .Ok(found) {
+        checks.record(mut g, found)
+    }
+    std.sync.Channel.release(move results)
+    std.sync.Shared.release_mutex(move gate)
+    checks
+}
+
+fn one_state(checks: Checks, g: Grabber) -> Option<LinkState> {
+    checks.state(g.links()[0].id)
+}
+
+test "one byte is asked for, none is read and the body is closed" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        let url = "https://files.test/a.bin"
+        bd.engine.Transfer.FakeControl.serve(url, bd.engine.Transfer.File { bytes: Vec.filled(1000, 7) })
+        let g = grabber_with([url], .User)
+        let checks = checked(mut g, CheckLimits {})
+        assert one_state(checks, g) == .Some(.Online)
+        assert g.links()[0].link.size == .Some(1000)
+        assert g.links()[0].link.name == .None
+        let seen = bd.engine.Transfer.FakeControl.seen()
+        assert seen.len() == 1
+        assert seen[0].range == .Some(.{ start: 0, end: .Some(1) })
+        assert bd.engine.Transfer.FakeControl.bytes_read() == 0
+        assert bd.engine.Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
+test "a server that ignores the range is hung up on" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        let url = "https://files.test/a.bin"
+        let file = bd.engine.Transfer.File { bytes: Vec.filled(100000, 7), ranges: false }
+        bd.engine.Transfer.FakeControl.serve(url, move file)
+        let g = grabber_with([url], .User)
+        let checks = checked(mut g, CheckLimits {})
+        assert one_state(checks, g) == .Some(.Online)
+        assert g.links()[0].link.size == .Some(100000)
+        assert bd.engine.Transfer.FakeControl.bytes_read() == 0
+        assert bd.engine.Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
+test "an empty file is online and a server error is unknown" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        let empty = "https://files.test/empty.txt"
+        let busy = "https://files.test/busy.zip"
+        bd.engine.Transfer.FakeControl.serve(empty, bd.engine.Transfer.File { bytes: [] })
+        bd.engine.Transfer.FakeControl.plan(busy, .Answer { head: .{ status: 503 } })
+        let g = grabber_with([empty, busy], .User)
+        let checks = checked(mut g, CheckLimits {})
+        assert checks.state(g.links()[0].id) == .Some(.Online)
+        assert g.links()[0].link.size == .Some(0)
+        assert checks.state(g.links()[1].id) == .Some(.Unknown)
+    }
+}
+
+test "a redirect gets a permit of its own and the name of where it leads" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        let first = "https://files.test/get"
+        let last = "https://cdn.test/movie.mkv"
+        let headers: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: last.clone() }]
+        bd.engine.Transfer.FakeControl.plan(first, .Answer { head: .{ status: 302, headers } })
+        bd.engine.Transfer.FakeControl.serve(last, bd.engine.Transfer.File { bytes: Vec.filled(5, 0) })
+        let g = grabber_with([first.clone()], .User)
+        let checks = checked(mut g, CheckLimits {})
+        assert one_state(checks, g) == .Some(.Online)
+        assert g.links()[0].link.name == .Some("movie.mkv")
+        assert g.links()[0].link.url == first
+        let seen = bd.engine.Transfer.FakeControl.seen()
+        assert seen.len() == 2
+        assert seen[1].url == last
+    }
+}
+
+test "a redirect from https to http and one without end are not followed" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        let down = "https://files.test/down"
+        let plain: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: "http://files.test/a" }]
+        bd.engine.Transfer.FakeControl.plan(down, .Answer { head: .{ status: 302, headers: plain } })
+        let g = grabber_with([down], .User)
+        let checks = checked(mut g, CheckLimits {})
+        assert one_state(checks, g) == .Some(.Unknown)
+        assert bd.engine.Transfer.FakeControl.seen().len() == 1
+
+        let round = "https://files.test/round"
+        let again: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: round.clone() }]
+        for _ in 0..=bd.engine.MAX_REDIRECTS {
+            bd.engine.Transfer.FakeControl.plan(round, .Answer { head: .{ status: 302, headers: again.clone() } })
+        }
+        let looping = grabber_with([round], .User)
+        let after = checked(mut looping, CheckLimits {})
+        assert one_state(after, looping) == .Some(.Unknown)
+        assert bd.engine.Transfer.FakeControl.seen().len() == 2 + bd.engine.MAX_REDIRECTS
+    }
+}
+
+test "a link from a page is not asked for in a private network" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        let g = grabber_with(["http://192.168.1.1/a.zip"], .Page { address: "https://pages.test/" })
+        let checks = checked(mut g, CheckLimits {})
+        assert one_state(checks, g) == .Some(.Unknown)
+        assert bd.engine.Transfer.FakeControl.seen().is_empty()
+    }
+}
+
+/// `n` links to each host.
+fn links_to(hosts: [str], n: u64) -> Vec<str> {
+    let urls: Vec<str> = []
+    for host in hosts {
+        for i in 0..n {
+            urls.push("https://$host/file-$i.zip")
+        }
+    }
+    urls
+}
+
+test "checks at once are limited in total and for each host" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        provide { SlowServers } {
+            let g = grabber_with(links_to(["a.test", "b.test", "c.test", "d.test"], 5), .User)
+            let _ = checked(mut g, CheckLimits { at_once: 5, per_host: 2 })
+            let (total, per_host, asked, _) = TrafficControl.traffic()
+            assert total == 5
+            assert per_host == 2
+            assert asked == 20
+        }
+    }
+}
+
+test "a slow host does not hold up the others" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        provide { SlowServers } {
+            let g = grabber_with(links_to(["slow.test", "fast.test"], 6), .User)
+            let _ = checked(mut g, CheckLimits { at_once: 4, per_host: 2 })
+            let (_, _, _, answered) = TrafficControl.traffic()
+            assert answered.len() == 12
+            for i in 0..6 {
+                assert answered[i] == "fast.test"
+            }
+        }
+    }
+}
+
+fn end_channel(move channel: std.sync.Channel<u64>) {
+    std.sync.Channel.release(move channel)
+}
+
+shareable service HungControl {
+    fn asked() -> u64
+}
+
+/// Servers that never answer: a request ends only when it is cancelled.
+layer HungServers: bd.engine.Transfer, HungControl needs { bd.engine.Transfer } {
+    let never: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+    defer end_channel(move never)
+    let count: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        std.sync.Shared.with(count) { n => let _ = n.fetch_add(1, .SeqCst) }
+        if (try never.recv()).is_err() { fail .Cancelled }
+        bd.engine.Transfer.open(request)?
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        bd.engine.Transfer.read(mut body, max_bytes)?
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) { bd.engine.Transfer.close(move body) }
+
+    fn asked() -> u64 { std.sync.Shared.with(count) { n => n.load(.SeqCst) } }
+}
+
+test "cancelling ends all checks" {
+    provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+        provide { HungServers } {
+            let g = grabber_with(links_to(["slow.test"], 10), .User)
+            let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+            let results: std.sync.Channel<Checked> = std.sync.Channel.unbounded()
+            scope {
+                let checking = fork { check_links(gate, g.links(), CheckLimits { at_once: 4, per_host: 3 }, results) }
+                let _ = try std.tasks.sleep(std.time.millis(20))
+                std.tasks.Task.cancel(move checking)
+            }
+            assert HungControl.asked() == 3
+            assert results.len() == 0
+            assert bd.engine.Transfer.FakeControl.seen().is_empty()
+            std.sync.Channel.release(move results)
+            std.sync.Shared.release_mutex(move gate)
+        }
+    }
+}
+
+test "sizes in words" {
+    assert size_words(0) == "0 B"
+    assert size_words(1023) == "1023 B"
+    assert size_words(1536) == "1.5 KiB"
+    assert size_words(10 * 1024 * 1024) == "10 MiB"
+}

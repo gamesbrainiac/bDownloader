@@ -1,0 +1,138 @@
+namespace bd.extract
+
+/// One thing in the staging folder, with its path below it.
+struct Staged {
+    path: str
+    is_folder: bool
+}
+
+/// Everything in `root`, each folder before what it holds.
+fn staged(root: str, below: str, mut found: Vec<Staged>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = if below == "" { root.clone() } else { "$root/$below" }
+    for entry in std.sys.Fs.list(dir)? {
+        let path = if below == "" { entry.name.clone() } else { "$below/${entry.name}" }
+        let is_folder = entry.kind == .Dir
+        found.push(Staged { path: path.clone(), is_folder })
+        if is_folder {
+            staged(root, path, mut found)?
+        }
+    }
+}
+
+/// What is at `path`, without following a link.
+fn kind_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let stat = std.sys.Fs.stat(path)?
+        .Some(stat.kind)
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            if kind == .NotFound || kind == .NotDir {
+                return .None
+            }
+            fail std.sys.IoError { kind, path: at }
+        }
+    }
+}
+
+/// The names in `into` that the staged files would meet. A folder that is there is used, but is
+/// never replaced by a file, and a file is never replaced by a folder.
+fn clashes(found: Vec<Staged>, into: str, choice: OnExisting) -> Vec<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for item in found {
+        let there = kind_at("$into/${item.path}")?
+        if there is .Some(kind) {
+            let is_folder = kind == .Dir
+            if is_folder != item.is_folder || (!item.is_folder && choice == .Ask) {
+                names.push(item.path.clone())
+            }
+        }
+    }
+    names.sort()
+    names
+}
+
+/// A change to the user's folder that can be taken back.
+enum Change {
+    MadeFolder(str)
+    Added(str)
+    /// The old file was moved to the second path.
+    Replaced(str, str)
+}
+
+/// Puts a staged file at `to` without replacing anything: a hard link fails if the name is taken. A
+/// file system without hard links gets a check and then a rename.
+fn put_new(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))? } catch {
+        std.sys.IoError { kind, path } => {
+            if kind == .Exists || kind_at(to)?.is_some() {
+                fail std.sys.IoError { kind: .Exists, path: to.clone() }
+            }
+            std.sys.Fs.rename(from, to)?
+        }
+    }
+}
+
+/// Moves the staged files into `into`, and returns the files that are now there. If a step fails,
+/// what was done is taken back.
+fn publish(found: Vec<Staged>, staging: str, into: str, choice: OnExisting, mut changes: Vec<Change>) -> Vec<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if kind_at(into)?.is_none() {
+        std.sys.Fs.make_dir_all(into)?
+    }
+    std.sys.Fs.create_dir("$staging/old")?
+    let files: Vec<str> = []
+    let replaced: u64 = 0
+    for item in found {
+        let to = "$into/${item.path}"
+        let there = kind_at(to)?
+        if item.is_folder {
+            if there.is_none() {
+                std.sys.Fs.create_dir(to)?
+                changes.push(.MadeFolder(to))
+            }
+            continue
+        }
+        let from = "$staging/new/${item.path}"
+        if there.is_none() {
+            put_new(from, to)?
+            changes.push(.Added(to.clone()))
+        } else if choice == .Replace {
+            let old = "$staging/old/$replaced"
+            replaced += 1
+            std.sys.Fs.rename(to, old)?
+            changes.push(.Replaced(to.clone(), old))
+            put_new(from, to)?
+        } else if choice == .Ask {
+            // It appeared after the check.
+            fail std.sys.IoError { kind: .Exists, path: to }
+        } else {
+            continue
+        }
+        files.push(item.path.clone())
+    }
+    files.sort()
+    files
+}
+
+/// Takes the changes back, newest first, and says whether every old file is back where it was.
+fn take_back(changes: Vec<Change>) -> bool needs { std.sys.Fs } {
+    let all_back = true
+    for i in 0..changes.len() {
+        let change = changes[changes.len() - 1 - i]
+        try {
+            match change {
+                .MadeFolder(path) => std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?,
+                .Added(path) => std.sys.Fs.remove(path)?,
+                .Replaced(path, old) => std.sys.Fs.rename(old, path)?,
+            }
+        } catch {
+            std.sys.IoError { .. } => {
+                if change is .Replaced(_, _) {
+                    all_back = false
+                }
+            }
+        }
+    }
+    all_back
+}

@@ -39,7 +39,7 @@ fn failure(request: bd.engine.Transfer.Request) -> Option<bd.engine.Transfer.Err
 }
 
 test "the native layer sends exactly the request's headers, and has no limit for the whole transfer" {
-    provide { http.Client.Stub(server(.Ok { status: 200, body: ten_bytes() })), Native(Limits { connect_ms: 5, silence_ms: 7 }) } {
+    provide { http.Client.Stub(server(.Ok { status: 200, body: ten_bytes() })), OwnNetwork.Over, Native(Limits { connect_ms: 5, silence_ms: 7 }) } {
         let request = request_for(FILE)?
         request.headers.push(bd.consent.Header { name: "If-Range", value: "\"v1\"" })
         request.range = .Some(.{ start: 2, end: .Some(6) })
@@ -67,7 +67,7 @@ test "the head keeps the order and spelling, repeated names, and values in an ol
     headers.append("x-B", "2")?
     let latin: [u8; 4] = ['c', 'a', 'f', 0xe9]
     headers.append_bytes("Content-Disposition", latin)?
-    provide { http.Client.Stub(server(.Ok { status: 302, headers })), Native(Limits {}) } {
+    provide { http.Client.Stub(server(.Ok { status: 302, headers })), OwnNetwork.Over, Native(Limits {}) } {
         let (head, text) = fetch(request_for(FILE)?)?
         assert text == ""
         assert head.status == 302
@@ -83,7 +83,7 @@ test "the head keeps the order and spelling, repeated names, and values in an ol
 }
 
 test "a request with a proxy or a bad header is never sent" {
-    provide { http.Client.Stub(server(.Ok { status: 200 })), Native(Limits {}) } {
+    provide { http.Client.Stub(server(.Ok { status: 200 })), OwnNetwork.Over, Native(Limits {}) } {
         let proxied = request_for(FILE)?
         proxied.proxy = .Some(.{ kind: .Http, host: "proxy.test", port: 8080 })
         assert failure(proxied) is .Some(.Invalid { .. })
@@ -96,7 +96,7 @@ test "a request with a proxy or a bad header is never sent" {
 
 test "a body that breaks fails after its data, and can still be closed" {
     let broken: http.StubReply = .BodyErr { prefix: ten_bytes(), kind: .Transport { detail: "reset" } }
-    provide { http.Client.Stub(server(move broken)), Native(Limits {}) } {
+    provide { http.Client.Stub(server(move broken)), OwnNetwork.Over, Native(Limits {}) } {
         let (_, body) = bd.engine.Transfer.open(request_for(FILE)?)?
         defer bd.engine.Transfer.close(move body)
         let got: u64 = 0
@@ -111,7 +111,7 @@ test "a body that breaks fails after its data, and can still be closed" {
 
 test "bodies left open are closed with the layer, and foreign ones are refused" {
     provide { http.Client.Stub(server(.Ok { status: 200, body: ten_bytes() })) } {
-        provide { Native(Limits {}) } {
+        provide { OwnNetwork.Over, Native(Limits {}) } {
             let (_, body) = bd.engine.Transfer.open(request_for(FILE)?)?
             // Forgotten: the id goes, the connection stays.
             let _ = bd.engine.Transfer.Body.into_id(move body)
@@ -208,4 +208,31 @@ test "an early end and a bad answer are told apart" {
     assert answer_failed(.Malformed { detail: EARLY_END }) is .Incomplete
     assert answer_failed(.Malformed { detail: "bad chunked body at byte 3" }) is .BadResponse { .. }
     assert answer_failed(.BodyTooLarge { seen: 2, max: 1 }) is .BadResponse { .. }
+}
+
+/// A request for a link that a web page gave.
+fn page_request_for(url: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let gate = bd.consent.Gate.new()
+    gate.add_page_link(7, url)
+    bd.engine.Transfer.Request.new(gate.permit(.UserLink { link: 7, url: url.clone() }, url)?)
+}
+
+test "only a permit for private addresses gets the client that may reach them" {
+    let own: http.StubReply = .Ok { status: 200, body: std.bytes.of_str("own") }
+    let public: http.StubReply = .Ok { status: 200, body: std.bytes.of_str("web") }
+    provide { http.Client.Stub(server(move own)) } {
+        provide { OwnNetwork.Over } {
+            provide { http.Client.Stub(server(move public)), Native(Limits {}) } {
+                let (_, by_hand) = fetch(request_for(FILE)?)?
+                assert by_hand == "own"
+                assert http.ClientStubCtrl.request_count() == 0
+                let (_, from_page) = fetch(page_request_for(FILE)?)?
+                assert from_page == "web"
+                assert http.ClientStubCtrl.request_count() == 1
+                assert http.ClientStubCtrl.open_body_count() == 0
+            }
+        }
+        assert http.ClientStubCtrl.request_count() == 1
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
 }

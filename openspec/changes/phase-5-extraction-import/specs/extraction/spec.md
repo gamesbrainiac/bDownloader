@@ -45,7 +45,7 @@ The app SHALL try the package's password and the user's list before it asks.
 
 #### Scenario: Password is not visible to others
 - **WHEN** 7-Zip runs with a password
-- **THEN** the password is not in its command line
+- **THEN** 7-Zip gets the password on its standard input, and not in its command line
 
 ### Requirement: Harmful archives
 An archive SHALL NOT write outside its folder or fill the disk.

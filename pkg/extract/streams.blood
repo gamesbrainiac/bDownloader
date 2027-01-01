@@ -1,0 +1,134 @@
+namespace bd.extract
+
+const CHUNK: u64 = 65_536
+/// xz has no decoder that works piece by piece, so the whole file and its output are in memory.
+const XZ_MAX_INPUT: u64 = 268_435_456
+const XZ_MAX_OUTPUT: u64 = 536_870_912
+
+/// Where the decompressed bytes go: into a tar stream, or into one file.
+struct Target {
+    is_tar: bool
+    tar: TarStream
+    file: str
+}
+
+fn Target.feed(mut t: Target, mut s: Staging, bytes: [u8], keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if t.is_tar {
+        t.tar.feed(mut s, bytes, keep_going)?
+    } else {
+        s.append(t.file, bytes, keep_going)?
+    }
+}
+
+/// Reads the next piece of the archive into `into`, and says whether there was one.
+fn read_chunk(fd: std.os.Fd, mut into: std.bytes.Bytes) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    into.clear()
+    std.sys.Fs.read_some_max(fd, mut into, CHUNK)? > 0
+}
+
+fn copy_plain(fd: std.os.Fd, mut t: Target, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let chunk = std.bytes.Bytes.new()
+    while read_chunk(fd, mut chunk)? {
+        t.feed(mut s, chunk.view_of(), keep_going)?
+    }
+}
+
+fn copy_gzip(fd: std.os.Fd, mut t: Target, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let chunk = std.bytes.Bytes.new()
+    let out: Vec<u8> = []
+    while read_chunk(fd, mut chunk)? {
+        gzip_step(mut decoder, chunk.view_of(), mut out, mut t, mut s, keep_going)?
+    }
+    try { decoder.finish(mut out)? } catch { _ => fail Stop.Damaged }
+    t.feed(mut s, out.view_of(), keep_going)?
+}
+
+fn gzip_step(
+    mut decoder: std.compress.gzip.Decoder,
+    input: [u8],
+    mut out: Vec<u8>,
+    mut t: Target,
+    mut s: Staging,
+    keep_going: |u64| -> bool,
+) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let first = true
+    loop {
+        out.clear()
+        let piece = if first { input } else { input[0..0] }
+        let (_, produced) = try { decoder.push_bounded(piece, CHUNK, mut out)? } catch { _ => fail Stop.Damaged }
+        first = false
+        if produced == 0 {
+            break
+        }
+        t.feed(mut s, out.view_of(), keep_going)?
+    }
+}
+
+fn copy_zstd(fd: std.os.Fd, mut t: Target, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    // The decoder's own cap is lifted: `Staging.append` counts, and the user may go on past it.
+    let options = std.compress.zstd.DecodeOptions.standard()
+    options.max_out = std.u64.MAX
+    let decoder = std.compress.zstd.Decoder.with_options(options)
+    let chunk = std.bytes.Bytes.new()
+    let out: Vec<u8> = []
+    while read_chunk(fd, mut chunk)? {
+        let input = chunk.view_of()
+        let at: u64 = 0
+        loop {
+            out.clear()
+            let (consumed, produced) = try { decoder.push_bounded(input[at..input.len()], CHUNK, mut out)? }
+                catch { _ => fail Stop.Damaged }
+            at += consumed
+            t.feed(mut s, out.view_of(), keep_going)?
+            if produced == 0 && at == input.len() {
+                break
+            }
+        }
+    }
+    out.clear()
+    try { decoder.finish_reuse(mut out)? } catch { _ => fail Stop.Damaged }
+    t.feed(mut s, out.view_of(), keep_going)?
+}
+
+/// Decompresses with Blood's xz package. `false` says that the output is more than it should hold
+/// and 7-Zip is there, which is found out before anything is written.
+fn copy_xz(job: Job, installed: bool, mut t: Target, mut s: Staging, keep_going: |u64| -> bool)
+    -> bool needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if s.archive_len > XZ_MAX_INPUT {
+        fail Stop.NeedsSevenZip(.Size)
+    }
+    let input = std.sys.Fs.read(job.archive)?
+    // The decoder stops at the first byte over this, so a bomb is not decoded further.
+    let by_size = s.limits.max_bytes
+    let by_ratio = std.num.max(s.limits.ratio_floor, std.u64.saturating_mul(s.archive_len, s.limits.max_ratio))
+    let memory = if installed { std.num.min(job.blood_max, XZ_MAX_OUTPUT) } else { XZ_MAX_OUTPUT }
+    let cap = std.num.min(std.num.min(by_size, by_ratio), memory)
+    let decoded = try xz.decompress(input.view_of(), cap)
+    let output = match move decoded {
+        .Ok(bytes) => bytes,
+        .Err(e) => {
+            if !(e is .OutputTooLarge) {
+                fail Stop.Damaged
+            }
+            if cap != memory {
+                fail Stop.Over(if cap == by_size { .Size } else { .Ratio })
+            }
+            if installed {
+                return false
+            }
+            fail Stop.NeedsSevenZip(.Size)
+        },
+    }
+    let at: u64 = 0
+    while at < output.len() {
+        let end = std.num.min(at + CHUNK, output.len())
+        t.feed(mut s, output.view_of()[at..end], keep_going)?
+        at = end
+    }
+    true
+}

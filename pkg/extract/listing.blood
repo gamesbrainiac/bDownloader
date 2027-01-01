@@ -1,0 +1,196 @@
+namespace bd.extract
+
+/// A listing longer than this is refused, as an archive with too many entries.
+const MAX_LISTING: u64 = 67_108_864
+
+/// One entry as 7-Zip lists it. Nothing here is trusted: names are checked, and sizes only say where
+/// one file ends in the output, which is counted as it is written.
+struct Listed {
+    path: str
+    size: Option<u64>
+    folder: bool
+    encrypted: bool
+    refused: Option<Refusal>
+}
+
+fn Listed.new(path: str) -> Listed {
+    Listed { path: path.clone(), size: .None, folder: false, encrypted: false, refused: .None }
+}
+
+fn Listed.field(mut e: Listed, key: str, value: str) {
+    match key {
+        "Size" => e.size = try { .Some(std.num.parse_u64(value)?) } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        },
+        "Folder" => {
+            if value == "+" {
+                e.folder = true
+            }
+        },
+        "Encrypted" => e.encrypted = value == "+",
+        "Symbolic Link" | "Hard Link" | "Copy Link" => {
+            if value != "" {
+                e.refused = .Some(.Link { name: e.path.clone() })
+            }
+        },
+        "Anti" | "Alternate Stream" => {
+            if value == "+" {
+                e.refused = .Some(.Unsupported)
+            }
+        },
+        "Attributes" => e.attributes(value),
+        _ => {},
+    }
+}
+
+/// `D` marks a folder, and a Unix mode such as `lrwxrwxrwx` follows for what came from Unix.
+fn Listed.attributes(mut e: Listed, value: str) {
+    for word in value.split(" ") {
+        if word.len() == 10 && (word.byte(1) == 'r' || word.byte(1) == '-') {
+            let kind = word.byte(0)
+            if kind == 'l' {
+                e.refused = .Some(.Link { name: e.path.clone() })
+            }
+            if kind == 'c' || kind == 'b' || kind == 'p' || kind == 's' {
+                e.refused = .Some(.Device { name: e.path.clone() })
+            }
+            if kind == 'd' {
+                e.folder = true
+            }
+        } else if word.starts_with("D") {
+            e.folder = true
+        }
+    }
+}
+
+/// Reads the output of `7z l -slt`: the entries follow a line of ten dashes.
+fn parse_listing(text: str) -> Vec<Listed> {
+    let entries: Vec<Listed> = []
+    let in_entries = false
+    let current: Option<Listed> = .None
+    for line in text.split("\n") {
+        if !in_entries {
+            in_entries = line == "----------"
+            continue
+        }
+        if line.starts_with("Path = ") {
+            if current.take() is .Some(done) {
+                entries.push(done.clone())
+            }
+            current = .Some(Listed.new(line[7..line.len()].clone()))
+        } else if line.contains(" =") {
+            let at = line.find(" =") ?? 0
+            let key = line[0..at]
+            let value = line[std.num.min(at + 3, line.len())..line.len()]
+            if current is .Some(entry) {
+                let next = entry.clone()
+                next.field(key, value)
+                current = .Some(next)
+            }
+        }
+    }
+    if current is .Some(done) {
+        entries.push(done.clone())
+    }
+    entries
+}
+
+fn list_archive(archive: str, password: str, mut s: Staging, keep_going: |u64| -> bool)
+    -> Vec<Listed> needs { std.sys.Fs, SevenZip } fails { Stop, std.sys.IoError } {
+    let output = Sevens.new(.Listing)
+    run_seven_zip("l", archive, password, mut output, mut s, keep_going)?
+    let text = try { std.text.from_utf8_slice(output.listing.view_of())? } catch {
+        std.Malformed { .. } => fail Stop.Refused(.NotText),
+    }
+    parse_listing(text)
+}
+
+/// A staged file and how many bytes of the output belong to it.
+struct Part {
+    file: str
+    size: u64
+}
+
+/// Lists the archive, makes the files that it names, and splits 7-Zip's output among them.
+fn unpack_listed(archive: str, password: str, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs, SevenZip } fails { Stop, std.sys.IoError } {
+    let entries = list_archive(archive, password, mut s, keep_going)?
+    let output = Sevens.new(.Files)
+    let files: u64 = 0
+    for entry in entries {
+        if entry.refused is .Some(why) {
+            fail Stop.Refused(why.clone())
+        }
+        if entry.encrypted && password == "" {
+            fail Stop.WrongPassword
+        }
+        if !entry.folder {
+            files += 1
+        }
+    }
+    for entry in entries {
+        let .Some(path) = safe_path(entry.path) else {
+            fail Stop.Refused(.UnsafeName { name: entry.path.clone() })
+        }
+        if entry.folder {
+            s.folder(path)?
+            continue
+        }
+        // Without its size, only the one file of an archive can be told from the others.
+        let size = entry.size ?? std.u64.MAX
+        if size == std.u64.MAX && files > 1 {
+            fail Stop.Refused(.Unsupported)
+        }
+        output.parts.push(Part { file: s.file(path)?, size })
+    }
+    if !output.parts.is_empty() {
+        output.left = output.parts[0].size
+    }
+    run_seven_zip("x", archive, password, mut output, mut s, keep_going)?
+    // Less than the listing says.
+    output.finish()?
+}
+
+fn Sevens.split(mut o: Sevens, mut s: Staging, piece: [u8], keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let from: u64 = 0
+    while from < piece.len() {
+        o.skip_full()
+        if o.at >= o.parts.len() {
+            // More than the listing says.
+            fail Stop.Damaged
+        }
+        let take = std.num.min(o.left, piece.len() - from)
+        s.append(o.parts[o.at].file, piece[from..from + take], keep_going)?
+        from += take
+        o.left -= take
+    }
+}
+
+/// Moves past the parts that take no more, empty files among them.
+fn Sevens.skip_full(mut o: Sevens) {
+    while o.at < o.parts.len() && o.left == 0 {
+        o.at += 1
+        if o.at < o.parts.len() {
+            o.left = o.parts[o.at].size
+        }
+    }
+}
+
+/// Fails unless every part of a known size is full.
+fn Sevens.finish(mut o: Sevens) fails { Stop } {
+    o.skip_full()
+    if o.at < o.parts.len() && o.parts[o.at].size != std.u64.MAX {
+        fail Stop.Damaged
+    }
+}
+
+/// Lets 7-Zip decompress one stream, which goes into `t`.
+fn unpack_stream(archive: str, password: str, mut t: Target, mut s: Staging, keep_going: |u64| -> bool)
+    needs { std.sys.Fs, SevenZip } fails { Stop, std.sys.IoError } {
+    let output = Sevens.new(.Stream)
+    output.target = std.mem.replace(mut t, Target { is_tar: false, tar: TarStream.new(), file: "" })
+    run_seven_zip("x", archive, password, mut output, mut s, keep_going)?
+    t = std.mem.replace(mut output.target, Target { is_tar: false, tar: TarStream.new(), file: "" })
+}

@@ -1,0 +1,337 @@
+namespace bd.extract
+
+const ARCHIVE_DIR: str = "/in"
+const INTO: str = "/user/files"
+
+fn tar_of(entries: Vec<(tar.Header, str)>) -> Vec<u8> fails { tar.Error } {
+    let writer = tar.Writer.for_format(.Pax, tar.Options.raw())
+    let out: Vec<u8> = []
+    for (header, data) in entries {
+        writer.write_entry(header, std.bytes.of_str(data).view_of(), mut out)?
+    }
+    writer.finish(mut out)?
+    out
+}
+
+fn file(path: str, data: str) -> (tar.Header, str) {
+    (tar.Header.file(path, data.len()), data.clone())
+}
+
+fn zip_of(names: Vec<str>) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    for name in names {
+        let text = "data of $name, data of $name, data of $name"
+        let method: zip.Method = if name.ends_with("s") { .Stored } else { .Deflated }
+        archive.put(name, std.bytes.of_str(text).view_of(), method)?
+    }
+    archive.to_bytes()
+}
+
+/// Writes the archive and unpacks it into a folder.
+fn run(name: str, bytes: Vec<u8>, limits: Limits = Limits {}, choice: OnExisting = .Ask) -> Outcome
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
+    std.sys.Fs.write("$ARCHIVE_DIR/$name", bytes)?
+    let job = Job {
+        archive: "$ARCHIVE_DIR/$name",
+        into: INTO.clone(),
+        staging: "/staging",
+        limits,
+        on_existing: choice,
+    }
+    provide { SevenZip.Absent } { unpack(job) { _ => true }? }
+}
+
+/// Every path below `dir`.
+fn all_below(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    if !std.sys.Fs.exists(dir)? {
+        return found
+    }
+    for entry in std.sys.Fs.list(dir)? {
+        let path = std.path.join(dir, entry.name)
+        found.push(path.clone())
+        if entry.kind == .Dir {
+            for below in all_below(path)? {
+                found.push(below.clone())
+            }
+        }
+    }
+    found
+}
+
+fn refused_and_clean(outcome: Outcome) needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert outcome is .Refused(_)
+    assert all_below(INTO)?.is_empty()
+    assert !std.sys.Fs.exists("/staging")?
+}
+
+fn two_files() -> Vec<u8> fails { tar.Error } {
+    tar_of([file("a.txt", "first"), file("dir/b.txt", "second")])?
+}
+
+fn check_unpacked(name: str, bytes: Vec<u8>) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    let outcome = run(name, bytes)?
+    std.test.assert_eq("outcome", outcome, .Unpacked { files: ["a.txt", "dir/b.txt"] })
+    assert std.sys.Fs.read("$INTO/a.txt")? == std.bytes.of_str("first")
+    assert std.sys.Fs.read("$INTO/dir/b.txt")? == std.bytes.of_str("second")
+    assert !std.sys.Fs.exists("/staging")?
+}
+
+test "a tar unpacks" {
+    provide { std.sys.MemFs } { check_unpacked("x.tar", two_files()?)? }
+}
+
+test "a tar.gz unpacks" {
+    provide { std.sys.MemFs } { check_unpacked("x.tar.gz", std.compress.gzip.compress(two_files()?.view_of()))? }
+}
+
+test "a tar.xz unpacks" {
+    provide { std.sys.MemFs } { check_unpacked("x.tar.xz", xz.compress(two_files()?.view_of()))? }
+}
+
+fn zstd_of(bytes: [u8]) -> Vec<u8> fails { std.compress.zstd.EncodeError } {
+    let encoder = std.compress.zstd.Encoder.new()
+    let out: Vec<u8> = []
+    encoder.push(bytes, mut out)
+    encoder.finish(mut out)?
+    out
+}
+
+test "a tar.zst unpacks" {
+    provide { std.sys.MemFs } { check_unpacked("x.tar.zst", zstd_of(two_files()?.view_of())?)? }
+}
+
+test "a zip unpacks, stored and deflated" {
+    provide { std.sys.MemFs } {
+        let outcome = run("x.zip", zip_of(["folder/", "folder/deflated", "plain.files"])?)?
+        assert outcome == .Unpacked { files: ["folder/deflated", "plain.files"] }
+        assert std.sys.Fs.read("$INTO/folder/deflated")?.len() > 0
+    }
+}
+
+test "single compressed files lose the ending" {
+    provide { std.sys.MemFs } {
+        let data = std.bytes.of_str("hello hello hello")
+        assert run("one.txt.gz", std.compress.gzip.compress(data.view_of()))? == .Unpacked { files: ["one.txt"] }
+        assert run("two.txt.xz", xz.compress(data.view_of()))? == .Unpacked { files: ["two.txt"] }
+        assert run("three.txt.zst", zstd_of(data.view_of())?)? == .Unpacked { files: ["three.txt"] }
+        assert std.sys.Fs.read("$INTO/three.txt")? == std.bytes.of_str("hello hello hello")
+    }
+}
+
+test "names that leave the folder are refused" {
+    provide { std.sys.MemFs } {
+        for name in ["../a", "a/../../b", "/etc/x", "a\\..\\b", "C:/x", "a\nb", "."] {
+            assert safe_path(name).is_none()
+        }
+        assert safe_path("./a//b/") == .Some("a/b")
+        for name in ["../a", "/abs", "a/../../b", "C:\\x"] {
+            refused_and_clean(run("x.zip", zip_of([name.clone()])?)?)?
+            refused_and_clean(run("x.tar", tar_of([file(name, "harm")])?)?)?
+        }
+    }
+}
+
+test "links and devices are refused" {
+    provide { std.sys.MemFs } {
+        refused_and_clean(run("x.tar", tar_of([(tar.Header.symlink("l", "inside"), "")])?)?)?
+        refused_and_clean(run("x.tar", tar_of([file("a", "x"), (tar.Header.hardlink("l", "a"), "")])?)?)?
+        let device = tar_of([file("a", "x")])?
+        // The type flag of the second block of headers, and the checksum that goes with it.
+        retype(mut device, '3')
+        refused_and_clean(run("x.tar", device)?)?
+    }
+}
+
+/// Changes the type of the first header of a tar file that has no extended headers before it.
+fn retype(mut tar_file: Vec<u8>, flag: u8) {
+    let header: u64 = if tar_file[156] == 'x' { 1_024 } else { 0 }
+    tar_file[header + 156] = flag
+    for i in 0..8 {
+        tar_file[header + 148 + i] = ' '
+    }
+    let sum: u64 = 0
+    for i in 0..512 {
+        sum += tar_file[header + i].to_u64()
+    }
+    let rest = sum
+    for i in 0..6 {
+        tar_file[header + 153 - i] = '0' + (rest % 8).to_u8()
+        rest /= 8
+    }
+    tar_file[header + 154] = 0
+}
+
+test "the same name twice is refused" {
+    provide { std.sys.MemFs } {
+        refused_and_clean(run("x.tar", tar_of([file("a", "1"), file("a", "2")])?)?)?
+        refused_and_clean(run("x.tar", tar_of([file("a", "1"), file("./a", "2")])?)?)?
+        refused_and_clean(run("x.tar", tar_of([file("a", "1"), file("a/b", "2")])?)?)?
+        refused_and_clean(run("x.zip", zip_of(["a", "./a"])?)?)?
+    }
+}
+
+test "a name that is not text is refused" {
+    provide { std.sys.MemFs } {
+        let bytes = zip_of(["name"])?
+        // Both headers hold the name.
+        for i in 0..bytes.len() - 3 {
+            if bytes[i] == 'n' && bytes[i + 1] == 'a' && bytes[i + 2] == 'm' && bytes[i + 3] == 'e' {
+                bytes[i] = 0xff
+            }
+        }
+        assert run("x.zip", bytes)? == .Refused(.NotText)
+        assert all_below(INTO)?.is_empty()
+    }
+}
+
+test "too many entries stop, and the user can go on" {
+    provide { std.sys.MemFs } {
+        for name in ["x.zip", "x.tar"] {
+            let bytes = if name == "x.zip" {
+                zip_of(["1", "2", "3"])?
+            } else {
+                tar_of([file("1", "a"), file("2", "b"), file("3", "c")])?
+            }
+            let outcome = run(name, bytes, Limits { max_entries: 2 })?
+            let .OverLimit { limit, go_on, .. } = outcome else { assert false; return }
+            assert limit == .Entries
+            assert all_below(INTO)?.is_empty() && !std.sys.Fs.exists("/staging")?
+            assert run(name, bytes, go_on)? is .Unpacked { .. }
+            std.sys.Fs.remove_tree(INTO)?
+        }
+    }
+}
+
+test "folders that a deep name needs count as entries" {
+    provide { std.sys.MemFs } {
+        let outcome = run("x.tar", tar_of([file("a/b/c/d", "x")])?, Limits { max_entries: 3 })?
+        assert outcome is .OverLimit { limit: .Entries, .. }
+        assert all_below(INTO)?.is_empty()
+    }
+}
+
+test "size and ratio stop while writing, and the user can go on" {
+    provide { std.sys.MemFs } {
+        let zeros: Vec<u8> = Vec.filled(300_000, 0)
+        let gz = std.compress.gzip.compress(zeros.view_of())
+        let by_size = run("z.gz", gz, Limits { max_bytes: 100_000 })?
+        let .OverLimit { limit, written, go_on } = by_size else { assert false; return }
+        assert limit == .Size && written <= 100_000
+        assert all_below(INTO)?.is_empty()
+        assert run("z.gz", gz, go_on)? == .Unpacked { files: ["z"] }
+        std.sys.Fs.remove_tree(INTO)?
+        let by_ratio = run("z.gz", gz, Limits { max_ratio: 10, ratio_floor: 1_000 })?
+        assert by_ratio is .OverLimit { limit: .Ratio, .. }
+        assert run("z.xz", xz.compress(zeros.view_of()), Limits { max_bytes: 100_000 })? is .OverLimit { limit: .Size, .. }
+        assert run("z.tar.zst", zstd_of(tar_of([(tar.Header.file("z", 300_000), zeros_text())])?.view_of())?,
+            Limits { max_bytes: 100_000 })? is .OverLimit { limit: .Size, .. }
+    }
+}
+
+fn zeros_text() -> str {
+    let text = ""
+    for _ in 0..3_000 {
+        text.push("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    }
+    text
+}
+
+test "a header that lies about a size does not help" {
+    provide { std.sys.MemFs } {
+        let bytes = zip_of(["folder/deflated"])?
+        // The declared size in the central directory and the local header.
+        let real = "data of folder/deflated, data of folder/deflated, data of folder/deflated".len().to_u8()
+        for i in 0..bytes.len() - 3 {
+            if bytes[i] == real && bytes[i + 1] == 0 && bytes[i + 2] == 0 && bytes[i + 3] == 0 {
+                bytes[i] = 1
+            }
+        }
+        assert run("x.zip", bytes)? is .Damaged | .Refused(_)
+        assert all_below(INTO)?.is_empty()
+    }
+}
+
+test "a damaged or cut archive leaves nothing" {
+    provide { std.sys.MemFs } {
+        for name in ["x.tar", "x.tar.gz", "x.tar.xz", "x.tar.zst", "x.zip"] {
+            let bytes = match name {
+                "x.tar" => two_files()?,
+                "x.tar.gz" => std.compress.gzip.compress(two_files()?.view_of()),
+                "x.tar.xz" => xz.compress(two_files()?.view_of()),
+                "x.tar.zst" => zstd_of(two_files()?.view_of())?,
+                _ => zip_of(["a", "b"])?,
+            }
+            bytes.truncate(bytes.len() / 2)
+            assert run(name, bytes)? == .Damaged
+            assert all_below(INTO)?.is_empty() && !std.sys.Fs.exists("/staging")?
+        }
+    }
+}
+
+test "cancel leaves nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
+        std.sys.Fs.write("/in/x.tar", two_files()?)?
+        let job = Job { archive: "/in/x.tar", into: INTO.clone(), staging: "/staging" }
+        provide { SevenZip.Absent } { assert unpack(job) { written => written < 5 }? == .Cancelled }
+        assert all_below(INTO)?.is_empty() && !std.sys.Fs.exists("/staging")?
+    }
+}
+
+test "existing files are kept or replaced only as chosen" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(INTO)?
+        std.sys.Fs.write("$INTO/a.txt", std.bytes.of_str("mine"))?
+        assert run("x.tar", two_files()?)? == .Exists { names: ["a.txt"] }
+        assert all_below(INTO)? == ["$INTO/a.txt"]
+        assert run("x.tar", two_files()?, Limits {}, .Keep)? == .Unpacked { files: ["dir/b.txt"] }
+        assert std.sys.Fs.read("$INTO/a.txt")? == std.bytes.of_str("mine")
+        assert run("x.tar", two_files()?, Limits {}, .Replace)? == .Unpacked { files: ["a.txt", "dir/b.txt"] }
+        assert std.sys.Fs.read("$INTO/a.txt")? == std.bytes.of_str("first")
+        assert !std.sys.Fs.exists("/staging")?
+    }
+}
+
+test "a file is never put in the place of a folder, nor the other way round" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$INTO/a.txt")?
+        std.sys.Fs.write("$INTO/dir", std.bytes.of_str("mine"))?
+        let outcome = run("x.tar", two_files()?, Limits {}, .Replace)?
+        assert outcome == .Exists { names: ["a.txt", "dir"] }
+        assert std.sys.Fs.read("$INTO/dir")? == std.bytes.of_str("mine")
+    }
+}
+
+test "an unknown ending" {
+    provide { std.sys.MemFs } { assert run("x.bin", Vec.filled(4, 1))? == .UnknownFormat }
+}
+
+/// A file system on which `b.txt` cannot be moved into the user's folder.
+layer FailingMove: std.sys.Fs needs { std.sys.Fs } {
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.io_of(std.os.ENOSPC, "")
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if from.ends_with("new/dir/b.txt") {
+            fail std.sys.io_of(std.os.ENOSPC, "")
+        }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "a move that fails midway is taken back" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(INTO)?
+        std.sys.Fs.write("$INTO/a.txt", std.bytes.of_str("mine"))?
+        provide { FailingMove } {
+            let failed = try run("x.tar", two_files()?, Limits {}, .Replace)
+            assert failed.is_err()
+        }
+        assert all_below(INTO)? == ["$INTO/a.txt"]
+        assert std.sys.Fs.read("$INTO/a.txt")? == std.bytes.of_str("mine")
+        assert !std.sys.Fs.exists("/staging")?
+    }
+}

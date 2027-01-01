@@ -1,0 +1,155 @@
+namespace bd.extract
+
+/// A 7-Zip that answers a listing and an extraction with fixed texts.
+layer Canned(listing: str, content: str, ran: Ran): SevenZip {
+    fn installed() -> bool {
+        true
+    }
+
+    fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError } {
+        let out = if args[0] == "l" { listing.clone() } else { content.clone() }
+        let _ = sink(std.bytes.of_str(out).view_of())
+        ran.clone()
+    }
+}
+
+const FINE: Ran = .Done { code: 0, errors: "" }
+
+fn canned(listing: str, content: str, ran: Ran = FINE, name: str = "x.7z") -> Outcome
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
+    std.sys.Fs.write("$ARCHIVE_DIR/$name", Vec.filled(100, 1))?
+    let job = Job { archive: "$ARCHIVE_DIR/$name", into: INTO.clone(), staging: "/staging", blood_max: 10 }
+    provide { Canned(listing.clone(), content.clone(), ran.clone()) } { unpack(job) { _ => true }? }
+}
+
+fn entries(lines: str) -> str {
+    "Path = x.7z\n\n----------\n$lines"
+}
+
+test "the output is split by the listed sizes" {
+    provide { std.sys.MemFs } {
+        let listing = entries("Path = d\nAttributes = D drwxr-xr-x\n\nPath = d/a\nSize = 3\n\nPath = empty\nSize = 0\n\nPath = b\nSize = 2\n")
+        assert canned(listing, "onetw")? == .Unpacked { files: ["b", "d/a", "empty"] }
+        assert std.sys.Fs.read("$INTO/d/a")? == std.bytes.of_str("one")
+        assert std.sys.Fs.read("$INTO/b")? == std.bytes.of_str("tw")
+        assert std.sys.Fs.read("$INTO/empty")?.is_empty()
+    }
+}
+
+test "more or less output than listed is damaged" {
+    provide { std.sys.MemFs } {
+        let listing = entries("Path = a\nSize = 3\n")
+        assert canned(listing, "four")? == .Damaged
+        assert canned(listing, "tw")? == .Damaged
+        assert all_below(INTO)?.is_empty() && !std.sys.Fs.exists("/staging")?
+    }
+}
+
+test "names, links and devices in a listing are refused" {
+    provide { std.sys.MemFs } {
+        for lines in [
+            "Path = ../a\nSize = 1\n",
+            "Path = /a\nSize = 1\n",
+            "Path = l\nSize = 1\nAttributes = A lrwxrwxrwx\n",
+            "Path = l\nSize = 1\nSymbolic Link = /etc\n",
+            "Path = l\nSize = 1\nHard Link = a\n",
+            "Path = p\nSize = 1\nAttributes =  prw-r--r--\n",
+            "Path = a\nSize = 1\n\nPath = a\nSize = 1\n",
+        ] {
+            refused_and_clean(canned(entries(lines), "x")?)?
+        }
+    }
+}
+
+test "how 7-Zip ends decides the result" {
+    provide { std.sys.MemFs } {
+        let listing = entries("Path = a\nSize = 1\n")
+        assert canned(listing, "x", .TimedOut)? is .OverLimit { limit: .Time, .. }
+        assert canned(listing, "x", .Done { code: 2, errors: "ERROR: Wrong password?" })? == .NeedsPassword
+        assert canned(listing, "x", .Done { code: 2, errors: "ERROR: CRC Failed" })? == .Damaged
+        assert canned(listing, "x", .Done { code: 2, errors: "Unsupported Method" })? == .Refused(.Unsupported)
+        assert canned(listing, "x", .Missing)? == .NeedsSevenZip { need: .Format }
+        assert all_below(INTO)?.is_empty()
+    }
+}
+
+/// A 7-Zip that fails with "Unsupported Method", and lists these codecs.
+layer Without(codecs: str): SevenZip {
+    fn installed() -> bool {
+        true
+    }
+
+    fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError } {
+        if args[0] == "i" {
+            let _ = sink(std.bytes.of_str(codecs).view_of())
+            return FINE
+        }
+        if args[0] == "l" {
+            let _ = sink(std.bytes.of_str("----------\nPath = a\nSize = 1\n").view_of())
+            return FINE
+        }
+        .Done { code: 2, errors: "ERROR: Unsupported Method : a" }
+    }
+}
+
+fn unsupported(name: str, codecs: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
+    std.sys.Fs.write("$ARCHIVE_DIR/$name", Vec.filled(4, 1))?
+    let job = Job { archive: "$ARCHIVE_DIR/$name", into: INTO.clone(), staging: "/staging" }
+    provide { Without(codecs.clone()) } { unpack(job) { _ => true }? }
+}
+
+test "a 7-Zip without RAR is told apart from a missing one and from damage" {
+    provide { std.sys.MemFs } {
+        let without = unsupported("x.rar", "Codecs:\n 0  ED     40202 BZip2\n")?
+        assert without == .NeedsSevenZip { need: .Rar }
+        assert (without.words() ?? "").contains("cannot unpack RAR")
+        assert unsupported("x.rar", "Codecs:\n    D     40305 Rar5\n")? == .Refused(.Unsupported)
+        assert unsupported("x.7z", "")? == .Refused(.Unsupported)
+    }
+}
+
+test "a big zip or xz goes to 7-Zip when it is there" {
+    provide { std.sys.MemFs } {
+        // The files are not real archives, so only 7-Zip can say what is in them.
+        assert canned(entries("Path = a\nSize = 1\n"), "x", FINE, "big.zip")? == .Unpacked { files: ["a"] }
+        assert canned("", "stream", FINE, "big.xz")? == .Unpacked { files: ["big"] }
+    }
+}
+
+test "without 7-Zip the message says why" {
+    provide { std.sys.MemFs } {
+        let seven = run("x.7z", Vec.filled(4, 1))?
+        assert seven == .NeedsSevenZip { need: .Format }
+        assert (seven.words() ?? "").contains("7-Zip is needed")
+        let big: Outcome = .NeedsSevenZip { need: .Size }
+        assert (big.words() ?? "").contains("too large to unpack without 7-Zip")
+    }
+}
+
+test "the next start removes only staging folders that are surely ours" {
+    provide { std.sys.MemFs } {
+        let ours = staging_folder("/p", "1")
+        let moved = staging_folder("/p", "2")
+        let empty = staging_folder("/p", "3")
+        for folder in [ours.clone(), moved.clone()] {
+            std.sys.Fs.make_dir_all("$folder/new")?
+            mark(folder)?
+        }
+        std.sys.Fs.make_dir_all("$moved/old")?
+        std.sys.Fs.write("$moved/old/0", std.bytes.of_str("the user's"))?
+        std.sys.Fs.make_dir_all(empty)?
+        std.sys.Fs.make_dir_all("/p/.bdownloader-unpack-theirs/new")?
+        std.sys.Fs.make_dir_all("/p/other/new")?
+        mark("/p/other")?
+        std.sys.Fs.symlink("/p/other", "/p/.bdownloader-unpack-link")?
+        let cleaned = clean_up_staging("/p")?
+        assert cleaned.kept == [moved.clone()]
+        let removed = cleaned.removed.clone()
+        removed.sort()
+        assert removed == [ours.clone(), empty.clone()]
+        assert std.sys.Fs.exists("$moved/old/0")? && std.sys.Fs.exists("/p/other/new")?
+        assert std.sys.Fs.exists("/p/.bdownloader-unpack-theirs/new")?
+    }
+}

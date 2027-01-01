@@ -5,6 +5,9 @@
 /// [[Sys]], which links libcurl. The package itself has no host access: it waits with the caller's
 /// `std.sys.Poll`.
 ///
+/// Without a proxy, it connects to a private address only if the request's permit allows that. curl's own
+/// choice of address is checked, after the name lookup.
+///
 /// It sends only what the request says. A user name in the address is not sent as a login.
 namespace bd.curl
 
@@ -120,6 +123,7 @@ fn Conn.start(request: bd.engine.Transfer.Request, options: Options) -> Conn
     let opened = Sys.open(
         std.bytes.of_str(url), std.bytes.of_str(headers), std.bytes.of_str(proxy), std.bytes.of_str(user),
         std.bytes.of_str(password), options.roots, options.connect_ms.to_i64(),
+        if request.permit.allows_private() { 1 } else { 0 },
     )
     let .Some(handle) = opened else {
         std.sys.Poll.close(mut poll) ?? ()
@@ -237,8 +241,15 @@ fn Conn.poll_fds(mut conn: Conn, fds: Vec<RawFd>, timeout_ns: u64) needs { std.s
 
 fn Conn.failure(conn: Conn) -> Failure needs { Sys } {
     let text: Vec<u8> = Vec.filled(256, 0)
-    let raw = RawErr { code: 0, tunnel_status: 0, verify: 0, proxy: 0 }
+    let raw = RawErr { code: 0, tunnel_status: 0, verify: 0, proxy: 0, private_address: 0 }
     let n = Sys.error(conn.handle, mut raw, mut text).to_u64()
     text.truncate(n)
-    Failure { code: raw.code, tunnel_status: raw.tunnel_status, verify: raw.verify, proxy: raw.proxy, text: decode(text) }
+    Failure {
+        code: raw.code
+        tunnel_status: raw.tunnel_status
+        verify: raw.verify
+        proxy: raw.proxy
+        private_address: raw.private_address != 0
+        text: decode(text)
+    }
 }

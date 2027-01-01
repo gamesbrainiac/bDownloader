@@ -1,0 +1,169 @@
+/// Compares a finished file with the checksum that the link gave. It reads the file in parts, so
+/// only one part is in memory, and it can stop between parts.
+namespace bd.engine
+
+/// The most bytes that are read and hashed at once.
+pub const CHECK_BYTES: u64 = 1_048_576
+
+/// Why a checksum cannot be compared. Nothing was read from the file.
+@derive(Copy, Eq)
+pub enum CheckError {
+    /// MD5 has no streaming form in Blood's standard library, so the whole file would have to be in
+    /// memory at once. It is refused until that exists.
+    Unsupported { algorithm: bd.model.Algorithm }
+    /// The expected value does not have two hexadecimal digits for each byte of the algorithm.
+    WrongLength { algorithm: bd.model.Algorithm, digits: u64 }
+    /// The expected value has a character that is not a hexadecimal digit.
+    NotHex
+    /// The file could not be opened or read.
+    Read
+}
+
+/// What the comparison found.
+@derive(Copy, Eq, Show)
+pub enum Checked {
+    /// The file has the expected digest. Letter case in the expected value does not matter.
+    Fits
+    Differs
+    /// `go_on` said no before the file was read to the end. Nothing is decided.
+    Stopped
+}
+
+/// The number of bytes of the digest.
+fn digest_len(algorithm: bd.model.Algorithm) -> u64 {
+    match algorithm {
+        .Md5 => 16,
+        .Sha1 => 20,
+        .Sha256 => 32,
+    }
+}
+
+/// The expected digest as bytes. It is refused if the algorithm cannot be streamed, if the value
+/// is not the length of its algorithm, or if it is not hexadecimal.
+fn expected_digest(c: bd.model.Checksum) -> Vec<u8> fails { CheckError } {
+    if c.algorithm == .Md5 {
+        fail .Unsupported { algorithm: .Md5 }
+    }
+    let digits = c.hex.len()
+    if digits != 2 * digest_len(c.algorithm) {
+        fail .WrongLength { algorithm: c.algorithm, digits }
+    }
+    std.enc.hex_decode_vec(c.hex) catch {
+        std.Malformed { .. } => fail .NotHex,
+    }
+}
+
+/// One part of the file, or the news that there are no more.
+enum Part {
+    Next(Vec<u8>)
+    End
+    Stopped
+}
+
+/// The size of the file, or `Read` if it cannot be looked at.
+fn size_of(path: str) -> u64 needs { std.sys.Fs } fails { CheckError } {
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail .Read }
+    stat.len
+}
+
+/// The file, open to read, or `Read` if it cannot be opened.
+fn open_for_check(path: str) -> std.os.Fd needs { std.sys.Fs } fails { CheckError } {
+    std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => fail .Read }
+}
+
+/// The next part of the file from byte `at`, unless `go_on` says no first.
+fn next_part(
+    fd: std.os.Fd,
+    size: u64,
+    at: u64,
+    go_on: |u64| -> bool,
+) -> Part needs { std.sys.Fs } fails { CheckError } {
+    if at >= size {
+        return .End
+    }
+    if !go_on(at) {
+        return .Stopped
+    }
+    let len = if size - at < CHECK_BYTES { size - at } else { CHECK_BYTES }
+    let bytes = std.sys.Fs.read_exact_at(fd, at, len) catch { std.sys.IoError { .. } => fail .Read }
+    .Next(bytes)
+}
+
+/// Whether the file at `path` has the digest of `expected`, for the algorithm that `expected`
+/// names. MD5 and malformed values are refused before the file is read.
+///
+/// `go_on` is asked before each part, with the byte where that part starts. If it says no, the
+/// check stops and says `Stopped`.
+pub fn check_file(
+    path: str,
+    expected: bd.model.Checksum,
+    go_on: |u64| -> bool,
+) -> Checked needs { std.sys.Fs } fails { CheckError } {
+    let want = expected_digest(expected)?
+    let size = size_of(path)?
+    let fd = open_for_check(path)?
+    defer std.sys.Fs.close_quiet(move fd)
+    match expected.algorithm {
+        .Sha1 => digest_sha1(fd, size, want, go_on)?,
+        .Sha256 => digest_sha256(fd, size, want, go_on)?,
+        .Md5 => fail .Unsupported { algorithm: .Md5 },
+    }
+}
+
+fn digest_sha256(
+    fd: std.os.Fd,
+    size: u64,
+    want: Vec<u8>,
+    go_on: |u64| -> bool,
+) -> Checked needs { std.sys.Fs } fails { CheckError } {
+    let h = std.crypto.Sha256.new()
+    let at: u64 = 0
+    loop {
+        match next_part(fd, size, at, go_on)? {
+            .Next(bytes) => {
+                at += bytes.len()
+                std.crypto.Sha256.update(mut h, bytes.view_of())
+            },
+            .End => {
+                let got = std.crypto.Sha256.finish(mut h)
+                return same(want.view_of(), got)
+            },
+            .Stopped => return .Stopped,
+        }
+    }
+}
+
+fn digest_sha1(
+    fd: std.os.Fd,
+    size: u64,
+    want: Vec<u8>,
+    go_on: |u64| -> bool,
+) -> Checked needs { std.sys.Fs } fails { CheckError } {
+    let h = std.crypto.Sha1.new()
+    let at: u64 = 0
+    loop {
+        match next_part(fd, size, at, go_on)? {
+            .Next(bytes) => {
+                at += bytes.len()
+                std.crypto.Sha1.update(mut h, bytes.view_of())
+            },
+            .End => {
+                let got = std.crypto.Sha1.finish(mut h)
+                return same(want.view_of(), got)
+            },
+            .Stopped => return .Stopped,
+        }
+    }
+}
+
+fn same(want: [u8], got: [u8]) -> Checked {
+    if want.len() != got.len() {
+        return .Differs
+    }
+    for i in 0..want.len() {
+        if want[i] != got[i] {
+            return .Differs
+        }
+    }
+    .Fits
+}

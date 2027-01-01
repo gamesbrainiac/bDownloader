@@ -1,0 +1,91 @@
+namespace acceptance.steps.link_grabber
+
+/// @when the user pastes `{}`
+pub fn user_pastes(mut w: World, text: str) {
+    w.paste(text)
+}
+
+/// @then the grabber has `{word}` and `{word}`
+pub fn has_both(mut w: World, first: str, second: str) fails { haemo.Mismatch } {
+    haemo.is_true("the grabber has exactly these two links", w.addresses() == [first.clone(), second.clone()])?
+}
+
+/// @then the grabber has `{word}`
+pub fn has_one(mut w: World, address: str) fails { haemo.Mismatch } {
+    haemo.is_true("the grabber has exactly this link", w.addresses() == [address.clone()])?
+}
+
+/// @then the grabber stays as it was and says that it found none
+pub fn stays_and_says_none(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("links, as before the paste", w.grabber.len(), 0)?
+    haemo.equal("packages, as before the paste", w.grabber.packages().len(), 0)?
+    let added = haemo.some("what the paste did", w.added.clone())?
+    haemo.equal("what the user is told", added.words(), "no links found")?
+}
+
+/// @given the user has pasted `{word}`
+pub fn user_has_pasted(mut w: World, address: str) fails { haemo.Mismatch } {
+    w.paste(address)
+    haemo.is_true("the grabber has the link", w.addresses() == [address.clone()])?
+}
+
+/// @given a finished download of `{word}`
+pub fn finished_download(mut w: World, address: str) fails { haemo.Mismatch } {
+    let d = bd.model.Download.new(.{ n: 1 }, bd.model.Link { url: address.clone(), source: .User })
+    haemo.is_true("it can start", (try d.apply(.Run)).is_ok())?
+    haemo.is_true("it can finish", (try d.apply(.Finish { checked: false })).is_ok())?
+    haemo.is_true("the download is finished", d.state.phase == (bd.model.Phase.Finished { checked: false }))?
+    w.downloads.push(move d)
+    w.subject = address.clone()
+}
+
+/// @then the grabber marks it as already downloaded and lets the user decide
+pub fn marked_and_kept(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let links = w.grabber.links()
+    haemo.equal("links in the grabber", links.len(), 1)?
+    let entry = links.get(0)?
+    haemo.equal("the link", entry.link.url, w.subject.clone())?
+    haemo.is_true("it is marked as already downloaded", entry.already_downloaded)?
+    // The user decides: the link waits, it can still be thrown out, and nothing was started.
+    haemo.equal("downloads in the list", w.downloads.len(), 1)?
+    let choice = w.grabber.clone()
+    choice.remove(entry.id)?
+    haemo.equal("links after the user throws it out", choice.len(), 0)?
+}
+
+/// @when the user pastes 5 MiB of text with 10,000 links
+pub fn pastes_large_text(mut w: World) needs { std.sys.Clock } {
+    let text = large_text(5 * 1024 * 1024, 10000)
+    let timer = std.time.Timer.start()
+    w.paste(text)
+    w.elapsed_ms = timer.elapsed_ms()
+}
+
+/// Prose of exactly `bytes` bytes with `links` different links spread through it.
+fn large_text(bytes: u64, links: u64) -> str {
+    let filler = "Some words before the next address, as in a long forum post (with brackets). "
+    let text = std.text.with_capacity(bytes)
+    let each = bytes / links
+    for i in 0..links {
+        let link = "https://files.test/file-$i.zip\n"
+        let start = text.len()
+        while text.len() - start + filler.len() + link.len() <= each {
+            text.push(filler)
+        }
+        text.push(link)
+    }
+    while text.len() < bytes {
+        text.push(" ")
+    }
+    text
+}
+
+/// @then all 10,000 are found within 2 seconds
+pub fn all_found_in_time(mut w: World) fails { haemo.Mismatch } {
+    let addresses = w.addresses()
+    haemo.equal("links found", addresses.len(), 10000)?
+    for i in 0..10000 {
+        haemo.equal("link $i", addresses[i], "https://files.test/file-$i.zip")?
+    }
+    haemo.is_true("the paste took ${w.elapsed_ms} ms, at most 2000", w.elapsed_ms <= 2000)?
+}

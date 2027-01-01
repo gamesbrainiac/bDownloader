@@ -12,17 +12,17 @@ The grabber SHALL find every HTTP and HTTPS link in text, whatever surrounds it.
 - **THEN** the grabber has `https://files.test/a.zip?x=1&y=2`
 
 #### Scenario: Text without links
-- **WHEN** the user pastes text without links
+- **WHEN** the user pastes `See you on Friday. Bring the files (and the cake) - http is not enough.`
 - **THEN** the grabber stays as it was and says that it found none
 
 #### Scenario: Same link twice
-- **GIVEN** a grabber that has `https://files.test/a.zip`
-- **WHEN** the same link is added again
-- **THEN** it is there once
+- **GIVEN** the user has pasted `https://files.test/a.zip`
+- **WHEN** the user pastes `https://files.test/a.zip`
+- **THEN** the grabber has `https://files.test/a.zip`
 
 #### Scenario: Link that is already downloaded
 - **GIVEN** a finished download of `https://files.test/a.zip`
-- **WHEN** the link is added again
+- **WHEN** the user pastes `https://files.test/a.zip`
 - **THEN** the grabber marks it as already downloaded and lets the user decide
 
 #### Scenario: Very large paste

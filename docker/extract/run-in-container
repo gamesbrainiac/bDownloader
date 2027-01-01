@@ -1,0 +1,154 @@
+#!/bin/sh
+# Unpacks every sample on a real file system, with real 7-Zip. Only /work can be written, and nothing
+# in it but the folder may change. The folder stays empty unless the archive is accepted.
+set -eu
+cd /samples
+bad=0
+count=0
+tab=$(printf '\t')
+snapshot() { find /work -path /work/out -prune -o -print | sort; }
+while IFS="$tab" read -r name want; do
+    count=$((count + 1))
+    mkdir -p /work/out
+    echo keep > /work/neighbour
+    before=$(snapshot)
+    got=$(/extract "/samples/$name" /work/out /work/staging bytes=104857600 entries=1000) || got="failed: exit $?"
+    after=$(snapshot)
+    left=$(cd /work/out && find . -mindepth 1 | sort | tr '\n' ' ')
+    problem=
+    case $got in "$want"*) ;; *) problem="wanted $want" ;; esac
+    [ "$before" = "$after" ] && [ "$(cat /work/neighbour)" = keep ] || problem="$problem; changed outside the folder"
+    case $got in
+        Outcome.Unpacked*) [ "$(cat /work/out/dir/a)" = fine ] || problem="$problem; wrong content" ;;
+        *) [ -z "$left" ] || problem="$problem; left $left" ;;
+    esac
+    if [ -n "$problem" ]; then
+        echo "FAIL $name: $got ($problem)"
+        bad=1
+    else
+        echo "ok   $name: $got"
+    fi
+    rm -rf /work/out /work/neighbour
+done < expected.tsv
+echo "$count samples"
+
+echo "--- zip and xz samples again, all through 7-Zip"
+for path in /samples/*.zip /samples/*.xz; do
+    name=${path##*/}
+    mkdir -p /work/out
+    echo keep > /work/neighbour
+    before=$(snapshot)
+    got=$(/extract "$path" /work/out /work/staging bytes=104857600 entries=1000 blood=0) || got="failed: exit $?"
+    [ "$before" = "$(snapshot)" ] && [ "$(cat /work/neighbour)" = keep ] || { echo "FAIL $name: changed outside"; bad=1; }
+    # Only the harmless one may be unpacked.
+    case $name:$got in
+        fine.tar.xz:Outcome.Unpacked*) echo "ok   $name: $got" ;;
+        *:Outcome.Unpacked* | *:failed*) echo "FAIL $name: $got"; bad=1 ;;
+        *)
+            left=$(cd /work/out && find . -mindepth 1 | tr '\n' ' ')
+            if [ -n "$left" ]; then echo "FAIL $name: left $left"; bad=1; else echo "ok   $name: $got"; fi
+            ;;
+    esac
+    rm -rf /work/out /work/neighbour
+done
+
+echo "--- archives made by 7-Zip"
+# check NAME WANTED ARGS...: unpacks /work/made/NAME and compares the start of the outcome.
+check() {
+    name=$1 want=$2
+    shift 2
+    rm -rf /work/out && mkdir -p /work/out
+    got=$(/extract "/work/made/$name" /work/out /work/staging "$@") || got="failed: exit $?"
+    left=$(cd /work/out && find . -mindepth 1 | sort | tr '\n' ' ')
+    case $got in "$want"*) ;; *) echo "FAIL $name $*: $got (wanted $want)"; bad=1; return ;; esac
+    case $got in
+        Outcome.Unpacked*) ;;
+        *) [ -z "$left" ] || { echo "FAIL $name: left $left"; bad=1; return; } ;;
+    esac
+    [ ! -e /work/staging ] || { echo "FAIL $name: staging is left"; bad=1; rm -rf /work/staging; return; }
+    echo "ok   $name $*: $got"
+}
+# No 7-Zip may be running once `extract` has returned.
+running() {
+    for p in /proc/[0-9]*; do
+        case $(cat "$p/comm" 2>/dev/null) in 7z | 7zz) echo "${p#/proc/}" ;; esac
+    done
+}
+
+mkdir -p /work/made /work/src/d
+cd /work/src
+printf 'one\n' > a.txt
+printf 'two\n' > d/b.txt
+head -c 3000000 /dev/urandom > r.bin
+ln -s /etc link
+7z a -bd -psecret /work/made/p.7z a.txt d >/dev/null
+7z a -bd -psecret -mhe=on /work/made/hidden.7z a.txt d >/dev/null
+7z a -bd -tzip -psecret /work/made/crypto.zip a.txt d >/dev/null
+7z a -bd -tzip -mem=AES256 -psecret /work/made/aes.zip a.txt d >/dev/null
+7z a -bd -snl /work/made/link.7z link a.txt >/dev/null
+7z a -bd -tzip -snl /work/made/link.zip link a.txt >/dev/null
+7z a -bd -v1m /work/made/parts.7z a.txt r.bin >/dev/null
+head -c 536870912 /dev/zero | 7z a -bd -si"zeros" /work/made/bomb.7z >/dev/null
+for i in $(seq 1001); do : > "f$i"; done
+7z a -bd /work/made/many.7z 'f*' >/dev/null
+rm f*
+cp /work/made/p.7z /work/made/@p.7z
+cp /work/made/p.7z '/work/made/-p *.7z'
+cd /samples
+
+for a in p.7z hidden.7z crypto.zip aes.zip @p.7z '-p *.7z'; do
+    check "$a" 'Outcome.Unpacked { files: [a.txt, d/b.txt] }' list=wrong list=secret
+    [ "$(cat /work/out/d/b.txt)" = two ] || { echo "FAIL $a: wrong content"; bad=1; }
+    check "$a" Outcome.NeedsPassword list=wrong list=alsowrong
+    check "$a" Outcome.NeedsPassword
+done
+check p.7z Outcome.Unpacked password=secret list=wrong
+check link.7z 'Outcome.Refused { 0: Refusal.Link'
+check link.zip 'Outcome.Refused { 0: Refusal.Link' blood=0
+check bomb.7z 'Outcome.OverLimit { limit: Limit.Size' bytes=104857600
+check bomb.7z 'Outcome.OverLimit { limit: Limit.Time' seconds=0
+check many.7z 'Outcome.OverLimit { limit: Limit.Entries' entries=1000
+check parts.7z.001 'Outcome.Unpacked { files: [a.txt, r.bin] }'
+cmp /work/out/r.bin /work/src/r.bin || { echo "FAIL parts: wrong content"; bad=1; }
+rm /work/made/parts.7z.002
+check parts.7z.001 Outcome.Damaged
+check bomb.7z Outcome.Cancelled cancel=1000000
+left=$(running)
+[ -z "$left" ] && echo "ok   cancel: no 7-Zip is left" || { echo "FAIL cancel: 7-Zip still runs: $left"; bad=1; }
+
+echo "--- the password in the process list"
+rm -rf /work/out && mkdir -p /work/out
+head -c 60000000 /dev/urandom > /work/src/big
+(cd /work/src && 7z a -bd -mx=1 -pHUNTER2secret /work/made/slow.7z big >/dev/null)
+rm /work/src/big
+/extract /work/made/slow.7z /work/out /work/staging password=HUNTER2secret >/work/result &
+seen=0 found=0
+while kill -0 $! 2>/dev/null; do
+    for p in $(running); do
+        line=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) || continue
+        [ -n "$line" ] && seen=1
+        case $line in *HUNTER2secret*) found=1 ;; esac
+    done
+done
+wait $!
+if [ $seen = 1 ] && [ $found = 0 ] && grep -q Unpacked /work/result; then
+    echo "ok   7-Zip ran, and its command line never held the password"
+else
+    echo "FAIL password: seen=$seen found=$found $(cat /work/result)"
+    bad=1
+fi
+
+echo "--- a kill during unpacking"
+rm -rf /work/out && mkdir -p /work/out /work/parent/not-ours
+printf x > /work/parent/not-ours/file
+/extract /work/made/slow.7z /work/out /work/parent/.bdownloader-unpack-1 password=HUNTER2secret >/dev/null &
+while [ -z "$(running)" ]; do :; done
+kill -9 $!
+wait $! || true
+sleep 2
+[ -z "$(running)" ] && echo "ok   7-Zip ended after its parent was killed" || { echo "FAIL 7-Zip outlived the kill"; bad=1; }
+[ -d /work/parent/.bdownloader-unpack-1 ] && [ -z "$(ls -A /work/out)" ] || { echo "FAIL kill: expected staging, empty folder"; bad=1; }
+echo "     $(/extract clean /work/parent)"
+[ ! -e /work/parent/.bdownloader-unpack-1 ] && [ -e /work/parent/not-ours/file ] \
+    && echo "ok   the next start removes the staging folder and nothing else" || { echo "FAIL clean"; bad=1; }
+exit $bad

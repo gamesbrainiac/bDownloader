@@ -1,0 +1,301 @@
+/// The steps of features/transfers/backends.feature and own_network.feature. The engine, the gate and the
+/// choice of the backend are the real ones. Only the two backends are simulated here: scripts/net-test
+/// checks that the real ones behave like this.
+namespace acceptance.steps.transfers
+
+const NET_FOLDER: str = "/from-the-network"
+const NET_URL: str = "https://files.test/film.bin"
+/// A server in the user's own network.
+const NAS_URL: str = "https://192.168.1.20/film.bin"
+const PROXY_HOST: str = "proxy.test"
+
+/// What the server offers when a client connects.
+@derive(Copy)
+pub struct Security {
+    /// The newest version of TLS, as in `12` for 1.2.
+    pub newest_tls: u64
+    /// Whether it refuses a client that has only TLS 1.3 with alert 40, and not with the clear alert 70.
+    pub unclear_refusal: bool = false
+    pub certificate_expired: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Backend { Native, Curl }
+
+@derive(Copy, Eq, Show)
+pub enum Resolver { Device, Proxy }
+
+/// A connection that was tried.
+@derive(Eq, Show)
+pub struct Connection {
+    pub backend: Backend
+    /// The host that was connected to: the server, or the proxy.
+    pub to: str
+}
+
+@derive(Eq, Show)
+pub struct Lookup {
+    pub by: Resolver
+    pub host: str
+}
+
+pub struct NetworkWorld {
+    pub security: Security
+    /// What the server has at the download's address and, after a redirect, in the user's network.
+    pub file: Vec<u8>
+    /// Whether the server redirects to [[NAS_URL]] instead of sending the file.
+    pub redirects: bool
+    pub proxy: Option<bd.engine.Transfer.Proxy>
+    pub proxy_refuses: bool
+    pub gate: bd.consent.Gate
+    pub download: Option<bd.model.Download>
+    pub connections: Vec<Connection>
+    pub lookups: Vec<Lookup>
+}
+
+pub fn NetworkWorld.new() -> NetworkWorld {
+    NetworkWorld {
+        security: .{ newest_tls: 13 }
+        file: content(3 * 65_536 + 17)
+        redirects: false
+        proxy: .None
+        proxy_refuses: false
+        gate: bd.consent.Gate.new()
+        download: .None
+        connections: []
+        lookups: []
+    }
+}
+
+/// Remembers what the simulated backends did on the network.
+shareable service NetLog {
+    fn connected(backend: Backend, to: str)
+    fn looked_up(by: Resolver, host: str)
+    fn connections() -> Vec<Connection>
+    fn lookups() -> Vec<Lookup>
+}
+
+layer NetLog.Memory: NetLog {
+    let tried: std.sync.Shared<std.sync.Mutex<Vec<Connection>>> = std.sync.Shared.new_mutex<Vec<Connection>>([])
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<Lookup>>> = std.sync.Shared.new_mutex<Vec<Lookup>>([])
+    fn connected(backend: Backend, to: str) {
+        std.sync.Shared.with_mutex(tried, |mut all: Vec<Connection>| { all.push(Connection { backend, to: to.clone() }) })
+    }
+    fn looked_up(by: Resolver, host: str) {
+        std.sync.Shared.with_mutex(asked, |mut all: Vec<Lookup>| { all.push(Lookup { by, host: host.clone() }) })
+    }
+    fn connections() -> Vec<Connection> { std.sync.Shared.with_mutex(tried, |mut all: Vec<Connection>| { all.clone() }) }
+    fn lookups() -> Vec<Lookup> { std.sync.Shared.with_mutex(asked, |mut all: Vec<Lookup>| { all.clone() }) }
+}
+
+/// Why the handshake of this backend with this server fails, as the real layers report it.
+fn handshake_error(backend: Backend, server: Security) -> Option<bd.engine.Transfer.Error> {
+    // Blood has only TLS 1.3, and curl has 1.2 and later.
+    if backend == .Native && server.newest_tls < 13 {
+        return .Some(if server.unclear_refusal { .HandshakeRefused } else { .NoTls13 })
+    }
+    if server.newest_tls < 12 { return .Some(.NotSecure) }
+    if server.certificate_expired { return .Some(.Certificate { detail: "expired" }) }
+    .None
+}
+
+/// A backend in front of the fake server: it looks up the name, connects, and agrees on TLS.
+layer Simulated(backend: Backend, server: Security, proxy_refuses: bool): bd.engine.Transfer needs { bd.engine.Transfer, NetLog } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let host = request.permit.host()
+        match request.proxy {
+            .None => {
+                NetLog.looked_up(.Device, host)
+                NetLog.connected(backend, host)
+            },
+            .Some(proxy) => {
+                if backend == .Native { fail .Invalid { detail: "the native layer cannot use a proxy" } }
+                NetLog.connected(backend, proxy.host)
+                if proxy_refuses { fail .Proxy { detail: "refused" } }
+                NetLog.looked_up(.Proxy, host)
+            },
+        }
+        if handshake_error(backend, server) is .Some(error) { fail error }
+        bd.engine.Transfer.open(request)?
+    }
+    ..
+}
+
+/// Puts the file on the fake server, in the user's network too, and the redirect if there is one.
+fn fill_server(net: NetworkWorld) needs { bd.engine.Transfer.FakeControl } {
+    bd.engine.Transfer.FakeControl.serve(NET_URL, .{ bytes: net.file.clone() })
+    bd.engine.Transfer.FakeControl.serve(NAS_URL, .{ bytes: net.file.clone() })
+    if net.redirects {
+        let location = bd.consent.Header { name: "Location", value: NAS_URL }
+        bd.engine.Transfer.FakeControl.plan(NET_URL, .Answer { head: .{ status: 302, headers: [location] } })
+    }
+}
+
+/// The user adds this link by hand.
+fn add_link(mut net: NetworkWorld, url: str) {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: url.clone(), source: .User })
+    net.gate.add_link(download.id.n, url)
+    net.download = .Some(download)
+}
+
+/// Downloads the link that was added, with the engine and both backends, and remembers what happened on
+/// the network.
+fn run_download(mut net: NetworkWorld) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    let download = haemo.some("the added link", net.download.clone())?
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
+    let fetch = bd.engine.Fetch.new(download, 0)
+    let gate = std.sync.Shared.new_mutex(net.gate.clone())
+    defer std.sync.Shared.release_mutex(move gate)
+    provide { NetLog.Memory } {
+        provide { bd.engine.Transfer.Fake } {
+            fill_server(net)
+            provide { Simulated(.Curl, net.security, net.proxy_refuses) } {
+                provide { bd.engine.CurlTransfer.Over } {
+                    provide { bd.engine.Transfer.Fake } {
+                        fill_server(net)
+                        provide { Simulated(.Native, net.security, net.proxy_refuses) } {
+                            provide { bd.engine.Transfer.Routed } {
+                                provide { bd.engine.Transfer.Through(net.proxy.clone()) } {
+                                    fetch.run(gate, .{ folder: NET_FOLDER, if_taken: .Number }) { _ => true }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        net.connections = NetLog.connections()
+        net.lookups = NetLog.lookups()
+    }
+    net.download = .Some(bd.engine.Fetch.into_download(move fetch))
+}
+
+fn phase(net: NetworkWorld) -> bd.model.Phase fails { haemo.Mismatch } {
+    haemo.some("the download", net.download.clone())?.state.phase
+}
+
+/// The download has finished, and its file has the server's bytes.
+fn has_the_servers_file(net: NetworkWorld) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the download has finished", phase(net)? is .Finished { .. })?
+    haemo.is_true("the file has the server's bytes", std.sys.Fs.read("$NET_FOLDER/film.bin")? == net.file)?
+}
+
+fn failed_with(net: NetworkWorld, words: str) fails { haemo.Mismatch } {
+    let .Failed { reason } = phase(net)? else {
+        fail haemo.Mismatch { what: "the download", want: "failed", got: "another state" }
+    }
+    haemo.equal("the reason", reason.words(), words)?
+}
+
+fn curl_connections(net: NetworkWorld) -> u64 {
+    net.connections.filter { c => c.backend == .Curl }.len()
+}
+
+/// @given a server with TLS 1.3
+pub fn server_with_tls13(mut w: World) { w.network.security = .{ newest_tls: 13 } }
+
+/// @given a server with TLS 1.2 only
+pub fn server_with_tls12(mut w: World) { w.network.security = .{ newest_tls: 12 } }
+
+/// @given a server with TLS 1.2 only that answers with a general handshake failure
+pub fn server_with_unclear_refusal(mut w: World) { w.network.security = .{ newest_tls: 12, unclear_refusal: true } }
+
+/// @given a server with TLS 1.1 only
+pub fn server_with_tls11(mut w: World) { w.network.security = .{ newest_tls: 11 } }
+
+/// @given a TLS 1.3 server with an expired certificate
+pub fn server_with_expired_certificate(mut w: World) {
+    w.network.security = .{ newest_tls: 13, certificate_expired: true }
+}
+
+/// @given an HTTP proxy for all hosts
+pub fn http_proxy(mut w: World) { w.network.proxy = .Some(.{ kind: .Http, host: PROXY_HOST, port: 3128 }) }
+
+/// @given a SOCKS5 proxy
+pub fn socks5_proxy(mut w: World) { w.network.proxy = .Some(.{ kind: .Socks5, host: PROXY_HOST, port: 1080 }) }
+
+/// @given a proxy that refuses connections
+pub fn proxy_that_refuses(mut w: World) {
+    w.network.proxy = .Some(.{ kind: .Http, host: PROXY_HOST, port: 3128 })
+    w.network.proxy_refuses = true
+}
+
+/// @when a file is downloaded
+pub fn a_file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    add_link(mut w.network, NET_URL)
+    run_download(mut w.network)?
+    haemo.is_true("the download has finished", phase(w.network)? is .Finished { .. })?
+}
+
+/// @when a file is requested
+pub fn a_file_is_requested(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    add_link(mut w.network, NET_URL)
+    run_download(mut w.network)?
+    haemo.is_true("a connection was tried", !w.network.connections.is_empty())?
+}
+
+/// @then libcurl is not used
+pub fn curl_not_used(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("connections by libcurl", curl_connections(w.network), 0)?
+}
+
+/// @then libcurl is used, and the file is identical to the server's
+pub fn curl_used_and_identical(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("connections by libcurl", curl_connections(w.network), 1)?
+    has_the_servers_file(w.network)?
+}
+
+/// @then the download fails with `{}`
+pub fn download_fails_with(mut w: World, words: str) fails { haemo.Mismatch } { failed_with(w.network, words)? }
+
+/// @then the download fails with `{}`, and libcurl is not tried
+pub fn fails_without_curl(mut w: World, words: str) fails { haemo.Mismatch } {
+    failed_with(w.network, words)?
+    haemo.equal("connections by libcurl", curl_connections(w.network), 0)?
+}
+
+/// @then libcurl is used, and every connection goes to the proxy
+pub fn curl_used_through_proxy(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("connections", w.network.connections, [Connection { backend: .Curl, to: PROXY_HOST }])?
+}
+
+/// @then the proxy resolves the host name, and this device does not look it up
+pub fn only_proxy_resolves(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("name lookups", w.network.lookups, [Lookup { by: .Proxy, host: "files.test" }])?
+}
+
+/// @then the download fails with `{}`, and no direct connection is made
+pub fn fails_without_direct_connection(mut w: World, words: str) fails { haemo.Mismatch } {
+    failed_with(w.network, words)?
+    for connection in w.network.connections { haemo.equal("connected to", connection.to, PROXY_HOST)? }
+}
+
+/// @when the user adds `{word}`, a file in their own network
+pub fn adds_link_to_own_server(mut w: World, url: str) {
+    add_link(mut w.network, url)
+}
+
+/// @then the file from that private address is downloaded
+pub fn private_file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    run_download(mut w.network)?
+    haemo.equal("connections", w.network.connections, [Connection { backend: .Native, to: "192.168.1.20" }])?
+    haemo.is_true("that address is private", bd.consent.is_private_host("192.168.1.20"))?
+    has_the_servers_file(w.network)?
+}
+
+/// @when a server on the internet redirects a download to an address in the user's network
+pub fn redirects_into_own_network(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    w.network.redirects = true
+    add_link(mut w.network, NET_URL)
+    run_download(mut w.network)?
+    haemo.equal("the server that redirects was asked", w.network.connections[0].to, "files.test")?
+}
+
+/// @then the download fails, and nothing is sent to that address
+pub fn fails_and_sends_nothing(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the download has failed", phase(w.network)? is .Failed { .. })?
+    for connection in w.network.connections {
+        haemo.is_false("connected to the private address", connection.to == "192.168.1.20")?
+    }
+}

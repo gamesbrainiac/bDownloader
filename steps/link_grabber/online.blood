@@ -1,0 +1,75 @@
+namespace acceptance.steps.link_grabber
+
+/// The file of the scenario "File is online".
+const FILE_ADDRESS: str = "https://files.test/debian-12.iso"
+
+/// @given a server with a 10 MiB file
+pub fn server_with_file(mut w: World) needs { bd.engine.Transfer.FakeControl } fails { haemo.Mismatch } {
+    let bytes: Vec<u8> = Vec.filled(10 * 1024 * 1024, 0)
+    haemo.equal("bytes in the file, 10 MiB", bytes.len(), 10485760)?
+    bd.engine.Transfer.FakeControl.serve(FILE_ADDRESS, bd.engine.Transfer.File { bytes })
+    w.subject = FILE_ADDRESS.clone()
+}
+
+/// @when its link is checked
+/// @when it is checked
+pub fn link_checked(mut w: World) needs { bd.engine.Transfer } fails { haemo.Mismatch } {
+    w.check_subject()?
+}
+
+/// @then the grabber shows its name, 10 MiB and `{word}`
+pub fn shows_file(mut w: World, state: str) fails { haemo.Mismatch, NotFound } {
+    let shown = haemo.some("what the grabber shows", w.check.checks.shown(w.grabber, w.subjects.get(0)?))?
+    haemo.equal("the name", shown.name, "debian-12.iso")?
+    haemo.equal("the size", shown.size, "10 MiB")?
+    haemo.equal("the state", shown.state, state.clone())?
+}
+
+/// @given a server that answers 404
+pub fn server_answers_404(mut w: World) needs { bd.engine.Transfer.FakeControl } {
+    w.subject = "https://files.test/gone.zip"
+    bd.engine.Transfer.FakeControl.plan(w.subject, .Answer { head: .{ status: 404 } })
+}
+
+/// @then the grabber shows `{word}`
+pub fn shows_state(mut w: World, state: str) fails { haemo.Mismatch, NotFound } {
+    let shown = haemo.some("what the grabber shows", w.check.checks.shown(w.grabber, w.subjects.get(0)?))?
+    haemo.equal("the state", shown.state, state.clone())?
+}
+
+/// @given a server that does not answer
+pub fn server_silent(mut w: World) needs { bd.engine.Transfer.FakeControl } {
+    w.subject = "https://files.test/silent.zip"
+    bd.engine.Transfer.FakeControl.plan(w.subject, .Fail { error: .TimedOut })
+}
+
+/// @then the grabber shows `{word}`, and the download can still be started
+pub fn shows_and_can_start(mut w: World, state: str) fails { haemo.Mismatch, NotFound } {
+    let id = w.subjects.get(0)?
+    let shown = haemo.some("what the grabber shows", w.check.checks.shown(w.grabber, id))?
+    haemo.equal("the state", shown.state, state.clone())?
+    // Started on a copy, so that the scenario's grabber stays as it is.
+    let grabber = w.grabber.clone()
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(1))
+    let entry = haemo.some("the link", grabber.link(id))?
+    let _ = grabber.start_package(entry.package, mut queue, 1)?
+    haemo.equal("downloads started", queue.downloads().len(), 1)?
+    haemo.equal("the download's address", queue.downloads()[0].link.url, w.subject.clone())?
+    haemo.is_true("it runs", queue.downloads()[0].state.phase == .Running)?
+}
+
+/// @given a link without a plugin whose answer is an HTML page
+pub fn link_to_page(mut w: World) needs { bd.engine.Transfer.FakeControl } {
+    w.subject = "https://files.test/get/42"
+    let headers: Vec<bd.consent.Header> = [bd.consent.Header { name: "Content-Type", value: "text/html; charset=utf-8" }]
+    bd.engine.Transfer.FakeControl.plan(w.subject, .Answer {
+        head: .{ status: 200, headers },
+        body: std.bytes.of_str("<!doctype html><title>Download</title>"),
+    })
+}
+
+/// @then the grabber says that it is a page and not a file
+pub fn says_page(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let shown = haemo.some("what the grabber shows", w.check.checks.shown(w.grabber, w.subjects.get(0)?))?
+    haemo.equal("what the grabber says", shown.state, "a page, not a file")?
+}

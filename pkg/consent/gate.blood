@@ -28,6 +28,9 @@ pub enum Refused {
     UnknownPlugin
     /// Only a user's link may carry a user name or password in its address.
     UserInfo
+    /// The address is in a private network, and the user did not add this link by hand, or a server on
+    /// the internet redirected to it.
+    PrivateAddress
 }
 
 /// Leave to make one request. Only `Gate.permit` can make one, and it cannot be copied or changed.
@@ -35,8 +38,15 @@ pub struct Permit {
     priv url: str
     priv host: str
     priv reason: Reason
+    priv allows_private: bool
 }
 
+/// Whether the request may connect to an address in a private network, such as the user's NAS.
+///
+/// The gate refuses addresses that it can see to be private. A name can lead to one too, so whoever
+/// connects has to check the address that it connects to, after the name lookup. Behind a proxy only the
+/// gate's check applies: the proxy looks up the names, and decides what it connects to.
+pub fn Permit.allows_private(p: Permit) -> bool { p.allows_private }
 pub fn Permit.url(p: Permit) -> str { p.url.clone() }
 pub fn Permit.host(p: Permit) -> str { p.host.clone() }
 pub fn Permit.reason(p: Permit) -> Reason { p.reason.clone() }
@@ -52,6 +62,8 @@ pub struct Activity {
 struct Link {
     id: u64
     url: str
+    /// Whether the user added it, and not a web page.
+    by_hand: bool
 }
 
 /// An account or plugin, and the hosts it may use.
@@ -143,8 +155,14 @@ pub fn Gate.restore(mut g: Gate, saved: str) fails { std.json.Bad } {
     g.records = std.json.decode<Vec<Record>>(saved)?
 }
 
+/// Adds a link that the user typed, pasted or chose. Only such a link may lead to a private network.
 pub fn Gate.add_link(mut g: Gate, id: u64, url: str) {
-    g.links.push(Link { id, url: url.clone() })
+    g.links.push(Link { id, url: url.clone(), by_hand: true })
+}
+
+/// Adds a link that a web page or a plugin gave, also if the user agreed to download it.
+pub fn Gate.add_page_link(mut g: Gate, id: u64, url: str) {
+    g.links.push(Link { id, url: url.clone(), by_hand: false })
 }
 
 /// The host of a URL without a trailing dot, with the port when it is not the scheme's own.
@@ -177,9 +195,10 @@ pub fn Gate.add_plugin(mut g: Gate, plugin: str, hosts: Vec<str>) {
     g.plugins.push(service(plugin, hosts))
 }
 
-fn Gate.check_link(g: Gate, id: u64, url: str) fails { Refused } {
+/// Whether the user added the link by hand.
+fn Gate.check_link(g: Gate, id: u64, url: str) -> bool fails { Refused } {
     for link in g.links {
-        if link.id == id && link.url == url { return }
+        if link.id == id && link.url == url { return link.by_hand }
     }
     fail Refused.LinkNotAdded
 }
@@ -190,17 +209,18 @@ fn parse_web_url(url: str) -> std.url.Url fails { Refused } {
     parsed
 }
 
-/// Whether the reason still holds, and covers a request to `target`.
-fn Gate.check(g: Gate, reason: Reason, target: std.url.Url) fails { Refused } {
+/// Fails unless the reason still holds and covers a request to `target`. Says whether it allows private
+/// addresses.
+fn Gate.check(g: Gate, reason: Reason, target: std.url.Url) -> bool fails { Refused } {
     let to = authority(target)
     match reason {
         .UserLink { link, url } => {
-            g.check_link(link, url)?
+            let by_hand = g.check_link(link, url)?
             if parse_web_url(url)?.text != target.text { fail Refused.NotTheLinksUrl }
-            return
+            return by_hand
         }
         .Plugin { plugin, link, url } => {
-            g.check_link(link, url)?
+            let _ = g.check_link(link, url)?
             let found = false
             let allowed = authority(parse_web_url(url)?) == to
             for known in g.plugins {
@@ -232,29 +252,40 @@ fn Gate.check(g: Gate, reason: Reason, target: std.url.Url) fails { Refused } {
         }
     }
     if target.userinfo != "" { fail Refused.UserInfo }
+    false
 }
 
-fn Gate.allow(mut g: Gate, move reason: Reason, url: str, target: std.url.Url) -> Permit {
+fn Gate.allow(
+    mut g: Gate,
+    move reason: Reason,
+    url: str,
+    target: std.url.Url,
+    allows_private: bool,
+) -> Permit fails { Refused } {
+    if !allows_private && is_private_host(target.host) { fail Refused.PrivateAddress }
     g.log.push(Activity { host: target.host.clone(), reason: reason.clone() })
-    Permit { url: url.clone(), host: target.host.clone(), reason }
+    Permit { url: url.clone(), host: target.host.clone(), reason, allows_private }
 }
 
 /// The only way to get a first `Permit`. Allowed requests go on the activity list.
 pub fn Gate.permit(mut g: Gate, move reason: Reason, url: str) -> Permit fails { Refused } {
     let target = parse_web_url(url)?
-    g.check(reason, target)?
-    g.allow(move reason, url, target)
+    let allows_private = g.check(reason, target)?
+    g.allow(move reason, url, target, allows_private)?
 }
 
 /// The permit for the address a server redirected a permitted request to. It keeps the reason.
 /// A user's link may be sent anywhere on the web; other reasons keep their limit on hosts.
+///
+/// Only a host that is itself sure to be private can send a request on to a private address. A name that
+/// the internet could have is not enough, because its address is not known here.
 pub fn Gate.redirect(mut g: Gate, permit: Permit, url: str) -> Permit fails { Refused } {
     let target = parse_web_url(url)?
     match permit.reason {
-        .UserLink { link, url: added } => g.check_link(link, added)?,
-        _ => g.check(permit.reason, target)?,
+        .UserLink { link, url: added } => { let _ = g.check_link(link, added)? },
+        _ => { let _ = g.check(permit.reason, target)? },
     }
-    g.allow(permit.reason.clone(), url, target)
+    g.allow(permit.reason.clone(), url, target, permit.allows_private && is_private_host(permit.host))?
 }
 
 /// The activity list, oldest first. It is kept in memory only.

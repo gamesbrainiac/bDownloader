@@ -1,0 +1,302 @@
+/// Runs `bd.engine.Transfer.Routed` over the real native and curl layers. Started by docker/net/route/run.
+/// Arguments: the CA file, and `servers` (against docker/fakehost) or `reach` (without a network).
+namespace route_check
+
+const PLAIN: str = "http://127.0.0.1:18080"
+const PROXY_LOG: str = "http://127.0.0.1:18181/log"
+
+/// The only CA that the fake host's certificates are checked against.
+layer OnlyThisCa(pem: Vec<u8>): std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        .Pem { bytes: std.bytes.Bytes.from_vec(pem.clone()) }
+    }
+}
+
+/// What the layers did since the last `start`.
+shareable service Watch {
+    fn start()
+    fn native_asked()
+    fn curl_asked()
+    fn looked_up()
+    /// Requests to the native layer and to curl, and name lookups by the native layer.
+    fn counts() -> (u64, u64, u64)
+}
+
+layer Watch.Live: Watch {
+    let native: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let curl: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let lookups: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn start() {
+        native.store(0, .SeqCst)
+        curl.store(0, .SeqCst)
+        lookups.store(0, .SeqCst)
+    }
+    fn native_asked() { let _ = native.fetch_add(1, .SeqCst) }
+    fn curl_asked() { let _ = curl.fetch_add(1, .SeqCst) }
+    fn looked_up() { let _ = lookups.fetch_add(1, .SeqCst) }
+    fn counts() -> (u64, u64, u64) { (native.load(.SeqCst), curl.load(.SeqCst), lookups.load(.SeqCst)) }
+}
+
+layer WatchedNative: bd.engine.Transfer needs { bd.engine.Transfer, Watch } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        Watch.native_asked()
+        bd.engine.Transfer.open(request)?
+    }
+    ..
+}
+
+layer WatchedCurl: bd.engine.CurlTransfer needs { bd.engine.CurlTransfer, Watch } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        Watch.curl_asked()
+        bd.engine.CurlTransfer.open(request)?
+    }
+    ..
+}
+
+layer WatchedLookup: http.HostLookup needs { http.HostLookup, Watch } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        Watch.looked_up()
+        http.HostLookup.resolve(host)?
+    }
+}
+
+/// A name server that answers with a public address first, and with this device's own from then on.
+layer ChangingLookup: http.HostLookup {
+    let asked: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn resolve(_host: str) -> Vec<str> fails { http.FetchError } {
+        if asked.fetch_add(1, .SeqCst) == 0 { ["1.1.1.1"] } else { ["127.0.0.1"] }
+    }
+}
+
+@derive(Copy)
+struct Report {
+    failed: u64
+}
+
+fn Report.check(mut r: Report, name: str, ok: bool, got: str) needs { std.sys.Stdio } {
+    if !ok { r.failed += 1 }
+    std.sys.Stdio.write_out(if ok { "ok   $name\n" } else { "FAIL $name: $got\n" }) ?? ()
+}
+
+/// How a transfer ended.
+struct Got {
+    status: u16
+    location: str
+    body: Vec<u8>
+    error: Option<bd.engine.Transfer.Error>
+}
+
+fn Got.text(got: Got) -> str { "HTTP ${got.status}, ${got.body.len()} bytes, ${std.text.show(got.error)}" }
+
+fn Got.fine(got: Got) -> bool { got.status == 200 && got.error is .None }
+
+/// Whether the layer refused the address, as opposed to trying it.
+fn Got.refused_private(got: Got) -> bool {
+    got.error == .Some(.Invalid { detail: "the host is in a private network" })
+}
+
+/// Whether the name was found, and connecting then failed.
+fn Got.tried(got: Got) -> bool {
+    let .Some(.Connect { detail }) = got.error else { return false }
+    !detail.contains("resolve") && !detail.contains("not found")
+}
+
+/// Who gave the link.
+@derive(Copy, Eq)
+enum From { User, Page }
+
+fn permit(mut gate: bd.consent.Gate, url: str, from: From) -> bd.consent.Permit fails { bd.consent.Refused } {
+    if from == .User { gate.add_link(1, url) } else { gate.add_page_link(1, url) }
+    gate.permit(.UserLink { link: 1, url: url.clone() }, url)?
+}
+
+fn request(url: str, from: From) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let gate = bd.consent.Gate.new()
+    bd.engine.Transfer.Request.new(permit(mut gate, url, from)?)
+}
+
+fn through(kind: bd.engine.Transfer.ProxyKind, port: u16, url: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let r = request(url, .User)?
+    r.proxy = .Some(.{ kind, host: "127.0.0.1", port })
+    r
+}
+
+fn fetch(r: bd.engine.Transfer.Request) -> Got needs { bd.engine.Transfer } {
+    let got = Got { status: 0, location: "", body: [], error: .None }
+    try {
+        let (head, body) = bd.engine.Transfer.open(r)?
+        defer bd.engine.Transfer.close(move body)
+        got.status = head.status
+        got.location = head.redirect(r.permit.url()) ?? ""
+        while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) { got.body.push_bytes(part) }
+    } catch {
+        e => { got.error = .Some(e) }
+    }
+    got
+}
+
+fn words(url: str) -> str needs { bd.engine.Transfer } fails { bd.consent.Refused } {
+    std.text.from_utf8(fetch(request(url, .User)?).body) ?? ""
+}
+
+/// Fetches, and says how often each layer was asked for it.
+fn watched(r: bd.engine.Transfer.Request) -> (Got, u64, u64) needs { bd.engine.Transfer, Watch } {
+    Watch.start()
+    let got = fetch(r)
+    let (native, curl, _) = Watch.counts()
+    (got, native, curl)
+}
+
+/// The requests that the fake host got since its log was emptied. Asking is not one of them.
+fn nothing_sent(mut r: Report, name: str) needs { bd.engine.Transfer, std.sys.Stdio } fails { bd.consent.Refused } {
+    let log = words("$PLAIN/log")?
+    r.check("$name: nothing was sent to the server", log.contains("\"requests\":[]"), log)
+}
+
+const SIZE: u64 = 1_000_000
+
+/// The TLS cases of "Backend choice".
+fn servers(mut r: Report) needs { bd.engine.Transfer, Watch, std.sys.Stdio } fails { bd.consent.Refused } {
+    let want = words("$PLAIN/sha256/$SIZE/a.bin")?.trim()
+    for (name, port, natives, curls) in [
+        ("TLS 1.3", 18443u64, 1u64, 0u64),
+        ("TLS 1.2 only", 18444, 1, 1),
+        ("TLS 1.2 only, again", 18444, 0, 1),
+        ("alert 40", 18449, 1, 1),
+        ("alert 40, again", 18449, 0, 1),
+        ("TLS 1.3, after the others", 18443, 1, 0),
+    ] {
+        let (got, native, curl) = watched(request("https://localhost:$port/files/$SIZE/a.bin", .User)?)
+        r.check("$name: the file is right", got.fine() && std.enc.hex_str(std.crypto.sha256(got.body)) == want, got.text())
+        r.check("$name: native $natives, curl $curls", native == natives && curl == curls, "native $native, curl $curl")
+    }
+    let (old, _, _) = watched(request("https://localhost:18445/files/10/a.bin", .User)?)
+    r.check("TLS 1.1 only: not secure", old.error is .Some(.NotSecure), old.text())
+    for (name, port, curls) in [
+        ("TLS 1.3, expired", 18446u64, 0u64),
+        ("TLS 1.3, unknown CA", 18447, 0),
+        ("TLS 1.3, wrong host", 18448, 0),
+        ("TLS 1.2, expired", 18450, 1),
+        ("TLS 1.2, unknown CA", 18451, 1),
+        ("TLS 1.2, wrong host", 18452, 1),
+    ] {
+        let (got, native, curl) = watched(request("https://localhost:$port/files/10/a.bin", .User)?)
+        r.check("$name: certificate", got.error is .Some(.Certificate { .. }), got.text())
+        r.check("$name: curl $curls", native == 1 && curl == curls, "native $native, curl $curl")
+    }
+}
+
+fn proxies(mut r: Report) needs { bd.engine.Transfer, Watch, std.sys.Stdio } fails { bd.consent.Refused } {
+    for (name, kind, port) in [("HTTP proxy", bd.engine.Transfer.ProxyKind.Http, 18128u16), ("SOCKS5 proxy", .Socks5, 18180)] {
+        // Only the proxy can look up `tls`. The server has TLS 1.3, so without a proxy it would be native.
+        let _ = words("$PROXY_LOG/reset")?
+        let (got, native, curl) = watched(through(kind, port, "https://tls:8443/files/1000/a.bin")?)
+        r.check("$name: curl gets the file", got.fine() && native == 0 && curl == 1, "${got.text()}, native $native, curl $curl")
+        let (_, _, lookups) = Watch.counts()
+        let log = words(PROXY_LOG)?
+        let once = log.split("\"host\"").len() == 2 && log.contains("\"resolvedBy\":\"proxy\"")
+        r.check("$name: it looked the name up, once", once && lookups == 0, "$log, $lookups lookups here")
+        // These can be reached directly, so a second try without the proxy would show in the log.
+        let _ = words("$PLAIN/log/reset")?
+        for url in ["https://localhost:18443/files/10/a.bin", "$PLAIN/files/10/a.bin"] {
+            let (down, direct, _) = watched(through(kind, 1, url)?)
+            r.check("$name is down: proxy error", down.error is .Some(.Proxy { .. }) && direct == 0, "${down.text()}, native $direct")
+        }
+        nothing_sent(mut r, "$name is down")?
+    }
+}
+
+/// `nas.test` is a name for this device, which only the name lookup shows.
+const NAS: str = "http://nas.test:18080"
+
+/// The checks are the same for each backend.
+fn own_network(mut r: Report, backend: str) needs { bd.engine.Transfer, std.sys.Stdio } fails { bd.consent.Refused } {
+    for url in ["$NAS/files/1000/a.bin", "$PLAIN/files/1000/a.bin"] {
+        let mine = fetch(request(url, .User)?)
+        r.check("$backend, $url: the user's link works", mine.fine() && mine.body.len() == 1000, mine.text())
+    }
+    let _ = words("$PLAIN/log/reset")?
+    let theirs = fetch(request("$NAS/files/1000/a.bin", .Page)?)
+    r.check("$backend: a page's link is refused", theirs.refused_private(), theirs.text())
+    nothing_sent(mut r, "$backend, a page's link")?
+
+    let gate = bd.consent.Gate.new()
+    let first = bd.engine.Transfer.Request.new(permit(mut gate, "$NAS/redirect/1/files/10/a.bin", .User)?)
+    let moved = fetch(first)
+    r.check("$backend: the server redirects", moved.status == 302 && !moved.location.is_empty(), moved.text())
+    let _ = words("$PLAIN/log/reset")?
+    let next = gate.redirect(first.permit, moved.location)?
+    let followed = fetch(bd.engine.Transfer.Request.new(next))
+    r.check("$backend: a redirect to a private address is refused", followed.refused_private(), followed.text())
+    nothing_sent(mut r, "$backend, a redirect")?
+}
+
+/// Names that docker/net/route/run gives an address in each kind of private network, or a public one. The
+/// variable's ending is empty for IPv4 and `6` for IPv6.
+fn ranges(mut r: Report, backend: str, ending: str) needs { bd.engine.Transfer, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    let private = (std.sys.Env.var("PRIVATE$ending") ?? "").split(" ")
+    r.check("$backend: private addresses were given", private.len() > 10, "${private.len()}")
+    for name in private {
+        let got = fetch(request("http://$name.private.test:18080/", .Page)?)
+        r.check("$backend refuses private address $name", got.refused_private(), got.text())
+    }
+    for name in (std.sys.Env.var("PUBLIC$ending") ?? "").split(" ") {
+        let got = fetch(request("http://$name.public.test:18080/", .Page)?)
+        r.check("$backend tries public address $name", got.tried(), got.text())
+    }
+}
+
+/// Runs a check with curl alone.
+layer OnlyCurl: bd.engine.Transfer needs { bd.engine.CurlTransfer } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } { bd.engine.CurlTransfer.open(request)? }
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        bd.engine.CurlTransfer.read(mut body, max_bytes)?
+    }
+    fn close(move body: bd.engine.Transfer.Body) { bd.engine.CurlTransfer.close(move body) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, bd.consent.Refused } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bd.curl.Sys, Watch.Live } {
+        let args = std.os.args()
+        let roots = std.sys.Fs.read(args[0])?
+        let r = Report { failed: 0 }
+        let reach = args[1] == "reach"
+        // As the app is wired, with the test CA and with layers that count.
+        provide { bd.curl.Live(.{ roots: roots.clone() }) } {
+            provide { bd.engine.CurlTransfer.Over, WatchedCurl } {
+                provide { OnlyCurl } {
+                    if reach { ranges(mut r, "curl", "")? } else { own_network(mut r, "curl")? }
+                }
+                provide { OnlyThisCa(roots), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, WatchedLookup } {
+                    provide { http.Client.Reactor(bd.net.own_network_config()) } {
+                        provide { bd.net.OwnNetwork.Over } {
+                            provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(.{}), WatchedNative } {
+                                provide { bd.engine.Transfer.Routed } {
+                                    if reach {
+                                        ranges(mut r, "native", "")?
+                                        ranges(mut r, "native", "6")?
+                                    } else {
+                                        servers(mut r)?
+                                        proxies(mut r)?
+                                        own_network(mut r, "native")?
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if reach {
+                    provide { tls.Disabled, ChangingLookup, http.Client.Reactor(bd.net.reactor_config()), bd.net.OwnNetwork.Over, bd.net.Native(.{}) } {
+                        let got = fetch(request("http://changing.test:18080/", .Page)?)
+                        r.check("an address that changes after the check is not used", got.tried(), got.text())
+                    }
+                }
+            }
+        }
+        std.sys.Stdio.write_out("${r.failed} failed\n")?
+        if r.failed == 0 { 0 } else { 1 }
+    }
+}

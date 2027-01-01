@@ -1,4 +1,12 @@
 Package {
     name: "bd.extract"
-    caps: [.Fs, .Process]
+    // The file system is reached through the `std.sys.Fs` service, which the caller provides.
+    caps: []
+    // A test stands in for the file system to make a move fail.
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "xz", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
 }

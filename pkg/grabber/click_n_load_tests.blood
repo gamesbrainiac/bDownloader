@@ -1,0 +1,166 @@
+namespace bd.grabber
+
+priv const KEY: str = "31323334353637383930393837363534"
+
+priv fn encrypted_body(jk: str, crypted: str) -> Vec<u8> {
+    let body = "crypted="
+    std.url.encode_form(mut body, crypted)
+    body.push("&jk=")
+    std.url.encode_form(mut body, jk)
+    std.bytes.of_str(body)
+}
+
+priv fn refusal_of(method: str, path: str, body: [u8]) -> Option<CnlRefusal> {
+    let found: Option<CnlRefusal> = .None
+    try {
+        let _ = cnl_read(method, path, body)?
+    } catch {
+        r => found = .Some(r),
+    }
+    found
+}
+
+priv fn open(plain: [u8]) -> Option<Vec<str>> {
+    let links: Option<Vec<str>> = try read_decrypted(plain)
+    links
+}
+
+/// The request for the worked example of the notes, which was made with `openssl enc`.
+priv fn example(crypted: str) -> Vec<u8> {
+    // The `+` of the base64 is not escaped, so form decoding makes a space of it.
+    std.bytes.of_str("crypted=$crypted&jk=function+f%28%29%7B+return+%27$KEY%27%3B%7D&package=Pack&passwords=one%0Atwo&source=files.test")
+}
+
+test "the worked examples of the notes are decrypted, with zero and PKCS#7 padding, and keep their details" {
+    for crypted in [
+        "jPSg6j5KLMF3DzEiDbO5f8oVJWJnymgJUzqnqCIkeeiAN6IBFJDF1cTEYeM9BPuBc4/z/PaZ/e0ZWcDhs+4iuA==",
+        "jPSg6j5KLMF3DzEiDbO5f8oVJWJnymgJUzqnqCIkeeiAN6IBFJDF1cTEYeM9BPuBrGAA3RCH0W94iLdf294sVw==",
+    ] {
+        let action = cnl_read("POST", "/flash/addcrypted2", example(crypted)) catch { r => {
+            assert false
+            return
+        } }
+        let .Add(batch) = action else {
+            assert false
+            return
+        }
+        assert batch.links == ["https://files.test/a.zip", "https://files.test/b.zip"]
+        assert batch.details.package == .Some("Pack")
+        assert batch.details.passwords == ["one", "two"]
+        assert batch.details.source == .Some("files.test")
+    }
+}
+
+test "only a function that returns one literal of 32 hex digits is accepted" {
+    let crypted = "AAAAAAAAAAAAAAAAAAAAAA=="
+    for ok in [
+        "function f(){ return '$KEY';}",
+        " function f ( ) {return \"$KEY\"}\r\n",
+    ] {
+        // The key is read, and then the zero block does not decrypt to text with it.
+        assert refusal_of("POST", "/flash/addcrypted2", encrypted_body(ok, crypted)) == .Some(.NotText)
+    }
+    for bad in [
+        "function f(){ return '$KEY'.split('').reverse().join('');}",
+        "function f(){ return '3132' + '$KEY';}",
+        "function f(){ alert(1); return '$KEY';}",
+        "function f(){ return '$KEY';} alert(1)",
+        "function f(){ return '$KEY';}}",
+        "functionf(){ return '$KEY';}",
+        "function g(){ return '$KEY';}",
+        "function f(x){ return '$KEY';}",
+        "function f(){ return '$KEY\";}",
+        "function f(){ return '3132';}",
+        "function f(){ return 'zz323334353637383930393837363534';}",
+        "function f(){ return 'é1323334353637383930393837363534';}",
+        "'$KEY'",
+        "",
+    ] {
+        assert refusal_of("POST", "/flash/addcrypted2", encrypted_body(bad, crypted)) == .Some(.UnsupportedKey)
+    }
+}
+
+test "damaged ciphertext is refused" {
+    let jk = "function f(){ return '$KEY';}"
+    for bad in ["", "AAAA", "not base64!", "AAAAAAAAAAAAAAAAAAAAAAA="] {
+        assert refusal_of("POST", "/flash/addcrypted2", encrypted_body(jk, bad)) == .Some(.BadCrypted)
+    }
+}
+
+test "plain links come with their details" {
+    let body = std.bytes.of_str("urls=https%3A%2F%2Ffiles.test%2Fa%0A%0A+https%3A%2F%2Ffiles.test%2Fb+&package=My+pack&passwords=one%0D%0Atwo&source=files.test&extra=1")
+    let action = cnl_read("POST", "/flash/add", body) catch { r => {
+        assert false
+        return
+    } }
+    let .Add(batch) = action else {
+        assert false
+        return
+    }
+    assert batch.links == ["https://files.test/a", "https://files.test/b"]
+    assert batch.details.package == .Some("My pack")
+    assert batch.details.passwords == ["one", "two"]
+    assert batch.details.source == .Some("files.test")
+}
+
+test "limits and bad requests are refused with a reason" {
+    assert refusal_of("POST", "/flash/add", std.bytes.of_str("urls=%0A")) == .Some(.NoLinks)
+    assert refusal_of("POST", "/flash/add", std.bytes.of_str("a=1")) == .Some(.Missing { field: "urls" })
+    assert refusal_of("POST", "/flash/add", std.bytes.of_str("urls=%zz")) == .Some(.BadForm)
+    assert refusal_of("POST", "/flash/add", std.bytes.of_str("urls=%ff")) == .Some(.BadForm)
+    assert refusal_of("POST", "/flash/addcrypted", std.bytes.of_str("")) == .Some(.UnknownRequest)
+    assert refusal_of("PUT", "/flash/add", std.bytes.of_str("")) == .Some(.UnknownRequest)
+    let many = "urls="
+    for _ in 0..10001 {
+        many.push("a%0A")
+    }
+    assert refusal_of("POST", "/flash/add", std.bytes.of_str(many)) == .Some(.FieldTooLong { field: "urls" })
+    let long = "urls=a&package="
+    for _ in 0..256 {
+        long.push("p")
+    }
+    assert refusal_of("POST", "/flash/add", std.bytes.of_str(long)) == .Some(.FieldTooLong { field: "package" })
+    assert cnl_refusal_reply(.NoLinks).body == "failed The page sent no links.\r\n"
+}
+
+test "padding is removed, and data that is not text is refused" {
+    assert open(std.bytes.of_str("a\r\nb\0\0\0")) == .Some(["a", "b"])
+    assert open(std.bytes.of_str("ab\u{2}\u{2}")) == .Some(["ab"])
+    assert open(std.bytes.of_str("a\u{1}b")).is_none()
+    assert open(std.bytes.of_str("\0\0\0")).is_none()
+    let noise: Vec<u8> = [0xff, 0xfe, 0x00, 0x10]
+    assert open(noise).is_none()
+}
+
+test "random encrypted links and random bodies are refused or read, without a trap" {
+    let rng = std.rand.seeded(9666)
+    let jk = "function f(){ return '$KEY';}"
+    for _ in 0..200 {
+        let bytes: Vec<u8> = []
+        for _ in 0..rng.below(80) {
+            bytes.push(rng.below(256).to_u8())
+        }
+        let crypted = std.enc.base64_str(bytes, .Standard)
+        let found = refusal_of("POST", "/flash/addcrypted2", encrypted_body(jk, crypted))
+        assert found.is_some()
+        if bytes.is_empty() || bytes.len() % 16 != 0 {
+            assert found == .Some(.BadCrypted)
+        }
+        let _ = refusal_of("POST", "/flash/addcrypted2", bytes)
+        let _ = open(bytes)
+    }
+}
+
+test "the grabber gets a page's package name and passwords" {
+    let sent = CnlBatch {
+        links: ["https://files.test/a.zip"],
+        details: CnlDetails { package: .Some("Holiday"), passwords: ["one", "two"], source: .None },
+    }
+    let g = Grabber.new()
+    let _ = g.add(sent.to_grabber("files.test"), [])
+    let packages = g.packages()
+    assert packages.len() == 1
+    assert packages[0].name == "Holiday"
+    assert packages[0].password == .Some("one")
+    assert g.passwords(packages[0].id) == ["one", "two"]
+}

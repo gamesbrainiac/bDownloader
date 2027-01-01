@@ -1,0 +1,97 @@
+namespace bd.consent
+
+fn host_of(url: str) -> str fails { std.Malformed } {
+    std.url.parse(url)?.host
+}
+
+test "addresses that the internet does not route are private, however they are written" {
+    for host in [
+        "0.0.0.0", "10.1.2.3", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.169.254", "172.16.0.1",
+        "172.31.255.255", "192.0.0.1", "192.0.2.1", "192.88.99.1", "192.168.1.1", "198.18.0.1", "198.19.0.1",
+        "198.51.100.1", "203.0.113.1", "224.0.0.1", "255.255.255.255", "127.1", "0x7f.0.0.1", "2130706433", "127.0.0.1.",
+        "[::]", "[::1]", "[::10.0.0.1]", "[::ffff:10.0.0.1]", "[::ffff:8.8.8.8]", "[::ffff:0:8.8.8.8]", "[64:ff9b::a00:1]",
+        "[64:ff9b:1::1]", "[100::1]", "[2001::1]", "[2001:2::1]", "[2001:10::1]", "[2001:2f::1]", "[2001:db8::1]",
+        "[2002:a00:1::1]", "[fc00::1]", "[fdff::1]", "[fe80::1]", "[fec0::1]", "[ff02::1]",
+    ] {
+        assert is_private_host(host_of("http://$host:81/a")?)
+    }
+    for host in [
+        "1.1.1.1", "9.255.255.255", "11.0.0.1", "100.63.0.1", "100.128.0.1", "126.0.0.1", "169.253.0.1", "172.15.0.1",
+        "172.32.0.1", "192.0.1.1", "192.167.0.1", "192.169.0.1", "198.17.0.1", "198.20.0.1", "223.255.255.255",
+        "[2606:4700::1111]", "[2001:1::1]", "[2001:30::1]", "[2001:db9::1]", "[2003::1]", "[2a00:1450::1]",
+    ] {
+        assert !is_private_host(host_of("http://$host:81/a")?)
+    }
+}
+
+test "names that only a private network has are private" {
+    for host in ["localhost", "LOCALHOST.", "nas", "a.localhost", "nas.local", "nas.local.", "x.internal", "nas.home.arpa", "router.lan"] {
+        assert is_private_host(host_of("http://$host/a")?)
+    }
+    for host in ["files.test", "local.files.test", "notlocal.test", "10.0.0.1.files.test", "mylan.org", "xn--lan-x.org"] {
+        assert !is_private_host(host_of("http://$host/a")?)
+    }
+}
+
+const PAGE: u64 = 1
+const HAND: u64 = 2
+
+/// A permit for this link, which the user added (`HAND`) or a page gave (`PAGE`).
+fn link_permit(mut gate: Gate, id: u64, url: str) -> Permit fails { Refused } {
+    if id == HAND { gate.add_link(id, url) } else { gate.add_page_link(id, url) }
+    gate.permit(.UserLink { link: id, url: url.clone() }, url)?
+}
+
+test "only a link that the user added by hand may lead to the user's own network" {
+    let gate = Gate.new()
+    let refused: Option<Refused> = try {
+        let _ = link_permit(mut gate, PAGE, "http://192.168.1.20/a")?
+        .None
+    } catch { why => .Some(why) }
+    assert refused == .Some(.PrivateAddress)
+    assert gate.activity().is_empty()
+    assert link_permit(mut gate, HAND, "http://192.168.1.20/a")?.allows_private()
+    // The name may have a private address, so the layers have to know too.
+    assert link_permit(mut gate, HAND, "http://files.test/a")?.allows_private()
+    assert !link_permit(mut gate, PAGE, "http://files.test/a")?.allows_private()
+}
+
+test "plugins, accounts and consents may not use the user's own network" {
+    let gate = Gate.new()
+    gate.add_link(HAND, "http://nas.local/a")
+    gate.add_plugin("plug", ["10.0.0.1", "api.plug.test"])
+    gate.add_account("acc", ["10.0.0.1", "api.test"])
+    gate.declare(Consent { id: "c", purpose: "p", recipient: "stats.test", version: 1 })
+    gate.answer("c", .Yes, 1)?
+    let plugin: Reason = .Plugin { plugin: "plug", link: HAND, url: "http://nas.local/a" }
+    for (reason, url) in [
+        (plugin.clone(), "http://nas.local/a"),
+        (plugin.clone(), "http://10.0.0.1/"),
+        (Reason.Account { account: "acc" }, "https://10.0.0.1/"),
+    ] {
+        let refused: Option<Refused> = try {
+            let _ = gate.permit(reason.clone(), url)?
+            .None
+        } catch { why => .Some(why) }
+        assert refused == .Some(.PrivateAddress)
+    }
+    assert !gate.permit(plugin.clone(), "http://api.plug.test/")?.allows_private()
+    assert !gate.permit(.Account { account: "acc" }, "https://api.test/")?.allows_private()
+    assert !gate.permit(.Consented { consent: "c" }, "https://stats.test/")?.allows_private()
+}
+
+test "a redirect reaches the user's own network only from there" {
+    let gate = Gate.new()
+    let public = link_permit(mut gate, HAND, "http://files.test/a")?
+    assert redirected(mut gate, public, "http://192.168.1.1/admin") == .Some(.PrivateAddress)
+    assert redirected(mut gate, public, "http://[::ffff:c0a8:101]/admin") == .Some(.PrivateAddress)
+    assert redirected(mut gate, public, "http://router/") == .Some(.PrivateAddress)
+    // The same host can have a private address the next time.
+    assert !gate.redirect(public, "http://files.test/b")?.allows_private()
+
+    let nas = link_permit(mut gate, HAND, "http://nas.local/a")?
+    let inside = gate.redirect(nas, "https://nas.local/a")?
+    assert inside.allows_private()
+    let outside = gate.redirect(inside, "https://files.test/a")?
+    assert redirected(mut gate, outside, "https://nas.local/b") == .Some(.PrivateAddress)
+}

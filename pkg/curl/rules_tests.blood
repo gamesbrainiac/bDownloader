@@ -74,6 +74,16 @@ test "other failures keep their meaning" {
     }
 }
 
+test "a refused private address is not a failed connection, and cannot be tried again elsewhere" {
+    let failure = Failure { code: 7, tunnel_status: 0, verify: 0, proxy: 0, private_address: true, text: "files.test" }
+    let error = failure.error(Route { host: "files.test", tls: true, via: .None })
+    assert error == .Invalid { detail: "the host is in a private network" }
+    assert !error.allows_curl()
+    // A later address was public, and failed for a reason of its own.
+    failure.code = 60
+    assert failure.error(Route { host: "files.test", tls: true, via: .None }) is .Certificate { .. }
+}
+
 test "a detail does not name the server" {
     let .Connect { detail } = mapped(6, 0, .None, "Could not resolve host: files.test") else { fail std.Malformed { at: 0 } }
     assert detail == "curl 6: Could not resolve host: (host)"

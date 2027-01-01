@@ -1,0 +1,249 @@
+/// The online check: what a server says about each link, before anything is downloaded.
+///
+/// [[check_links]] asks, and [[Checks.record]] takes what it found into the grabber.
+namespace bd.grabber
+
+/// What a check found out about a link.
+@derive(Copy, Eq, Show)
+pub enum LinkState {
+    Online
+    /// The server says that the file is not there.
+    Offline
+    /// The server gave no clear answer. The download can still be started.
+    Unknown
+    /// The address leads to a web page and not to a file.
+    Page
+}
+
+/// The words that the user sees.
+pub fn LinkState.words(s: LinkState) -> str {
+    match s {
+        .Online => "online",
+        .Offline => "offline",
+        .Unknown => "unknown",
+        .Page => "a page, not a file",
+    }
+}
+
+/// The result of checking one link. Name and size are only there for a file that is online.
+@derive(Eq)
+pub struct Checked {
+    pub id: bd.model.DownloadId
+    pub state: LinkState
+    pub name: Option<str> = .None
+    pub size: Option<u64> = .None
+}
+
+/// How many links are checked at once. A limit of 0 counts as 1.
+@derive(Copy)
+pub struct CheckLimits {
+    /// In total.
+    pub at_once: u64 = 8
+    /// For each host of a link, so that a slow one cannot take all places.
+    pub per_host: u64 = 2
+}
+
+/// A link that waits to be checked.
+priv struct CheckJob {
+    id: bd.model.DownloadId
+    url: str
+    name: Option<str>
+    host: str
+    /// Whether the user added it, and not a web page.
+    by_hand: bool
+}
+
+/// The jobs that wait for a place of their host, and how many are left in all.
+priv struct CheckPlan {
+    waiting: std.BTreeMap<str, Vec<CheckJob>>
+    left: u64
+}
+
+/// Checks the links, and sends each result to `results` as soon as it is there. Returns when all are
+/// done, or when the task scope is cancelled: then the links without a result were not checked.
+///
+/// `results` must take all of them without blocking, so make it unbounded or read it from another
+/// task. Every request and every redirect gets its own permit from `gate`.
+pub fn check_links(
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    links: Vec<Entry>,
+    limits: CheckLimits,
+    results: std.sync.Channel<Checked>,
+) needs { bd.engine.Transfer, std.tasks.Tasks } {
+    if links.is_empty() { return }
+    // The jobs that may start now: at most `per_host` of each host are here or being checked.
+    let ready: std.sync.Channel<CheckJob> = std.sync.Channel.unbounded()
+    let waiting: std.BTreeMap<str, Vec<CheckJob>> = std.BTreeMap.new()
+    let started: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    let per_host = std.num.max(limits.per_host, 1)
+    for entry in links {
+        let host = entry.link.host() ?? ""
+        let job = CheckJob {
+            id: entry.id,
+            url: entry.link.url.clone(),
+            name: entry.link.name.clone(),
+            host: host.clone(),
+            by_hand: entry.link.source is .User,
+        }
+        let n = started.get_cloned(host.clone()) ?? 0
+        if n < per_host {
+            started.insert(host.clone(), n + 1)
+            let _ = ready.try_send(move job)
+        } else {
+            let queue = waiting.get_cloned(host.clone()) ?? []
+            queue.push(move job)
+            waiting.insert(host.clone(), move queue)
+        }
+    }
+    let plan = std.sync.Shared.new_mutex<CheckPlan>(CheckPlan { waiting, left: links.len() })
+    let workers = std.num.min(std.num.max(limits.at_once, 1), links.len())
+    std.tasks.for_n_unordered(workers, workers) { _ =>
+        loop {
+            let job = ready.recv() catch { std.sync.ChannelClosed {} => break }
+            // `.None` means that the check was cancelled.
+            let .Some(found) = check_one(gate, job) else { break }
+            let _ = results.try_send(move found)
+            let (next, done) = std.sync.Shared.with_mutex(plan, |mut p: CheckPlan| { p.finished(job.host) })
+            if next is .Some(more) {
+                let _ = ready.try_send(more.clone())
+            }
+            if done { std.sync.Channel.close(ready) }
+        }
+    }
+    std.sync.Shared.release_mutex(move plan)
+    std.sync.Channel.close_drain(move ready) { move _ => {} }
+}
+
+/// Counts one job of `host` as done. Gives the job that may take its place, and says whether it was
+/// the last of all.
+fn CheckPlan.finished(mut p: CheckPlan, host: str) -> (Option<CheckJob>, bool) {
+    p.left -= 1
+    let next: Option<CheckJob> = .None
+    if p.waiting.get_cloned(host.clone()) is .Some(queue) {
+        let rest = queue.slice(1, queue.len())
+        next = .Some(queue[0].clone())
+        if rest.is_empty() {
+            let _ = p.waiting.remove(host.clone())
+        } else {
+            p.waiting.insert(host.clone(), move rest)
+        }
+    }
+    (next, p.left == 0)
+}
+
+/// Follows the link to its answer. `.None` if the task scope was cancelled.
+fn check_one(gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, job: CheckJob) -> Option<Checked>
+    needs { bd.engine.Transfer } {
+    let unknown = Checked { id: job.id, state: .Unknown }
+    let first: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
+        // The gate lets only a link that the user added by hand lead to a private network.
+        if job.by_hand { g.add_link(job.id.n, job.url) } else { g.add_page_link(job.id.n, job.url) }
+        try g.permit(.UserLink { link: job.id.n, url: job.url.clone() }, job.url)
+    }
+    let .Ok(permit) = first else { return .Some(unknown) }
+    let url = job.url.clone()
+    for _ in 0..=bd.engine.MAX_REDIRECTS {
+        let request = bd.engine.Transfer.Request.new(permit.clone())
+        // One byte is enough: the answer's head says the rest, and no body is read.
+        request.range = .Some(.{ start: 0, end: .Some(1) })
+        let (head, body) = bd.engine.Transfer.open(request) catch { error => {
+            if error == .Cancelled { return .None }
+            return .Some(unknown)
+        } }
+        bd.engine.Transfer.close(move body)
+        let .Some(target) = head.redirect(url) else { return .Some(answered(job, url, head)) }
+        // As for a download, a secure address does not lead to an insecure one.
+        if url.starts_with("https:") && !target.starts_with("https:") { return .Some(unknown) }
+        let next: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
+            try g.redirect(permit, target)
+        }
+        let .Ok(allowed) = next else { return .Some(unknown) }
+        permit = allowed.clone()
+        url = target.clone()
+    }
+    .Some(unknown)
+}
+
+/// What the final answer, from `url`, says about the link.
+fn answered(job: CheckJob, url: str, head: bd.engine.Transfer.Head) -> Checked {
+    let state: LinkState = match head.status {
+        200 | 206 => if is_page(head) { .Page } else { .Online },
+        // A server answers any range of an empty file with 416.
+        416 if head.size() == .Some(0) => .Online,
+        404 | 410 => .Offline,
+        _ => .Unknown,
+    }
+    if state != .Online { return Checked { id: job.id, state } }
+    let name = bd.engine.choose_name(head.header("Content-Disposition"), job.name, url)
+    Checked { id: job.id, state, name: .Some(name), size: head.size() }
+}
+
+/// Whether the answer is an HTML page to look at. One that the server says to save is a file.
+fn is_page(head: bd.engine.Transfer.Head) -> bool {
+    if head.header("Content-Disposition") is .Some(value) {
+        if std.text.ascii_lower_str(value).starts_with("attachment") { return false }
+    }
+    let kind = std.text.ascii_lower_str(head.header("Content-Type") ?? "")
+    let media = kind.split(";")[0].trim()
+    media == "text/html" || media == "application/xhtml+xml"
+}
+
+/// The state of each checked link.
+pub struct Checks {
+    priv states: std.BTreeMap<u64, LinkState>
+}
+
+pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new() } }
+
+/// The state of the link, if it was checked.
+pub fn Checks.state(c: Checks, id: bd.model.DownloadId) -> Option<LinkState> {
+    c.states.get_cloned(id.n)
+}
+
+/// Takes a result into the grabber: the name and size into the link, and the state into `c`. A
+/// result for a link that has left the grabber is dropped.
+pub fn Checks.record(mut c: Checks, mut g: Grabber, found: Checked) {
+    let .Some(entry) = g.link(found.id) else { return }
+    // A name that the link gives by itself is not news, and must not move it to another package.
+    let own = bd.engine.choose_name(.None, entry.link.name, entry.link.url)
+    let name: Option<str> = if found.name == .Some(own) { .None } else { found.name.clone() }
+    g.learn(found.id, name, found.size) catch { NotFound {} => return }
+    c.states.insert(found.id.n, found.state)
+}
+
+/// A link as the grabber shows it.
+pub struct Shown {
+    pub name: str
+    /// Empty while it is not known.
+    pub size: str
+    /// Empty before the check.
+    pub state: str
+}
+
+/// What the user sees of a link that waits in the grabber.
+pub fn Checks.shown(c: Checks, g: Grabber, id: bd.model.DownloadId) -> Option<Shown> {
+    let entry = g.link(id)?
+    let size = match entry.link.size {
+        .Some(bytes) => size_words(bytes),
+        .None => "",
+    }
+    let state = match c.state(id) {
+        .Some(state) => state.words(),
+        .None => "",
+    }
+    .Some(Shown { name: bd.engine.choose_name(.None, entry.link.name, entry.link.url), size, state })
+}
+
+/// A size in units of 1024, with one decimal unless it is a whole number of them.
+pub fn size_words(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let units = ["KiB", "MiB", "GiB", "TiB"]
+    let unit: u64 = 1024
+    let i: u64 = 0
+    while i + 1 < units.len() && bytes / unit >= 1024 {
+        unit *= 1024
+        i += 1
+    }
+    let tenths = (bytes % unit) * 10 / unit
+    if tenths == 0 { "${bytes / unit} ${units[i]}" } else { "${bytes / unit}.$tenths ${units[i]}" }
+}

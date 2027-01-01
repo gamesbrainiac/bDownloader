@@ -1,0 +1,70 @@
+// A kill during unpacking leaves the staging folder behind. At its next start the app removes those
+// that are surely its own.
+namespace bd.extract
+
+const PREFIX: str = ".bdownloader-unpack-"
+const MARKER: str = "bdownloader.staging"
+const MAGIC: str = "bDownloader staging folder. It is removed at the next start.\n"
+
+/// A staging folder for [[Job]] in `parent`, which has to be on the same file system as the user's
+/// folder. `id` tells the jobs apart.
+pub fn staging_folder(parent: str, id: str) -> str {
+    "$parent/$PREFIX$id"
+}
+
+/// What [[clean_up_staging]] did.
+@derive(Eq, Show)
+pub struct Cleaned {
+    pub removed: Vec<str>
+    /// Ours, but holding files of the user's that a stopped move had set aside in `old`.
+    pub kept: Vec<str>
+}
+
+/// Makes the mark that tells a staging folder of ours.
+fn mark(staging: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$staging/$MARKER", .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(MAGIC).view_of())?
+}
+
+/// Removes the staging folders that stopped runs left in `parent`. Call it at start, before anything
+/// is unpacked. A folder is ours only if it has our name and holds our mark, or has our name and is
+/// empty. Links are not followed. Everything else stays.
+pub fn clean_up_staging(parent: str) -> Cleaned needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cleaned = Cleaned { removed: [], kept: [] }
+    if !std.sys.Fs.exists(parent)? {
+        return cleaned
+    }
+    for entry in std.sys.Fs.list(parent)? {
+        if !entry.name.starts_with(PREFIX) || entry.kind != .Dir {
+            continue
+        }
+        let path = "$parent/${entry.name}"
+        if std.sys.Fs.list(path)?.is_empty() {
+            std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
+        } else if has_mark(path)? {
+            if holds_old_files(path)? {
+                cleaned.kept.push(path.clone())
+                continue
+            }
+            std.sys.Fs.remove_tree(path)?
+        } else {
+            continue
+        }
+        cleaned.removed.push(path.clone())
+    }
+    cleaned
+}
+
+fn has_mark(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let marker = "$path/$MARKER"
+    if !std.sys.Fs.exists(marker)? || std.sys.Fs.stat(marker)?.kind != .File {
+        return false
+    }
+    std.sys.Fs.stat(marker)?.len == MAGIC.len() && std.sys.Fs.read(marker)? == std.bytes.of_str(MAGIC)
+}
+
+fn holds_old_files(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old = "$path/old"
+    std.sys.Fs.exists(old)? && !std.sys.Fs.list(old)?.is_empty()
+}

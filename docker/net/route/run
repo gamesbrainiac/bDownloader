@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# The container test of bd.engine's Transfer.Routed: the real native and curl layers together, against
+# docker/fakehost, and then in a container without a network, for private addresses of every kind.
+# Needs Docker, curl, and Blood on PATH.
+#
+#   docker/net/route/run
+#
+# IMAGE         the development image (default bdownloader-dev)
+# FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+fake=$root/docker/fakehost
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null) || {
+    echo "route test: there is no image $image; run scripts/docker-build" >&2
+    exit 2
+}
+case $arch in
+    amd64) awslc=linux-x64 ;;
+    arm64) awslc=linux-arm64 ;;
+    *) echo "route test: no AWS-LC for $arch" >&2; exit 2 ;;
+esac
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/ws/pkg"
+cp -r "$root"/pkg/{model,consent,engine,net,curl} "$work/ws/pkg/"
+cp -r "$here" "$work/ws/route"
+cp "$root/docker/net/package.lock" "$work/ws/"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+cat >"$work/ws/workspace.blood" <<BLOOD
+Workspace {
+    toolchain: "$toolchain"
+    members: ["route", "pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+
+inside() { docker run --rm --init --user "$(id -u):$(id -g)" -v "$work/ws:/work" "$@"; }
+# The build has no network, so the packages come from here.
+build() {
+    "$root/docker/net/awslc" "$awslc"
+    (cd "$work/ws" && blood pkg fetch)
+    inside --network none -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs \
+        "$image" sh -c 'blood lint route && blood build --dev route_check.main -o /work/route_check &&
+            clang -std=c11 -Wall -Wextra -Werror route/addresses.c -o addresses -lcurl'
+}
+if ! build >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi
+
+status=0
+# `run NAME COMMAND...` shows the results, and the rest of the output only if something failed.
+run() {
+    local name=$1
+    shift
+    if "$@" >"$work/$name.txt" 2>&1 && grep -qx '0 failed' "$work/$name.txt"; then
+        grep '^ok  ' "$work/$name.txt"
+    else
+        cat "$work/$name.txt"
+        status=1
+    fi
+}
+
+# One address of each kind of private network, and public ones next to them. In the second check each gets
+# a name, because the gate already refuses an address that it can see. Nothing can leave these containers.
+private="0.0.0.0 10.0.0.1 100.64.0.1 127.0.0.1 169.254.169.254 172.16.0.1 172.31.255.255 192.0.0.1 192.0.2.1 192.88.99.1
+192.168.1.1 198.18.0.1 198.51.100.1 203.0.113.1 224.0.0.1 255.255.255.255"
+private6="::1 ::ffff:10.0.0.1 ::ffff:0:10.0.0.1 64:ff9b::a00:1 64:ff9b:1::1 100::1 2001::1 2001:2::1 2001:10::1 2001:20::1
+2001:db8::1 2002:a00:1::1 fc00::1 fd00::1 fe80::1 fec0::1 ff02::1"
+public="1.1.1.1 100.63.0.1 172.32.0.1 192.169.0.1 223.255.255.255"
+public6="2606:4700::1111 2001:30::1 2003::1"
+# shellcheck disable=SC2086
+run addresses inside --network none "$image" /work/addresses private $private $private6 public $public $public6
+
+label() { printf '%s' "$1" | tr '.:' '-x'; }
+names() { for address in $1; do label "$address"; echo; done | paste -sd ' ' -; }
+# Docker's own --add-host leaves IPv6 addresses out here, so the container gets a whole hosts file.
+{
+    for address in $private $private6; do echo "$address $(label "$address").private.test"; done
+    for address in $public $public6; do echo "$address $(label "$address").public.test"; done
+} >"$work/hosts"
+: >"$work/ws/none.pem"
+run reach inside --network none -v "$work/hosts:/etc/hosts:ro" \
+    -e PRIVATE="$(names "$private")" -e PUBLIC="$(names "$public")" \
+    -e PRIVATE6="$(names "$private6")" -e PUBLIC6="$(names "$public6")" \
+    "$image" node /work/route/listen.mjs /work/route_check /work/none.pem reach
+
+# The fake host has fixed names and ports, so one run at a time.
+exec 9>/tmp/fakehost.lock
+if command -v flock >/dev/null; then flock -w 900 9; fi
+trap '"$fake/down" >/dev/null 2>&1 9>&- || :; rm -rf "$work"' EXIT
+"$fake/up" >"$work/up.log" 2>&1 9>&- || { cat "$work/up.log" >&2; exit 2; }
+cp "$fake/.run/certs/ca.pem" "$work/ws/ca.pem"
+run servers inside --network host --add-host nas.test:127.0.0.1 "$image" /work/route_check /work/ca.pem servers
+
+if [ "$status" = 0 ]; then echo "route test: passed"; else echo "route test: FAILED"; fi
+exit "$status"

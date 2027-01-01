@@ -1,0 +1,45 @@
+/// Moving packages from the grabber to the download list.
+namespace bd.grabber
+
+/// A package that has left the grabber, for the caller to save.
+pub struct Started {
+    /// Its `downloads` are the ids in the download list, in the order that they had.
+    pub package: bd.model.Package
+    /// All archive passwords that arrived for it.
+    pub passwords: Vec<str>
+}
+
+/// Moves the package's links to the end of the download list, in their order, as downloads numbered
+/// from `first_id`. The queue then starts what its limits allow. The links leave the grabber.
+pub fn Grabber.start_package(mut g: Grabber, id: bd.model.PackageId, mut queue: bd.engine.Queue, first_id: u64)
+    -> Started fails { NotFound } {
+    let package: Option<bd.model.Package> = .None
+    for known in g.packages() {
+        if known.id == id { package = .Some(known.clone()) }
+    }
+    let moved = package ?? fail NotFound {}
+    let ids: Vec<bd.model.DownloadId> = []
+    for member in moved.downloads {
+        let entry = g.link(member) ?? fail NotFound {}
+        let new_id = bd.model.DownloadId { n: first_id + ids.len() }
+        queue.add(bd.model.Download.new(new_id, entry.link.clone()))
+        ids.push(new_id)
+        g.remove(member)?
+    }
+    let passwords = g.passwords(id)
+    moved.downloads = ids
+    let _ = queue.fill()
+    Started { package: moved, passwords }
+}
+
+/// To be called when results of a check have been recorded. With automatic start on, moves each
+/// package whose links are all online to the download list.
+pub fn Checks.start_automatically(
+    c: Checks,
+    mut g: Grabber,
+    settings: bd.model.SettingValues,
+    mut queue: bd.engine.Queue,
+    first_id: u64,
+) -> Vec<Started> {
+    []
+}

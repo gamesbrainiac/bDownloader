@@ -1,0 +1,46 @@
+namespace acceptance.steps.link_grabber
+
+/// Where the app saves its state.
+pub const STATE_FOLDER: str = "/home/user/.config/bdownloader"
+
+/// A stand-in for the system clipboard, and for what the app keeps about it.
+pub struct ClipboardWorld {
+    pub content: str
+    /// How often the app read the clipboard.
+    pub reads: u64
+    /// The app's log.
+    pub log: bd.consent.Log
+}
+
+pub fn ClipboardWorld.new() -> ClipboardWorld {
+    ClipboardWorld { content: "", reads: 0, log: bd.consent.Log.new() }
+}
+
+/// The user copies the text, and the app does what it does when the clipboard changes: it hands
+/// the change to the grabber, logs what came of it, and saves its settings and everything that
+/// the grabber holds.
+pub fn World.user_copies(mut w: World, text: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    w.clipboard.content = text.clone()
+    let content = w.clipboard.content.clone()
+    let reads: u64 = 0
+    let settings = w.settings.values()
+    let added = w.grabber.clipboard_changed(settings, w.downloads.view_of()) { =>
+        reads += 1
+        content.clone()
+    }
+    w.clipboard.reads += reads
+    if added is .Some(result) {
+        w.clipboard.log.write("clipboard: ${result.words()}")
+    }
+    bd.store.save_settings(STATE_FOLDER, w.settings)?
+    bd.store.save(STATE_FOLDER, w.grabber_as_list())?
+}
+
+/// What the grabber holds, in the form in which lists are saved.
+fn World.grabber_as_list(w: World) -> bd.store.List {
+    let downloads: Vec<bd.model.Download> = []
+    for entry in w.grabber.links() {
+        downloads.push(bd.model.Download.new(entry.id, entry.link.clone()))
+    }
+    bd.store.List { packages: w.grabber.packages(), downloads }
+}

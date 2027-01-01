@@ -1,0 +1,113 @@
+namespace acceptance.steps.click_n_load
+
+/// @when a page loads `http:\/\/127.0.0.1:9666\/jdcheck.js`
+pub fn loads_jdcheck(mut w: World) {
+    w.request("GET", "/jdcheck.js", std.bytes.of_str(""))
+}
+
+/// @then the script sets `jdownloader` to true
+pub fn script_sets_jdownloader(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let reply = w.reply.clone() ?? fail NotFound {}
+    haemo.equal("status", reply.status, 200)?
+    haemo.equal("content type", reply.content_type, "text/javascript")?
+    haemo.is_true("the script sets jdownloader to true", reply.body.starts_with("jdownloader=true;"))?
+}
+
+/// @when a page posts two links to `\/flash\/add`
+pub fn posts_two_links(mut w: World) {
+    w.sent = ["https://files.test/a.zip", "https://files.test/b.zip"]
+    let body = "urls=https%3A%2F%2Ffiles.test%2Fa.zip%0D%0Ahttps%3A%2F%2Ffiles.test%2Fb.zip"
+    w.request("POST", "/flash/add", std.bytes.of_str(body))
+}
+
+/// @then both are in the grabber
+pub fn both_in_grabber(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("links sent", w.sent.len(), 2)?
+    haemo.equal("links in the grabber", w.grabbed(), w.sent)?
+}
+
+/// @when a page posts a key function that does more than return one string
+pub fn posts_key_with_logic(mut w: World) {
+    let jk = "function f(){ var k=''; for (var i=0;i<16;i++) { k+='3'+(i%10); } return k;}"
+    let body = "crypted=AAAAAAAAAAAAAAAAAAAAAA%3D%3D&jk="
+    std.url.encode_form(mut body, jk)
+    w.request("POST", "/flash/addcrypted2", std.bytes.of_str(body))
+}
+
+/// @then it is not run, and the user sees that the page is not supported
+pub fn not_run_and_not_supported(mut w: World) fails { haemo.Mismatch } {
+    // Nothing here can run a script: the refusal says that the key was not a plain value.
+    haemo.equal(
+        "what the user sees",
+        w.refusal ?? "",
+        "This page is not supported: its key is not one plain text value.",
+    )?
+    haemo.equal("links in the grabber", w.grabber.len(), 0)?
+}
+
+/// @when a page posts more than 10 MiB
+pub fn posts_too_much(mut w: World) {
+    let body: Vec<u8> = Vec.filled(10 * 1024 * 1024 + 1, 'a')
+    w.request("POST", "/flash/add", body)
+}
+
+/// @then the request is refused, and the app keeps running
+pub fn refused_and_running(mut w: World) fails { haemo.Mismatch, NotFound } {
+    haemo.equal("what the user sees", w.refusal ?? "", "The page sent more than 10 MiB.")?
+    haemo.equal("links in the grabber", w.grabber.len(), 0)?
+    // It keeps running: the next request is still answered.
+    w.request("GET", "/jdcheck.js", std.bytes.of_str(""))
+    let reply = w.reply.clone() ?? fail NotFound {}
+    haemo.equal("status of the next request", reply.status, 200)?
+}
+
+/// The two links of the worked example in docs/protocols/click-n-load.md, which was encrypted
+/// with `openssl enc -aes-128-cbc`, with the key `31323334353637383930393837363534` as the IV too.
+const EXAMPLE_CRYPTED: str = "jPSg6j5KLMF3DzEiDbO5f8oVJWJnymgJUzqnqCIkeeiAN6IBFJDF1cTEYeM9BPuBc4/z/PaZ/e0ZWcDhs+4iuA=="
+
+/// The request of a page that sends encrypted links with a function that returns `key`.
+fn encrypted_request(crypted: str, key: str) -> Vec<u8> {
+    let body = "crypted="
+    std.url.encode_form(mut body, crypted)
+    body.push("&jk=")
+    std.url.encode_form(mut body, "function f(){ return '$key';}")
+    std.bytes.of_str(body)
+}
+
+/// @given links encrypted with the key `31323334353637383930393837363534`
+pub fn links_encrypted_with_key(mut w: World) fails { haemo.Mismatch, std.Malformed } {
+    w.sent = ["https://files.test/a.zip", "https://files.test/b.zip"]
+    w.key = "31323334353637383930393837363534"
+    w.crypted = EXAMPLE_CRYPTED
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(w.crypted), .Standard)?
+    haemo.equal("the encrypted bytes are whole blocks of 16", bytes.len() % 16, 0)?
+    haemo.is_false("the links can be read in them", std.enc.hex_str(bytes).contains(std.enc.hex_str(std.bytes.of_str("https"))))?
+}
+
+/// @when a page posts them to `\/flash\/addcrypted2` with a function that returns that key
+pub fn posts_encrypted_links(mut w: World) {
+    let body = encrypted_request(w.crypted, w.key)
+    w.request("POST", "/flash/addcrypted2", body)
+}
+
+/// @then the links are in the grabber
+pub fn links_in_grabber(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("links in the grabber", w.grabbed(), w.sent)?
+}
+
+/// @when encrypted links do not decrypt to text
+pub fn posts_with_wrong_key(mut w: World) {
+    // The last digit of the example's key is another one.
+    let body = encrypted_request(EXAMPLE_CRYPTED, "31323334353637383930393837363535")
+    w.request("POST", "/flash/addcrypted2", body)
+}
+
+/// @then nothing is added, and the user sees the reason
+pub fn nothing_added_reason_shown(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("links in the grabber", w.grabber.len(), 0)?
+    haemo.equal(
+        "what the user sees",
+        w.refusal ?? "",
+        "The links could not be decrypted: the page's key does not fit them.",
+    )?
+}

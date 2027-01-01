@@ -1,0 +1,77 @@
+namespace bd.grabber
+
+/// Text that may stand between two links. It starts with something that ends a link, and may end
+/// right before the next one.
+fn between_links(n: u64) -> str {
+    let all = [" ", "\n", "\t", "\"", "<", ">", " word:", " ü ", "„", " x\r\ny=", " http ", " https:// ", " (see "]
+    all[n % all.len()].clone()
+}
+
+/// Punctuation that a sentence puts right after a link.
+fn punctuation_after(n: u64) -> str {
+    let all = ["", ".", ",", ";", ":", "!", "?", ").", "]", "}", "...", "&quot;", "[/url]"]
+    all[n % all.len()].clone()
+}
+
+fn random_web_link(mut r: std.rand.Rng) -> str {
+    let letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+    let name = ""
+    for _ in 0..1 + r.next() % 12 {
+        let at = r.next() % letters.len()
+        name.push(letters[at..at + 1].clone())
+    }
+    let scheme = if r.next() % 2 == 0 { "http" } else { "https" }
+    let tail = ["", ".zip", "?x=1&y=2", "/", "_(1)", "#part", "%20b"]
+    "$scheme://files.test/$name${tail[r.next() % tail.len()]}"
+}
+
+test "every link in random text is found, and nothing else" {
+    let r = std.rand.seeded(20270101)
+    for _ in 0..2000 {
+        let text = between_links(r.next())
+        let links: Vec<str> = []
+        for _ in 0..r.next() % 5 {
+            let link = random_web_link(mut r)
+            text.push(link)
+            text.push(punctuation_after(r.next()))
+            text.push(between_links(r.next()))
+            links.push(link)
+        }
+        assert find_links(text).links == links
+    }
+}
+
+test "random bytes never give anything but web links" {
+    let pieces = ["http://", "https://", "HTTP://", ":", "/", ".", "&", "amp;", "[", "]", "(", ")", "'", "\"", " ", "a", "é", "„", "%", "#", "?", "@", "\\", "|", ",", ";"]
+    let r = std.rand.seeded(7)
+    for _ in 0..3000 {
+        let text = ""
+        for _ in 0..r.next() % 30 {
+            text.push(pieces[r.next() % pieces.len()])
+        }
+        for link in find_links(text).links {
+            assert link.starts_with("http://") || link.starts_with("https://")
+            assert clean_link(link) == .Some(link.clone())
+        }
+    }
+}
+
+test "what surrounds a link is left out of it" {
+    assert find_links("[url]https://files.test/a.zip[/url]").links == ["https://files.test/a.zip"]
+    assert find_links("[a](https://files.test/a_(1).zip).").links == ["https://files.test/a_(1).zip"]
+    assert find_links("<a href='https://files.test/it'>").links == ["https://files.test/it"]
+    assert find_links("https://files.test/it's.zip").links == ["https://files.test/it's.zip"]
+    assert find_links("HTTPS://Files.TEST:443/a,https://files.test/b").links == ["https://files.test/a", "https://files.test/b"]
+    assert find_links("ftp://files.test/a https:// http://[").links.is_empty()
+}
+
+test "a link that is too long, and too many links, are left out" {
+    let long = "https://files.test/"
+    for _ in 0..MAX_URL_BYTES { long.push("a") }
+    assert find_links(long).links.is_empty()
+    let many = ""
+    for i in 0..MAX_LINKS_PER_TEXT + 1 { many.push("http://a.test/$i\n") }
+    let found = find_links(many)
+    assert found.links.len() == MAX_LINKS_PER_TEXT
+    assert found.left_out
+}

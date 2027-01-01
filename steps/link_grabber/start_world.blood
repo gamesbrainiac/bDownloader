@@ -1,0 +1,21 @@
+namespace acceptance.steps.link_grabber
+
+/// The queue that packages move to from the grabber.
+pub struct StartWorld {
+    pub queue: bd.engine.Queue
+    /// The addresses of the package that the scenario is about, in its order.
+    pub addresses: Vec<str>
+}
+
+pub fn StartWorld.new() -> StartWorld {
+    StartWorld { queue: bd.engine.Queue.new(bd.engine.Limits.at_once(3)), addresses: [] }
+}
+
+/// The addresses in the download list, in its order.
+pub fn World.download_addresses(w: World) -> Vec<str> {
+    let addresses: Vec<str> = []
+    for download in w.start.queue.downloads() {
+        addresses.push(download.link.url.clone())
+    }
+    addresses
+}

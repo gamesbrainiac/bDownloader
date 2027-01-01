@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Puts AWS-LC for linux-x64 or linux-arm64 in Blood's package cache, if it is not there.
+#   docker/net/awslc linux-x64
+# Blood downloads it from anoma.ly. Where that is blocked, its GitHub release has the same archive. The
+# SHA-256 values are those that Blood pins in `tls.awslc`.
+set -euo pipefail
+case "$1" in
+    linux-x64) sum=eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597 ;;
+    linux-arm64) sum=8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699 ;;
+    *) echo "awslc: no archive for $1" >&2; exit 2 ;;
+esac
+slot=${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}/native/$sum
+[ ! -e "$slot" ] || exit 0
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --proto '=https' --retry 3 -o "$work/awslc.tgz" \
+    "https://github.com/anomalyco/awslc/releases/download/v5.19.0-1/awslc-5.19.0-1-$1.tar.gz"
+echo "$sum  $work/awslc.tgz" | sha256sum -c --quiet -
+mkdir "$work/awslc"
+tar -xzf "$work/awslc.tgz" -C "$work/awslc" --strip-components=1 --no-same-owner
+echo "$sum" >"$work/awslc/.archive-sha256"
+mkdir -p -m 700 "$(dirname "$slot")"
+chmod 700 "$work/awslc"
+mv -T "$work/awslc" "$slot" 2>/dev/null || [ -e "$slot" ] # or another run was faster

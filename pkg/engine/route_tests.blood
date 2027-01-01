@@ -1,0 +1,106 @@
+namespace bd.engine
+
+const OLD: str = "https://old.test/a.bin"
+
+/// What each backend was asked, and how each request ended.
+struct Routed {
+    native: Vec<str>
+    curl: Vec<str>
+    ended: Vec<Option<Transfer.Error>>
+    /// Bodies that were left open.
+    left: u64
+}
+
+/// Makes these requests one after the other. The native layer first fails with `plans`, in order, for
+/// `url`, and then answers, as curl always does.
+fn route(url: str, plans: Vec<Transfer.Error>, requests: Vec<Transfer.Request>) -> Routed {
+    let routed = Routed { native: [], curl: [], ended: [], left: 0 }
+    provide { Transfer.Fake } {
+        provide { CurlTransfer.Over } {
+            provide { Transfer.Fake } {
+                for error in plans {
+                    Transfer.FakeControl.plan(url, .Fail { error: error.clone() })
+                }
+                provide { Transfer.Routed } {
+                    for request in requests { routed.ended.push(failure(request)) }
+                }
+                for seen in Transfer.FakeControl.seen() { routed.native.push(seen.url.clone()) }
+                routed.left += Transfer.FakeControl.open_bodies()
+            }
+        }
+        for seen in Transfer.FakeControl.seen() { routed.curl.push(seen.url.clone()) }
+        routed.left += Transfer.FakeControl.open_bodies()
+    }
+    routed
+}
+
+test "a server that needs curl is remembered by host and port" {
+    for error in [Transfer.Error.NoTls13, .HandshakeRefused] {
+        let other = "https://old.test:8443/a.bin"
+        let again = "https://OLD.test:443/b.bin"
+        let routed = route(OLD, [error.clone()], [request_for(OLD)?, request_for(OLD)?, request_for(again)?, request_for(other)?])
+        assert routed.native == [OLD.clone(), other.clone()]
+        assert routed.curl == [OLD.clone(), OLD.clone(), again.clone()]
+        for ended in routed.ended { assert ended is .None }
+        assert routed.left == 0
+    }
+}
+
+test "the choice ends with the layer" {
+    assert route(OLD, [.NoTls13], [request_for(OLD)?]).curl.len() == 1
+    let next = route(OLD, [], [request_for(OLD)?])
+    assert next.native.len() == 1
+    assert next.curl.is_empty()
+}
+
+test "no other error leads to curl, now or later" {
+    let final: Vec<Transfer.Error> = [
+        .Cancelled
+        .Invalid { detail: "private" }
+        .Connect { detail: "" }
+        .TimedOut
+        .Lost { detail: "" }
+        .Incomplete
+        .BadResponse { detail: "" }
+        .Proxy { detail: "" }
+        .Certificate { detail: "expired" }
+        .NotSecure
+        .Tls { detail: "" }
+    ]
+    for error in final {
+        let routed = route(OLD, [error.clone()], [request_for(OLD)?, request_for(OLD)?])
+        assert routed.ended[0] == .Some(error.clone())
+        assert routed.ended[1] is .None
+        assert routed.native.len() == 2
+        assert routed.curl.is_empty()
+    }
+}
+
+test "a request with a proxy never reaches the native layer, also when curl fails" {
+    for kind in [Transfer.ProxyKind.Http, .Socks5] {
+        for error in [Transfer.Error.Proxy { detail: "refused" }, .NoTls13, .HandshakeRefused] {
+            let request = request_for(OLD)?
+            request.proxy = .Some(.{ kind, host: "proxy.test", port: 1 })
+            provide { Transfer.Fake } {
+                Transfer.FakeControl.plan(OLD, .Fail { error: error.clone() })
+                provide { CurlTransfer.Over } {
+                    provide { Transfer.Fake } {
+                        provide { Transfer.Routed } { assert failure(request) == .Some(error.clone()) }
+                        assert Transfer.FakeControl.seen().is_empty()
+                    }
+                }
+                let seen = Transfer.FakeControl.seen()
+                assert seen.len() == 1
+                assert seen[0].proxy == .Some("proxy.test:1")
+            }
+        }
+    }
+}
+
+test "a proxy does not make curl the choice for direct requests" {
+    let proxied = request_for(OLD)?
+    proxied.proxy = .Some(.{ kind: .Http, host: "proxy.test", port: 1 })
+    let routed = route(OLD, [], [proxied, request_for(OLD)?])
+    assert routed.curl.len() == 1
+    assert routed.native.len() == 1
+}

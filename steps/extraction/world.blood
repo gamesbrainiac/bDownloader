@@ -1,10 +1,51 @@
 namespace acceptance.steps.extraction
 
+/// The user's folder in every scenario.
+pub const FOLDER: str = "/home/user/Downloads"
+
 /// The state shared by the steps of the extraction suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    /// Where the archive is.
+    pub archive: str
+    /// How much one archive may write. The size is set low, so that reaching it is quick.
+    pub limits: bd.extract.Limits
+    /// Every file and folder before unpacking, with the content of the files.
+    pub before: Vec<str>
+    pub outcome: Option<bd.extract.Outcome>
+    /// The user's password list.
+    pub passwords: Vec<str>
+    /// What came of the other package's archive.
+    pub other_outcome: Option<bd.extract.Outcome>
+}
 
 pub fn World.new() -> World {
-    World {}
+    World {
+        archive: "",
+        limits: bd.extract.Limits { max_bytes: 16_777_216 },
+        before: [],
+        outcome: .None,
+        passwords: [],
+        other_outcome: .None,
+    }
+}
+
+/// One line for each file and folder below `path`, with the content of each file.
+pub fn tree(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = []
+    for entry in std.sys.Fs.list(path)? {
+        let child = std.path.join(path, entry.name)
+        if entry.kind == .Dir {
+            lines.push("$child/")
+            for line in tree(child)? {
+                lines.push(line.clone())
+            }
+        } else {
+            let bytes = std.sys.Fs.read(child)?
+            let hash = std.hash.Xxh64.new(0)
+            hash.update(bytes.view_of())
+            lines.push("$child ${bytes.len()} ${hash.finish()}")
+        }
+    }
+    lines
 }

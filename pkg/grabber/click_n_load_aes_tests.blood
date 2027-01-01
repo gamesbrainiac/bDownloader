@@ -1,0 +1,75 @@
+namespace bd.grabber
+
+priv fn hex(s: str) -> Vec<u8> {
+    std.enc.hex_decode_vec(s) catch { std.Malformed { .. } => [] }
+}
+
+// Sources of the vectors: FIPS 197 (AES), appendix B "Cipher Example" and appendix C.1; and NIST
+// SP 800-38A, appendix F.2.2 "CBC-AES128.Decrypt". Each was also decrypted with
+// `openssl enc -aes-128-cbc -d -nopad` (OpenSSL 3), which gave the same plaintext. The two
+// FIPS 197 vectors are single blocks, so an IV of zeros makes CBC the plain block cipher.
+
+priv const ZERO_IV: str = "00000000000000000000000000000000"
+
+test "FIPS 197 appendix B" {
+    let plain = aes128_cbc_decrypt(
+        hex("2b7e151628aed2a6abf7158809cf4f3c"),
+        hex(ZERO_IV),
+        hex("3925841d02dc09fbdc118597196a0b32"),
+    )
+    assert plain == .Some(hex("3243f6a8885a308d313198a2e0370734"))
+}
+
+test "FIPS 197 appendix C.1" {
+    let plain = aes128_cbc_decrypt(
+        hex("000102030405060708090a0b0c0d0e0f"),
+        hex(ZERO_IV),
+        hex("69c4e0d86a7b0430d8cdb78070b4c55a"),
+    )
+    assert plain == .Some(hex("00112233445566778899aabbccddeeff"))
+}
+
+test "SP 800-38A F.2.2, all four blocks" {
+    let plain = aes128_cbc_decrypt(
+        hex("2b7e151628aed2a6abf7158809cf4f3c"),
+        hex("000102030405060708090a0b0c0d0e0f"),
+        hex("7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b273bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7"),
+    )
+    assert plain == .Some(hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"))
+}
+
+priv fn random_bytes(mut rng: std.rand.Rng, len: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for _ in 0..len {
+        bytes.push(rng.below(256).to_u8())
+    }
+    bytes
+}
+
+test "any lengths and bytes are decrypted or refused, without a trap" {
+    let rng = std.rand.seeded(20270101)
+    let decrypted: u64 = 0
+    for i in 0..300 {
+        // Every third time the sizes are the right ones.
+        let right = i % 3 == 0
+        let key_len = if right { 16 } else { rng.below(40) }
+        let iv_len = if right { 16 } else { rng.below(40) }
+        let data_len = if right { 16 * rng.below(6) } else { rng.below(100) }
+        let key = random_bytes(mut rng, key_len)
+        let iv = random_bytes(mut rng, iv_len)
+        let data = random_bytes(mut rng, data_len)
+        let plain = aes128_cbc_decrypt(key, iv, data)
+        let fits = key_len == 16 && iv_len == 16 && data_len % 16 == 0
+        assert plain.is_some() == fits
+        if plain is .Some(bytes) {
+            assert bytes.len() == data_len
+            decrypted += 1
+        }
+    }
+    assert decrypted >= 100
+}
+
+test "data over the limit is not decrypted" {
+    let data: Vec<u8> = Vec.filled(CNL_MAX_BODY + 16, 0)
+    assert aes128_cbc_decrypt(hex(ZERO_IV), hex(ZERO_IV), data).is_none()
+}

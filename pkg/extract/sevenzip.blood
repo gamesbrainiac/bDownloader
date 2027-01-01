@@ -1,0 +1,292 @@
+// 7-Zip, for the formats that Blood's packages cannot read and for archives too big for them.
+//
+// 7-Zip reads hostile input, so it writes no file: it lists an archive, and it writes the content to
+// its standard output, which we split and write through `Staging`. Passwords go to its standard
+// input, because every user of a computer can read command lines.
+namespace bd.extract
+
+/// How one run of 7-Zip ended.
+@derive(Eq, Show)
+pub enum Ran {
+    /// 7-Zip is not installed.
+    Missing
+    /// The sink asked to stop, and the process group was ended.
+    Stopped
+    TimedOut
+    Done { code: u8, errors: str }
+}
+
+pub shareable service SevenZip {
+    fn installed() -> bool
+
+    /// Runs 7-Zip with `args` and writes `input` to its standard input. `sink` gets its standard
+    /// output piece by piece, and an empty piece while there is none; `false` ends the process group.
+    /// So does running longer than `timeout_ns`.
+    fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError }
+}
+
+const PROGRAMS: [str; 2] = ["7zz", "7z"]
+/// How often the sink is asked while 7-Zip writes nothing.
+const POLL_NS: u64 = 200_000_000
+
+/// A computer without 7-Zip.
+pub layer SevenZip.Absent: SevenZip {
+    fn installed() -> bool {
+        false
+    }
+
+    fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError } {
+        .Missing
+    }
+}
+
+/// The 7-Zip on this computer's `PATH`.
+pub layer SevenZip.Installed: SevenZip needs { std.sys.Process, std.sys.Clock } {
+    fn installed() -> bool {
+        for program in PROGRAMS {
+            let found = try {
+                let _ = std.sys.Process.run_status(std.sys.command(program))?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if found {
+                return true
+            }
+        }
+        false
+    }
+
+    fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError } {
+        for program in PROGRAMS {
+            let cmd = std.sys.command(program)
+            cmd.args = args.clone()
+            // Nothing else of this process's environment reaches it; names come out as UTF-8.
+            cmd.env = .Some(["LC_ALL=C.UTF-8"])
+            // 7-Zip may look for its codecs beside the current folder, so this is one that only the
+            // system writes to. The archive's path is absolute.
+            cmd.cwd = "/"
+            let spawned = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())
+            match move spawned {
+                .Ok(child) => return drive(move child, input, timeout_ns, sink)?,
+                .Err(e) => if e.kind != .NotFound {
+                    fail std.sys.IoError { kind: e.kind, path: e.path.clone() }
+                },
+            }
+        }
+        .Missing
+    }
+}
+
+/// Feeds a running 7-Zip and reads it to its end. The process is ended or reaped on every path.
+fn drive(move child: std.sys.IoChild, input: str, timeout_ns: u64, sink: |[u8]| -> bool)
+    -> Ran needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let started = std.time.Timer.start()
+    // A 7-Zip that does not ask for a password may have closed the pipe already.
+    let sent = try child.write_all(std.bytes.of_str(input).view_of())
+    if sent is .Err(e) {
+        if e.kind != .BrokenPipe {
+            let failure = std.sys.IoError { kind: e.kind, path: e.path.clone() }
+            child.abort()
+            fail failure
+        }
+    }
+    child.close_stdin()
+    let piece = std.bytes.Bytes.new()
+    loop {
+        piece.clear()
+        let read = try child.read_stdout_within(mut piece, POLL_NS)
+        let at_end = match read {
+            .Ok(n) => n == 0,
+            .Err(e) => if e.kind == .TimedOut {
+                false
+            } else {
+                let failure = std.sys.IoError { kind: e.kind, path: e.path.clone() }
+                child.abort()
+                fail failure
+            },
+        }
+        if at_end {
+            break
+        }
+        if !sink(piece.view_of()) {
+            child.abort()
+            return .Stopped
+        }
+        if started.elapsed_ns() > timeout_ns {
+            child.abort()
+            return .TimedOut
+        }
+    }
+    let output = child.close()?
+    match output.status {
+        .Code { code } => .Done { code, errors: output.stderr.clone() },
+        _ => .Done { code: 255, errors: output.stderr.clone() },
+    }
+}
+
+/// The arguments that are the same for every run. `--` ends the switches, and `-spd` takes the name
+/// as it is.
+fn seven_zip_args(command: str, archive: str, to_stdout: bool) -> Vec<str> {
+    let args: Vec<str> = [command.clone(), "-bd", "-sccUTF-8", "-spd"]
+    args.push(if to_stdout { "-so" } else { "-slt" })
+    args.push("--")
+    // Absolute, so it is never read as a switch or as a list of names (`@`).
+    args.push(archive.clone())
+    args
+}
+
+/// What the output of a run is for.
+@derive(Copy)
+enum Wanted {
+    Listing
+    /// The files that a listing named, one after the other.
+    Files
+    /// One compressed stream.
+    Stream
+}
+
+/// Where the output of a run goes.
+struct Sevens {
+    wanted: Wanted
+    listing: std.bytes.Bytes
+    parts: Vec<Part>
+    /// The part that is being filled, and how much it still takes.
+    at: u64
+    left: u64
+    target: Target
+}
+
+fn Sevens.new(wanted: Wanted) -> Sevens {
+    Sevens {
+        wanted,
+        listing: std.bytes.Bytes.new(),
+        parts: [],
+        at: 0,
+        left: 0,
+        target: Target { is_tar: false, tar: TarStream.new(), file: "" },
+    }
+}
+
+fn Sevens.take(mut o: Sevens, mut s: Staging, piece: [u8], keep_going: |u64| -> bool)
+    needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if !keep_going(s.written) {
+        fail Stop.Cancelled
+    }
+    match o.wanted {
+        .Listing => {
+            if o.listing.len() + piece.len() > MAX_LISTING {
+                fail Stop.Over(.Entries)
+            }
+            o.listing.push_bytes(piece)
+        },
+        .Files => o.split(mut s, piece, keep_going)?,
+        .Stream => if !piece.is_empty() {
+            o.target.feed(mut s, piece, keep_going)?
+        },
+    }
+}
+
+/// Runs 7-Zip and gives its output to `o`. The first failure ends the process and is passed on, and
+/// so is a run that did not succeed.
+fn run_seven_zip(
+    command: str,
+    archive: str,
+    password: str,
+    mut o: Sevens,
+    mut s: Staging,
+    keep_going: |u64| -> bool,
+) needs { std.sys.Fs, SevenZip } fails { Stop, std.sys.IoError } {
+    let failed: Option<Stop> = .None
+    let broken: Option<std.sys.IoError> = .None
+    let args = seven_zip_args(command, std.sys.Fs.resolve(archive)?, command == "x")
+    let timeout_ns = std.u64.saturating_mul(s.limits.max_seconds, 1_000_000_000)
+    let ran = SevenZip.run(args, "$password\n", timeout_ns) { piece =>
+        try {
+            o.take(mut s, piece, keep_going)?
+            true
+        } catch {
+            std.sys.IoError { kind, path } => {
+                broken = .Some(std.sys.IoError { kind, path: path.clone() })
+                false
+            },
+            Stop.Refused(why) => {
+                failed = .Some(.Refused(why.clone()))
+                false
+            },
+            Stop.Damaged => {
+                failed = .Some(.Damaged)
+                false
+            },
+            Stop.Over(limit) => {
+                failed = .Some(.Over(limit))
+                false
+            },
+            Stop.Cancelled => {
+                failed = .Some(.Cancelled)
+                false
+            },
+            Stop.NeedsSevenZip(need) => {
+                failed = .Some(.NeedsSevenZip(need))
+                false
+            },
+            Stop.WrongPassword => {
+                failed = .Some(.WrongPassword)
+                false
+            },
+            Stop.UnknownFormat => {
+                failed = .Some(.UnknownFormat)
+                false
+            },
+        }
+    }?
+    if broken is .Some(e) {
+        fail std.sys.IoError { kind: e.kind, path: e.path.clone() }
+    }
+    if failed is .Some(stop) {
+        fail stop.clone()
+    }
+    match ran {
+        .Missing => fail Stop.NeedsSevenZip(.Format),
+        .Stopped => fail Stop.Cancelled,
+        .TimedOut => fail Stop.Over(.Time),
+        .Done { code, errors } => {
+            if code == 0 {
+                return
+            }
+            if errors.contains("Wrong password") {
+                fail Stop.WrongPassword
+            }
+            if errors.contains("Unsupported Method") {
+                if is_rar(archive) && !reads_rar(timeout_ns)? {
+                    fail Stop.NeedsSevenZip(.Rar)
+                }
+                fail Stop.Refused(.Unsupported)
+            }
+            fail Stop.Damaged
+        },
+    }
+}
+
+fn is_rar(archive: str) -> bool {
+    std.text.ascii_lower_str(archive).ends_with(".rar")
+}
+
+/// Whether the installed 7-Zip has the code that unpacks RAR. `7z i` lists its codecs.
+fn reads_rar(timeout_ns: u64) -> bool needs { SevenZip } fails { std.sys.IoError } {
+    let text = std.bytes.Bytes.new()
+    let _ = SevenZip.run(["i"], "", timeout_ns) { piece =>
+        text.push_bytes(piece)
+        text.len() < MAX_LISTING
+    }?
+    let listed = std.text.from_utf8_slice(text.view_of()) ?? ""
+    for line in listed.split("\n") {
+        // A codec line ends in the codec's name; the format `Rar` is listed without this code too.
+        if line.trim().ends_with(" Rar3") || line.trim().ends_with(" Rar5") {
+            if line.contains(" 4030") {
+                return true
+            }
+        }
+    }
+    false
+}

@@ -1,0 +1,138 @@
+namespace bd.grabber
+
+fn paste_files(mut g: Grabber, files: [str]) -> Added {
+    let text = ""
+    for file in files {
+        text.push("https://files.test/$file\n")
+    }
+    g.add(Batch { text, source: .User }, [])
+}
+
+fn names_of(g: Grabber) -> Vec<str> {
+    let names: Vec<str> = []
+    for p in g.packages() {
+        names.push(p.name.clone())
+    }
+    names
+}
+
+fn is_incomplete_with(files: [str]) -> bool {
+    let g = Grabber.new()
+    let _ = paste_files(mut g, files)
+    assert g.packages().len() == 1
+    g.is_incomplete(g.packages()[0].id)
+}
+
+test "files of one name share a package, and others do not" {
+    let g = Grabber.new()
+    let _ = paste_files(mut g, ["film.part1.rar", "film.nfo", "src.tar.gz", "src.zip", "a.7z.001", "a.7z.002", "download?id=1", "download?id=2"])
+    assert names_of(g) == ["film", "src", "a", "download", "download"]
+}
+
+test "a gap in a set of parts makes the package incomplete" {
+    assert is_incomplete_with(["f.part2.rar", "f.part3.rar"])
+    assert is_incomplete_with(["f.rar", "f.r01"])
+    assert !is_incomplete_with(["f.rar", "f.r00", "f.r01"])
+    assert is_incomplete_with(["f.z01", "f.z02"])
+    assert !is_incomplete_with(["f.z01", "f.z02", "f.zip"])
+    assert is_incomplete_with(["f.zip.001", "f.zip.003"])
+    assert !is_incomplete_with(["f.zip"])
+    assert !is_incomplete_with(["f.part1.rar", "f.part01.rar", "f.part2.rar"])
+    assert is_incomplete_with(["f.part999999.rar"])
+}
+
+test "a package name from outside is made safe" {
+    let g = Grabber.new()
+    let batch = Batch { text: "https://files.test/a", source: .User, package_name: .Some("../../etc"), passwords: ["one", "", "one", "two"] }
+    let _ = g.add(move batch, [])
+    assert names_of(g) == ["etc"]
+    let id = g.packages()[0].id
+    assert g.passwords(id) == ["one", "two"]
+    assert g.packages()[0].password == .Some("one")
+}
+
+test "a removed link can be added again, and a check regroups only what nobody placed" {
+    let g = Grabber.new()
+    let first = paste_files(mut g, ["download?id=1"]).added[0]
+    g.learn(first, .Some("song.mp3"), .Some(5)) catch { NotFound {} => assert false }
+    assert g.packages()[0].name == "song"
+    if g.link(first) is .Some(e) { assert e.link.size == .Some(5) } else { assert false }
+    g.remove(first) catch { NotFound {} => assert false }
+    assert g.len() == 0
+    assert g.packages().is_empty()
+    assert paste_files(mut g, ["download?id=1"]).added.len() == 1
+}
+
+test "many links are added without quadratic work" {
+    let g = Grabber.new()
+    let text = ""
+    for i in 0..20000 {
+        text.push("https://files.test/big.part$i.rar\n")
+    }
+    let added = g.add(Batch { text, source: .User }, [])
+    assert added.added.len() == 20000
+    assert g.packages().len() == 1
+    assert g.is_incomplete(g.packages()[0].id)
+    assert !added.left_out
+}
+
+test "the clipboard is not read with watching off, and only its links are kept" {
+    let g = Grabber.new()
+    let reads: u64 = 0
+    let values = bd.model.SettingValues {}
+    let off = g.clipboard_changed(values, []) { =>
+        reads += 1
+        "https://files.test/a"
+    }
+    assert off.is_none()
+    assert reads == 0
+    values.clipboard_watching = true
+    let on = g.clipboard_changed(values, []) { =>
+        reads += 1
+        "my password is hunter2 https://files.test/b and more"
+    }
+    assert on.is_some()
+    assert reads == 1
+    assert g.len() == 1
+    assert g.links()[0].link.url == "https://files.test/b"
+}
+
+fn paste_named(mut g: Grabber, source: bd.model.Source, file: str) -> bd.model.DownloadId {
+    let batch = Batch { text: "https://files.test/$file", source: source.clone(), package_name: .Some("Holiday") }
+    g.add(move batch, []).added[0]
+}
+
+fn package_of(g: Grabber, id: bd.model.DownloadId) -> u64 {
+    if g.link(id) is .Some(e) { return e.package.n }
+    0
+}
+
+test "a page's links never join a package with links from another source" {
+    let g = Grabber.new()
+    let page = bd.model.Source.Page { address: "https://pages.test/a" }
+    let other = bd.model.Source.Page { address: "https://pages.test/b" }
+    let mine = paste_named(mut g, .User, "1.jpg")
+    let theirs = paste_named(mut g, page, "2.jpg")
+    let third = paste_named(mut g, other, "3.jpg")
+    assert package_of(g, theirs) != package_of(g, mine)
+    assert package_of(g, third) != package_of(g, mine)
+    assert package_of(g, third) != package_of(g, theirs)
+    assert package_of(g, paste_named(mut g, page, "4.jpg")) == package_of(g, theirs)
+    assert package_of(g, paste_named(mut g, .User, "5.jpg")) == package_of(g, mine)
+    // What the user moves stays, and the page's next link does not follow it in.
+    g.move_link(mine, .{ n: package_of(g, theirs) }) catch { NotFound {} => assert false }
+    assert package_of(g, mine) == package_of(g, theirs)
+    let later = paste_named(mut g, page, "6.jpg")
+    assert package_of(g, later) != package_of(g, mine)
+    assert package_of(g, paste_named(mut g, page, "7.jpg")) == package_of(g, later)
+}
+
+test "a check does not move a page's link into a package of the user's" {
+    let g = Grabber.new()
+    let _ = g.add(Batch { text: "https://files.test/song.mp3", source: .User }, [])
+    let batch = Batch { text: "https://files.test/download?id=1", source: .Page { address: "https://pages.test/a" } }
+    let id = g.add(move batch, []).added[0]
+    g.learn(id, .Some("song.flac"), .None) catch { NotFound {} => assert false }
+    assert g.packages().len() == 2
+    assert package_of(g, id) != 1
+}

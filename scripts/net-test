@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Checks both backends and the choice between them against real servers and proxies, in containers.
+# It runs these at the same time; they take turns with the fake host:
+#   docker/net/check        the native layer
+#   docker/curl/run         the curl layer, with AddressSanitizer
+#   docker/net/route/run    the two together, and the user's own network
+#
+#   scripts/net-test
+#
+# Needs Docker, Blood, Clang, curl and the image of scripts/docker-build. It never skips a check. It
+# takes about a minute. IMAGE names another image (default bdownloader-dev).
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+export IMAGE=${IMAGE:-bdownloader-dev}
+
+cannot() {
+    echo "net-test: $1" >&2
+    exit 2
+}
+for tool in blood docker curl flock; do
+    command -v "$tool" >/dev/null 2>&1 || cannot "$tool is not installed"
+done
+command -v "${BLOOD_CC:-clang}" >/dev/null 2>&1 || cannot "Clang is not installed"
+docker info >/dev/null 2>&1 || cannot "Docker is not running (docker info failed)"
+docker image inspect "$IMAGE" >/dev/null 2>&1 || cannot "there is no image $IMAGE; run scripts/docker-build"
+
+work=$(mktemp -d)
+pids=()
+# shellcheck disable=SC2317 # the trap calls it
+stop() {
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || :; done
+    wait
+    rm -rf "$work"
+}
+trap stop EXIT
+# Once for all three. They would each build it again.
+(cd "$root" && blood build -o "$work/fakehost" apps/fakehost/loop.blood) >"$work/build" 2>&1 || {
+    cat "$work/build" >&2
+    cannot "the fake host does not build"
+}
+export FAKEHOST_BIN=$work/fakehost
+
+tests=(docker/net/check docker/curl/run docker/net/route/run)
+for i in "${!tests[@]}"; do
+    "$root/${tests[i]}" </dev/null >"$work/$i" 2>&1 &
+    pids+=("$!")
+done
+status=0
+for i in "${!tests[@]}"; do
+    code=0
+    wait "${pids[i]}" || code=$?
+    echo "==> ${tests[i]}"
+    if [ "$code" = 0 ]; then
+        echo "$(grep -c '^ok  ' "$work/$i") checks passed"
+    else
+        cat "$work/$i"
+        [ "$code" = 1 ] || code=2
+        # A failed check says more than one that could not run.
+        if [ "$status" != 1 ]; then status=$code; fi
+    fi
+done
+pids=()
+case $status in
+    0) echo "net-test: passed" ;;
+    1) echo "net-test: FAILED" ;;
+    *) echo "net-test: could not run" ;;
+esac
+exit "$status"

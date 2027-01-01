@@ -1,0 +1,92 @@
+namespace bd.engine
+
+/// The curl layer of [[Transfer]], under a name of its own so that [[Transfer.Routed]] can use it next
+/// to the native one.
+pub shareable service CurlTransfer {
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error }
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error }
+    fn close(move body: Transfer.Body)
+}
+
+/// Passes everything to the [[Transfer]] around it, which has to be the curl layer.
+pub layer CurlTransfer.Over: CurlTransfer needs { Transfer } {
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error } { Transfer.open(request)? }
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error } { Transfer.read(mut body, max_bytes)? }
+    fn close(move body: Transfer.Body) { Transfer.close(move body) }
+}
+
+struct Routes {
+    /// The servers that the native layer could not agree on TLS with. Never saved: it shows which sites
+    /// the user visits.
+    need_curl: Set<str>
+    /// The open bodies that curl reads.
+    curl_bodies: Set<u64>
+}
+
+/// Chooses the backend for each request. Wire it like this, with the curl layer outside:
+///
+///     provide { <curl> } { provide { CurlTransfer.Over } { provide { <native> } { provide { Transfer.Routed } { .. } } } }
+///
+/// A request with a proxy goes to curl. Any other goes to the native layer first, and to curl only if
+/// that fails with an error that [[Transfer.Error.allows_curl]] names. From then on, all requests to
+/// that server go to curl, for as long as this layer lives. Every other error is final.
+pub layer Transfer.Routed: Transfer needs { Transfer, CurlTransfer } {
+    let routes: std.sync.Shared<std.sync.Mutex<Routes>> =
+        std.sync.Shared.new_mutex<Routes>(Routes { need_curl: Set.new(), curl_bodies: Set.new() })
+
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error } {
+        let server = server_of(request.permit)
+        let known = std.sync.Shared.with_mutex(routes, |mut r: Routes| { r.need_curl.contains(server) })
+        if request.proxy is .None && !known {
+            try { return Transfer.open(request)? } catch {
+                error => if !error.allows_curl() { fail error },
+            }
+            std.sync.Shared.with_mutex(routes, |mut r: Routes| { let _ = r.need_curl.insert(server.clone()) })
+        }
+        let (head, body) = CurlTransfer.open(request)?
+        let id = body.id()
+        std.sync.Shared.with_mutex(routes, |mut r: Routes| { let _ = r.curl_bodies.insert(id) })
+        (head, move body)
+    }
+
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error } {
+        let id = body.id()
+        if std.sync.Shared.with_mutex(routes, |mut r: Routes| { r.curl_bodies.contains(id) }) {
+            CurlTransfer.read(mut body, max_bytes)?
+        } else {
+            Transfer.read(mut body, max_bytes)?
+        }
+    }
+
+    fn close(move body: Transfer.Body) {
+        let id = body.id()
+        if std.sync.Shared.with_mutex(routes, |mut r: Routes| { r.curl_bodies.remove(id) }) {
+            CurlTransfer.close(move body)
+        } else {
+            Transfer.close(move body)
+        }
+    }
+}
+
+/// The host with its port, because another port is another server.
+fn server_of(permit: bd.consent.Permit) -> str {
+    let port: Option<u16> = match (try std.url.parse(permit.url())) {
+        .Ok(url) => url.port,
+        .Err(_) => .None,
+    }
+    match port {
+        .Some(port) => "${permit.host()}:$port",
+        .None => permit.host(),
+    }
+}
+
+/// Sends every request through the user's proxy, if there is one. It belongs inside [[Transfer.Routed]],
+/// which then gives them all to curl. A request that already has a proxy keeps it.
+pub layer Transfer.Through(move proxy: Option<Transfer.Proxy>): Transfer needs { Transfer } {
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error } {
+        let sent = request.clone()
+        if sent.proxy is .None { sent.proxy = proxy.clone() }
+        Transfer.open(sent)?
+    }
+    ..
+}

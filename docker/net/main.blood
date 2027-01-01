@@ -293,8 +293,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let ca = std.sys.Fs.read_text(args[0])?
         let http_base = "http://127.0.0.1:${args[1]}"
         let limits = bd.net.Limits { connect_ms: 2_000, silence_ms: 600 }
-        let local = bd.net.reactor_config().with_allow_private_ips(true)
-        provide { OnlyThisCa(ca), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(local), bd.net.Native(limits) } {
+        let local = bd.net.own_network_config()
+        provide { OnlyThisCa(ca), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(local), bd.net.OwnNetwork.Over, bd.net.Native(limits) } {
             every_check(http_base)
             let open = http.ClientReactorCtrl.active_count()
             Report.check("no connection is left", open == 0, "$open")
@@ -302,11 +302,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             Report.check("no connection is used twice", dials == 0, "$dials")
         }
         // As the app is wired, with the system's certificates.
-        provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(local), bd.net.Native(limits) } {
+        provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(local), bd.net.OwnNetwork.Over, bd.net.Native(limits) } {
             let got = get("https://localhost:18443/files/1000/a.bin")
             Report.check("the system's store does not trust the test CA", got.error is .Some(.Certificate { .. }), got.summary())
         }
-        provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(limits) } {
+        provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(bd.net.reactor_config()), bd.net.OwnNetwork.Over, bd.net.Native(limits) } {
             let got = get("$http_base/files/1000/a.bin")
             Report.check("private addresses are refused by default", got.error is .Some(.Invalid { .. }), got.summary())
         }

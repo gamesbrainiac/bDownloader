@@ -2,9 +2,48 @@ namespace acceptance.steps.click_n_load
 
 /// The state shared by the steps of the click_n_load suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    /// The links that wait in the grabber.
+    pub grabber: bd.grabber.Grabber
+    /// The links that the page sent.
+    pub sent: Vec<str>
+    /// The sent links, encrypted, in base64.
+    pub crypted: str
+    /// The key of `crypted`, in hexadecimal.
+    pub key: str
+    /// The reply that the page got.
+    pub reply: Option<bd.grabber.CnlReply>
+    /// Why the last request was refused, as the user reads it.
+    pub refusal: Option<str>
+}
 
 pub fn World.new() -> World {
-    World {}
+    World { grabber: bd.grabber.Grabber.new(), sent: [], crypted: "", key: "", reply: .None, refusal: .None }
+}
+
+/// The addresses of the links that wait in the grabber.
+pub fn World.grabbed(w: World) -> Vec<str> {
+    let urls: Vec<str> = []
+    for entry in w.grabber.links() {
+        urls.push(entry.link.url.clone())
+    }
+    urls
+}
+
+/// Gives a request to the app: links go to the grabber, a refusal is kept for the user to see, and
+/// the page gets its reply.
+pub fn World.request(mut w: World, method: str, path: str, body: [u8]) {
+    try {
+        let action = bd.grabber.cnl_read(method, path, body)?
+        w.reply = .Some(bd.grabber.cnl_reply(action))
+        if action is .Add(batch) {
+            let address = batch.details.source ?? ""
+            let _ = w.grabber.add(batch.to_grabber(address), [])
+        }
+    } catch {
+        refusal => {
+            w.refusal = .Some(refusal.reason())
+            w.reply = .Some(bd.grabber.cnl_refusal_reply(refusal))
+        },
+    }
 }

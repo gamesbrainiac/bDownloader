@@ -17,15 +17,18 @@ layers = ["std.sys.MemFs", "acceptance.steps.saved_state.Device.Test"]
 
 [suites.link_grabber]
 world = "acceptance.steps.link_grabber.World"
+layers = ["std.sys.MemFs", "std.sys.Clock.Live", "bd.engine.Transfer.Fake"]
 
 [suites.click_n_load]
 world = "acceptance.steps.click_n_load.World"
 
 [suites.watch_folder]
 world = "acceptance.steps.watch_folder.World"
+layers = ["std.sys.MemFs"]
 
 [suites.extraction]
 world = "acceptance.steps.extraction.World"
+layers = ["std.sys.MemFs", "acceptance.steps.extraction.Runs.Memory", "acceptance.steps.extraction.PretendSevenZip"]
 
 [suites.jdownloader_import]
 world = "acceptance.steps.jdownloader_import.World"

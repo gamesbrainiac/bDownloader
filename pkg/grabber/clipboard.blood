@@ -1,0 +1,17 @@
+/// Clipboard watching. A clipboard can hold passwords, so it is read only when the user turned
+/// watching on, and nothing of it is kept but the links.
+namespace bd.grabber
+
+/// To be called when the clipboard has new content. With watching off, `read` is not called and
+/// the result is `.None`. With watching on, the links in the text are added, and the text is
+/// dropped when this returns.
+pub fn Grabber.clipboard_changed(
+    mut g: Grabber,
+    settings: bd.model.SettingValues,
+    downloads: [bd.model.Download],
+    read: || -> str fails E,
+) -> Option<Added> fails E {
+    if !settings.clipboard_watching { return .None }
+    let text = read()?
+    .Some(g.add(Batch { text, source: .User }, downloads))
+}

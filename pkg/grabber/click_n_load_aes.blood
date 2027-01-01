@@ -1,0 +1,181 @@
+// AES-128-CBC decryption, for Click'n'Load only.
+//
+// NEVER USE THIS FOR ANYTHING SECRET. It is not constant-time (it reads tables at places that
+// depend on the key and the data), it does not wipe the key, it has not been audited, and it
+// checks nothing about who made the data. That is acceptable only here: a Click'n'Load page sends
+// the key in the same request as the data, so the encryption hides nothing and no secret depends
+// on it. Blood 0.0.30 has no AES decryption of its own.
+//
+// Written from the standards: FIPS 197 (AES) and NIST SP 800-38A section 6.2 (CBC).
+namespace bd.grabber
+
+priv const AES_BLOCK: u64 = 16
+priv const AES_ROUNDS: u64 = 10
+
+/// What one decryption needs, made from the key.
+priv struct Aes128 {
+    /// The round keys of FIPS 197 section 5.2, one after the other.
+    round_keys: Vec<u8>
+    inv_sbox: Vec<u8>
+    /// Products with 9, 11, 13 and 14 in GF(2^8), for InvMixColumns.
+    by9: Vec<u8>
+    by11: Vec<u8>
+    by13: Vec<u8>
+    by14: Vec<u8>
+}
+
+/// Decrypts `data` with AES-128 in CBC mode. Padding stays. `.None` when `key` or `iv` is not 16
+/// bytes, or `data` is not whole blocks or is longer than `CNL_MAX_BODY`.
+fn aes128_cbc_decrypt(key: [u8], iv: [u8], data: [u8]) -> Option<Vec<u8>> {
+    if key.len() != AES_BLOCK || iv.len() != AES_BLOCK {
+        return .None
+    }
+    if data.len() % AES_BLOCK != 0 || data.len() > CNL_MAX_BODY {
+        return .None
+    }
+    let aes = aes128_new(key)
+    let plain: Vec<u8> = Vec.with_capacity(data.len())
+    let state: Vec<u8> = Vec.filled(AES_BLOCK, 0)
+    let blocks = data.len() / AES_BLOCK
+    for n in 0..blocks {
+        let start = n * AES_BLOCK
+        for i in 0..AES_BLOCK {
+            state[i] = data[start + i]
+        }
+        inv_cipher(aes, mut state)
+        // Each block is combined with the ciphertext block before it; the first one with the IV.
+        for i in 0..AES_BLOCK {
+            let before = if n == 0 { iv[i] } else { data[start - AES_BLOCK + i] }
+            plain.push(state[i] ^ before)
+        }
+    }
+    .Some(plain)
+}
+
+/// Multiplication by x in GF(2^8), FIPS 197 section 4.2.
+priv fn xtime(a: u8) -> u8 {
+    (a << 1) ^ (if a & 0x80 != 0 { 0x1b } else { 0 })
+}
+
+priv fn gf_mul(a: u8, b: u8) -> u8 {
+    let product: u8 = 0
+    let power = a
+    let rest = b
+    for _ in 0..8 {
+        if rest & 1 != 0 {
+            product = product ^ power
+        }
+        power = xtime(power)
+        rest = rest >> 1
+    }
+    product
+}
+
+/// The S-box of FIPS 197 section 5.1.1: the inverse in GF(2^8), then the affine transformation.
+priv fn sbox_of(x: u8) -> u8 {
+    // x^254 is the inverse of x, and 0 for 0.
+    let inverse: u8 = 1
+    for _ in 0..254 {
+        inverse = gf_mul(inverse, x)
+    }
+    let out = inverse ^ 0x63
+    let turned = inverse
+    for _ in 0..4 {
+        turned = (turned << 1) | (turned >> 7)
+        out = out ^ turned
+    }
+    out
+}
+
+priv fn products(factor: u8) -> Vec<u8> {
+    let table: Vec<u8> = Vec.with_capacity(256)
+    let a: u8 = 0
+    for i in 0..256 {
+        table.push(gf_mul(a, factor))
+        if i < 255 {
+            a += 1
+        }
+    }
+    table
+}
+
+priv fn aes128_new(key: [u8]) -> Aes128 requires key.len == 16 {
+    let sbox: Vec<u8> = Vec.with_capacity(256)
+    let inv_sbox: Vec<u8> = Vec.filled(256, 0)
+    let x: u8 = 0
+    for i in 0..256 {
+        let s = sbox_of(x)
+        sbox.push(s)
+        inv_sbox[s.to_u64()] = x
+        if i < 255 {
+            x += 1
+        }
+    }
+    let round_keys: Vec<u8> = Vec.with_capacity(AES_BLOCK * (AES_ROUNDS + 1))
+    for i in 0..AES_BLOCK {
+        round_keys.push(key[i])
+    }
+    let rcon: u8 = 1
+    for i in 4..4 * (AES_ROUNDS + 1) {
+        let last = 4 * (i - 1)
+        let word: [u8; 4] = [round_keys[last], round_keys[last + 1], round_keys[last + 2], round_keys[last + 3]]
+        if i % 4 == 0 {
+            // RotWord, SubWord and the round constant.
+            let first = word[0]
+            word[0] = sbox[word[1].to_u64()] ^ rcon
+            word[1] = sbox[word[2].to_u64()]
+            word[2] = sbox[word[3].to_u64()]
+            word[3] = sbox[first.to_u64()]
+            rcon = xtime(rcon)
+        }
+        for j in 0..4 {
+            let older = round_keys[4 * (i - 4) + j]
+            round_keys.push(older ^ word[j])
+        }
+    }
+    Aes128 { round_keys, inv_sbox, by9: products(9), by11: products(11), by13: products(13), by14: products(14) }
+}
+
+priv fn add_round_key(aes: Aes128, mut state: Vec<u8>, round: u64) {
+    for i in 0..AES_BLOCK {
+        state[i] = state[i] ^ aes.round_keys[round * AES_BLOCK + i]
+    }
+}
+
+/// InvShiftRows and InvSubBytes, FIPS 197 sections 5.3.1 and 5.3.2. Byte `r + 4c` of the state is
+/// row `r` of column `c`, and row `r` moves `r` columns to the right.
+priv fn inv_shift_sub(aes: Aes128, mut state: Vec<u8>) {
+    let old = state.clone()
+    for c in 0..4 {
+        for r in 0..4 {
+            state[r + 4 * ((c + r) % 4)] = aes.inv_sbox[old[r + 4 * c].to_u64()]
+        }
+    }
+}
+
+/// InvMixColumns, FIPS 197 section 5.3.3.
+priv fn inv_mix_columns(aes: Aes128, mut state: Vec<u8>) {
+    for c in 0..4 {
+        let at = 4 * c
+        let a = state[at].to_u64()
+        let b = state[at + 1].to_u64()
+        let d = state[at + 2].to_u64()
+        let e = state[at + 3].to_u64()
+        state[at] = aes.by14[a] ^ aes.by11[b] ^ aes.by13[d] ^ aes.by9[e]
+        state[at + 1] = aes.by9[a] ^ aes.by14[b] ^ aes.by11[d] ^ aes.by13[e]
+        state[at + 2] = aes.by13[a] ^ aes.by9[b] ^ aes.by14[d] ^ aes.by11[e]
+        state[at + 3] = aes.by11[a] ^ aes.by13[b] ^ aes.by9[d] ^ aes.by14[e]
+    }
+}
+
+/// InvCipher, FIPS 197 section 5.3, on one block in place.
+priv fn inv_cipher(aes: Aes128, mut state: Vec<u8>) {
+    add_round_key(aes, mut state, AES_ROUNDS)
+    for i in 1..AES_ROUNDS {
+        inv_shift_sub(aes, mut state)
+        add_round_key(aes, mut state, AES_ROUNDS - i)
+        inv_mix_columns(aes, mut state)
+    }
+    inv_shift_sub(aes, mut state)
+    add_round_key(aes, mut state, 0)
+}

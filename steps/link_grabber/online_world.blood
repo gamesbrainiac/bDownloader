@@ -1,0 +1,35 @@
+namespace acceptance.steps.link_grabber
+
+/// What the online check found out, as the app keeps it next to the grabber.
+pub struct CheckWorld {
+    pub checks: bd.grabber.Checks
+}
+
+pub fn CheckWorld.new() -> CheckWorld {
+    CheckWorld { checks: bd.grabber.Checks.new() }
+}
+
+/// Adds the scenario's link to the grabber, and lets the grabber check it over the fake server.
+pub fn World.check_subject(mut w: World) needs { bd.engine.Transfer } fails { haemo.Mismatch } {
+    let address = w.subject.clone()
+    w.paste(address)
+    w.subjects = w.last_added()
+    haemo.equal("links to check", w.subjects.len(), 1)?
+    w.check_all()
+}
+
+/// Lets the grabber check all its links, and then does what the app does with the results.
+pub fn World.check_all(mut w: World) needs { bd.engine.Transfer } {
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+    let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
+    provide { std.tasks.Tasks.Deterministic } {
+        bd.grabber.check_links(gate, w.grabber.links(), bd.grabber.CheckLimits {}, results)
+    }
+    while results.try_recv() is .Ok(found) {
+        w.check.checks.record(mut w.grabber, found)
+    }
+    let settings = w.settings.values()
+    let _ = w.check.checks.start_automatically(mut w.grabber, settings, mut w.start.queue, 1)
+    std.sync.Channel.release(move results)
+    std.sync.Shared.release_mutex(move gate)
+}

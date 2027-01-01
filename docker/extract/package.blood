@@ -1,0 +1,8 @@
+Package {
+    name: "bd.extracttest"
+    entry: "bd.extracttest.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "bd.extract", caps: [.Clock, .Process] }
+    ]
+}

@@ -1,0 +1,156 @@
+/// The links that wait for the user, each in a package. Names, passwords and addresses may come
+/// from anyone, so what is looked up by them is kept in ordered maps, which cannot be flooded.
+namespace bd.grabber
+
+/// The most links that the grabber holds.
+pub const MAX_GRABBER_LINKS: u64 = 100000
+
+/// A longer password is not kept.
+const MAX_PACKAGE_PASSWORD_BYTES: u64 = 1024
+
+/// The most passwords that one package keeps.
+const MAX_PACKAGE_PASSWORDS: u64 = 20
+
+/// What arrives in one step: a paste, a page, a job file.
+pub struct Batch {
+    /// Any text with links in it.
+    pub text: str
+    pub source: bd.model.Source
+    /// Puts all links in the package of this name.
+    pub package_name: Option<str> = .None
+    /// For unpacking, the first to be tried first.
+    pub passwords: Vec<str> = []
+    /// The target folder that was asked for. `.None` is the usual one.
+    pub folder: Option<str> = .None
+    /// The name for the file, used only if the text has one link.
+    pub file_name: Option<str> = .None
+}
+
+/// A link that waits in the grabber.
+pub struct Entry {
+    pub id: bd.model.DownloadId
+    pub link: bd.model.Link
+    pub package: bd.model.PackageId
+    /// The download list has a finished download of this address. The user decides what to do.
+    pub already_downloaded: bool
+    /// The user or the source chose the package, so no later check moves the link.
+    priv placed: bool
+    priv removed: bool
+}
+
+/// What one [[Grabber.add]] did. It holds nothing of the text.
+@derive(Eq)
+pub struct Added {
+    /// Links found in the text.
+    pub found: u64
+    /// The links that are new in the grabber, in the order of the text.
+    pub added: Vec<bd.model.DownloadId>
+    /// Whether a limit was reached, so that some links are left out.
+    pub left_out: bool
+}
+
+/// The words that the user sees.
+pub fn Added.words(a: Added) -> str {
+    if a.found == 0 { return "no links found" }
+    let words = "${a.found} links found, ${a.added.len()} added"
+    if a.left_out { words.push(", some left out") }
+    words
+}
+
+/// The link grabber.
+pub struct Grabber {
+    /// The link with id `n` is at `n - 1`.
+    priv entries: Vec<Entry>
+    /// The package with id `n` is at `n - 1`.
+    priv packs: Vec<Pack>
+    priv by_url: std.BTreeMap<str, u64>
+    /// Packages that further links may join, by folder and name.
+    priv by_name: std.BTreeMap<str, u64>
+    priv count: u64
+}
+
+pub fn Grabber.new() -> Grabber {
+    Grabber { entries: [], packs: [], by_url: std.BTreeMap.new(), by_name: std.BTreeMap.new(), count: 0 }
+}
+
+/// Adds the links of a batch. A link that the grabber has is not added again. `downloads` is the
+/// download list, to mark what is already downloaded.
+pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Download]) -> Added {
+    let found = find_links(batch.text)
+    let added = Added { found: found.links.len(), added: [], left_out: found.left_out }
+    if found.links.is_empty() { return added }
+    let finished = finished_addresses(downloads)
+    let given = batch.package_name.clone()
+    let passwords = usable_passwords(batch.passwords)
+    let file_name: Option<str> = if found.links.len() == 1 { batch.file_name.clone() } else { .None }
+    let folder = batch.folder ?? ""
+    for url in found.links {
+        if g.by_url.contains(url.clone()) { continue }
+        if g.count == MAX_GRABBER_LINKS {
+            added.left_out = true
+            break
+        }
+        let id = bd.model.DownloadId { n: g.entries.len() + 1 }
+        let link = bd.model.Link { url: url.clone(), name: file_name.clone(), source: batch.source.clone() }
+        let package = g.package_for(link, given, folder)
+        g.packs[package.n - 1].take(id, passwords)
+        let done = finished.contains(url.clone())
+        g.by_url.insert(url.clone(), id.n)
+        g.entries.push(Entry { id, link, package, already_downloaded: done, placed: given.is_some(), removed: false })
+        g.count += 1
+        added.added.push(id)
+    }
+    added
+}
+
+fn finished_addresses(downloads: [bd.model.Download]) -> std.BTreeSet<str> {
+    let finished: std.BTreeSet<str> = std.BTreeSet.new()
+    for d in downloads {
+        if d.state.phase is .Finished { .. } {
+            if clean_link(d.link.url) is .Some(url) {
+                let _ = finished.insert(url.clone())
+            }
+        }
+    }
+    finished
+}
+
+fn usable_passwords(given: [str]) -> Vec<str> {
+    let kept: Vec<str> = []
+    for password in given {
+        if kept.len() == MAX_PACKAGE_PASSWORDS { break }
+        if !password.is_empty() && password.len() <= MAX_PACKAGE_PASSWORD_BYTES && !kept.contains(password.clone()) {
+            kept.push(password.clone())
+        }
+    }
+    kept
+}
+
+/// How many links wait.
+pub fn Grabber.len(g: Grabber) -> u64 {
+    g.count
+}
+
+/// The waiting links, in the order in which they arrived.
+pub fn Grabber.links(g: Grabber) -> Vec<Entry> {
+    let links: Vec<Entry> = []
+    for e in g.entries {
+        if !e.removed { links.push(e.clone()) }
+    }
+    links
+}
+
+/// The link of this id, if it waits.
+pub fn Grabber.link(g: Grabber, id: bd.model.DownloadId) -> Option<Entry> {
+    if id.n == 0 || id.n > g.entries.len() || g.entries[id.n - 1].removed { return .None }
+    .Some(g.entries[id.n - 1].clone())
+}
+
+/// Takes a link out of the grabber. The same address can be added again.
+pub fn Grabber.remove(mut g: Grabber, id: bd.model.DownloadId) fails { NotFound } {
+    let e = g.link(id) ?? fail NotFound {}
+    g.packs[e.package.n - 1].drop_member(id)
+    let _ = g.by_url.remove(e.link.url.clone())
+    g.entries[id.n - 1].removed = true
+    g.count -= 1
+}

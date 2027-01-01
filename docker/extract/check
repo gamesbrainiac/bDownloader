@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Makes harmful archives with samples.py, and unpacks each with bd.extract in a container.
+# The container has 7-Zip from the Ubuntu archive. Needs Blood 0.0.30, Clang, python3 and Docker.
+#   HTTPS_PROXY, BUILD_CA_FILE  as for scripts/docker-build
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# The base of the project's image, by the same digest.
+image=$(sed -n 's/^FROM \(ubuntu:[^ ]*\) AS base$/\1/p' "$root/docker/Dockerfile")
+
+mkdir -p "$work/ws/pkg" "$work/ws/app" "$work/samples"
+cp -r "$root/pkg/extract" "$work/ws/pkg/"
+cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
+cp "$here/package.lock" "$work/ws/"
+cat > "$work/ws/workspace.blood" <<'BLOOD'
+Workspace {
+    toolchain: "0.0.30"
+    members: ["app", "pkg/*"]
+}
+BLOOD
+(cd "$work/ws" && blood pkg fetch && blood lint app && blood build --dev bd.extracttest.main -o "$work/extract")
+
+args=(--build-arg "BASE=$image" --tag bd-extract-check)
+proxy=${HTTPS_PROXY:-${https_proxy:-}}
+if [ -n "$proxy" ]; then
+    args+=(--build-arg "HTTPS_PROXY=$proxy" --build-arg "https_proxy=$proxy" --build-arg APT_HTTPS=1)
+    case "$proxy" in
+        *//127.0.0.1:* | *//localhost:*) args+=(--network host) ;;
+    esac
+fi
+ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+[ -z "$ca" ] || args+=(--secret "id=ca,src=$ca")
+DOCKER_BUILDKIT=1 docker build -q "${args[@]}" -f "$here/Dockerfile" "$here" >/dev/null
+
+python3 -I "$here/samples.py" "$work/samples"
+chmod -R a+rX "$work"
+docker run --rm --network none --read-only --user 65534:65534 --memory 2g \
+    --tmpfs /work:size=512m,mode=1777 \
+    -v "$work/samples:/samples:ro" -v "$work/extract:/extract:ro" -v "$here/run-in-container:/run-in-container:ro" \
+    bd-extract-check sh /run-in-container
