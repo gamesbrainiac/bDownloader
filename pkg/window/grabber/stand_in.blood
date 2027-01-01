@@ -15,7 +15,8 @@ pub fn show(engine: bd.window.StandIn) -> Shown {
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
     match move request {
         .Add { text, package_name, passwords, folder } => {
-            let batch = bd.grabber.Batch { text, source: .User, package_name, passwords, folder }
+            let plain: Vec<str> = [p.expose().to_owned() for p in passwords]
+            let batch = bd.grabber.Batch { text, source: .User, package_name, passwords: plain, folder }
             engine.for_grabber.added = .Some(engine.grabber.add(move batch, engine.queue.downloads()))
         },
         .Start { package } => engine.start_package(package),

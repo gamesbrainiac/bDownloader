@@ -86,7 +86,8 @@ fn short(text: str) -> str {
 @derive(Copy, Eq)
 pub enum Question {
     ClickNLoad
-    /// The captcha queue has an order of its own, so all captchas are one question here.
+    /// All captchas are one question, so another one comes before a password that was asked for earlier: a
+    /// captcha runs out of time, and a password does not.
     Captcha
     Password { id: u64 }
 }

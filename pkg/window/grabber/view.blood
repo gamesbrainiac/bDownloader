@@ -60,7 +60,7 @@ pub enum Msg {
 }
 
 pub enum Request {
-    Add { text: str, package_name: Option<str>, passwords: Vec<str>, folder: Option<str> }
+    Add { text: str, package_name: Option<str>, passwords: Vec<std.Redacted<str>>, folder: Option<str> }
     Start { package: bd.model.PackageId }
     StartAll
     RemovePackage { package: bd.model.PackageId }
@@ -233,7 +233,7 @@ fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
         s.dialog = .Some(move d)
         return
     }
-    let passwords: Vec<str> = if d.password.value.is_empty() { [] } else { [d.password.value.clone()] }
+    let passwords: Vec<std.Redacted<str>> = if d.password.value.is_empty() { [] } else { [std.Redacted.new(d.password.value.clone())] }
     out.requests.push(.Add { text: d.links.value.clone(), package_name: typed(d.name), passwords, folder: typed(d.folder) })
 }
 

@@ -231,3 +231,14 @@ test "only the visible rows of 100,000 links are drawn" {
     assert w.says("big.part100000.rar, text")
     assert w.drawn() < 400
 }
+
+test "lines without spaces around them give the same links in the field as with their line breaks" {
+    let lines = "https://files.test/one.bin\nhttps://files.test/two.bin\r\nhttps://files.test/three.bin\n"
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Links", lines)?
+    w.press("Add, button")?
+    let added = [entry.link.url.clone() for entry in w.engine.grabber.links()]
+    assert added.len() == 3
+    assert added == bd.grabber.find_links(lines).links
+}
