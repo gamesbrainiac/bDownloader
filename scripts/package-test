@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Builds the app as it is released, packages it for Linux and tries the packages in empty containers: they
+# install, start, download a file and go away. scripts/side-test runs it with the other container tests. It
+# takes about five minutes, so it runs only if something under packaging/ or apps/, or package.lock,
+# differs from origin/main.
+#
+#   scripts/package-test [--always]
+#
+# Only the Ubuntu cases of packaging/test-app.sh: installers.yml runs all of them. Needs Docker, Node, curl
+# and this machine's architecture to be x86-64 or arm64 Linux.
+#
+# Exit: 0 passed or nothing to test, 1 a check failed, 2 could not run.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+case ${1:-} in
+    '' | --always) ;;
+    *) echo "usage: $0 [--always]" >&2; exit 2 ;;
+esac
+paths=(packaging apps package.lock)
+if [ "${1:-}" != --always ] && base=$(git -C "$root" merge-base HEAD origin/main 2>/dev/null); then
+    changed=$(git -C "$root" diff --name-only "$base" -- "${paths[@]}" &&
+        git -C "$root" ls-files --others --exclude-standard -- "${paths[@]}") || exit 2
+    if [ -z "$changed" ]; then
+        echo "package test: nothing under packaging/ or apps/ and not package.lock changed"
+        exit 0
+    fi
+fi
+version=$(sed -n 's/^pub const APP_VERSION: str = "\([^"]*\)"$/\1/p' "$root/pkg/store/lib.blood")
+[ -n "$version" ] || { echo "package test: pkg/store/lib.blood names no APP_VERSION" >&2; exit 2; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$root/packaging/app/build" "$work/app" || exit $?
+BD_LICENSES=$work/app/licenses "$root/packaging/linux.sh" "$work/app/bdownloader" "$version" "$work/dist" || exit $?
+ubuntu22=ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+ubuntu24=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+BD_CASES="$ubuntu22 deb window
+$ubuntu24 deb line
+$ubuntu22 tar.gz line
+$ubuntu24 AppImage line" "$root/packaging/test-app.sh" "$work/dist" "$work/test"

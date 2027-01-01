@@ -3,8 +3,8 @@
 #
 #   packaging/app/build OUT [--test-plugins]
 #
-# OUT gets the program `bdownloader` and the folder `licenses`, with the licence of everything that is
-# in it; licenses/bundled.txt says which file is for what. Give the folder to the packaging scripts as
+# OUT gets the program `bdownloader`, on Linux `bdownloader.symbols`, and the folder `licenses`, with the
+# licence of everything that is in it; licenses/bundled.txt says which file is for what. Give the folder to the packaging scripts as
 # BD_LICENSES. A part without a known licence stops the build (licences.mjs).
 #
 # --test-plugins  with the plugins of bd.testregistry, such as the fake host's. Never for a release:
@@ -34,7 +34,8 @@ esac
 GLIBC_LIMIT=2.35
 case "$(uname -sm)" in
     "Darwin arm64") awslc='' cpu='' ;;
-    "Linux x86_64") awslc=linux-x64 cpu='' ;; # Blood's default, x86-64-v3
+    # Not Blood's default of x86-64-v3, which asks for AVX2: processors without it are still in use.
+    "Linux x86_64") awslc=linux-x64 cpu=x86-64-v2 ;;
     "Linux aarch64") awslc=linux-arm64 cpu=generic ;; # any arm64 processor
     *) cannot "no release for $(uname -sm)" ;;
 esac
@@ -102,7 +103,7 @@ done
 
 if [ -n "$awslc" ]; then
     "${inside[@]}" --network none -e BLOOD_CC=/usr/local/bin/bd-cc -e "BLOOD_CPU=$cpu" bd-app-build \
-        sh -c '[ -n "$BLOOD_CPU" ] || unset BLOOD_CPU; exec blood build bd.app.main -o /work/bdownloader' >"$work/build.log" 2>&1 ||
+        sh -c '[ -n "$BLOOD_CPU" ] || unset BLOOD_CPU; blood build bd.app.main --symbols -o /work/bdownloader.symbols && strip -o /work/bdownloader /work/bdownloader.symbols' >"$work/build.log" 2>&1 ||
         { cat "$work/build.log" >&2; cannot "the app does not build"; }
     needs=$("${inside[@]}" --network none bd-app-build sh -c \
         "readelf -V bdownloader | grep -o 'GLIBC_[A-Z0-9_.]*' | sort -uV")
@@ -131,4 +132,7 @@ system=linux
 [ -n "$awslc" ] || system=macos
 node "$here/licences.mjs" "$system" "$ws" "$root" "$libcurl/licenses" "$work/blood" "$out/licenses" ${awslc:+"$work/wgpu/libwgpu_native.a"}
 cp "$ws/bdownloader" "$out/bdownloader"
+# The same program with its names, which check.sh reads. It is not shipped.
+rm -f "$out/bdownloader.symbols"
+[ -z "$awslc" ] || cp "$ws/bdownloader.symbols" "$out/bdownloader.symbols"
 ls -l "$out/bdownloader"

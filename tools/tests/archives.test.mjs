@@ -114,7 +114,7 @@ test('[distribution] Runs on an empty system', (t) => {
       encoding: 'utf8',
       env: {
         PATH: `${bin}:${process.env.PATH}`, LOG: log, WANT: want, GOT: got, FAKEHOST_BIN: host,
-        BD_CASES: 'ubuntu:22.04 tar.gz',
+        BD_CASES: 'ubuntu:22.04 tar.gz line',
       },
     });
     return { ...result, calls: readFileSync(log, 'utf8').split('\n') };

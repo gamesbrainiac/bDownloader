@@ -1680,10 +1680,10 @@ Log:
 - 2027-01-01T22:33:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-106 Write `scripts/prepare-release`
-status: ready
+status: done
 depends: P7R-102, P7R-103, P7R-113
 group: phase-7-release
-updated: 2027-01-01T14:02:56Z
+updated: 2027-01-01T23:12:28Z
 x-model: sonnet
 x-openspec: phase-7-release#1.6
 
@@ -1693,6 +1693,7 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T14:02:56Z architect: dependencies changed to match tasks.md
+- 2027-01-01T23:12:28Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-107 Review the whole app against the privacy and security specs, and list what the…
 status: ready
@@ -2076,10 +2077,10 @@ Log:
 - 2027-01-01T19:37:18Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-501 Attack the sandbox and the checks of plugin files, fix what is found, and run…
-status: ready
+status: done
 depends: P8PS-102, P8PS-305, P8PS-306, P8PS-401, P6DA-402
 group: phase-8-plugin-sdk
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-01T23:12:28Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#5.1
 
@@ -2089,6 +2090,7 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T23:12:28Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-103 Write `apps/bdownloader`: all real layers in `main`, and the engine behind the…
 status: done
@@ -2152,4 +2154,15 @@ x-openspec: phase-2-engine#4.4
 Remove downloads, packages and finished ones, through the queue, the runner and the saved state. Cover "Removal"
 
 verify: those scenarios pass, and the headless container test removes a running download and finds no `.part` file after a restart
+
+### P7R-114 Fix what the review of the whole app found
+status: ready
+depends: P7R-107
+group: phase-7-release
+x-model: opus
+x-openspec: phase-7-release#1.14
+
+Fix what the review of the whole app found (docs/findings/review.md), each with a test that failed before
+
+verify: `scripts/verify --docker`, `scripts/privacy-test --app` and `docker/app/run` exit 0
 

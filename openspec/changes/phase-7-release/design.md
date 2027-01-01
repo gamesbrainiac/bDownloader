@@ -3,6 +3,28 @@
 ## Building
 Linux archives are built in Docker, on both architectures. macOS is built by the release job, which runs only for a tag. Archives have the program, licences and a desktop entry for Linux. libcurl is linked in from a pinned, checksummed source, built with only HTTP, HTTPS and proxy support. That keeps the part that needs security updates small.
 
+## Requirements on the user's system
+For the website and the user guide too. `packaging/app/build` and the checks of `packaging/` hold the program to them.
+
+| What | Linux |
+|---|---|
+| glibc | 2.35 or newer. The build refuses a program that needs more |
+| Processor | x86-64-v2 (SSE4.2 and POPCNT, about 2009 and later; AVX is not needed), or arm64. `packaging/check.sh` refuses a release whose own code needs more |
+| Graphics | A Vulkan driver and loader. Mesa's software driver is enough, but only on a processor with F16C (about 2012 and later): see below |
+| Desktop | A Wayland or X11 session, and at least one font |
+| Other | The system's CA certificates. 7-Zip to unpack 7z and RAR; the packages recommend it |
+
+| Systems | Tried |
+|---|---|
+| Ubuntu 22.04 and 24.04, x86-64 | `.deb`, `.tar.gz` and AppImage in empty containers |
+| Debian 12 and later, current Fedora | Not yet: by their glibc they should work |
+| arm64 | Not yet: the release workflow builds and tries it |
+| macOS arm64 | Not yet |
+
+**Software graphics on processors without F16C.** On an emulated Nehalem or Sandy Bridge, Mesa's software driver lacks a feature that the window's shader asks for, and the window stays black. Downloads and the command line work. A graphics driver with 16-bit floats is not affected. It needs a change to the shader in `third_party/blood-ui`.
+
+**Why not x86-64-v3,** Blood's default: it needs AVX2, and JDownloader runs without it. On a loopback server, x86-64-v2 used from 1% less to 8% more processor time than v3 for a download, within the spread of the runs. AWS-LC chooses its faster code when it runs.
+
 ## Installers
 | Platform | Files | Built on |
 |---|---|---|
