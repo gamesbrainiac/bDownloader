@@ -201,6 +201,7 @@ fn ask(mut e: bd.window.StandIn, kind: str) {
             let ids = e.put("Concert", ["https://files.test/concert.mkv"])
             bd.window.questions.need_captcha(mut e, ids[0], "4821", if kind == "captcha to type" { .Text } else { .Click })
         },
+        "limit" => bd.window.questions.need_limit(mut e, "Manuals", "camera.zip", .Entries, bd.extract.Limits {}, 5000),
         "password" => bd.window.questions.need_password(mut e, "Manuals", "camera.rar"),
         _ => {},
     }
@@ -271,6 +272,14 @@ test "with a question for a password open, everything is in reach, or it can be 
     none(with_question(Asked {
         kind: "password",
         controls: ["Password, text field", "Skip archive, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
+test "with a question about a limit open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "limit",
+        controls: ["Unpack anyway, button", "Leave it, button", "Answer later, button"],
         later: "Answer later, button",
     }))
 }
@@ -363,6 +372,11 @@ test "in every dialog Tab stays inside, reaches everything, and Escape closes it
         }
     }
     none(found)
+}
+
+test "the question about a folder is a dialog like the others" {
+    let w = go(bd.window.StandIn.sample("grabber-folder"), ["Link grabber, button", "Start package, button"])?
+    none(dialog_problems(mut w, "Start package, button"))
 }
 
 test "the question before closing is a dialog like the others" {

@@ -19,6 +19,7 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 |---|---|---|
 | Links that were found and checked | ![Links that were found and checked, light](ui/views/grabber-light.png) | ![Links that were found and checked, dark](ui/views/grabber-dark.png) |
 | The dialog to add links, after a text without links | ![The dialog to add links, after a text without links, light](ui/views/grabber-add-light.png) | ![The dialog to add links, after a text without links, dark](ui/views/grabber-add-dark.png) |
+| A link file asks for a folder outside the download folder | ![A link file asks for a folder outside the download folder, light](ui/views/grabber-folder-light.png) | ![A link file asks for a folder outside the download folder, dark](ui/views/grabber-folder-dark.png) |
 | No links | ![No links, light](ui/views/grabber-empty-light.png) | ![No links, dark](ui/views/grabber-empty-dark.png) |
 
 ## Accounts
@@ -68,4 +69,5 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 |---|---|---|
 | The question at the first start | ![The question at the first start, light](ui/views/question-click-n-load-light.png) | ![The question at the first start, dark](ui/views/question-click-n-load-dark.png) |
 | A captcha | ![A captcha, light](ui/views/question-captcha-light.png) | ![A captcha, dark](ui/views/question-captcha-dark.png) |
+| An archive that stopped at a limit | ![An archive that stopped at a limit, light](ui/views/question-limit-light.png) | ![An archive that stopped at a limit, dark](ui/views/question-limit-dark.png) |
 | Closing while downloads run | ![Closing while downloads run, light](ui/views/question-closing-light.png) | ![Closing while downloads run, dark](ui/views/question-closing-dark.png) |

@@ -310,3 +310,68 @@ fn find_online(mut w: bd.window.TestWindow, id: bd.model.DownloadId) {
     w.engine.for_grabber.checks.record(mut w.engine.grabber, bd.grabber.Checked { id, state: .Online })
     w.refresh()
 }
+
+const OUTSIDE: str = "/home/you/Documents/private/a very long name of a folder that says where the files would go/films"
+
+/// A window with two packages of the watch folder, `asking` for a folder outside the download folder and `plain`.
+fn asking() -> bd.window.TestWindow { asking_for(OUTSIDE) }
+
+fn asking_for(wanted: str) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    for (name, folder) in [("asking", Option<str>.Some(wanted.clone())), ("plain", .None)] {
+        let batch = bd.grabber.Batch { text: "https://files.test/$name.bin", source: .WatchFolder, package_name: .Some(name.clone()), asks_folder: folder.clone() }
+        let _ = engine.grabber.add(move batch, engine.queue.downloads())
+    }
+    let w = bd.window.TestWindow.open(move engine)
+    w.press("Link grabber, button") ?? ()
+    w
+}
+
+test "a package that asks for a folder says so, and starts only after the user has seen the whole folder and allowed it" {
+    let w = asking()
+    assert w.around("asking").contains("asks for a folder, text")
+    assert !w.around("plain").contains("asks for a folder, text")
+    w.press("Start package, button")?
+    assert w.says("$OUTSIDE, text")
+    assert w.engine.packages.is_empty()
+    assert w.focused() == "Cancel, button"
+    w.press("Allow folder and start, button")?
+    assert w.engine.packages.len() == 1
+    assert w.engine.packages[0].name == "asking" && w.engine.packages[0].folder == OUTSIDE
+    assert !w.says("asks for a folder")
+}
+
+test "without the user's yes, such a package stays where it is" {
+    let w = asking()
+    w.press("Start package, button")?
+    w.press("Cancel, button")?
+    assert w.engine.packages.is_empty() && w.says("asks for a folder")
+    assert w.focused() == "Start package, button"
+}
+
+test "start all leaves a package that asks for a folder, and says so" {
+    let w = asking()
+    w.press("Start all, button")?
+    assert w.engine.packages.len() == 1 && w.engine.packages[0].name == "plain"
+    assert w.says("asks for a folder")
+}
+
+test "a folder that has changed since the user saw it is not agreed to" {
+    let w = asking()
+    let id = w.engine.grabber.packages()[0].id
+    serve(mut w.engine, .AgreeFolder { package: id, folder: "/another" })
+    assert w.engine.grabber.asks_folder(id) == .Some(OUTSIDE)
+}
+
+test "a folder that cannot be shown as it is cannot be allowed" {
+    let long = "/"
+    for _ in 0..WHOLE_CHARS { long.push("x") }
+    for folder in [long.clone(), "/home/you/\u{202E}smlif"] {
+        let w = asking_for(folder)
+        w.press("Start package, button")?
+        assert w.says("It is too long, or has characters that cannot be seen, so it cannot be allowed here.")
+        assert !w.says("Allow folder and start") && w.says("Cancel, button")
+        w.send(.Grabber { msg: .AllowFolder })
+        assert w.engine.packages.is_empty()
+    }
+}

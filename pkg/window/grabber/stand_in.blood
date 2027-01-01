@@ -46,6 +46,9 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
         },
         .Start { package } => engine.start_package(package),
         .StartAll => for p in engine.grabber.packages() { engine.start_package(p.id) },
+        .AgreeFolder { package, folder } => {
+            if engine.grabber.asks_folder(package) == .Some(folder) { engine.grabber.agree_folder(package) }
+        },
         .RemovePackage { package } => for p in engine.grabber.packages() {
             if p.id != package { continue }
             for link in p.downloads { remove(mut engine, link) }
@@ -61,6 +64,11 @@ fn remove(mut engine: bd.window.StandIn, link: bd.model.DownloadId) {
 
 pub fn sample(mut engine: bd.window.StandIn, picture: str) {
     if picture == "grabber-empty" { return }
+    if picture == "grabber-folder" {
+        let batch = bd.grabber.Batch { text: "https://files.test/report.pdf https://files.test/figures.zip", source: .WatchFolder, package_name: .Some("Reports"), asks_folder: .Some("/home/you/Documents/Work/Reports") }
+        let _ = engine.grabber.add(move batch, engine.queue.downloads())
+        return
+    }
     serve(mut engine, .Add {
         text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/beach.mkv https://mirror.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv https://other.test/readme.txt https://other.test/gone.iso https://files.test/router.bin",
         package_name: .None,

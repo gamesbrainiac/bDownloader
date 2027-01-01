@@ -19,6 +19,8 @@ pub struct PackageRow {
     pub name: str
     /// Of all links together, if each has a known size.
     pub size: Option<u64>
+    /// The folder that a job file wants it in, outside the download folder, until the user has allowed it.
+    pub asks_folder: Option<str>
     pub links: Vec<LinkRow>
     /// How many links the packages before this one have.
     pub before: u64
@@ -98,7 +100,7 @@ pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: O
             links.push(move row)
         }
         let count = links.len()
-        packages.push(PackageRow { id: p.id, name: p.name.clone(), size: total, links: move links, before })
+        packages.push(PackageRow { id: p.id, name: p.name.clone(), size: total, asks_folder: grabber.asks_folder(p.id), links: move links, before })
         before += count
     }
     let words = if added is .Some(a) { a.words() } else { "" }

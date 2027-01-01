@@ -11,6 +11,8 @@ pub struct State {
     pub closed: Vec<bd.model.PackageId> = []
     /// The dialog for adding links, while it is open. Closing it drops what was typed.
     pub dialog: Option<Dialog> = .None
+    /// The package and the folder that the user is asked about.
+    pub asking: Option<(bd.model.PackageId, str)> = .None
 }
 
 /// A line by what it shows, so that it stays picked when a new snapshot moves it.
@@ -60,15 +62,25 @@ pub enum Msg {
     Start
     StartAll
     Remove
+    /// The user allows the folder that was asked for, and starts the package.
+    AllowFolder
 }
 
 pub enum Request {
     Add { text: str, package_name: Option<str>, passwords: Vec<std.Redacted<str>>, folder: Option<str> }
+    /// Never sent for a package that asks for a folder, unless [[Request.AgreeFolder]] went before it.
     Start { package: bd.model.PackageId }
+    /// Packages that ask for a folder stay.
     StartAll
+    /// The user has seen this folder, all of it, and agrees that the package goes there. If it asks for another one by
+    /// now, this is no agreement.
+    AgreeFolder { package: bd.model.PackageId, folder: str }
     RemovePackage { package: bd.model.PackageId }
     RemoveLink { link: bd.model.DownloadId }
 }
+
+/// The longest folder that is shown whole, in characters. The dialog has room for it, whatever the letters are.
+const WHOLE_CHARS: u64 = 300
 
 const TOOLS_H: f32 = 46.0
 const ADDED_H: f32 = 24.0
@@ -169,7 +181,10 @@ fn package_row(p: PackageRow, open: bool, look: bd.window.parts.Look, mut v: ui.
     let size = p.size_words()
     cell(mut v, "size", size, size, .Fixed(SIZE_W), soft)
     // Where a link has its state and whether it was downloaded.
-    v.spacer("rest", .Fixed(STATE_W + DONE_W + 12.0), .Hug)
+    let w = STATE_W + bd.window.parts.COLUMN_GAP + DONE_W
+    v.row("rest", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
+        if p.asks_folder is .Some(_) { bd.window.parts.mark_in(mut v, "asks", .NeedsUser, "asks for a folder", w, look) }
+    }
 }
 
 fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -202,8 +217,36 @@ fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
 }
 
 /// The dialogs of this view, over the whole window.
-pub fn draw_over(_shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     if s.dialog is .Some(d) { add_dialog(d, look, mut v) }
+    if s.asking is .Some((package, folder)) {
+        if shown.package_at(package) is .Some(at) { folder_dialog(shown.packages[at].title(), folder, look, mut v) }
+    }
+}
+
+/// Whether the user can see this folder exactly as it is. No other can be allowed.
+fn can_be_seen(folder: str) -> bool {
+    bd.window.parts.plain(folder) == folder && bd.window.parts.shorten(folder, WHOLE_CHARS) == folder
+}
+
+/// The question before a package goes to a folder that a job file named. The folder is never shortened.
+fn folder_dialog(name: str, folder: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let seen = can_be_seen(folder)
+    bd.window.parts.dialog(mut v, "folder", "Allow this folder?", look, .Cancel,
+        { mut v =>
+            if !seen {
+                v.text("what", "A link file wants the files of $name in a folder outside your download folder. It is too long, or has characters that cannot be seen, so it cannot be allowed here.", ui.StyleId.none())
+                return
+            }
+            v.text("what", "A link file wants the files of $name in a folder outside your download folder:", ui.StyleId.none())
+            let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+            v.text("path", folder, bold)
+            bd.window.parts.soft(mut v, "why", "Allow it only if you know the folder. Files that other programs start or read could land there.", look)
+        },
+        { mut v =>
+            bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
+            if seen { bd.window.parts.button(mut v, "allow", "Allow folder and start", .Main, look, .AllowFolder) }
+        })
 }
 
 fn add_dialog(d: Dialog, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -242,6 +285,11 @@ fn typed(f: ui.TextField) -> Option<str> {
 /// Puts the keys back on the button that opens the dialog, once it is closed.
 fn focus_add(mut out: bd.window.Out<Msg, Request>) {
     out.cmds.focus(ui.key("layers").child("window").child("view").child("grabber").child("tools").child("add"))
+}
+
+/// Puts the keys back on the button of the picked line that opened a dialog.
+fn focus_tool(mut out: bd.window.Out<Msg, Request>, key: str) {
+    out.cmds.focus(ui.key("layers").child("window").child("view").child("grabber").child("tools").child(key))
 }
 
 /// Closes the dialog and asks for its links, unless it has none.
@@ -295,6 +343,12 @@ fn on_picked(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<M
         },
         .Open => set_open(mut s, package, true),
         .Start => {
+            if shown.packages[at].asks_folder is .Some(folder) {
+                s.asking = .Some((package, folder.clone()))
+                // On the answer that does no harm.
+                out.cmds.focus(ui.key("layers").child("grabber-over").child("folder").child("panel").child("buttons").child("cancel"))
+                return
+            }
             s.picked = neighbour(shown, .Package { at })
             out.requests.push(.Start { package })
         },
@@ -340,8 +394,21 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
         },
         .AddDone => add(mut s, mut out),
         .Cancel => {
+            if std.mem.take(mut s.asking) is .Some(_) {
+                focus_tool(mut out, "start")
+                return
+            }
             s.dialog = .None
             focus_add(mut out)
+        },
+        .AllowFolder => {
+            let .Some((package, folder)) = std.mem.take(mut s.asking) else { return }
+            focus_add(mut out)
+            if !can_be_seen(folder) { return }
+            let .Some(at) = shown.package_at(package) else { return }
+            s.picked = neighbour(shown, .Package { at })
+            out.requests.push(.AgreeFolder { package, folder })
+            out.requests.push(.Start { package })
         },
         .Scrolled { offset } => s.offset = offset,
         .Row { at, offset } => {
