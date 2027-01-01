@@ -50,6 +50,7 @@ context: |
   - pkg/window       bd.window       []              the views, and the snapshot that they draw
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
   - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
+  - bench            benchmark against JDownloader, run by hand on a GitHub runner; never shipped
   - acceptance       root package with features/, steps/ and haemo_gen/, one suite per capability.
                      Suite names use _ for -, such as saved_state; the Feature tag stays @saved-state
 

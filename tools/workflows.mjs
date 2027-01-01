@@ -352,12 +352,15 @@ export function checkPages(file, text) {
 
 // windows-trial.yml and macos-trial.yml: a trial that a person starts. It reads the repository, publishes nothing, has
 // no secrets, and ends within the hour.
-const TRIALS = { 'windows-trial.yml': 'windows-2025', 'macos-trial.yml': 'macos-15' };
-const TRIAL_MINUTES = 60;
-const TRIAL_DAYS = 5;
+// benchmark.yml has the same rules, and more time.
+const TRIALS = {
+  'windows-trial.yml': { runner: 'windows-2025', maxMinutes: 60, maxDays: 5 },
+  'macos-trial.yml': { runner: 'macos-15', maxMinutes: 60, maxDays: 5 },
+  'benchmark.yml': { runner: 'ubuntu-24.04', maxMinutes: 350, maxDays: 14 },
+};
 
 export function checkTrial(file, text) {
-  const runner = TRIALS[file];
+  const { runner, maxMinutes, maxDays } = TRIALS[file];
   const sections = topLevel(text);
   const failures = [...checkTriggers(file, sections, ['workflow_dispatch']), ...checkJobs(file, sections)];
   if (!permissionsAre(sections, { contents: 'read' })) {
@@ -369,8 +372,8 @@ export function checkTrial(file, text) {
   }
   for (const [name, job] of jobs) {
     const minutes = job['timeout-minutes']?.inline ?? '';
-    if (!/^[1-9]\d*$/.test(minutes) || Number(minutes) > TRIAL_MINUTES) {
-      failures.push(`${file}: job ${name} needs a time limit of at most ${TRIAL_MINUTES} minutes`);
+    if (!/^[1-9]\d*$/.test(minutes) || Number(minutes) > maxMinutes) {
+      failures.push(`${file}: job ${name} needs a time limit of at most ${maxMinutes} minutes`);
     }
     if (job['runs-on']?.inline !== runner) {
       failures.push(`${file}: job ${name} must run on ${runner}`);
@@ -389,9 +392,9 @@ export function checkTrial(file, text) {
   }
   const uses = usesLines(text).map((u) => u.value);
   const uploads = uses.filter((u) => u.startsWith('actions/upload-artifact@')).length;
-  const days = lines.map((l) => /^\s*retention-days:\s*(\d+)\s*$/.exec(l)?.[1]).filter((d) => d >= 1 && d <= TRIAL_DAYS);
+  const days = lines.map((l) => /^\s*retention-days:\s*(\d+)\s*$/.exec(l)?.[1]).filter((d) => d >= 1 && d <= maxDays);
   if (uploads === 0 || days.length !== uploads) {
-    failures.push(`${file}: every artifact upload needs retention-days of at most ${TRIAL_DAYS}`);
+    failures.push(`${file}: every artifact upload needs retention-days of at most ${maxDays}`);
   }
   const checkouts = uses.filter((u) => u.startsWith('actions/checkout@')).length;
   if (lines.filter((l) => /^\s*persist-credentials:\s*false\s*$/.test(l)).length !== checkouts) {

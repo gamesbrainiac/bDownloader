@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Builds what bench/run needs, as for a release: the fake host, and docker/headless with the libcurl that we ship.
+#
+#   bench/build FOLDER     gets the programs fakehost and bdownloader
+#
+# IMAGE  the development image (default bdownloader-dev, built if it is missing). Its Blood is used if this machine has none
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
+
+if ! command -v blood >/dev/null; then
+    docker run --rm --network none "$image" tar -C /opt -c blood | tar -x -C "$work"
+    PATH=$work/blood:$PATH
+fi
+export BLOOD_TOOLCHAIN=local
+pkgs=${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}
+mkdir -p "$pkgs"
+# The build has no network, so the packages come from here.
+build() { # FOLDER ARGUMENT..
+    local folder=$1
+    shift
+    (cd "$folder" && blood pkg fetch)
+    docker run --rm --init --user "$(id -u):$(id -g)" --network none -v "$folder:/work" -v "$out:/out" \
+        -v "$pkgs:/pkgs" -e BLOOD_PKG_CACHE=/pkgs "$image" blood build --release "$@"
+}
+build "$root" -o /out/fakehost apps/fakehost/loop.blood
+
+# A workspace of its own, because only the app may link native code. As in docker/headless/run.
+mkdir -p "$work/ws/pkg"
+cp -r "$root"/pkg/{model,consent,engine,store,runner,net,curl} "$work/ws/pkg/"
+cp -r "$root/docker/headless" "$work/ws/headless"
+cp "$root/docker/net/package.lock" "$work/ws/"
+libcurl=$("$root/packaging/libcurl/build")
+"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+cat >"$work/ws/workspace.blood" <<BLOOD
+Workspace {
+    toolchain: "$toolchain"
+    members: ["headless", "pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+case $(docker image inspect --format '{{.Architecture}}' "$image") in
+    amd64) "$root/docker/net/awslc" linux-x64 ;;
+    arm64) "$root/docker/net/awslc" linux-arm64 ;;
+esac
+build "$work/ws" headless.main -o /out/bdownloader

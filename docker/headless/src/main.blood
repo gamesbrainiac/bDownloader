@@ -5,6 +5,8 @@
 ///                                     `user|page URL`
 ///   headless run STATE CA SPEED       downloads until nothing is left to do, and then prints the list. SPEED is
 ///                                     the limit in bytes per second
+///   headless hold STATE CA            opens the saved list, and stays until it is killed: for bench/, which measures
+///                                     what the program needs while nothing happens
 ///   headless stop STATE CA            checks pausing and the processor time against docker/fakehost
 ///
 /// Exit: 0 all went well, 1 a check failed, 3 another one runs on this state folder.
@@ -75,6 +77,16 @@ fn download_all() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.
     if now.problem is .Some(_) { std.sys.Stdio.write_out("the list was not saved\n")? }
 }
 
+/// Stays open with the saved list, as the app does.
+fn hold() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let work = fork { bd.runner.run() }
+        loop { std.tasks.sleep(std.time.millis(3_600_000)) catch { std.tasks.Cancelled {} => break } }
+        bd.runner.Runner.close()
+        work.join_ok()
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
     provide { std.sys.Host, std.tasks.PoolTasks, bd.curl.Sys } {
         let args = std.os.args()
@@ -101,7 +113,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
                         provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(.{}) } {
                             provide { bd.engine.Transfer.Routed } {
                                 provide { bd.runner.Runner.Live(state, settings, bd.consent.Gate.new(), loaded.list) } {
-                                    if args[0] == "run" { download_all()? } else { failed = stopping()? }
+                                    match args[0] {
+                                        "run" => download_all()?,
+                                        "hold" => hold(),
+                                        _ => failed = stopping()?,
+                                    }
                                 }
                             }
                         }
