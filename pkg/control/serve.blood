@@ -255,7 +255,7 @@ fn Control.serve_privacy(mut c: Control, move request: bd.window.privacy.Request
 }
 
 fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Request)
-    needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    needs { Ways, bd.runner.Runner, std.sys.Clock } {
     match move request {
         .Typed { download, answer } => c.answer_captcha(download, .Typed { text: answer }),
         .Clicked { download, x, y } => c.answer_captcha(download, .Clicked { x, y }),
@@ -282,12 +282,7 @@ fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Req
             c.close_stopped(id)
         },
         .LeaveArchive { id } => c.close_stopped(id),
-        .WebLinks { allow } => {
-            let values = c.settings.values()
-            values.click_n_load = if allow { .Allowed } else { .Refused }
-            c.use_values(move values)
-            c.changed.settings = true
-        }
+        .StartOver { download } => bd.runner.reset([download]),
     }
 }
 

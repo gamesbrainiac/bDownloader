@@ -121,6 +121,8 @@ pub fn StandIn.start_package(mut e: StandIn, id: bd.model.PackageId) {
     e.last_download += moved.package.downloads.len()
     e.last_package += 1
     moved.package.id = .{ n: e.last_package }
+    // A package without a folder of its own goes to the download folder, as in the app.
+    if moved.package.folder.is_empty() { moved.package.folder = "/downloads" }
     e.packages.push(moved.package.clone())
     e.start_waiting()
 }

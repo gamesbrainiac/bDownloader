@@ -34,7 +34,7 @@ pub fn List.counts(list: List) -> (u64, u64) {
     for e in list.entries {
         if e.download.state.disabled { continue }
         match e.download.state.phase {
-            .Running => if e.waiting.is_some() { waiting += 1 } else { running += 1 },
+            .Running => if e.waiting.is_some() || e.note.is_some() { waiting += 1 } else { running += 1 },
             .Waiting | .WaitingFor { need: .Time { .. } } => waiting += 1,
             _ => {},
         }
