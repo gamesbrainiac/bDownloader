@@ -196,9 +196,14 @@ pub struct Checks {
     priv states: std.BTreeMap<u64, LinkState>
     /// The links that were not asked about because they are in the user's own network.
     priv local: std.BTreeSet<u64>
+    /// Grows with every change.
+    priv version: u64
 }
 
-pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new(), local: std.BTreeSet.new() } }
+/// A number that is another one after every change, as [[Grabber.version]].
+pub fn Checks.version(c: Checks) -> u64 { c.version }
+
+pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new(), local: std.BTreeSet.new(), version: 0 } }
 
 /// The state of the link, if it was checked.
 pub fn Checks.state(c: Checks, id: bd.model.DownloadId) -> Option<LinkState> {
@@ -213,12 +218,14 @@ pub fn Checks.record(mut c: Checks, mut g: Grabber, found: Checked) {
     let own = bd.engine.choose_name(.None, entry.link.name, entry.link.url)
     let name: Option<str> = if found.name == .Some(own) { .None } else { found.name.clone() }
     g.learn(found.id, name, found.size) catch { NotFound {} => return }
+    c.version += 1
     c.states.insert(found.id.n, found.state)
     if found.local { let _ = c.local.insert(found.id.n) }
 }
 
 /// Forgets what was found out about a link, so that it is checked again.
 pub fn Checks.forget(mut c: Checks, id: bd.model.DownloadId) {
+    c.version += 1
     let _ = c.states.remove(id.n)
     let _ = c.local.remove(id.n)
 }
@@ -239,13 +246,18 @@ pub fn Checks.shown(c: Checks, g: Grabber, id: bd.model.DownloadId) -> Option<Sh
         .Some(bytes) => size_words(bytes),
         .None => "",
     }
-    let state = match c.state(id) {
+    let name = bd.engine.choose_name(.None, entry.link.name, entry.link.url)
+    .Some(Shown { name, size, state: c.state_words(id, entry.link.source) })
+}
+
+/// The state of a link from `source` in words, or why it is not checked. Empty before the check.
+pub fn Checks.state_words(c: Checks, id: bd.model.DownloadId, source: bd.model.Source) -> str {
+    // Starting it by hand makes it the user's own, and then this no longer holds.
+    if c.local.contains(id.n) && !(source is .User) { return "not checked: an address of your own network" }
+    match c.state(id) {
         .Some(state) => state.words(),
         .None => "",
     }
-    // Starting it by hand makes it the user's own, and then this no longer holds.
-    if c.local.contains(id.n) && !(entry.link.source is .User) { state = "not checked: an address of your own network" }
-    .Some(Shown { name: bd.engine.choose_name(.None, entry.link.name, entry.link.url), size, state })
 }
 
 /// A size in units of 1024, with one decimal unless it is a whole number of them.

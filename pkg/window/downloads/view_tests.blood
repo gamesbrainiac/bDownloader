@@ -260,26 +260,26 @@ fn package(ids: [u64]) -> bd.model.Package {
     }
 }
 
-fn shown_of(list: Vec<Entry>, ids: [u64]) -> Shown {
+fn shown_of(move list: Vec<Entry>, ids: [u64]) -> Shown {
     let speeds: Map<bd.model.DownloadId, u64> = Map.new()
     for e in list {
         if e.download.state.phase == .Running { speeds.insert(e.download.id, MIB) }
     }
-    Shown.of(list.view_of(), [package(ids)], speeds, .Open)
+    Shown.of(List { entries: move list, packages: [package(ids)], speeds })
 }
 
 test "a file of unknown size shows its bytes, and has no percent until it is finished" {
     let e = entry(1, "stream", 3 * MIB, .None)
     e.download.apply(.Run)?
     let shown = shown_of([move e], [1])
-    let c = shown.packages[0].files[0].cells
+    let c = shown.file(0, 0).cells
     assert c.size == "3 MiB" && c.percent.is_none() && c.left == "" && c.speed == "1 MiB/s"
-    assert shown.packages[0].cells.percent.is_none()
+    assert shown.package(0).percent.is_none()
 
     let done = entry(1, "stream", 3 * MIB, .None)
     done.download.apply(.Run)?
     done.download.apply(.Finish { checked: false })?
-    assert shown_of([move done], [1]).packages[0].cells.percent == .Some(100)
+    assert shown_of([move done], [1]).package(0).percent == .Some(100)
 }
 
 test "a package counts its percent over the known sizes, and is not at 100 before all are done" {
@@ -287,7 +287,7 @@ test "a package counts its percent over the known sizes, and is not at 100 befor
     full.download.apply(.Run)?
     let open = entry(2, "b", MIB, .None)
     open.download.apply(.Run)?
-    let c = shown_of([move full, move open], [1, 2]).packages[0].cells
+    let c = shown_of([move full, move open], [1, 2]).package(0)
     assert c.size == "100 MiB+" && c.percent == .Some(99) && c.left == ""
 }
 
@@ -296,10 +296,10 @@ test "a download that waits for a retry says why and for how long, and receives 
     e.download.apply(.Run)?
     e.waiting = .Some(bd.engine.Waiting { reason: .Server { status: 503 }, left_ms: 4_200 })
     let shown = shown_of([move e], [1])
-    let c = shown.packages[0].files[0].cells
+    let c = shown.file(0, 0).cells
     assert c.state == "server error 503, trying again in 5 s"
     assert c.speed == "" && c.left == ""
-    assert shown.packages[0].cells.state == "waiting to try again"
+    assert shown.package(0).state == "waiting to try again"
 }
 
 test "a package says the most telling state of its files" {
@@ -310,17 +310,17 @@ test "a package says the most telling state of its files" {
     failed.download.apply(.Fail { reason: .NotFound })?
     let asks = entry(3, "c", 0, .Some(MIB))
     asks.download.apply(.Block { need: .Captcha })?
-    assert shown_of([move running, move failed], [1, 2]).packages[0].cells.state == "not found"
+    assert shown_of([move running, move failed], [1, 2]).package(0).state == "not found"
 
     let failed = entry(2, "b", 0, .Some(MIB))
     failed.download.apply(.Run)?
     failed.download.apply(.Fail { reason: .NotFound })?
-    assert shown_of([move failed, move asks], [2, 3]).packages[0].cells.state == "waiting for a captcha"
+    assert shown_of([move failed, move asks], [2, 3]).package(0).state == "waiting for a captcha"
 }
 
 test "a package without files in the list is left out" {
     let shown = shown_of([entry(1, "a", 0, .None)], [2])
-    assert shown.packages.is_empty()
+    assert shown.len() == 0
 }
 
 test "a click on a row gives the list the focus, so that Enter closes the package" {
@@ -346,4 +346,54 @@ test "sizes that a server makes up do not add up to a crash" {
     let _ = engine.put("Huge", ["https://files.test/a.bin", "https://files.test/b.bin"])
     let w = bd.window.TestWindow.open(engine)
     assert w.around("Huge").contains("0%, text")
+}
+
+const MANY: u64 = 10_000
+
+/// A list of [[MANY]] files of which the first 10 run, with their bytes at `bytes`.
+fn many_running(bytes: u64) -> List {
+    let entries: Vec<Entry> = []
+    let speeds: Map<bd.model.DownloadId, u64> = Map.new()
+    for n in 1..=MANY {
+        let e = entry(n, "file-$n", if n <= 10 { bytes } else { 0 }, .Some(100 * MIB))
+        if n <= 10 {
+            e.download.state.phase = .Running
+            speeds.insert(e.download.id, MIB)
+        }
+        entries.push(move e)
+    }
+    List { entries, packages: [package([n for n in 1..=MANY])], speeds }
+}
+
+/// Goes past each row a few times at most. Making the words of every row takes many times more.
+@budget(max_steps: 3_000_000)
+fn take_over(mut shown: Shown, move list: List) {
+    shown.take(move list)
+}
+
+/// The rows that fit into the window, without going through the others.
+@budget(max_steps: 1_000_000)
+fn twenty_rows(shown: Shown) -> Vec<str> {
+    [shown.file(0, f).cells.size.clone() for f in 0..20]
+}
+
+test "of 10,000 downloads, a snapshot only looks at the rows, and words are made for those that are seen" {
+    let shown = Shown.of(move many_running(0))
+    take_over(mut shown, move many_running(50 * MIB))
+    assert shown.file(0, 0).cells.percent == .Some(50) && shown.file(0, 10).cells.percent == .Some(0)
+    assert twenty_rows(shown).len() == 20
+}
+
+test "a newer list replaces what has moved, gone or failed" {
+    let shown = shown_of([entry(1, "a", 0, .None), entry(2, "b", 0, .None)], [1, 2])
+    assert shown.file(0, 0).cells.name == "a"
+    shown.take(List { entries: [entry(2, "b", 0, .None), entry(1, "a", 0, .None)], packages: [package([1, 2])] })
+    assert shown.file(0, 0).cells.name == "b" && shown.file(0, 1).cells.name == "a"
+    let failed = entry(1, "a", 0, .None)
+    failed.download.state.phase = .Failed { reason: .NotFound }
+    shown.take(List { entries: [entry(2, "b", 0, .None), move failed], packages: [package([1, 2])] })
+    assert shown.file(0, 1).retry == .Some("Try again a") && shown.file(0, 0).retry.is_none()
+    shown.take(List { entries: [entry(1, "c", 0, .None)], packages: [package([1])] })
+    assert shown.files(0) == 1 && shown.file(0, 0).cells.name == "c"
+    assert line_of(shown, .File { id: .{ n: 2 } }).is_none()
 }

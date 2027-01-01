@@ -162,11 +162,12 @@ fn package_row(p: PackageRow, open: bool, look: bd.window.parts.Look, mut v: ui.
     let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
     v.text_box("arrow", if open { "▾" } else { "▸" }, .Fixed(12.0), .Hug, soft)
     v.decorative()
-    cell(mut v, "name", p.title, p.name, .Fill, bold)
+    cell(mut v, "name", p.title(), p.name, .Fill, bold)
     if !open { cell(mut v, "closed", "closed", "closed", .Hug, soft) }
     let count = if p.links.len() == 1 { "1 link" } else { "${p.links.len()} links" }
     cell(mut v, "count", count, count, .Fixed(COUNT_W), soft)
-    cell(mut v, "size", p.size, p.size, .Fixed(SIZE_W), soft)
+    let size = p.size_words()
+    cell(mut v, "size", size, size, .Fixed(SIZE_W), soft)
     // Where a link has its state and whether it was downloaded.
     v.spacer("rest", .Fixed(STATE_W + DONE_W + 12.0), .Hug)
 }
@@ -174,9 +175,12 @@ fn package_row(p: PackageRow, open: bool, look: bd.window.parts.Look, mut v: ui.
 fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
     v.spacer("indent", .Fixed(24.0), .Hug)
-    cell(mut v, "name", l.title, l.name, .Fill, ui.StyleId.none())
-    cell(mut v, "host", l.host, l.host, .Fixed(HOST_W), soft)
-    cell(mut v, "size", l.size, l.size, .Fixed(SIZE_W), soft)
+    let name = l.name()
+    let host = l.host()
+    let size = l.size_words()
+    cell(mut v, "name", link_title(name), name, .Fill, ui.StyleId.none())
+    cell(mut v, "host", host, host, .Fixed(HOST_W), soft)
+    cell(mut v, "size", size, size, .Fixed(SIZE_W), soft)
     // A reason why it is not checked is longer than a state, so it may take the next column too.
     let wide = l.state.is_none() && !l.already_downloaded
     let w = if wide { STATE_W + bd.window.parts.COLUMN_GAP + DONE_W } else { STATE_W }

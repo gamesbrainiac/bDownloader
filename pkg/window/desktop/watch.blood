@@ -21,18 +21,15 @@ pub enum Event {
 /// What the last snapshots showed. A part of a snapshot that has not changed is left out, so each part is
 /// compared with the last one that came.
 pub struct Watch {
-    priv downloads: Option<Seen> = .None
+    /// In the order of the list.
+    priv downloads: Option<Vec<Was>> = .None
     priv asked: Option<Asked> = .None
 }
 
-struct Seen {
-    files: Map<bd.model.DownloadId, Was>
-    /// Whether each package was finished.
-    packages: Map<bd.model.PackageId, bool>
-}
-
+/// A download as it was.
 @derive(Copy)
 struct Was {
+    id: bd.model.DownloadId
     finished: bool
     failed: bool
 }
@@ -54,41 +51,77 @@ pub fn Watch.see(mut w: Watch, snapshot: bd.window.Snapshot) -> Vec<Event> {
     events
 }
 
-fn Watch.see_downloads(mut w: Watch, shown: bd.window.downloads.Shown, mut events: Vec<Event>) {
-    let now = Seen { files: Map.new(), packages: Map.new() }
-    let before = std.mem.take(mut w.downloads)
-    let done: Vec<Event> = []
-    let open = false
-    for p in shown.packages {
-        let all = true
-        let newly: Vec<str> = []
-        for f in p.files {
-            let was = Was { finished: f.finished, failed: f.retry.is_some() }
-            now.files.insert(f.id, was)
-            if !f.finished {
-                all = false
-                if f.cells.mark != .Off { open = true }
-            }
-            let .Some(seen) = before else { continue }
-            let .Some(then) = seen.files.lookup(f.id) else { continue }
-            if was.finished && !then.finished { newly.push(name(f.cells.name)) }
-            if was.failed && !then.failed { events.push(.Failed { name: name(f.cells.name) }) }
+fn Watch.see_downloads(mut w: Watch, list: bd.window.downloads.List, mut events: Vec<Event>) {
+    let now = [
+        Was {
+            id: e.download.id,
+            finished: e.download.state.phase is .Finished { .. },
+            failed: e.download.state.phase is .Failed { .. },
         }
-        now.packages.insert(p.id, all)
-        if newly.is_empty() { continue }
-        let whole = all && p.files.len() > 1 && before is .Some(seen) && seen.packages.lookup(p.id) == .Some(false)
-        if whole {
-            done.push(.PackageFinished { name: name(p.cells.name) })
+        for e in list.entries
+    ]
+    let before = std.mem.replace(mut w.downloads, .Some(now.clone()))
+    let .Some(seen) = before else { return }
+    // The places of the downloads that have finished or failed since. Mostly there are none.
+    let finished: Vec<u64> = []
+    let failed: Vec<u64> = []
+    let places: Option<Map<bd.model.DownloadId, u64>> = .None
+    for i in 0..now.len() {
+        if !now[i].finished && !now[i].failed { continue }
+        let then: Option<Was> = if i < seen.len() && seen[i].id == now[i].id {
+            .Some(seen[i])
         } else {
-            for n in move newly { done.push(.Finished { name: n }) }
+            // The list has changed, so the download may have been elsewhere.
+            if places.is_none() {
+                let all: Map<bd.model.DownloadId, u64> = Map.new()
+                for k in 0..seen.len() { all.insert(seen[k].id, k) }
+                places = .Some(move all)
+            }
+            let at: Option<u64> = if places is .Some(all) { all.lookup(now[i].id) } else { .None }
+            at.map({ move k => seen[k] })
+        }
+        let .Some(was) = then else { continue }
+        if now[i].finished && !was.finished { finished.push(i) }
+        if now[i].failed && !was.failed { failed.push(i) }
+    }
+    if finished.is_empty() && failed.is_empty() { return }
+
+    let package_of: Map<bd.model.DownloadId, u64> = Map.new()
+    for p in 0..list.packages.len() {
+        for id in list.packages[p].downloads { package_of.insert(id, p) }
+    }
+    // The packages that have a file still to come, and whether one of those is not disabled.
+    let unfinished: Set<u64> = Set.new()
+    let open = false
+    for i in 0..now.len() {
+        if now[i].finished { continue }
+        let .Some(p) = package_of.lookup(now[i].id) else { continue }
+        let _ = unfinished.insert(p)
+        if !list.entries[i].download.state.disabled { open = true }
+    }
+    for i in failed {
+        if package_of.contains(now[i].id) { events.push(.Failed { name: file_name(list, i) }) }
+    }
+    let done: Vec<Event> = []
+    let told: Set<u64> = Set.new()
+    for i in finished {
+        let .Some(p) = package_of.lookup(now[i].id) else { continue }
+        let package = list.packages[p]
+        if package.downloads.len() == 1 || unfinished.contains(p) {
+            done.push(.Finished { name: file_name(list, i) })
+        } else if told.insert(p) {
+            done.push(.PackageFinished { name: name(package.name) })
         }
     }
-    w.downloads = .Some(move now)
     if !done.is_empty() && !open {
         events.push(.AllFinished)
     } else {
         for e in move done { events.push(move e) }
     }
+}
+
+fn file_name(list: bd.window.downloads.List, i: u64) -> str {
+    name(bd.window.downloads.name_of(list.entries[i].download))
 }
 
 fn Watch.see_questions(mut w: Watch, shown: bd.window.questions.Shown, mut events: Vec<Event>) {

@@ -44,9 +44,9 @@ test "every tab opens, and says that it is open" {
 test "only what has changed is taken over" {
     let s = State {}
     s.arrive(Snapshot { status: .Some(Status { running: 2 }) })
-    s.arrive(Snapshot { downloads: .Some(bd.window.downloads.Shown { hold: .Paused }) })
+    s.arrive(Snapshot { downloads: .Some(bd.window.downloads.List { hold: .Paused }) })
     assert s.shown.status.running == 2
-    assert s.shown.downloads.hold == .Paused
+    assert s.shown.downloads.hold() == .Paused
 }
 
 test "a snapshot goes at most 10 times a second" {

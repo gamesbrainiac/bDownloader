@@ -36,7 +36,7 @@ fn Line.package(line: Line) -> u64 {
 
 fn files_of(shown: Shown, line: Line) -> std.Range {
     match line {
-        .Package { package } => 0..shown.packages[package].files.len(),
+        .Package { package } => 0..shown.files(package),
         .File { file, .. } => file..file + 1,
     }
 }
@@ -45,26 +45,27 @@ fn files_of(shown: Shown, line: Line) -> std.Range {
 fn stake(shown: Shown, line: Line, risk: Risk) -> Stake {
     let stake = Stake { lost: 0, again: 0, finished: 0 }
     for i in files_of(shown, line) {
-        let f = shown.packages[line.package()].files[i]
-        if !f.finished {
-            stake.lost = stake.lost.saturating_add(f.done)
+        let (done, finished) = shown.done(line.package(), i)
+        if !finished {
+            stake.lost = stake.lost.saturating_add(done)
             continue
         }
         stake.finished += 1
-        if risk == .StartOver { stake.again = stake.again.saturating_add(f.done) }
+        if risk == .StartOver { stake.again = stake.again.saturating_add(done) }
     }
     stake
 }
 
 fn ids_of(shown: Shown, line: Line) -> Vec<bd.model.DownloadId> {
-    [shown.packages[line.package()].files[i].id for i in files_of(shown, line)]
+    [shown.file_id(line.package(), i) for i in files_of(shown, line)]
 }
 
 /// Whether there is a finished file in the list.
 pub fn Shown.some_finished(shown: Shown) -> bool {
-    for p in shown.packages {
-        for f in p.files {
-            if f.finished { return true }
+    for p in 0..shown.len() {
+        for f in 0..shown.files(p) {
+            let (_, finished) = shown.done(p, f)
+            if finished { return true }
         }
     }
     false
@@ -74,15 +75,15 @@ pub fn Shown.some_finished(shown: Shown) -> bool {
 fn neighbour(shown: Shown, line: Line) -> Option<Picked> {
     match line {
         .Package { package } => {
-            if shown.packages.len() < 2 { return .None }
-            let next = if package + 1 < shown.packages.len() { package + 1 } else { package - 1 }
-            .Some(.Package { id: shown.packages[next].id })
+            if shown.len() < 2 { return .None }
+            let next = if package + 1 < shown.len() { package + 1 } else { package - 1 }
+            .Some(.Package { id: shown.package_id(next) })
         },
         .File { package, file } => {
-            let files = shown.packages[package].files
-            if files.len() == 1 { return neighbour(shown, .Package { package }) }
-            let next = if file + 1 < files.len() { file + 1 } else { file - 1 }
-            .Some(.File { id: files[next].id })
+            let files = shown.files(package)
+            if files == 1 { return neighbour(shown, .Package { package }) }
+            let next = if file + 1 < files { file + 1 } else { file - 1 }
+            .Some(.File { id: shown.file_id(package, next) })
         },
     }
 }
@@ -111,7 +112,7 @@ fn ask_or_remove(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request
 fn remove(mut s: State, shown: Shown, line: Line, mut out: bd.window.Out<Msg, Request>) {
     let finished = stake(shown, line, .Remove).finished
     if finished > 0 {
-        let folder = shown.packages[line.package()].folder
+        let folder = shown.folder(line.package())
         let files = if finished == 1 { "The file stays" } else { "The files stay" }
         s.note = "Removed from the list. $files in $folder."
     }
@@ -144,12 +145,13 @@ fn clear_finished(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Reques
     let count: u64 = 0
     let folders: Set<str> = Set.new()
     let folder = ""
-    for p in shown.packages {
-        for f in p.files {
-            if !f.finished { continue }
+    for p in 0..shown.len() {
+        for f in 0..shown.files(p) {
+            let (_, finished) = shown.done(p, f)
+            if !finished { continue }
             count += 1
-            let _ = folders.insert(p.folder.clone())
-            folder = p.folder.clone()
+            folder = shown.folder(p)
+            let _ = folders.insert(folder.clone())
         }
     }
     if count == 0 { return }
@@ -164,10 +166,9 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
     let .Some(question) = s.asking else { return }
     let .Some(line) = line_of(shown, question.about) else { return }
     let at_stake = stake(shown, line, question.risk)
-    let p = shown.packages[line.package()]
     let name = match line {
-        .Package { .. } => p.cells.name.clone(),
-        .File { file, .. } => p.files[file].cells.name.clone(),
+        .Package { package } => shown.package(package).name,
+        .File { package, file } => shown.file(package, file).cells.name,
     }
     let (title, confirm) = match question.risk {
         .Remove => (
@@ -190,7 +191,7 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
             }
             if at_stake.finished > 0 {
                 let files = if at_stake.finished == 1 { "The finished file stays" } else { "The finished files stay" }
-                v.text("stays", "$files in ${p.folder}.", plain)
+                v.text("stays", "$files in ${shown.folder(line.package())}.", plain)
             }
         },
         { mut v =>

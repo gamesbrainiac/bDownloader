@@ -66,6 +66,7 @@ pub fn Grabber.saved_package(g: Grabber, id: bd.model.PackageId) -> SavedGrabber
 pub fn Grabber.restore(mut g: Grabber, saved: SavedGrabber, downloads: [bd.model.Download], skip: Set<str>) {
     let finished = finished_addresses(downloads)
     g.serial = std.num.max(g.serial, saved.serial)
+    g.version += 1
     // The entry of each saved link, if it was taken.
     let taken: Map<u64, u64> = Map.new()
     for n in 0..saved.links.len() {

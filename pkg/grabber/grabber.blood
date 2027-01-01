@@ -93,10 +93,15 @@ pub struct Grabber {
     priv count: u64
     /// Grows with every batch, and is saved, so that two requests of unknown pages are never taken for one.
     priv serial: u64
+    /// Grows with every change.
+    priv version: u64
 }
 
+/// A number that is another one after every change, so that what was made of the grabber need not be made again.
+pub fn Grabber.version(g: Grabber) -> u64 { g.version }
+
 pub fn Grabber.new() -> Grabber {
-    Grabber { entries: [], packs: [], by_url: std.BTreeMap.new(), by_name: std.BTreeMap.new(), count: 0, serial: 0 }
+    Grabber { entries: [], packs: [], by_url: std.BTreeMap.new(), by_name: std.BTreeMap.new(), count: 0, serial: 0, version: 0 }
 }
 
 /// Adds the links of a batch. A link that the grabber has is not added again; but one that the user adds
@@ -112,6 +117,7 @@ pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Downl
     let file_name: Option<str> = if found.links.len() == 1 { batch.file_name.clone() } else { .None }
     let folder = batch.folder ?? ""
     g.serial += 1
+    g.version += 1
     let origin = origin_of(batch.source, g.serial)
     for url in found.links {
         if g.by_url.get_cloned(url.clone()) is .Some(n) {
@@ -181,9 +187,16 @@ pub fn Grabber.link(g: Grabber, id: bd.model.DownloadId) -> Option<Entry> {
     .Some(g.entries[id.n - 1].clone())
 }
 
+/// The link of this id as it is there, without a copy, if it waits.
+pub fn Grabber.waiting(g: Grabber, id: bd.model.DownloadId) -> view Entry fails { NotFound } {
+    if id.n == 0 || id.n > g.entries.len() || g.entries[id.n - 1].removed { fail NotFound {} }
+    g.entries[id.n - 1]
+}
+
 /// Takes a link out of the grabber. The same address can be added again.
 pub fn Grabber.remove(mut g: Grabber, id: bd.model.DownloadId) fails { NotFound } {
     let e = g.link(id) ?? fail NotFound {}
+    g.version += 1
     g.packs[e.package.n - 1].drop_member(id)
     let _ = g.by_url.remove(e.link.url.clone())
     g.entries[id.n - 1].removed = true
@@ -199,6 +212,7 @@ pub fn Grabber.remove_package(mut g: Grabber, id: bd.model.PackageId) fails { No
 
 /// Takes all links of the package out at once.
 fn Grabber.take_out(mut g: Grabber, id: bd.model.PackageId) {
+    g.version += 1
     let members = g.packs[id.n - 1].package.downloads.clone()
     for member in members {
         let url = g.entries[member.n - 1].link.url.clone()
