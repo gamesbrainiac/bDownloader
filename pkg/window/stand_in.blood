@@ -204,7 +204,7 @@ pub fn StandIn.snapshot(mut e: StandIn) -> Option<Snapshot> {
 }
 
 /// All that there is to show.
-pub fn StandIn.everything(e: StandIn) -> Snapshot {
+pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
     let status = Status {}
     for d in e.queue.downloads() {
         if d.state.phase == .Running {
@@ -220,7 +220,7 @@ pub fn StandIn.everything(e: StandIn) -> Snapshot {
         accounts: .Some(bd.window.accounts.show(e)),
         settings: .Some(bd.window.settings.show(e)),
         privacy: .Some(bd.window.privacy.show(e)),
-        questions: .Some(bd.window.questions.show(e)),
+        questions: .Some(bd.window.questions.show(mut e)),
         importing: .Some(bd.window.importing.show(e)),
     }
 }

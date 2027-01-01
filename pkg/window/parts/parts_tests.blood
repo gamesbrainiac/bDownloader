@@ -208,6 +208,16 @@ test "a password is neither said nor drawn" {
     assert r.bench.password.value == "hunter"
 }
 
+test "a password may have letters of every kind, and each is one key to delete" {
+    let r = Rig.show(.Form)
+    r.type_in("Password, text field", "aé€😀")
+    assert r.says("Password, text field, *¤•🔒")
+    for left in ["aé€", "aé", "a", ""] {
+        r.key(.Backspace)
+        assert r.bench.password.value == left
+    }
+}
+
 test "Enter in a field sends its message, and on a button presses the button" {
     let r = Rig.show(.Form)
     r.type_in("Name, text field", "Ada")

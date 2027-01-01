@@ -1,0 +1,84 @@
+namespace acceptance.steps.desktop_app
+
+/// @when a download needs a captcha
+pub fn download_needs_captcha(mut w: World) {
+    let ids = w.window.engine.put("Holiday films", ["https://files.test/beach.mkv"])
+    bd.window.questions.need_captcha(mut w.window.engine, ids[0], "4821", .Text)
+    w.window.refresh()
+}
+
+/// @then the picture, the host and the number of waiting captchas are shown
+pub fn captcha_is_shown(mut w: World) fails { haemo.Mismatch } {
+    let picture = bd.window.questions.made_picture("4821", .Text)
+    haemo.is_true("the window has the captcha's picture", w.window.desktop.contains(.LoadPicture { picture }))?
+    let words = w.window.words()
+    for part in ["Picture of the captcha from files.test, image", "Captcha from files.test, heading", "1 captcha waiting, text"] {
+        haemo.is_true("the window says $part", words.contains(part))?
+    }
+}
+
+/// @given a captcha and a question for a password
+pub fn captcha_and_password(mut w: World) fails { haemo.Mismatch } {
+    let ids = w.window.engine.put("Holiday films", ["https://files.test/beach.mkv"])
+    bd.window.questions.need_captcha(mut w.window.engine, ids[0], "4821", .Text)
+    bd.window.questions.need_password(mut w.window.engine, "Manuals", "camera.rar")
+    w.window.refresh()
+    haemo.is_true("the captcha is shown", w.window.says("Captcha from files.test, heading"))?
+    haemo.is_true("the other question waits", w.window.says("1 more question waits"))?
+    haemo.is_false("the password question is shown", w.window.says("camera.rar"))?
+}
+
+/// @when the user answers the first
+pub fn user_answers_first(mut w: World) fails { bd.window.NotShown } {
+    w.window.fill("Characters in the picture", "4821")?
+    w.window.press("Send answer, button")?
+}
+
+/// @then the other is shown
+pub fn other_is_shown(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the password question is shown", w.window.says("Password needed, heading"))?
+    haemo.is_true("it names the archive and package", w.window.says("No known password opens camera.rar in the package Manuals."))?
+    haemo.is_true("it has a field for the password", w.window.says("Password, "))?
+    haemo.is_false("the captcha is still shown", w.window.says("Captcha from"))?
+}
+
+/// @given running downloads
+pub fn running_downloads(mut w: World) fails { haemo.Mismatch } {
+    let ids = w.window.engine.put("Holiday films", ["https://files.test/beach.mkv", "https://files.test/mountains.mkv"])
+    w.window.engine.cannot_resume(ids[1])
+    w.window.refresh()
+    let list = w.window.engine.downloads()
+    haemo.equal("downloads", list.len(), 2)?
+    for d in list { haemo.is_true("a download runs", d.state.phase == .Running)? }
+    haemo.equal("whether the first can resume", list[0].resumable, .Some(true))?
+    haemo.equal("whether the second can resume", list[1].resumable, .Some(false))?
+}
+
+/// @when the user closes the window
+pub fn user_closes_window(mut w: World) {
+    // Our button and the desktop's both come to the window as this.
+    w.window.send(.CloseAsked)
+}
+
+/// @then the app asks first, and says which downloads cannot resume
+pub fn app_asks_first(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_false("the window has closed", w.window.closed)?
+    // A dialog is the last thing on the window, so these are its words and none of what lies under it.
+    let asked = question_words(w.window)
+    for part in ["2 downloads are running., text", "These cannot resume and would start over:, text", "mountains.mkv, text"] {
+        haemo.is_true("the question says $part", asked.contains(part))?
+    }
+    haemo.is_false("the question names the download that can resume", asked.contains("beach.mkv, text"))?
+    for part in ["Keep downloading, button", "Close anyway, button"] {
+        haemo.is_true("the user can choose $part", w.window.says(part))?
+    }
+}
+
+/// All that the dialog before closing says. Nothing if it is not open.
+fn question_words(window: bd.window.TestWindow) -> Vec<str> {
+    let words = window.words()
+    for i in 0..words.len() {
+        if words[i] == "Close bDownloader?, dialog" { return words.slice(i, words.len()) }
+    }
+    []
+}

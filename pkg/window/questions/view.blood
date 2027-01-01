@@ -1,39 +1,483 @@
 /// What the app asks the user. A question waits between the view and the status line, whatever tab is open, and
-/// leaves both usable. Only the question before closing is a dialog.
+/// leaves both usable. One is shown at a time, in the order in which they came. Only the question before
+/// closing is a dialog.
 namespace bd.window.questions
 
 /// What the engine shows here.
-@derive(Copy)
-pub struct Shown {}
+pub struct Shown {
+    /// The captcha that the user solves now.
+    pub captcha: Option<CaptchaAsked> = .None
+    /// Archives that no known password opens, the oldest first.
+    pub passwords: Vec<PasswordAsked> = []
+    /// Whether the user has still to say if web pages may send links.
+    pub click_n_load: bool = false
+    /// How many downloads run.
+    pub running: u64 = 0
+    /// The names of the running downloads that cannot resume, shortened if they are long.
+    pub restarting: Vec<str> = []
+}
 
-@derive(Copy)
-pub struct State {}
+pub struct CaptchaAsked {
+    pub download: bd.model.DownloadId
+    /// The site that the download is from.
+    pub host: str
+    /// The captchas that wait, with this one.
+    pub left: u64
+    pub kind: bd.plugin.CaptchaKind
+    /// `.None` while a new captcha is on its way.
+    pub picture: Option<bd.window.Picture>
+}
 
+@derive(Eq)
+pub struct PasswordAsked {
+    /// Tells this question from the others.
+    pub id: u64
+    pub package: str
+    pub archive: str
+}
+
+/// The longest name or host that is shown whole.
+const LONGEST: u64 = 48
+
+/// What the window shows of the questions. `turn` is what the captcha queue says now, and `picture` its
+/// picture in pixels. `list` has the downloads as their transfers know them.
+pub fn Shown.of(
+    turn: bd.accounts.Captchas.Turn,
+    move picture: Option<bd.window.Picture>,
+    passwords: [PasswordAsked],
+    web_links: bd.model.WebLinks,
+    list: [bd.model.Download],
+) -> Shown {
+    let captcha: Option<CaptchaAsked> = match turn {
+        .Nothing => .None,
+        .Ask { download, kind, left, .. } => .Some(CaptchaAsked { download, host: host_of(list, download), left, kind, picture }),
+        .Renew { download, left } | .Loading { download, left } =>
+            .Some(CaptchaAsked { download, host: host_of(list, download), left, kind: .Text, picture: .None }),
+    }
+    let asked = [PasswordAsked { id: p.id, package: short(p.package), archive: short(p.archive) } for p in passwords]
+    let running: u64 = 0
+    let restarting: Vec<str> = []
+    for d in list {
+        if d.state.phase != .Running { continue }
+        running += 1
+        if d.resumable == .Some(false) {
+            restarting.push(short(d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url)))
+        }
+    }
+    Shown { captcha, passwords: asked, click_n_load: web_links == .NotAsked, running, restarting }
+}
+
+fn host_of(list: [bd.model.Download], id: bd.model.DownloadId) -> str {
+    for d in list {
+        if d.id == id { return short(d.link.host() ?? "an unknown site") }
+    }
+    "an unknown site"
+}
+
+/// A long text with its middle left out, so that its start and its ending can be read.
+fn short(text: str) -> str {
+    if text.len() <= LONGEST { return text.clone() }
+    let head = text.floor_char_boundary(LONGEST * 2 / 3)
+    let tail = text.floor_char_boundary(text.len() - LONGEST / 3)
+    "${text[0..head]}…${text[tail..text.len()]}"
+}
+
+/// The kinds of question, and which one of its kind.
 @derive(Copy, Eq)
+pub enum Question {
+    ClickNLoad
+    /// The captcha queue has an order of its own, so all captchas are one question here.
+    Captcha
+    Password { id: u64 }
+}
+
+pub struct State {
+    /// The questions that wait, in the order in which they came.
+    order: Vec<Question> = []
+    /// The one that the fields belong to.
+    front: Option<Question> = .None
+    /// The user will be asked about web pages at the next start.
+    later: bool = false
+    answer: ui.TextField = ui.TextField {}
+    password: ui.TextField = ui.TextField {}
+    /// The picture that the desktop was asked to load last.
+    asked: Option<bd.window.Picture> = .None
+    /// The loaded picture.
+    image: Option<ui.ImageId> = .None
+    /// Where the cross is in the shown picture, if the user has moved it.
+    cross: Option<(u64, u64)> = .None
+    /// Whether the question before closing is open.
+    closing: bool = false
+}
+
 pub enum Msg {
     /// The user wants to close the window.
     CloseAsked
     /// The window has the picture that [[arrived]] asked for.
     PictureLoaded { image: ui.ImageId }
+    Typed { change: ui.FieldChange }
+    Send
+    /// A press on the picture, at this place of it as it is shown.
+    Clicked { x: u64, y: u64 }
+    Moved { dx: i64, dy: i64 }
+    SendCross
+    SkipCaptcha
+    PasswordTyped { change: ui.FieldChange }
+    TryPassword
+    SkipArchive
+    Allow
+    DoNotAllow
+    Later
+    Keep
+    Close
 }
 
-@derive(Copy, Eq)
-pub enum Request { None }
+/// What the user wants from the engine.
+pub enum Request {
+    /// The user typed what the captcha shows.
+    Typed { download: bd.model.DownloadId, answer: str }
+    /// The user clicked this pixel of the captcha.
+    Clicked { download: bd.model.DownloadId, x: u64, y: u64 }
+    SkipCaptcha { download: bd.model.DownloadId }
+    Password { id: u64, password: std.Redacted<str> }
+    SkipArchive { id: u64 }
+    /// Whether web pages may send links from now on.
+    WebLinks { allow: bool }
+}
+
+/// The largest size at which a captcha's picture is shown.
+const PICTURE_W: u64 = 260
+const PICTURE_H: u64 = 120
+/// How far an arrow key moves the cross, and with Shift.
+const STEP: i64 = 5
+const FINE_STEP: i64 = 1
+const CROSS: f32 = 21.0
+
+const CAPTCHA_PANEL_H: f32 = 168.0
+const PASSWORD_PANEL_H: f32 = 148.0
+const CLICK_N_LOAD_PANEL_H: f32 = 118.0
+const NAMES_SHOWN: u64 = 5
 
 /// The engine has sent a new [[Shown]]. Asks the desktop for what it takes to draw it.
-pub fn arrived(mut _s: State, _shown: Shown, mut _desktop: Vec<bd.window.Desktop>) {}
+pub fn arrived(mut s: State, shown: Shown, mut desktop: Vec<bd.window.Desktop>) {
+    let waiting: Vec<Question> = []
+    if shown.click_n_load { waiting.push(.ClickNLoad) }
+    if shown.captcha is .Some(_) { waiting.push(.Captcha) }
+    for p in shown.passwords { waiting.push(.Password { id: p.id }) }
+    let order = [q for q in s.order if waiting.contains(q)]
+    for q in waiting {
+        if !order.contains(q) { order.push(q) }
+    }
+    s.order = order
+    s.follow_front()
+    let picture: Option<bd.window.Picture> = match shown.captcha {
+        .Some(c) => c.picture.clone(),
+        .None => .None,
+    }
+    if picture != s.asked {
+        s.asked = picture.clone()
+        s.image = .None
+        s.cross = .None
+        s.answer.set("")
+        if move picture is .Some(p) { desktop.push(.LoadPicture { picture: p }) }
+    }
+}
+
+/// The question that is shown.
+fn State.first(s: State) -> Option<Question> {
+    for q in s.order {
+        if !(q == .ClickNLoad && s.later) { return .Some(q) }
+    }
+    .None
+}
+
+/// Empties the fields when another question comes to be shown.
+fn State.follow_front(mut s: State) {
+    let front = s.first()
+    if front == s.front { return }
+    s.front = front
+    s.answer.set("")
+    s.password.set("")
+    s.cross = .None
+}
+
+/// How many questions wait, counting every captcha.
+fn State.count(s: State, shown: Shown) -> u64 {
+    let n = shown.passwords.len()
+    if shown.captcha is .Some(c) { n += c.left }
+    if shown.click_n_load && !s.later { n += 1 }
+    n
+}
 
 /// How much of the window's height the question takes. 0 if there is none.
-pub fn height(_shown: Shown, _s: State) -> f32 { 0.0 }
+pub fn height(_shown: Shown, s: State) -> f32 {
+    match s.first() {
+        .Some(.ClickNLoad) => CLICK_N_LOAD_PANEL_H,
+        .Some(.Captcha) => CAPTCHA_PANEL_H,
+        .Some(.Password { .. }) => PASSWORD_PANEL_H,
+        .None => 0.0,
+    }
+}
 
-pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let .Some(first) = s.first() else { return }
+    let c = look.colours
+    let panel = v.style(ui.Style { bg: .Some(look.paint(c.surface)) })
+    v.col("panel", ui.Box { h: .Fixed(height(shown, s)), style: panel }) { mut v =>
+        let edge = v.style(ui.Style { bg: .Some(look.paint(c.accent)) })
+        v.rect("edge", ui.Box { h: .Fixed(2.0), style: edge })
+        v.col("question", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+            match first {
+                .ClickNLoad => click_n_load(shown, s, look, mut v),
+                .Captcha => if shown.captcha is .Some(asked) { captcha(asked, shown, s, look, mut v) },
+                .Password { id } => {
+                    for p in shown.passwords {
+                        if p.id == id { password(p, shown, s, look, mut v) }
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// The line with the question's name, and how many others wait. `own` of them are said in `beside`.
+fn title_line(title: str, beside: str, own: u64, shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let others = s.count(shown).saturating_sub(own)
+    v.row("head", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        bd.window.parts.heading(mut v, "title", title, look)
+        v.space()
+        let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+        if !beside.is_empty() { v.text("beside", beside, soft) }
+        if others == 1 { v.text("others", "1 more question waits", soft) }
+        if others > 1 { v.text("others", "$others more questions wait", soft) }
+    }
+}
+
+fn click_n_load(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    title_line("May web pages send links?", "", 1, shown, s, look, mut v)
+    bd.window.parts.soft(mut v, "what", "Pages open in your browser could then hand links to this app on this computer (Click'n'Load). The app does not listen for them before you answer.", look)
+    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+        bd.window.parts.button(mut v, "allow", "Allow", .Plain, look, .Allow)
+        bd.window.parts.button(mut v, "refuse", "Do not allow", .Plain, look, .DoNotAllow)
+        bd.window.parts.button(mut v, "later", "Ask me later", .Quiet, look, .Later)
+    }
+}
+
+fn captcha(asked: CaptchaAsked, shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let waiting = if asked.left == 1 { "1 captcha waiting" } else { "${asked.left} captchas waiting" }
+    title_line("Captcha from ${asked.host}", waiting, asked.left, shown, s, look, mut v)
+    // Each download's captcha has controls of its own, so that the focus does not go on to the next one.
+    v.row_at("captcha", asked.download.n, ui.Box { gap: 16.0 }) { mut v =>
+        let picture = size_of(asked.picture)
+        if picture is .Some(size) {
+            if s.image is .Some(image) {
+                if asked.kind == .Text {
+                    v.image("picture", shown_size(size), image)
+                    v.describe_image("Picture of the captcha from ${asked.host}")
+                } else {
+                    click_picture(asked.host, size, image, s, look, mut v)
+                }
+            }
+        }
+        v.col("answer", ui.Box { max_w: 320.0, gap: 8.0 }) { mut v =>
+            if picture is .None {
+                bd.window.parts.soft(mut v, "loading", "A new captcha is on its way.", look)
+            } else if asked.kind == .Text {
+                bd.window.parts.field(mut v, "field", "Characters in the picture", s.answer, .None, look, .Some(.Send)) { move change => .Typed { change } }
+            } else {
+                bd.window.parts.soft(mut v, "how", "Click the right place in the picture, or move the cross with the arrow keys and press Enter.", look)
+            }
+            v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+                if picture is .Some(_) && asked.kind == .Text {
+                    bd.window.parts.button_if(mut v, "send", "Send answer", .Main, !s.answer.value.is_empty(), look, .Send)
+                }
+                bd.window.parts.button(mut v, "skip", "Skip captcha", .Plain, look, .SkipCaptcha)
+            }
+        }
+    }
+}
+
+/// The size of the picture in its pixels.
+fn size_of(picture: Option<bd.window.Picture>) -> Option<bd.accounts.Size> {
+    if picture is .Some(p) {
+        if p.width > 0 && p.height > 0 { return .Some(bd.accounts.Size { width: p.width, height: p.height }) }
+    }
+    .None
+}
+
+/// The size in whole points at which a picture of this size is shown, as large as it fits.
+fn fit(picture: bd.accounts.Size) -> bd.accounts.Size {
+    if picture.width * PICTURE_H > picture.height * PICTURE_W {
+        bd.accounts.Size { width: PICTURE_W, height: std.num.max(picture.height * PICTURE_W / picture.width, 1) }
+    } else {
+        bd.accounts.Size { width: std.num.max(picture.width * PICTURE_H / picture.height, 1), height: PICTURE_H }
+    }
+}
+
+fn shown_size(picture: bd.accounts.Size) -> ui.Size {
+    let size = fit(picture)
+    ui.Size { w: size.width.to_f32(), h: size.height.to_f32() }
+}
+
+/// Where the cross is in the shown picture: in the middle, until the user moves it.
+fn State.cross_in(s: State, size: bd.accounts.Size) -> (u64, u64) {
+    s.cross ?? (size.width / 2, size.height / 2)
+}
+
+/// A picture to click in, with a cross that the keys move.
+fn click_picture(host: str, picture: bd.accounts.Size, image: ui.ImageId, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let size = fit(picture)
+    let (x, y) = s.cross_in(size)
+    let (px, py) = bd.accounts.picture_point(x, y, size, picture) ?? (0, 0)
+    let w = size.width.to_f32()
+    let h = size.height.to_f32()
+    let c = look.colours
+    v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.image("image", ui.Size { w, h }, image)
+        v.decorative()
+        cross(x.to_f32(), y.to_f32(), look, mut v)
+        let over = v.style(ui.Style {
+            bg: .Some(ui.Color.clear()),
+            hover_bg: .Some(ui.Color.clear()),
+            pressed_bg: .Some(ui.Color.clear()),
+            border: .Some(look.paint(c.soft)),
+            border_w: 1.0,
+        })
+        v.button_box("place", "", .Fill, .Fill, over, .SendCross)
+        v.describe_label("Place in the picture from $host, cross at $px, $py")
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Clicked { x: std.num.max<f32>(e.x, 0.0).to_u64(), y: std.num.max<f32>(e.y, 0.0).to_u64() }),
+                _ => .Pass,
+            }
+        }
+        v.on_key(.Left, ui.Mods {}, .Moved { dx: -STEP, dy: 0 })
+        v.on_key(.Right, ui.Mods {}, .Moved { dx: STEP, dy: 0 })
+        v.on_key(.Up, ui.Mods {}, .Moved { dx: 0, dy: -STEP })
+        v.on_key(.Down, ui.Mods {}, .Moved { dx: 0, dy: STEP })
+        v.on_key(.Left, ui.Mods { shift: true }, .Moved { dx: -FINE_STEP, dy: 0 })
+        v.on_key(.Right, ui.Mods { shift: true }, .Moved { dx: FINE_STEP, dy: 0 })
+        v.on_key(.Up, ui.Mods { shift: true }, .Moved { dx: 0, dy: -FINE_STEP })
+        v.on_key(.Down, ui.Mods { shift: true }, .Moved { dx: 0, dy: FINE_STEP })
+    }
+}
+
+/// A cross with an edge in the other colour, so that it is seen on any picture.
+fn cross(x: f32, y: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let c = look.colours
+    let bar = v.style(ui.Style { bg: .Some(look.paint(c.text)), border: .Some(look.paint(c.back)), border_w: 1.0 })
+    let half = CROSS / 2.0
+    let thick: f32 = 5.0
+    v.col("upright", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max<f32>(x - thick / 2.0, 0.0), top: std.num.max<f32>(y - half, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed(thick), h: .Fixed(CROSS), style: bar })
+        v.decorative()
+    }
+    v.col("across", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max<f32>(x - half, 0.0), top: std.num.max<f32>(y - thick / 2.0, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed(CROSS), h: .Fixed(thick), style: bar })
+        v.decorative()
+    }
+}
+
+fn password(asked: PasswordAsked, shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    title_line("Password needed", "", 1, shown, s, look, mut v)
+    v.text("what", "No known password opens ${asked.archive} in the package ${asked.package}.", ui.StyleId.none())
+    v.row_at("password", asked.id, ui.Box { gap: 8.0, align: .End }) { mut v =>
+        v.col("input", ui.Box { w: .Fixed(320.0) }) { mut v =>
+            bd.window.parts.password_field(mut v, "field", "Password", s.password, .None, look, .Some(.TryPassword)) { move change => .PasswordTyped { change } }
+        }
+        bd.window.parts.button_if(mut v, "try", "Try password", .Main, !s.password.value.is_empty(), look, .TryPassword)
+        bd.window.parts.button(mut v, "skip", "Skip archive", .Plain, look, .SkipArchive)
+    }
+}
 
 /// The dialogs of this view, over the whole window.
-pub fn draw_over(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if !s.closing { return }
+    bd.window.parts.dialog(mut v, "close", "Close bDownloader?", look, .Keep, { mut v =>
+        let running = match shown.running {
+            0 => "No downloads are running any more.",
+            1 => "1 download is running.",
+            n => "$n downloads are running.",
+        }
+        v.text("running", running, ui.StyleId.none())
+        if !shown.restarting.is_empty() {
+            v.text("cannot", "These cannot resume and would start over:", ui.StyleId.none())
+            for i in 0..std.num.min(shown.restarting.len(), NAMES_SHOWN) {
+                v.col_ix(i, ui.Box { pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.text("name", shown.restarting[i], ui.StyleId.none())
+                }
+            }
+            if shown.restarting.len() > NAMES_SHOWN {
+                v.text("more", "and ${shown.restarting.len() - NAMES_SHOWN} more", ui.StyleId.none())
+            }
+        }
+    }) { mut v =>
+        bd.window.parts.button(mut v, "keep", "Keep downloading", .Main, look, .Keep)
+        bd.window.parts.button(mut v, "close", "Close anyway", .Plain, look, .Close)
+    }
+}
 
-pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
-    match msg {
-        .CloseAsked => out.cmds.quit(),
-        .PictureLoaded { .. } => {},
+pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .CloseAsked => if shown.running == 0 { out.cmds.quit() } else { s.closing = true },
+        .Keep => s.closing = false,
+        .Close => out.cmds.quit(),
+        .PictureLoaded { image } => s.image = .Some(image),
+        .Typed { change } => { let _ = s.answer.apply_change(change) },
+        .Send => {
+            if s.answer.value.is_empty() { return }
+            if shown.captcha is .Some(c) {
+                out.requests.push(.Typed { download: c.download, answer: s.answer.value.clone() })
+                s.answer.set("")
+            }
+        },
+        .Clicked { x, y } => click(shown, x, y, mut out),
+        .Moved { dx, dy } => {
+            if shown.captcha is .Some(c) {
+                if size_of(c.picture) is .Some(picture) {
+                    let size = fit(picture)
+                    let (x, y) = s.cross_in(size)
+                    s.cross = .Some((within(x, dx, size.width), within(y, dy, size.height)))
+                }
+            }
+        },
+        .SendCross => {
+            if shown.captcha is .Some(c) {
+                if size_of(c.picture) is .Some(picture) {
+                    let (x, y) = s.cross_in(fit(picture))
+                    click(shown, x, y, mut out)
+                }
+            }
+        },
+        .SkipCaptcha => if shown.captcha is .Some(c) { out.requests.push(.SkipCaptcha { download: c.download }) },
+        .PasswordTyped { change } => { let _ = s.password.apply_change(change) },
+        .TryPassword => {
+            if s.password.value.is_empty() { return }
+            if s.front is .Some(.Password { id }) {
+                out.requests.push(.Password { id, password: std.Redacted.new(s.password.value.clone()) })
+                s.password.set("")
+            }
+        },
+        .SkipArchive => if s.front is .Some(.Password { id }) { out.requests.push(.SkipArchive { id }) },
+        .Allow => out.requests.push(.WebLinks { allow: true }),
+        .DoNotAllow => out.requests.push(.WebLinks { allow: false }),
+        .Later => {
+            s.later = true
+            s.follow_front()
+        },
+    }
+}
+
+/// `at` moved by `by`, kept inside a side of `length` points.
+fn within(at: u64, by: i64, length: u64) -> u64 {
+    std.num.clamp(at.to_i64() + by, 0, length.to_i64() - 1).to_u64()
+}
+
+/// Sends the pixel under a place of the shown picture. A place outside it is no answer.
+fn click(shown: Shown, x: u64, y: u64, mut out: bd.window.Out<Msg, Request>) {
+    let .Some(c) = shown.captcha else { return }
+    let .Some(picture) = size_of(c.picture) else { return }
+    if bd.accounts.picture_point(x, y, fit(picture), picture) is .Some((px, py)) {
+        out.requests.push(.Clicked { download: c.download, x: px, y: py })
     }
 }

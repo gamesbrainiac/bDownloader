@@ -5,8 +5,10 @@ namespace acceptance.steps.settings
 pub struct World {
     /// The app's window, with a stand-in for the engine behind it.
     pub window: bd.window.TestWindow
+    /// The engine of an installation that the app has not started on yet.
+    pub installation: Option<bd.window.StandIn>
 }
 
 pub fn World.new() -> World {
-    World { window: bd.window.TestWindow.open(bd.window.StandIn.new()) }
+    World { window: bd.window.TestWindow.open(bd.window.StandIn.new()), installation: .None }
 }
