@@ -1,0 +1,12 @@
+namespace acceptance.steps.command_line
+
+/// The state shared by the steps of the command-line suite.
+/// @world
+pub struct World {
+    /// The app's window, with a stand-in for the engine behind it.
+    pub window: bd.window.TestWindow
+}
+
+pub fn World.new() -> World {
+    World { window: bd.window.TestWindow.open(bd.window.StandIn.new()) }
+}

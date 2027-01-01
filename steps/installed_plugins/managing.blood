@@ -24,7 +24,10 @@ pub fn new_host_is_shown(mut w: World, host: str) fails { haemo.Mismatch } {
 
 /// @given a built-in plugin for `{word}`
 pub fn built_in_for(mut w: World, host: str) fails { haemo.Mismatch } {
-    w.built_in = [bd.plugins.fakehost.MANIFEST.clone()]
+    // One of the plugins that are built into the app.
+    let built_in = bd.plugins.fakehost.MANIFEST.clone()
+    haemo.equal("whose links it takes", built_in.links, [host.clone()])?
+    w.built_in = [built_in]
     haemo.equal("who gets a link of $host", handler_of(w.plugins, w.built_in, "https://$host/f/1"), "Fake host")?
 }
 

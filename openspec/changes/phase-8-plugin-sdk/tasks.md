@@ -7,14 +7,14 @@
 
 ## 2. Running installed plugins
 
-- [ ] 2.1 [model:opus] [after:1.2] Write `pkg/wasm` with the engine from pinned source, and run plugin files in the worker. Cover "Same limits as built-in plugins", apart from the changed file; verify: those scenarios pass, and a container test runs hostile files
-- [ ] 2.2 [model:sonnet] [after:1.2] Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. Cover "Adding a plugin", "Plugin file was changed" and "Managing plugins", apart from the two about choosing and requests; verify: those scenarios pass
-- [ ] 2.3 [model:sonnet] [after:2.1,2.2] Choose between built-in and installed plugins. Cover "Same host as a built-in plugin" and "No plugin is fetched"; verify: those scenarios pass
+- [x] 2.1 [model:opus] [after:1.2] Write `pkg/wasm` with the engine from pinned source, and run plugin files in the worker. Cover "Same limits as built-in plugins", apart from the changed file; verify: those scenarios pass, and a container test runs hostile files
+- [x] 2.2 [model:sonnet] [after:1.2] Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. Cover "Adding a plugin", "Plugin file was changed" and "Managing plugins", apart from the two about choosing and requests; verify: those scenarios pass
+- [x] 2.3 [model:sonnet] [after:2.1,2.2] Choose between built-in and installed plugins. Cover "Same host as a built-in plugin" and "No plugin is fetched"; verify: those scenarios pass
 - [ ] 2.4 [model:opus] [after:2.1] Take from the worker what it does not need before it loads a plugin file, after a trial of what Linux, macOS and Windows allow; verify: a worker that tries to open a file, connect or start a process is stopped, on each platform where that is possible, and `docs/findings/wasm.md` says where it is not
 
 ## 3. For authors
 
-- [ ] 3.1 [model:sonnet] [after:1.2] Write the template and the test kit. Cover "Test with written answers"; verify: that scenario passes, and the template builds and passes its test outside this repository
+- [x] 3.1 [model:sonnet] [after:1.2] Write the template and the test kit. Cover "Test with written answers"; verify: that scenario passes, and the template builds and passes its test outside this repository
 - [ ] 3.2 [model:sonnet] [after:2.2,3.1,phase-6-desktop-app#3.2] Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a plugin"; verify: those scenarios pass
 - [x] 3.3 [model:sonnet] [after:phase-4-accounts-plugins#1.3] Make the reference from the doc comments, and check that it is complete. Cover "Every public item is described" and "Undescribed item"; verify: those scenarios pass
 - [ ] 3.4 [model:opus] [after:3.1,2.3] Write the tutorial and the guide in `docs/plugins/`, with code from tested packages. Cover "Examples work"; verify: that scenario passes, and an agent that sees only the SDK and these pages writes a working plugin for a made-up host

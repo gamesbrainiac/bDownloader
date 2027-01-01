@@ -681,6 +681,54 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "f99c8d71bee7bf23db5aae9673f476a506efa6ff6e565e0dc880495663dffba5",
+      "step": "a Wayland desktop that does not leave the title bar to the app",
+      "function": "acceptance.steps.desktop_app.desktop_draws_the_bar",
+      "keyword": "given",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c3aead67d2a439aa6c1eae4459fdcf778bd44fc468e0c896d42d913f3cc2fb84",
+      "step": "a Wayland desktop that leaves the title bar to the app",
+      "function": "acceptance.steps.desktop_app.desktop_leaves_the_bar",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "2062c83f563cd7b2d0ae6f19b3bf964017a044db809dc7a267a1078379ab57af",
+      "step": "dragging the bar moves the window",
+      "function": "acceptance.steps.desktop_app.dragging_moves",
+      "keyword": "then",
+      "score": 0.74,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6271b4e2b230ec6daa176f2fa0440317272ff9f1584e6db1d4f63cad7e55df4a",
+      "step": "it has only the desktop's bar",
+      "function": "acceptance.steps.desktop_app.has_only_the_desktops_bar",
+      "keyword": "then",
+      "score": 0.57,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "907741766d51c5ddd570125c4fd2cd826378a8cabb9f607d9c8fc5cd5285365b",
+      "step": "it has a bar with its title and buttons to minimise, maximise and close",
+      "function": "acceptance.steps.desktop_app.has_our_bar",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d15c9de087c7266cb75775ac288e1e1bb8943a267b843797c60b951cb10bfbd2",
+      "step": "the window opens",
+      "function": "acceptance.steps.desktop_app.window_opens",
+      "keyword": "when",
+      "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "b256e6b224a065a1ea831f4669fcb80f6660a923406d951312a9350d581c6d82",
       "step": "a system file `/etc/passwd`",
       "function": "acceptance.steps.extraction.a_system_file",
@@ -918,6 +966,350 @@
       "function": "acceptance.steps.extraction.zip_finished",
       "keyword": "when",
       "score": 0.84,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "812c11d4f53b983215b79461a7ddbd7cbfcce7ad3881895c2adf6f7a04cfd99b",
+      "step": "the user adds a plugin that also declares `fakehost.test`",
+      "function": "acceptance.steps.installed_plugins.adds_for_the_same_host",
+      "keyword": "when",
+      "score": 0.87,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7827b2675216a9603f59797bc19f01468a5570caffa9313c6cb610d924387af4",
+      "step": "an installed plugin",
+      "function": "acceptance.steps.installed_plugins.an_installed_plugin",
+      "keyword": "given",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "2b7af3f267038de2051ac78ed7263ab0f7553d7065bdab6f9991bccbbc90e265",
+      "step": "the user is asked which of the two to use, and only that one handles its links",
+      "function": "acceptance.steps.installed_plugins.asked_which_to_use",
+      "keyword": "then",
+      "score": 0.87,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "90cdfc19f93a25e6932fa6101c99e3a4202bf889011c1d2ca07c1de26dd1ef03",
+      "step": "it asks the app for a page of `tracker.test`",
+      "function": "acceptance.steps.installed_plugins.asks_for_a_page",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "545c4f841f7eb7843bde1692e763b001310965e40feb90c9d84e36b7994a662e",
+      "step": "a built-in plugin for `fakehost.test`",
+      "function": "acceptance.steps.installed_plugins.built_in_for",
+      "keyword": "given",
+      "score": 0.68,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "e7791a57c91a70bead280d22e6738132c89b1d511693dadc91fbebe27f340107",
+      "step": "the plugin is not run, and the user is told that its file has changed",
+      "function": "acceptance.steps.installed_plugins.changed_plugin_is_not_run",
+      "keyword": "then",
+      "score": 0.87,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "250abdfffebc63765e81a363b4eebb2a17eeb98f7be36cd18295ebaed530b713",
+      "step": "the user chooses a plugin file that imports a function to open files",
+      "function": "acceptance.steps.installed_plugins.chooses_a_file_with_an_import",
+      "keyword": "when",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "222735226b4a1486cb7165609f51b6465e9242debf5382504dc2d7167976e986",
+      "step": "the user chooses a plugin made with a newer SDK than the app has",
+      "function": "acceptance.steps.installed_plugins.chooses_a_newer_plugin",
+      "keyword": "when",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "dd730cf2ab6c3a2c4b6c352971cb4d37ea1f169e90730ea7d9f71d3838757f26",
+      "step": "the user chooses a newer version that also declares `cdn-videos.test`",
+      "function": "acceptance.steps.installed_plugins.chooses_an_update",
+      "keyword": "when",
+      "score": 0.52,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "875ba90937c9ef30bb8bebd0beaa6d56d0fdb0298a1244b795acbc9da39ddab1",
+      "step": "the user chooses a plugin that declares `*`, `com` or `192.168.1.1`",
+      "function": "acceptance.steps.installed_plugins.chooses_broad_hosts",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7765ed124d1b90f70558f5a2b635fde6a0dacfd4b4bf3bd46310943d9b9214ac",
+      "step": "the user chooses a file that is damaged or is not a plugin",
+      "function": "acceptance.steps.installed_plugins.chooses_no_plugin",
+      "keyword": "when",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "424f41b1ad0bb352368a8dfadc3941e301eca83ce9be70337ead43a503a2ed7e",
+      "step": "a plugin file for `videos.test` whose details are shown",
+      "function": "acceptance.steps.installed_plugins.details_are_shown",
+      "keyword": "given",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6765de97f668a39eca8c7ea043bc93be1d8365a729e3b8e35dc98975b747da1c",
+      "step": "its name, version, author and the host `videos.test` are shown",
+      "function": "acceptance.steps.installed_plugins.details_shown",
+      "keyword": "then",
+      "score": 0.85,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "892b34961553ed1296ce0a81a9bb174cf532f676e99c8c51349afaf4042a08dd",
+      "step": "its link fails with `plugin error` after 5 seconds, and the other download goes on",
+      "function": "acceptance.steps.installed_plugins.fails_after_a_time",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a2ac50fc50b55d4f45626132324780ef2037a1501344f8eab6cda6cdae70af23",
+      "step": "its link fails with `plugin error`, and the other download goes on",
+      "function": "acceptance.steps.installed_plugins.fails_and_the_other_goes_on",
+      "keyword": "then",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "b186a4be5827072d861a5cb67ba46fd79e48e0b550aa368a3d385db8662886b4",
+      "step": "its file and the credentials of its account are deleted",
+      "function": "acceptance.steps.installed_plugins.file_and_credentials_deleted",
+      "keyword": "then",
+      "score": 0.71,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8a27f31506a6fc24fe5016d48f38d3d73b9f64205880355ef0d90b94b46ec32e",
+      "step": "its saved file is changed and the app starts",
+      "function": "acceptance.steps.installed_plugins.file_changed_and_start",
+      "keyword": "when",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ce3f8c6b6ab1c03d7774b7a0ae109064e0d6d0b94a6630027560c22484bd2c8f",
+      "step": "the plugin handles links of `videos.test`, also after a restart",
+      "function": "acceptance.steps.installed_plugins.handles_links",
+      "keyword": "then",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "962331aafcb05e40079f129eaef3e14fc58b8ccc349913a0f711066de1f2c5ad",
+      "step": "an installed plugin for `videos.test`",
+      "function": "acceptance.steps.installed_plugins.installed_for",
+      "keyword": "given",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d341449673310be08e6a88572292139a893313857a288a005dc6eb190e1ef249",
+      "step": "an installed plugin that declares `videos.test`",
+      "function": "acceptance.steps.installed_plugins.installed_that_declares",
+      "keyword": "given",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3d42b5dcd23e166a251aba320cf349236c413e3aef2bd30262b285f39f8938d9",
+      "step": "an installed plugin that asks for more and more memory",
+      "function": "acceptance.steps.installed_plugins.installed_that_fills_the_memory",
+      "keyword": "given",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c830ed5495282f7e45b0afe0a2c4f0207211093be01f1c5e5fb92c5bc789710e",
+      "step": "an installed plugin that never answers",
+      "function": "acceptance.steps.installed_plugins.installed_that_never_answers",
+      "keyword": "given",
+      "score": 0.61,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "b82e27beea4a8f189c62ea39634253dd9bdf7e571f51a783cb45c050b886a292",
+      "step": "an installed plugin with an account",
+      "function": "acceptance.steps.installed_plugins.installed_with_account",
+      "keyword": "given",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "42db0da62eac2651814b3d49139b0451dc87f544cfdce7e98d926fd126506690",
+      "step": "it signs in",
+      "function": "acceptance.steps.installed_plugins.it_signs_in",
+      "keyword": "when",
+      "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "12a41825dcabd8b2ac74d2639031366f1ff2fc29ab9e33e6f355814f5966f34b",
+      "step": "links of `videos.test` are treated as direct links",
+      "function": "acceptance.steps.installed_plugins.links_are_direct",
+      "keyword": "then",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f418a86f38c7f18ceacad29abe1bc54547414a3c0268ecb149f7bee3717a056a",
+      "step": "`cdn-videos.test` is shown as new, and the old version is used until the user agrees",
+      "function": "acceptance.steps.installed_plugins.new_host_is_shown",
+      "keyword": "then",
+      "score": 0.52,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "bd32923a28030b5f90a4b991e5724002af1892b09957fe3fb835d635a5a636e3",
+      "step": "no request is made",
+      "function": "acceptance.steps.installed_plugins.no_request_is_made",
+      "keyword": "then",
+      "score": 0.77,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f26150741b45944d4478712dc6877fdf61be69e01bc065dd944e855d44aba611",
+      "step": "nothing of the plugin is saved",
+      "function": "acceptance.steps.installed_plugins.nothing_is_saved",
+      "keyword": "then",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "96841864a2f4acf853b8c3e17290dfe27ebb23b7c07c36408e980ac016f5e90b",
+      "step": "no request is sent, and the link fails with `plugin error`",
+      "function": "acceptance.steps.installed_plugins.nothing_sent_and_link_fails",
+      "keyword": "then",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "18bb5c8c13bbb856b1e652cec0e818ecd613b4743315dbbb51432455b0941010",
+      "step": "`videos.test` gets the password, and the plugin gets `(secret)` in its place",
+      "function": "acceptance.steps.installed_plugins.only_the_host_gets_the_password",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "e64c51f79b35ad1499a8e46047b83d5cd9a345b0345ec94a022c4c36df8a99a9",
+      "step": "a plugin file for `videos.test`",
+      "function": "acceptance.steps.installed_plugins.plugin_file_for",
+      "keyword": "given",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3c382e555eb72dfb92c0570e17eff27b6fc3e02eb660bd7ba336bc78efdd083e",
+      "step": "it is refused, and the message names that host",
+      "function": "acceptance.steps.installed_plugins.refusal_names_the_host",
+      "keyword": "then",
+      "score": 0.74,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "81cda8c2f3e6ab12c8d0b0bb75633d5cbc986c446cbcb108f75e0d18cf61e9d5",
+      "step": "it is refused with `asks for access that plugins do not get`",
+      "function": "acceptance.steps.installed_plugins.refused",
+      "keyword": "then",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "14e1f681f5f9601b66e1984674bd82a565a146e186a9a9005d9b81c72af98875",
+      "step": "it is refused with `needs a newer bDownloader`",
+      "function": "acceptance.steps.installed_plugins.refused",
+      "keyword": "then",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "5bd1b6c45b72566ef7d7346bf041685e9b0ef59306c8f0e3a3726aece747d501",
+      "step": "it is refused with `not a bDownloader plugin`, and nothing is saved",
+      "function": "acceptance.steps.installed_plugins.refused_and_not_saved",
+      "keyword": "then",
+      "score": 0.74,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "9972a79bf6460e91a41942b6c6a96c7a4cd17130e0ce962b82f50636d5ba5ceb",
+      "step": "the user removes the plugin",
+      "function": "acceptance.steps.installed_plugins.removes_the_plugin",
+      "keyword": "when",
+      "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "4b70d1f5623dd65a9c573c67c3e32eda12087422a9a65c91fe36a61dfff65b23",
+      "step": "the app starts and stays idle",
+      "function": "acceptance.steps.installed_plugins.starts_and_stays_idle",
+      "keyword": "when",
+      "score": 0.69,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "251b020d505c13c1febccfef30e5e9d2088031a9f0f55daa468cb5215048b67e",
+      "step": "a link of `videos.test` is still a direct link",
+      "function": "acceptance.steps.installed_plugins.still_a_direct_link",
+      "keyword": "then",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "b2f9ec5e8f6949fc5d8209727d60211ac28e154404b793a481673c6b25bcc54f",
+      "step": "the user turns it off",
+      "function": "acceptance.steps.installed_plugins.turns_it_off",
+      "keyword": "when",
+      "score": 0.97,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ae8cfeaed2162db15dbd38190e265b10bff767b50b30878b35ae9f53d4378fbd",
+      "step": "the user agrees",
+      "function": "acceptance.steps.installed_plugins.user_agrees",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "0284f424f6b4606f5028ba04686ae9478c11d2196e7b0508180eb61eeb881f7f",
+      "step": "the user chooses the file",
+      "function": "acceptance.steps.installed_plugins.user_chooses_the_file",
+      "keyword": "when",
+      "score": 0.71,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "20a11721e4c0732cdc67db40da47221461ceb04db982137274854c9f8124e517",
+      "step": "the user declines",
+      "function": "acceptance.steps.installed_plugins.user_declines",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "0841bde54115935cfefc6a66c552b4309ba58b2db89348b3825f183c0255df0c",
+      "step": "the app works on its link and on another download",
+      "function": "acceptance.steps.installed_plugins.works_on_both",
+      "keyword": "when",
+      "score": 0.89,
       "model": "jev-1.14.0"
     },
     {
@@ -1569,6 +1961,30 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "c3674814cc2f82a8626ceee01880834cf91478c11243a4acb4755f006ab96347",
+      "step": "the plugin asks for a page that has no written answer",
+      "function": "acceptance.steps.plugin_sdk.asks_for_an_unwritten_page",
+      "keyword": "when",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c48927842f6415e500431288ef785b791c06d5ec62f7417943d6fb2388358fad",
+      "step": "the test fails and shows the request that the plugin made",
+      "function": "acceptance.steps.plugin_sdk.fails_and_shows_the_request",
+      "keyword": "then",
+      "score": 0.78,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c32467e888bf5c65f4aa40d489174eb2e82cbd7904f93de8996f018894dae042",
+      "step": "a plugin test with written answers of a site",
+      "function": "acceptance.steps.plugin_sdk.test_with_written_answers",
+      "keyword": "given",
+      "score": 0.71,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "a912f6f44fdb47b110aa118063caf2b3aebe09a106be6b8867851c51d6708e40",
       "step": "an account of one service",
       "function": "acceptance.steps.premium_services.account_of_one_service",
@@ -1753,19 +2169,19 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "03f62cf930311bc32ada13766c2cb33e0a6f6a6a43a83029c036feab33b46eda",
+      "key": "0a9635d8240e5c0846c834224e6bf6892bbae06ea76d1cf46d1e4d9a17d8fb23",
       "step": "the service answers that there were too many requests and names a wait of 30 seconds",
       "function": "acceptance.steps.premium_services.too_many_requests_with_wait",
       "keyword": "when",
-      "score": 0.56,
+      "score": 0.78,
       "model": "jev-1.14.0"
     },
     {
-      "key": "82d4a533824b0eb0cd4b97ad1fa189f1574bc07d9b8aafdab757f5b9d428796d",
+      "key": "0e030bb55fdab6e4e114f850949ae02ef041aade092b1dc5b7f1002e4d4164f7",
       "step": "the service answers that there were too many requests and names no wait",
       "function": "acceptance.steps.premium_services.too_many_requests_without_wait",
       "keyword": "when",
-      "score": 0.85,
+      "score": 0.84,
       "model": "jev-1.14.0"
     },
     {

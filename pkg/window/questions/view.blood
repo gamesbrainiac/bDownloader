@@ -1,0 +1,39 @@
+/// What the app asks the user. A question waits between the view and the status line, whatever tab is open, and
+/// leaves both usable. Only the question before closing is a dialog.
+namespace bd.window.questions
+
+/// What the engine shows here.
+@derive(Copy)
+pub struct Shown {}
+
+@derive(Copy)
+pub struct State {}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// The user wants to close the window.
+    CloseAsked
+    /// The window has the picture that [[arrived]] asked for.
+    PictureLoaded { image: ui.ImageId }
+}
+
+@derive(Copy, Eq)
+pub enum Request { None }
+
+/// The engine has sent a new [[Shown]]. Asks the desktop for what it takes to draw it.
+pub fn arrived(mut _s: State, _shown: Shown, mut _desktop: Vec<bd.window.Desktop>) {}
+
+/// How much of the window's height the question takes. 0 if there is none.
+pub fn height(_shown: Shown, _s: State) -> f32 { 0.0 }
+
+pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+
+/// The dialogs of this view, over the whole window.
+pub fn draw_over(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+
+pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match msg {
+        .CloseAsked => out.cmds.quit(),
+        .PictureLoaded { .. } => {},
+    }
+}

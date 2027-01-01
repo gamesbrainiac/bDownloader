@@ -33,10 +33,11 @@ The window SHALL always have a title bar with which the user can move, maximise,
 #### Scenario: Desktop that draws no title bar
 - **GIVEN** a Wayland desktop that leaves the title bar to the app
 - **WHEN** the window opens
-- **THEN** it has a bar with its title and buttons to minimise, maximise and close, and dragging the bar moves the window
+- **THEN** it has a bar with its title and buttons to minimise, maximise and close
+- **AND** dragging the bar moves the window
 
 #### Scenario: Desktop that draws a title bar
-- **GIVEN** a desktop that draws title bars itself
+- **GIVEN** a Wayland desktop that does not leave the title bar to the app
 - **WHEN** the window opens
 - **THEN** it has only the desktop's bar
 

@@ -1,0 +1,49 @@
+/// What the views share: colours, words for numbers, controls, lists and dialogs. They know nothing of a view.
+namespace bd.window.parts
+
+/// Colours as `0xRRGGBB`, so that tests can measure their contrast.
+@derive(Copy, Eq)
+pub struct Colours {
+    /// Behind everything.
+    pub back: u32
+    /// Behind bars, fields and every second row.
+    pub surface: u32
+    /// Behind what is selected.
+    pub chosen: u32
+    pub line: u32
+    pub text: u32
+    /// Text that matters less.
+    pub soft: u32
+    /// Progress, and the edge of what is selected.
+    pub accent: u32
+    pub good: u32
+    pub bad: u32
+}
+
+const LIGHT: Colours = Colours {
+    back: 0xf5f7f9, surface: 0xffffff, chosen: 0xd5effa, line: 0xd3d9e1, text: 0x11151c, soft: 0x4a5463,
+    accent: 0x007299, good: 0x1b6e3c, bad: 0xb3123f,
+}
+
+const DARK: Colours = Colours {
+    back: 0x0e1218, surface: 0x181e27, chosen: 0x0a4058, line: 0x303947, text: 0xf1f4f8, soft: 0xa9b4c3,
+    accent: 0x1fb6ea, good: 0x6fd08c, bad: 0xff8fa6,
+}
+
+/// How a view is drawn, and how much room it has.
+@derive(Copy)
+pub struct Look {
+    pub theme: ui.tokens.Theme
+    pub colours: Colours
+    /// The size of the view, which is the window without its bars.
+    pub room: ui.Size
+}
+
+pub fn Look.new(theme: ui.tokens.Theme, room: ui.Size) -> Look {
+    Look { theme, colours: if theme is .Dark { DARK } else { LIGHT }, room }
+}
+
+/// One of the look's colours, for a style.
+pub fn Look.paint(_look: Look, rgb: u32) -> ui.Color {
+    ui.Color.from_rgb(rgb, 1.0)
+}

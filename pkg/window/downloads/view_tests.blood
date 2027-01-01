@@ -1,0 +1,39 @@
+namespace bd.window.downloads
+
+fn many(count: u64) -> bd.window.StandIn {
+    let engine = bd.window.StandIn.new()
+    let urls: Vec<str> = []
+    for i in 0..count { urls.push("https://files.test/file-$i.bin") }
+    let _ = engine.put("many", urls)
+    engine
+}
+
+test "a long list draws only the rows that can be seen, and the keys move it" {
+    let w = bd.window.TestWindow.open(many(10_000))
+    let few = bd.window.TestWindow.open(many(30))
+    assert w.drawn() == few.drawn()
+    assert w.says("file-0.bin")
+    w.key(.PageDown)
+    assert !w.says("file-0.bin")
+    w.key(.End)
+    assert w.says("file-9999.bin")
+    assert w.says("list item, 10001 of 10001")
+    w.key(.Home)
+    assert w.says("file-0.bin")
+}
+
+test "the wheel moves the list, and stops at its ends" {
+    let w = bd.window.TestWindow.open(many(100))
+    w.input([.Wheel { x: 300.0, y: 300.0, dy: 320.0 }])
+    assert w.state.downloads.offset == 320.0
+    w.input([.Wheel { x: 300.0, y: 300.0, dy: 100000.0 }])
+    assert w.says("file-99.bin")
+    w.input([.Wheel { x: 300.0, y: 300.0, dy: -100000.0 }])
+    assert w.state.downloads.offset == 0.0
+}
+
+test "the user is sent to add links" {
+    let w = bd.window.TestWindow.open(many(1))
+    w.press("Add links, button")?
+    assert w.state.tab == .Grabber
+}

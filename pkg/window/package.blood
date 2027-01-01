@@ -1,0 +1,16 @@
+Package {
+    name: "bd.window"
+    // `ui` holds native code. Without `allow_ffi` this package cannot open a window or call that code:
+    // it only describes one. apps/bdownloader opens it.
+    caps: []
+    deps: [
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "bd.grabber", caps: [] }
+        Dep { name: "bd.accounts", caps: [] }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "ui", caps: [] }
+        Dep { name: "ui.tokens", caps: [] }
+    ]
+}

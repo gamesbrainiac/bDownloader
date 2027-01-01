@@ -7,7 +7,7 @@ A plugin from a file SHALL be used only after the user has seen what it may cont
 - **GIVEN** a plugin file for `videos.test`
 - **WHEN** the user chooses the file
 - **THEN** its name, version, author and the host `videos.test` are shown
-- **AND** it handles no link before the user agrees
+- **AND** a link of `videos.test` is still a direct link
 
 #### Scenario: User agrees
 - **GIVEN** a plugin file for `videos.test` whose details are shown

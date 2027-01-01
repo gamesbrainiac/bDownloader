@@ -1393,12 +1393,12 @@ Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
-status: doing
+status: done
 agent: opus-11
 lease: 2027-01-01T16:40:36Z
 depends: P6DA-303
 group: phase-6-desktop-app
-updated: 2027-01-01T15:55:36Z
+updated: 2027-01-01T18:37:22Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.1
 
@@ -1411,17 +1411,22 @@ Log:
 - 2027-01-01T15:42:55Z opus-11: claimed
 - 2027-01-01T15:46:31Z opus-11: heartbeat
 - 2027-01-01T15:55:36Z opus-11: heartbeat
+- 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
-status: ready
+status: done
 depends: P6DA-101
 group: phase-6-desktop-app
+updated: 2027-01-01T18:37:22Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#1.2
 
 Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark
 
 verify: tests check names, roles and contrast
+
+Log:
+- 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-201 Write the downloads view
 status: ready
@@ -1874,9 +1879,10 @@ Log:
 - 2027-01-01T18:32:39Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-201 Write `pkg/wasm` with the engine from pinned source, and run plugin files in…
-status: ready
+status: done
 depends: P8PS-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#2.1
 
@@ -1884,10 +1890,14 @@ Write `pkg/wasm` with the engine from pinned source, and run plugin files in the
 
 verify: those scenarios pass, and a container test runs hostile files
 
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
+
 ### P8PS-202 Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files
-status: ready
+status: done
 depends: P8PS-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#2.2
 
@@ -1895,10 +1905,14 @@ Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. 
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
+
 ### P8PS-203 Choose between built-in and installed plugins
-status: ready
+status: done
 depends: P8PS-201, P8PS-202
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#2.3
 
@@ -1906,16 +1920,23 @@ Choose between built-in and installed plugins. Cover "Same host as a built-in pl
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
+
 ### P8PS-301 Write the template and the test kit
-status: ready
+status: done
 depends: P8PS-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.1
 
 Write the template and the test kit. Cover "Test with written answers"
 
 verify: that scenario passes, and the template builds and passes its test outside this repository
+
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-302 Add `bdownloader plugin new` and `plugin check`
 status: ready

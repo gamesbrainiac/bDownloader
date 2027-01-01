@@ -6,7 +6,7 @@ Feature: Adding a plugin
     Given a plugin file for `videos.test`
     When the user chooses the file
     Then its name, version, author and the host `videos.test` are shown
-    And it handles no link before the user agrees
+    And a link of `videos.test` is still a direct link
 
   Scenario: User agrees
     Given a plugin file for `videos.test` whose details are shown

@@ -34,6 +34,29 @@ function run(command, args, { capture = false } = {}) {
 
 const command = (name, ...argv) => ({ name, run: () => void run(argv[0], argv.slice(1)) });
 
+// Blood can give up because another `blood` took over the same source, which says nothing about the
+// source. Only when that is all it says is it run again, a few times. Any other failure counts at once.
+const SUPERSEDED = /^error: source was superseded by a newer owner( \(pid \d+[^)\n]*\))?$/;
+
+const bloodCommand = (name, ...argv) => ({
+  name,
+  run: () => {
+    for (let left = 4; ; left--) {
+      const result = spawnSync(argv[0], argv.slice(1), {
+        cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 1 << 28,
+      });
+      if (result.error) throw new CheckFailed(`cannot run ${argv[0]}: ${result.error.message}`);
+      process.stdout.write(result.stdout);
+      process.stderr.write(result.stderr);
+      if (result.status === 0) return;
+      if (!left || !SUPERSEDED.test((result.stdout + result.stderr).trim())) {
+        throw new CheckFailed(`${argv[0]} ${result.signal ? `was stopped by ${result.signal}` : `exited ${result.status}`}`);
+      }
+      console.log('verify: another blood took over the source; again');
+    }
+  },
+});
+
 function toolchain() {
   const pinned = /\btoolchain:\s*"([^"]+)"/.exec(readFileSync(join(root, 'workspace.blood'), 'utf8'))?.[1];
   if (!pinned) throw new CheckFailed('workspace.blood pins no toolchain');
@@ -93,8 +116,8 @@ const CHECKS = [
   // `blood test` then runs that code. The manifest check only protects if nothing has run yet.
   command('package access', 'node', 'tools/access.mjs'),
   command('plugin registry', 'node', 'tools/registry.mjs', '--check'),
-  command('blood check', 'blood', 'check'),
-  command('blood lint', 'blood', 'lint'),
+  bloodCommand('blood check', 'blood', 'check'),
+  bloodCommand('blood lint', 'sh', '.githooks/lint'),
   command('plugin reference', 'node', 'tools/sdk-reference.mjs', '--check'),
   command('format', 'sh', '.githooks/format', '--all'),
   { name: 'unit tests', run: unitTests },
@@ -122,7 +145,7 @@ function main() {
   }
   let checks = CHECKS;
   if (options.checks) {
-    checks = JSON.parse(readFileSync(options.checks, 'utf8')).map((c) => command(c.name, ...c.command));
+    checks = JSON.parse(readFileSync(options.checks, 'utf8')).map((c) => (c.command[0] === 'blood' ? bloodCommand : command)(c.name, ...c.command));
   }
   if (!checks.length) {
     console.error('verify: no checks');

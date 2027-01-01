@@ -62,9 +62,9 @@ pub fn details_shown(mut w: World, host: str) fails { haemo.Mismatch } {
     haemo.equal("the hosts", shown.hosts(), [host.clone()])?
 }
 
-/// @then it handles no link before the user agrees
-pub fn handles_nothing_yet(mut w: World) fails { haemo.Mismatch } {
-    haemo.equal("who gets a link of the plugin's host", handler_of(w.plugins, w.built_in, "https://videos.test/f/1"), "direct link")?
+/// @then a link of `{word}` is still a direct link
+pub fn still_a_direct_link(mut w: World, host: str) fails { haemo.Mismatch } {
+    haemo.equal("who gets a link of $host", handler_of(w.plugins, w.built_in, "https://$host/f/1"), "direct link")?
 }
 
 /// @when the user agrees

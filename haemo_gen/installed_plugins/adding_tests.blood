@@ -16,8 +16,8 @@ priv fn case_5() fails { haemo.StepFailure } {
     try { acceptance.steps.installed_plugins.details_shown(mut w, "videos.test")? } catch {
         e => fail haemo.step_failure("features/installed_plugins/adding.feature:8", 2, "$e")
     }
-    // 9: And it handles no link before the user agrees
-    try { acceptance.steps.installed_plugins.handles_nothing_yet(mut w)? } catch {
+    // 9: And a link of `videos.test` is still a direct link
+    try { acceptance.steps.installed_plugins.still_a_direct_link(mut w, "videos.test")? } catch {
         e => fail haemo.step_failure("features/installed_plugins/adding.feature:9", 3, "$e")
     }
 }

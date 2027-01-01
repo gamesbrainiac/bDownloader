@@ -1,0 +1,64 @@
+#!/bin/sh
+# Runs in the container of docker/window/run: inside check | pictures
+set -eu
+export DISPLAY=:7 XDG_RUNTIME_DIR=/tmp/run
+mkdir -p -m 700 $XDG_RUNTIME_DIR
+Xvfb :7 -screen 0 1100x800x24 >/tmp/xvfb.log 2>&1 &
+for _ in $(seq 50); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
+
+# Starts the window and waits until it has drawn: open ARGS... Sets app and win.
+open() {
+    /window "$@" 2>/tmp/app.log &
+    app=$!
+    win=$(timeout 20 xdotool search --sync --onlyvisible --name '^bDownloader$' | head -1)
+    [ -n "$win" ] || { cat /tmp/app.log >&2; echo "FAIL  no window" >&2; exit 1; }
+    for _ in $(seq 50); do
+        import -window "$win" /tmp/now.png
+        [ "$(identify -format %k /tmp/now.png)" -lt 20 ] || return 0
+        sleep 0.1
+    done
+    echo "FAIL  the window stays empty" >&2
+    exit 1
+}
+shut() { kill $app; wait $app 2>/dev/null || :; }
+
+if [ "$1" = pictures ]; then
+    while IFS= read -r line; do
+        name=${line%%: *}
+        for theme in light dark; do
+            set --
+            rest="${line#*: } | "
+            while [ -n "$rest" ]; do set -- "$@" "${rest%% | *}"; rest=${rest#* | }; done
+            open $theme "$name" "$@"
+            sleep 0.5
+            import -window "$win" "/tmp/$name.png"
+            convert "/tmp/$name.png" -strip +dither -colors 64 -define png:compression-level=9 "/out/$name-$theme.png"
+            shut
+        done
+        echo "$name"
+    done </list
+    exit
+fi
+
+says() { # says WHAT LINE: the app says LINE within 15 seconds
+    for _ in $(seq 150); do
+        if grep -qxF "$2" /tmp/app.log; then echo "ok    $1"; return; fi
+        sleep 0.1
+    done
+    echo "FAIL  $1: the app said:" >&2
+    cat /tmp/app.log >&2
+    exit 1
+}
+open dark live
+says "the window opens under X11" "Downloads: 0 in the grabber, 0 running"
+printf 'https://files.test/big.bin' | xclip -selection clipboard
+xdotool mousemove --window "$win" 450 300 key ctrl+v
+says "a link that is pasted anywhere is in the link grabber" "Link grabber: 1 in the grabber, 0 running"
+shut
+
+weston --backend=x11 --renderer=pixman --width=1000 --height=700 --socket=wl-window >/tmp/weston.log 2>&1 &
+sleep 3
+WAYLAND_DISPLAY=wl-window /window dark live 2>/tmp/app.log &
+app=$!
+says "the window opens on Weston" "Downloads: 0 in the grabber, 0 running"
+shut

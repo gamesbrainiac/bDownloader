@@ -1,0 +1,25 @@
+namespace bd.window.parts
+
+const TEN: Rows = Rows { count: 10, row_h: 20.0, h: 50.0, offset: 0.0 }
+
+test "a row that is half hidden counts as visible" {
+    let at = Rows { offset: 30.0, ..TEN }.visible()
+    assert at.first == 1 && at.end == 4 && at.top == -10.0
+}
+
+test "an offset past the end shows the last rows" {
+    let at = Rows { offset: 1000.0, ..TEN }.visible()
+    assert at.end == 10 && at.first == 7
+}
+
+test "a short list does not scroll" {
+    let two = Rows { count: 2, offset: 30.0, ..TEN }
+    let at = two.visible()
+    assert two.end() == 0.0 && at.first == 0 && at.end == 2
+}
+
+test "a row is brought into view by the shortest way" {
+    assert TEN.reveal(1) == 0.0
+    assert TEN.reveal(4) == 50.0
+    assert Rows { offset: 100.0, ..TEN }.reveal(2) == 40.0
+}

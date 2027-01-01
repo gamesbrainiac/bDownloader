@@ -4,6 +4,7 @@
 #   .githooks/format --staged   the staged content (the pre-commit hook)
 #   .githooks/format --all      every file that Git does not ignore (scripts/verify), except the
 #                               vendored agent skills in .claude/ and .agents/
+# Neither looks at third_party/blood-ui/src, which is Blood's code with our patch.
 set -eu
 mode=${1:-}
 case $mode in
@@ -14,12 +15,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 if [ "$mode" = --staged ]; then
-    git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AMT -- '*.blood' >"$tmp/list"
+    git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AMT -- \
+        '*.blood' ':(exclude)third_party/blood-ui/src' >"$tmp/list"
 elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git -c core.quotePath=false ls-files --cached --others --exclude-standard -- \
-        '*.blood' ':(exclude).claude' ':(exclude).agents' >"$tmp/list"
+        '*.blood' ':(exclude).claude' ':(exclude).agents' \
+        ':(exclude)third_party/blood-ui/src' >"$tmp/list"
 else
-    find . \( -name .git -o -name .claude -o -name .agents -o -name .blood -o -name .haemo -o -name node_modules \) -prune \
+    find . \( -name .git -o -name .claude -o -name .agents -o -name .blood -o -name .haemo -o -name node_modules \
+        -o -path ./third_party/blood-ui/src \) -prune \
         -o -type f -name '*.blood' -print | sed 's|^\./||' >"$tmp/list"
 fi
 

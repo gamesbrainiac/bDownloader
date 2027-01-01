@@ -3,6 +3,7 @@
 # applied. Needs Git and, when something changed, the network. Does nothing when src/ is current.
 #
 #   apply                makes src/
+#   apply --check        makes it again beside src/, and fails if src/ differs: nobody edits it by hand
 #   apply --print-hash   prints the SHA-256 of the official files, for a change of release
 #
 # BLOOD_UI_ORIGIN   where to fetch from (default: the official repository)
@@ -14,6 +15,7 @@ commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
 sha256=07df06d0d8062067c2d7af43c559d0db9ec8d870eef4e075191b58f2299ff6c7
 
 die() { echo "blood-ui: $*" >&2; exit 1; }
+case ${1:-} in '' | --check | --print-hash) ;; *) die "usage: apply [--check | --print-hash]" ;; esac
 sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
 
 stamp=$(cat "$here/apply" "$here/titlebar.patch" | sum)
@@ -48,5 +50,10 @@ done
 mkdir "$tmp/src"
 mv "$ui" "$tmp/LICENSE" "$tmp/THIRD-PARTY-NOTICES.md" "$tmp/UNICODE-LICENSE.txt" "$tmp/src/"
 echo "$stamp" > "$tmp/src/stamp"
+if [ "${1:-}" = --check ]; then
+    diff -r "$here/src" "$tmp/src" ||
+        die "src/ is not what apply makes. Put a change in titlebar.patch, delete src/ and run apply."
+    exit 0
+fi
 rm -rf "$here/src"
 mv "$tmp/src" "$here/src"
