@@ -1,6 +1,6 @@
 /// Adds and runs real plugin files, good and hostile, in real worker processes. docker/pluginfiles/run builds the
 /// files and starts it: `files_check PROGRAM FOLDER`, where PROGRAM is this program. `files_check PROGRAM kept FILE`
-/// only uses that plugin file for a link. With the argument `plugin-file` it is a worker process, as the app will be.
+/// only uses that plugin file for a link. `files_check attempt NAME [FILE]` is for `attempts`. With the argument `plugin-file` it is a worker process, as the app will be.
 namespace files_check
 
 const STATE: str = "/tmp/state"
@@ -20,6 +20,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, bd.store.Newer } {
         let args = std.os.args()
         if args[0] == "plugin-file" {
             provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { bd.worker.serve_file()? } }
+            return 0
+        }
+        if args[0] == "attempt" {
+            provide { bd.wasm.Sys, Attempts } { provide { bd.wasm.Engine } { attempt(args)? } }
             return 0
         }
         let worker = bd.worker.WorkerCommand { program: args[0].clone(), args: ["plugin-file"], memory: MEMORY }
@@ -222,4 +226,18 @@ fn received(request: bd.engine.Transfer.Request) -> Vec<u8> needs { bd.engine.Tr
     let all: Vec<u8> = []
     while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) { all.push_bytes(part) }
     all
+}
+
+extern service Attempts {
+    fn attempt(name: [u8]) -> i32 = "bd_attempt"
+}
+
+/// Opens the plugin file, if there is one, and then tries what an attacker would.
+fn attempt(args: Vec<str>) needs { bd.worker.FileEngine, Attempts, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() > 2 {
+        let opened = bd.worker.FileEngine.open(std.sys.Fs.read(args[2])?)
+        std.sys.Stdio.write_out(if opened is .Plugin { .. } { "open\n" } else { "not a plugin\n" })?
+    }
+    let did = Attempts.attempt(std.bytes.of_str(args[1]))
+    std.sys.Stdio.write_out(if did == 1 { "yes\n" } else { "no\n" })?
 }

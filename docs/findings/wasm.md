@@ -132,8 +132,37 @@ The engine that we ship is tested with files like these by `docker/pluginfiles/r
    (`WASM_DISABLE_HW_BOUND_CHECK`), since Blood has its own.
 7. Keep the 5 seconds and the worker. The limit of steps only makes a loop end sooner.
 
-**The engine is the only barrier for now.** A memory error in it would run code in the worker, as the user, with all
-that the user may do. Taking that away from the worker is proposed in the design of phase 8 and is not written.
+8. **Give up the process's rights before a file is opened**, as below. If that fails, open none.
+
+## A worker without rights
+
+A memory error in the engine could run code of a plugin file in the worker, with all that the user may do. So
+`pkg/wasm/rights.c` takes the rights from the whole process, for good, before it opens the first file.
+
+| | What takes them | State |
+|---|---|---|
+| Linux | `no_new_privs` and a seccomp filter | done, tried on x86-64 |
+| macOS | `sandbox_init` with `(version 1)(deny default)` | written, **not tried**; for task 5.1 on a runner |
+| Windows | nothing from inside: the app must start the worker with a restricted token or in an AppContainer, in a job object | not written. Workers do not start there yet, because `bd.worker` uses `/bin/sh` |
+
+Where there is no way, or it fails, the worker refuses every file. So plugin files do not run on Windows for now.
+
+**What is left on Linux:** reading the standard input, writing the standard output, memory that cannot be run, `futex`,
+the clock, random numbers, and ending. Every other system call ends the process with SIGSYS, and the app sees a plugin
+error, as after any crash.
+
+`strace` showed what the worker needs. After the start it only reads, writes and takes memory. One thing was in the way:
+WAMR looks up the end of the stack, and glibc opens `/proc/self/maps` for it. WAMR remembers the answer, so the shim asks
+once before it gives up the rights.
+
+`docker/pluginfiles/attempts` tries nine things from C code inside the worker: read and write a file, open a network
+and a local socket, start a process, become another program, signal the app, make memory that can be run, and write to another open
+file. Each works before a plugin file is opened, and ends the process afterwards.
+
+- **Landlock is not used.** It limits which paths can be opened, and the filter lets nothing open a path.
+- **Built-in plugins' workers keep their rights.** They run no code that we have not compiled.
+- **This does not protect what the app sends.** Code that broke out still sees the page that the plugin is asked about, and
+  can answer with any step. The app checks each step as before, and the worker never has a stored secret.
 
 ## The SDK as a package from Git
 
@@ -150,6 +179,7 @@ needs access. An author gets both packages, and `play` runs a plugin with the ap
 
 - macOS arm64, Windows x86-64 and Linux arm64. WAMR has code for each, and its own CI builds it on macOS 15 and Windows.
   Our list of `c_sources` has only Linux.
+- The filter on arm64: it has the same names there, and only compiles here.
 - WAMR's own tests, and a real fuzzing run.
 - The hostile files in the other engines.
 - Advisories in a database: `api.osv.dev` is not reachable from here. Look again before the release, and at each new WAMR release.
