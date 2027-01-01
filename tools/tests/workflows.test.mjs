@@ -1,0 +1,100 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  checkBranchPush,
+  checkConcurrency,
+  checkPinned,
+  checkWorkflowFile,
+  checkWorkflows,
+  topLevel,
+  children,
+} from '../workflows.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, '..', '..');
+const SHA = '3d3c42e5aac5ba805825da76410c181273ba90b1';
+
+const verifyYml = readFileSync(join(repo, '.github', 'workflows', 'verify.yml'), 'utf8');
+const macosYml = readFileSync(join(repo, '.github', 'workflows', 'macos.yml'), 'utf8');
+
+const branchPush = `on:
+  push:
+    branches: [main]
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+`;
+
+const bareBranchPush = `on:
+  push:
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+`;
+
+test('[dev-workflow] Branch push', () => {
+  assert.ok(checkBranchPush('x.yml', branchPush).length > 0);
+  assert.ok(checkBranchPush('x.yml', bareBranchPush).length > 0);
+  assert.deepEqual(checkBranchPush('verify.yml', verifyYml), []);
+  assert.deepEqual(checkBranchPush('macos.yml', macosYml), []);
+});
+
+test('[dev-workflow] Pinned actions', () => {
+  const unpinned = 'steps:\n  - uses: actions/checkout@v7\n';
+  const failures = checkPinned('x.yml', unpinned);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /actions\/checkout@v7/);
+  assert.deepEqual(checkPinned('x.yml', `steps:\n  - uses: actions/checkout@${SHA} # v7.0.1\n`), []);
+  assert.deepEqual(checkPinned('x.yml', 'steps:\n  - uses: ./local-action\n'), []);
+  assert.deepEqual(checkPinned('verify.yml', verifyYml), []);
+  assert.deepEqual(checkPinned('macos.yml', macosYml), []);
+});
+
+test('[dev-workflow] Superseded run', () => {
+  assert.deepEqual(checkConcurrency('verify.yml', verifyYml), []);
+  const noCancel = 'concurrency:\n  group: g\n  cancel-in-progress: false\n';
+  assert.equal(checkConcurrency('verify.yml', noCancel).length, 1);
+  assert.equal(checkConcurrency('verify.yml', 'jobs:\n  a:\n    runs-on: x\n').length, 1);
+});
+
+test('verify.yml has every required setting', () => {
+  assert.deepEqual(checkWorkflowFile('verify.yml', verifyYml), []);
+});
+
+test('macos.yml runs only on release tags and by hand', () => {
+  assert.deepEqual(checkWorkflowFile('macos.yml', macosYml), []);
+  const onEveryPush = macosYml.replace("    tags:\n      - 'v*'\n", '');
+  assert.ok(checkWorkflowFile('macos.yml', onEveryPush).length > 0);
+});
+
+test('verify.yml fails when it is not limited to main', () => {
+  const wrong = verifyYml.replace('branches: [main]', 'branches: [develop]');
+  assert.ok(checkWorkflowFile('verify.yml', wrong).some((f) => /not limited to main/.test(f)));
+});
+
+test('verify.yml fails when it uses secrets', () => {
+  const leaky = verifyYml.replace('run: ./scripts/verify --docker', 'run: ./scripts/verify --docker\n        env:\n          K: ${{ secrets.KEY }}');
+  assert.ok(checkWorkflowFile('verify.yml', leaky).some((f) => /secrets/.test(f)));
+});
+
+test('unit: topLevel and children read nested keys', () => {
+  const sections = topLevel('a:\n  b: 1\n  c:\n    d: x\n');
+  assert.deepEqual(Object.keys(children(sections.a.lines)), ['b', 'c']);
+});
+
+test('unit: a commented-out push does not count', () => {
+  const text = 'on:\n  # push:\n  #   branches: [x]\n  workflow_dispatch:\njobs:\n  a:\n    runs-on: ubuntu-24.04\n';
+  assert.deepEqual(checkBranchPush('x.yml', text), []);
+});
+
+test('unit: missing workflow files are reported', () => {
+  const result = checkWorkflows(join(repo, 'does-not-exist'));
+  assert.ok(result.failures.length > 0);
+});
+
+test('the real repository passes', () => {
+  assert.deepEqual(checkWorkflows(repo).failures, []);
+});

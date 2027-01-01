@@ -167,15 +167,21 @@ Log:
 - 2027-01-01T13:35:40Z sonnet-3: done
 
 ### P1F-303 Write the Jev client, the report and the command
-status: ready
+status: doing
+agent: sonnet-3
+lease: 2027-01-01T14:21:07Z
 depends: P1F-302
 group: phase-1-foundation
+updated: 2027-01-01T13:36:07Z
 x-model: sonnet
 x-openspec: phase-1-foundation#3.3
 
 Write the Jev client, the report and the command. Cover every `step-conformance` scenario against a local fake API
 
 verify: `node --test tools/tests/conformance.test.mjs` passes without network access
+
+Log:
+- 2027-01-01T13:36:07Z sonnet-3: claimed
 
 ### P1F-304 Write `tools/access.mjs`, which compares each package's `caps` with…
 status: done

@@ -28,7 +28,7 @@ context: |
   Workspace layout. `caps` is the package's host access, and the compiler enforces it:
   - pkg/model        bd.model        []              links, packages, states, settings
   - pkg/engine       bd.engine       []              segments, scheduling, retries, speed limits
-  - pkg/net          bd.net          [Net, ...]      transfer service and routing between backends
+  - pkg/net          bd.net          as `http`       transfer service and routing between backends
   - pkg/curl         bd.curl         FFI             the only package that touches libcurl
   - pkg/store        bd.store        [Fs]            saved state
   - pkg/grabber      bd.grabber      []              link finding, grouping, .crawljob, Click'n'Load
@@ -40,7 +40,7 @@ context: |
   - pkg/extract      bd.extract      [Fs, Process]   unpacking
   - pkg/consent      bd.consent      []              consent records and the outbound request gate
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
-  - apps/fakehost    bd.fakehost     [Net, ...]      fake file host for tests, never shipped
+  - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
   - acceptance       root package with features/, steps/ and haemo_gen/, one suite per capability
 
   BDD is mandatory. Every spec scenario has a Gherkin scenario with the same name in
