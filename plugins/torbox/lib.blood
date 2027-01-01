@@ -1,2 +1,391 @@
-// TorBox plugin: turns a supported link into a direct link.
+/// TorBox, a service that turns a link to a supported host into a direct link. Everything here about the API
+/// is from docs/protocols/torbox.md.
+///
+/// TorBox gets the file itself first: the link is added to the account, asked about until the file is there,
+/// and then turned into a direct link. Release builds leave this plugin out until TorBox's written permission is
+/// recorded, see tools/registry.mjs.
 namespace bd.plugins.torbox
+
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "torbox"
+    name: "TorBox"
+    hosts: ["api.torbox.app", "torbox.app"]
+    sign_in: [.Code, .Form { fields: [bd.plugin.SignInField { secret: "api_key", label: "API key" }] }]
+}
+
+const API: str = "https://api.torbox.app/v1/api"
+/// The secret's name: the key that the user types, or the token of the device flow, which is the same.
+const KEY: str = "api_key"
+/// The connections for one file. TorBox states none, so this is our choice.
+const CONNECTIONS: u64 = 4
+/// The shortest and longest time between two questions whether the user has entered the code.
+const SHORTEST_POLL: u64 = 5
+const LONGEST_POLL: u64 = 60
+
+/// What is remembered between two steps.
+@derive(std.Json)
+struct State {
+    /// What was asked last.
+    at: str
+    /// TorBox's number of the web download.
+    item: u64 = 0
+    /// The device flow: what is polled with, how often, and for how many more seconds.
+    device_code: str = ""
+    interval: u64 = 0
+    left: u64 = 0
+}
+
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.task {
+        .Download { url } => download(call, url),
+        .SignIn => sign_in(call),
+        .CheckAccount => check(call),
+        .ListHosts => list_hosts(call),
+    }
+}
+
+// Signing in.
+
+fn sign_in(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.event {
+        // A key that is there, typed or kept from before, is only checked.
+        .Start => if call.has(KEY) { ask_account() } else { start_device() },
+        .Waited => {
+            let .Some(state) = recall(call.then) else { return lost() }
+            poll(state)
+        },
+        .Answered { answer } => {
+            let .Some(state) = recall(call.then) else { return lost() }
+            match state.at {
+                "account" => account(answer, true),
+                "device" => show_code(answer),
+                _ => polled(answer, state),
+            }
+        },
+        _ => lost(),
+    }
+}
+
+fn start_device() -> bd.plugin.Step {
+    let request = bd.plugin.Request { url: "$API/user/auth/device/start", query: [bd.plugin.text("app", "bDownloader")] }
+    ask(move request, State { at: "device" })
+}
+
+fn show_code(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    let data = data_of(answer, true) catch { step => return step }
+    let .Some(device_code) = text_at(data, "device_code") else { return out_of_date("the device code") }
+    let .Some(code) = text_at(data, "code") else { return out_of_date("the code for the user") }
+    let friendly = text_at(data, "friendly_verification_url") ?? ""
+    let plain = text_at(data, "verification_url") ?? ""
+    // The app shows only a page on a host of the manifest, so the friendly one is used if it is there.
+    let page = if friendly.starts_with("https://torbox.app/") || plain.is_empty() { friendly.clone() } else { plain.clone() }
+    if page.is_empty() { return out_of_date("the page for the code") }
+    let interval = std.num.clamp(number_at(data, "interval") ?? SHORTEST_POLL, SHORTEST_POLL, LONGEST_POLL)
+    let left = number_at(data, "expires_in") ?? 600
+    let state = State { at: "poll", device_code, interval, left }
+    .ShowCode { page, code, seconds: interval, then: std.json.encode(state) }
+}
+
+fn poll(state: State) -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$API/user/auth/device/token",
+        body: .Json { fields: [bd.plugin.text("device_code", state.device_code)] },
+        keep: [bd.plugin.Keep { path: "data.access_token", secret: KEY }],
+    }
+    ask(move request, State { at: "token", device_code: state.device_code.clone(), interval: state.interval, left: state.left })
+}
+
+fn polled(answer: bd.plugin.Answer, state: State) -> bd.plugin.Step {
+    let code = error_code(answer)
+    if code == "DEVICE_CODE_NOT_USED" {
+        if state.left <= state.interval { return wrong_login("The code has expired.") }
+        let next = State {
+            at: "poll",
+            device_code: state.device_code.clone(),
+            interval: state.interval,
+            left: state.left - state.interval,
+        }
+        return .Wait { seconds: state.interval, then: std.json.encode(next) }
+    }
+    if code == "DEVICE_CODE_USED" { return wrong_login("The code has already been used.") }
+    let data = data_of(answer, true) catch { step => return step }
+    // The app has taken the token and put `(secret)` in its place.
+    if text_at(data, "access_token") is .None { return out_of_date("the access token") }
+    ask_account()
+}
+
+// The account.
+
+fn ask_account() -> bd.plugin.Step {
+    ask(bd.plugin.Request { url: "$API/user/me", headers: [bd.plugin.bearer(KEY)] }, State { at: "account" })
+}
+
+fn check(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        if !call.has(KEY) { return .Failed { reason: .SessionEnded } }
+        return ask_account()
+    }
+    account(answer, false)
+}
+
+/// The answer to `/user/me`, which also has the user's address. Only the plan and its end are read.
+fn account(answer: bd.plugin.Answer, signing_in: bool) -> bd.plugin.Step {
+    let data = data_of(answer, signing_in) catch { step => return step }
+    let .Some(plan) = number_at(data, "plan") else { return out_of_date("the plan") }
+    let kind = match plan {
+        0 => "Free",
+        1 => "Essential",
+        2 => "Pro",
+        3 => "Standard",
+        _ => "Premium",
+    }
+    let until: Option<i64> = match text_at(data, "premium_expires_at") {
+        .Some(at) => seconds_of(at),
+        .None => .None,
+    }
+    .Account { account: bd.plugin.AccountInfo { premium: plan > 0, kind, until } }
+}
+
+fn seconds_of(at: str) -> Option<i64> {
+    let time: Option<std.time.Timestamp> = try std.time.parse_rfc3339(at)
+    if time is .Some(found) { .Some(found.ns / 1_000_000_000) } else { .None }
+}
+
+// The supported hosts.
+
+fn hosters_request(call: bd.plugin.Call) -> bd.plugin.Request {
+    let headers: Vec<bd.plugin.Field> = if call.has(KEY) { [bd.plugin.bearer(KEY)] } else { [] }
+    bd.plugin.Request { url: "$API/webdl/hosters", headers }
+}
+
+fn list_hosts(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else { return ask(hosters_request(call), State { at: "hosts" }) }
+    let data = data_of(answer, false) catch { step => return step }
+    if !data.is_array() { return out_of_date("the list of hosts") }
+    let hosts: Vec<str> = []
+    for i in 0..data.len() {
+        let .Some(view) = data.at_view(i) else { continue }
+        let hoster = view.to_owned()
+        if flag_at(hoster, "status") != .Some(true) { continue }
+        for domain in domains(hoster) { hosts.push(domain.clone()) }
+    }
+    .Hosts { hosts }
+}
+
+fn domains(hoster: std.json.Value) -> Vec<str> {
+    let .Some(view) = hoster.get_view("domains") else { return [] }
+    let list = view.to_owned()
+    let found: Vec<str> = []
+    for i in 0..list.len() {
+        let .Some(domain) = list.at_view(i) else { continue }
+        if domain.to_owned().as_str() is .Some(name) { found.push(std.text.ascii_lower_str(name)) }
+    }
+    found
+}
+
+/// Whether the link may be sent to TorBox, by its list of hosts. `.None` if it may, and otherwise the end.
+fn unusable(hosters: std.json.Value, url: str) -> Option<bd.plugin.Step> {
+    if !hosters.is_array() { return .Some(out_of_date("the list of hosts")) }
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    let host = if parsed is .Some(link) { std.text.ascii_lower_str(link.host) } else { "" }
+    for i in 0..hosters.len() {
+        let .Some(view) = hosters.at_view(i) else { continue }
+        let hoster = view.to_owned()
+        let serves = domains(hoster).filter { domain => host == domain || host.ends_with(".$domain") }
+        if serves.is_empty() { continue }
+        if flag_at(hoster, "status") != .Some(true) {
+            return .Some(.Failed { reason: .NotSupported { message: "TorBox cannot download from $host now." } })
+        }
+        if used_up(hoster, "daily_link") || used_up(hoster, "daily_bandwidth") {
+            return .Some(.Failed { reason: .TrafficUsedUp { seconds: .None } })
+        }
+        return .None
+    }
+    .Some(.Failed { reason: .NotSupported { message: "TorBox does not support $host." } })
+}
+
+/// A limit of 0 is no limit.
+fn used_up(hoster: std.json.Value, what: str) -> bool {
+    let limit = number_at(hoster, "${what}_limit") ?? 0
+    limit > 0 && (number_at(hoster, "${what}_used") ?? 0) >= limit
+}
+
+// A link.
+
+fn download(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
+    if !call.has(KEY) { return .Failed { reason: .NeedAccount } }
+    match call.event {
+        .Start => ask(hosters_request(call), State { at: "hosts" }),
+        .Waited => {
+            let .Some(state) = recall(call.then) else { return lost() }
+            ask_item(state.item)
+        },
+        .Answered { answer } => {
+            let .Some(state) = recall(call.then) else { return lost() }
+            let data = data_of(answer, false) catch { step => return step }
+            match state.at {
+                "hosts" => if unusable(data, url) is .Some(end) { end.clone() } else { add(url) },
+                "add" => added(data),
+                "item" => item(data, state.item),
+                _ => direct(data),
+            }
+        },
+        _ => lost(),
+    }
+}
+
+fn add(url: str) -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$API/webdl/createwebdownload",
+        headers: [bd.plugin.bearer(KEY)],
+        body: .Form { fields: [bd.plugin.text("link", url)] },
+    }
+    ask(move request, State { at: "add" })
+}
+
+fn added(data: std.json.Value) -> bd.plugin.Step {
+    let .Some(item) = number_at(data, "webdownload_id") else { return out_of_date("the number of the web download") }
+    ask_item(item)
+}
+
+fn ask_item(item: u64) -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$API/webdl/mylist",
+        query: [bd.plugin.text("id", "$item")],
+        headers: [bd.plugin.bearer(KEY)],
+    }
+    ask(move request, State { at: "item", item })
+}
+
+/// How far TorBox is with the file, and the request for the direct link once it has it.
+fn item(data: std.json.Value, number: u64) -> bd.plugin.Step {
+    let failure = text_at(data, "error") ?? ""
+    if !failure.is_empty() { return .Failed { reason: item_failed(failure) } }
+    if flag_at(data, "download_present") == .Some(true) { return ask_direct_link(number) }
+    let percent: Option<u64> = match data.get_view("progress") {
+        .Some(progress) => if progress.to_owned().as_f64() is .Some(part) {
+            .Some(std.f64.to_u64(std.f64.max(std.f64.min(part, 1.0), 0.0) * 100.0))
+        } else {
+            .None
+        },
+        .None => .None,
+    }
+    // The app chooses how long to wait, longer each time.
+    .NotReady { percent, seconds: 0, then: std.json.encode(State { at: "item", item: number }) }
+}
+
+/// The user's key goes in the address here, and the app puts it in.
+fn ask_direct_link(item: u64) -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$API/webdl/requestdl",
+        query: [bd.plugin.secret("token", KEY), bd.plugin.text("web_id", "$item")],
+        headers: [bd.plugin.bearer(KEY)],
+    }
+    ask(move request, State { at: "link", item })
+}
+
+fn direct(data: std.json.Value) -> bd.plugin.Step {
+    let url = data.as_str() ?? ""
+    if !url.starts_with("https://") { return out_of_date("the direct link") }
+    .Ready { file: bd.plugin.File { request: bd.plugin.Request { url }, connections: .Some(CONNECTIONS) } }
+}
+
+// Answers and errors.
+
+/// The `data` of an answer that succeeded, and otherwise the step that ends the run.
+fn data_of(answer: bd.plugin.Answer, signing_in: bool) -> std.json.Value fails { bd.plugin.Step } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(answer.body)
+    if parsed is .Some(json) {
+        if flag_at(json, "success") == .Some(true) {
+            let .Some(data) = json.get_view("data") else { fail out_of_date("the data of the answer") }
+            return data.to_owned()
+        }
+    }
+    fail .Failed { reason: reason_of(answer, signing_in) }
+}
+
+fn error_code(answer: bd.plugin.Answer) -> str {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(answer.body)
+    if parsed is .Some(json) { text_at(json, "error") ?? "" } else { "" }
+}
+
+/// What the app does about an answer that did not succeed. TorBox's code decides; the status alone only
+/// says something if there is none.
+fn reason_of(answer: bd.plugin.Answer, signing_in: bool) -> bd.plugin.Reason {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(answer.body)
+    let detail = if parsed is .Some(json) { text_at(json, "detail") ?? "" } else { "" }
+    let code = error_code(answer)
+    let refused_key = code == "NO_AUTH" || code == "BAD_TOKEN" || (code == "" && answer.status == 401)
+    if refused_key {
+        return if signing_in { .WrongLogin { message: detail } } else { .SessionEnded }
+    }
+    let wait: Option<u64> = if answer.header("Retry-After") is .Some(after) {
+        let seconds: Option<u64> = try std.num.parse_u64(after.trim())
+        seconds
+    } else {
+        .None
+    }
+    if named(code, detail, wait) is .Some(reason) { return reason.clone() }
+    if code == "" && answer.status == 429 { return .TooManyRequests { seconds: wait } }
+    if answer.status >= 500 { return .TryLater { message: "TorBox answered with status ${answer.status}." } }
+    if code == "" { return .OutOfDate { missing: "an answer that can be read" } }
+    .Refused { message: detail }
+}
+
+/// The reason for an error code that the notes name, apart from those of a refused key.
+fn named(code: str, detail: str, wait: Option<u64>) -> Option<bd.plugin.Reason> {
+    match code {
+        "AUTH_ERROR" | "PLAN_RESTRICTED_FEATURE" | "UPGRADE_REQUIRED" => .Some(.Refused { message: detail.clone() }),
+        "UNSUPPORTED_SITE" | "TEMPORARILY_DISABLED" | "LINK_OFFLINE" | "DOWNLOAD_TOO_LARGE" => {
+            .Some(.NotSupported { message: detail.clone() })
+        },
+        "MONTHLY_LIMIT" | "DOWNLOAD_LIMIT_REACHED" | "DAILY_BANDWIDTH_LIMIT_EXCEEDED" => {
+            .Some(.TrafficUsedUp { seconds: .None })
+        },
+        "ACTIVE_LIMIT" | "COOLDOWN_LIMIT" => .Some(.Limit { seconds: .None }),
+        "RATE_LIMIT_EXCEEDED" => .Some(.TooManyRequests { seconds: wait }),
+        _ => .None,
+    }
+}
+
+/// The `error` of a web download that failed. What is not a code of the notes may pass.
+fn item_failed(failure: str) -> bd.plugin.Reason {
+    if failure == "NO_AUTH" || failure == "BAD_TOKEN" { return .SessionEnded }
+    named(failure, failure, .None) ?? .TryLater { message: failure.clone() }
+}
+
+// Small things.
+
+fn ask(move request: bd.plugin.Request, state: State) -> bd.plugin.Step {
+    .Ask { request, then: std.json.encode(state) }
+}
+
+fn recall(then: str) -> Option<State> {
+    let found: Option<State> = try std.json.decode<State>(then)
+    found
+}
+
+fn lost() -> bd.plugin.Step { out_of_date("what the last step remembered") }
+
+fn out_of_date(missing: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: missing.clone() } }
+}
+
+fn wrong_login(message: str) -> bd.plugin.Step {
+    .Failed { reason: .WrongLogin { message: message.clone() } }
+}
+
+fn text_at(json: std.json.Value, key: str) -> Option<str> {
+    let .Some(value) = json.get_view(key) else { return .None }
+    value.to_owned().as_str()
+}
+
+fn number_at(json: std.json.Value, key: str) -> Option<u64> {
+    let .Some(value) = json.get_view(key) else { return .None }
+    value.to_owned().as_u64()
+}
+
+fn flag_at(json: std.json.Value, key: str) -> Option<bool> {
+    let .Some(value) = json.get_view(key) else { return .None }
+    value.to_owned().as_bool()
+}

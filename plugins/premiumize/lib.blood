@@ -1,2 +1,177 @@
-// Premiumize plugin: turns a supported link into a direct link.
+/// The plugin for Premiumize, a service that turns a link to another host into a direct link. Everything
+/// about its API is in `docs/protocols/premiumize.md`.
+///
+/// The user signs in with the API key of their account page. Only hosts that Premiumize answers at once
+/// (`directdl`) are listed. Hosts that it first has to fetch into the user's cloud are left out, because
+/// that stores files there, which the user has not been asked about.
+///
+/// Premiumize reports most errors in an answer with status 200, so every answer's `status` is read first.
 namespace bd.plugins.premiumize
+
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "premiumize"
+    name: "Premiumize"
+    hosts: ["www.premiumize.me"]
+    sign_in: [.Form { fields: [bd.plugin.SignInField { secret: "key", label: "API key" }] }]
+}
+
+const API: str = "https://www.premiumize.me/api"
+/// The secret's name.
+const KEY: str = "key"
+/// The connections for one file. Premiumize states no limit, so this is our choice.
+const CONNECTIONS: u64 = 4
+
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    if !call.has(KEY) { return .Failed { reason: .NeedAccount } }
+    match call.event {
+        .Start => ask(call.task),
+        .Answered { answer } => answered(call.task, answer),
+        .Waited | .Typed { .. } | .Clicked { .. } | .CaptchaExpired => out_of_date("a step that expects this"),
+    }
+}
+
+/// The one request of each task.
+fn ask(task: bd.plugin.Task) -> bd.plugin.Step {
+    let request = match task {
+        .Download { url } => bd.plugin.Request {
+            url: "$API/transfer/directdl",
+            body: .Form { fields: [bd.plugin.text("src", url)] },
+        },
+        .SignIn | .CheckAccount => bd.plugin.Request { url: "$API/account/info" },
+        .ListHosts => bd.plugin.Request { url: "$API/services/list" },
+    }
+    request.headers = [bd.plugin.bearer(KEY)]
+    .Ask { request, then: "answer" }
+}
+
+/// What every answer has. `code` and `message` come with an error.
+@derive(std.Json)
+struct Status {
+    status: str
+    code: Option<str> = .None
+    message: Option<str> = .None
+}
+
+fn answered(task: bd.plugin.Task, answer: bd.plugin.Answer) -> bd.plugin.Step {
+    let read: Option<Status> = try std.json.decode<Status>(answer.body)
+    let .Some(said) = read else { return unreadable(answer) }
+    if said.status == "error" {
+        let code = said.code ?? ""
+        return .Failed { reason: reason(code, said.message ?? code) }
+    }
+    if said.status != "success" { return out_of_date("a status that is known") }
+    match task {
+        .Download { .. } => files(answer.body),
+        .SignIn | .CheckAccount => account(answer.body),
+        .ListHosts => hosts(answer.body),
+    }
+}
+
+/// The reason that makes the app do what the error needs.
+fn reason(code: str, message: str) -> bd.plugin.Reason {
+    match code {
+        "authentication_failed" => .WrongLogin { message: message.clone() },
+        "permission_denied" => .Refused { message: message.clone() },
+        // The next service may do it.
+        "service_unsupported" | "service_down" | "service_limit_reached" => .NotSupported { message: message.clone() },
+        // Points or active jobs are used up.
+        "account_limit_reached" => .TrafficUsedUp { seconds: .None },
+        // No wait time is documented, so the app chooses one.
+        "rate_limit_reached" => .TooManyRequests { seconds: .None },
+        "link_generation_failed" | "transient_error" | "unknown_error" | "semi_permanent_error" => .TryLater {
+            message: message.clone(),
+        },
+        "not_found" | "permanent_error" => .Gone,
+        // What we sent was not understood.
+        "invalid_request" => .OutOfDate { missing: "a request that Premiumize accepts" },
+        _ => .Refused { message: message.clone() },
+    }
+}
+
+/// An answer that is not JSON with a `status`, such as an error page of a server in front of the API.
+fn unreadable(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status == 429 { return .Failed { reason: .TooManyRequests { seconds: .None } } }
+    if answer.status >= 500 {
+        return .Failed { reason: .TryLater { message: "Premiumize answered with status ${answer.status}" } }
+    }
+    out_of_date("an answer with a status")
+}
+
+fn out_of_date(missing: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: missing.clone() } }
+}
+
+@derive(std.Json)
+struct Content {
+    link: str
+    path: Option<str> = .None
+    size: Option<u64> = .None
+}
+
+@derive(std.Json)
+struct Direct {
+    content: Vec<Content>
+}
+
+/// One file is ready to download. Several go to the link grabber.
+fn files(body: str) -> bd.plugin.Step {
+    let read: Option<Direct> = try std.json.decode<Direct>(body)
+    let .Some(found) = read else { return out_of_date("the direct link") }
+    if found.content.is_empty() { return .Failed { reason: .TryLater { message: "Premiumize gave no file" } } }
+    if found.content.len() == 1 {
+        let only = found.content[0]
+        return .Ready {
+            file: bd.plugin.File {
+                request: bd.plugin.Request { url: only.link.clone() },
+                name: file_name(only.path),
+                size: only.size,
+                connections: .Some(CONNECTIONS),
+            }
+        }
+    }
+    let links: Vec<bd.plugin.FoundLink> = []
+    for content in found.content {
+        if links.len() == bd.plugin.LINKS_LIMIT { break }
+        links.push(bd.plugin.FoundLink { url: content.link.clone(), name: file_name(content.path), size: content.size })
+    }
+    .Links { links }
+}
+
+/// The last part of the path, which may have folders.
+fn file_name(path: Option<str>) -> Option<str> {
+    let .Some(whole) = path else { return .None }
+    let parts = whole.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() { .None } else { .Some(last) }
+}
+
+@derive(std.Json, Copy)
+struct Info {
+    /// Null for a free account.
+    premium_until: Option<i64>
+}
+
+/// `limit_used` is a share of the fair-use points and not a number of bytes, so no traffic is reported.
+fn account(body: str) -> bd.plugin.Step {
+    let read: Option<Info> = try std.json.decode<Info>(body)
+    let .Some(info) = read else { return out_of_date("the account") }
+    let premium = info.premium_until.is_some()
+    .Account {
+        account: bd.plugin.AccountInfo {
+            premium,
+            kind: if premium { "Premium" } else { "Free" },
+            until: info.premium_until,
+        }
+    }
+}
+
+@derive(std.Json)
+struct Services {
+    directdl: Vec<str>
+}
+
+fn hosts(body: str) -> bd.plugin.Step {
+    let read: Option<Services> = try std.json.decode<Services>(body)
+    let .Some(services) = read else { return out_of_date("the list of hosts") }
+    .Hosts { hosts: services.directdl.clone() }
+}

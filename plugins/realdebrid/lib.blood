@@ -1,2 +1,281 @@
-// Real-Debrid plugin: turns a supported link into a direct link.
+/// Real-Debrid: turns a link to a supported host into a direct link, for a premium account.
+///
+/// Everything here follows docs/protocols/real-debrid.md. Signing in uses the device flow for open-source
+/// apps. The app compares a link with the hosts that `ListHosts` gives before it sends the link here.
 namespace bd.plugins.realdebrid
+
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "realdebrid"
+    name: "Real-Debrid"
+    hosts: ["api.real-debrid.com", "real-debrid.com"]
+    sign_in: [.Code]
+}
+
+const REST: str = "https://api.real-debrid.com/rest/1.0"
+const OAUTH: str = "https://api.real-debrid.com/oauth/v2"
+/// The client id that Real-Debrid shares with all open-source apps. It is not a secret.
+const APP_ID: str = "X245A4XAIBGVM"
+const DEVICE_GRANT: str = "http://oauth.net/grant_type/device/1.0"
+/// The shortest and longest time between two looks for the user's agreement.
+const SHORTEST_INTERVAL: u64 = 5
+const LONGEST_INTERVAL: u64 = 60
+/// How long a code is good for at most. With the shortest interval this stays under the app's request limit.
+const LONGEST_CODE: u64 = 1_800
+
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.task {
+        .Download { url } => download(call, url),
+        .SignIn => sign_in(call),
+        .CheckAccount => check_account(call),
+        .ListHosts => list_hosts(call),
+    }
+}
+
+fn download(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
+    if !call.has("access_token") { return .Failed { reason: .NeedAccount } }
+    let .Answered { answer } = call.event else {
+        let request = bd.plugin.Request {
+            url: "$REST/unrestrict/link",
+            headers: [bd.plugin.bearer("access_token")],
+            body: .Form { fields: [bd.plugin.text("link", url)] },
+        }
+        return .Ask { request, then: "link" }
+    }
+    if !succeeded(answer) { return .Failed { reason: problem(answer) } }
+    let json = parsed(answer)
+    let .Some(direct) = string_at(json, "download") else { return out_of_date("the direct link") }
+    let connections = number_at(json, "chunks")
+    .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url: direct },
+            name: string_at(json, "filename"),
+            size: number_at(json, "filesize"),
+            connections: if connections == .Some(0) { .None } else { connections },
+        }
+    }
+}
+
+// Signing in. `then` says where we are. While the user has the code, it also holds the seconds that the
+// code is still good for and the seconds between two looks: `shown:1795:5`.
+
+fn sign_in(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.event {
+        // With a refresh token, the session is renewed and no code is shown.
+        .Start => if call.has("refresh_token") { token_request("refresh_token", "refreshed") } else { code_request() },
+        .Waited => {
+            let (left, interval) = times(call.then)
+            credentials_request(left, interval)
+        }
+        .Answered { answer } => {
+            if call.then == "code" { return show_code(answer) }
+            if call.then == "token" || call.then == "refreshed" { return signed_in(answer, call.then) }
+            if call.then == "account" { return account(answer) }
+            agreed(answer, call.then)
+        }
+        .Typed { .. } | .Clicked { .. } | .CaptchaExpired => out_of_date("no captcha"),
+    }
+}
+
+fn code_request() -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$OAUTH/device/code",
+        query: [bd.plugin.text("client_id", APP_ID), bd.plugin.text("new_credentials", "yes")],
+        keep: [bd.plugin.Keep { path: "device_code", secret: "device_code" }],
+    }
+    .Ask { request, then: "code" }
+}
+
+fn show_code(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if !succeeded(answer) { return .Failed { reason: problem(answer) } }
+    let json = parsed(answer)
+    let .Some(code) = string_at(json, "user_code") else { return out_of_date("the code to enter") }
+    let .Some(page) = string_at(json, "verification_url") else { return out_of_date("the page for the code") }
+    if string_at(json, "device_code").is_none() { return out_of_date("the device code") }
+    let interval = std.num.clamp(number_at(json, "interval") ?? SHORTEST_INTERVAL, SHORTEST_INTERVAL, LONGEST_INTERVAL)
+    let left = std.num.min(number_at(json, "expires_in") ?? LONGEST_CODE, LONGEST_CODE)
+    .ShowCode { page, code, seconds: interval, then: "shown:$left:$interval" }
+}
+
+fn credentials_request(left: u64, interval: u64) -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$OAUTH/device/credentials",
+        query: [bd.plugin.text("client_id", APP_ID), bd.plugin.secret("code", "device_code")],
+        keep: [
+            bd.plugin.Keep { path: "client_id", secret: "client_id" },
+            bd.plugin.Keep { path: "client_secret", secret: "client_secret" },
+        ],
+    }
+    .Ask { request, then: "asked:$left:$interval" }
+}
+
+/// The answer to a look for the user's agreement. It is an error until they agree.
+fn agreed(answer: bd.plugin.Answer, then: str) -> bd.plugin.Step {
+    let json = parsed(answer)
+    if succeeded(answer) && string_at(json, "client_id").is_some() && string_at(json, "client_secret").is_some() {
+        return token_request("device_code", "token")
+    }
+    let reason = problem(answer)
+    if reason is .TooManyRequests { .. } { return .Failed { reason } }
+    let (left, interval) = times(then)
+    if left <= interval {
+        return .Failed { reason: .WrongLogin { message: "The code was not entered in time." } }
+    }
+    let rest = left - interval
+    .Wait { seconds: interval, then: "shown:$rest:$interval" }
+}
+
+/// Trades the device code, or later the refresh token, for a token that works.
+fn token_request(code: str, then: str) -> bd.plugin.Step {
+    let request = bd.plugin.Request {
+        url: "$OAUTH/token",
+        body: .Form {
+            fields: [
+                bd.plugin.secret("client_id", "client_id"),
+                bd.plugin.secret("client_secret", "client_secret"),
+                bd.plugin.secret("code", code),
+                bd.plugin.text("grant_type", DEVICE_GRANT),
+            ]
+        },
+        keep: [
+            bd.plugin.Keep { path: "access_token", secret: "access_token" },
+            bd.plugin.Keep { path: "refresh_token", secret: "refresh_token" },
+        ],
+    }
+    .Ask { request, then: then.clone() }
+}
+
+fn signed_in(answer: bd.plugin.Answer, then: str) -> bd.plugin.Step {
+    if !succeeded(answer) {
+        let reason = problem(answer)
+        // A refresh token that is not taken any more means that the user has to sign in again.
+        let refused = then == "refreshed" && answer.status < 500 && (reason is .SessionEnded || reason is .Refused { .. })
+        if refused && !is_locked(answer) {
+            return .Failed { reason: .WrongLogin { message: message(answer) } }
+        }
+        return .Failed { reason }
+    }
+    if string_at(parsed(answer), "access_token").is_none() { return out_of_date("the token") }
+    account_request("account")
+}
+
+fn times(then: str) -> (u64, u64) {
+    let parts = then.split(":")
+    (seconds_in(parts, 1), seconds_in(parts, 2))
+}
+
+fn seconds_in(parts: Vec<str>, at: u64) -> u64 {
+    let .Some(text) = parts.get_view(at) else { return 0 }
+    let number: Option<u64> = try std.num.parse_u64(text)
+    number ?? 0
+}
+
+// The account.
+
+fn check_account(call: bd.plugin.Call) -> bd.plugin.Step {
+    if !call.has("access_token") { return .Failed { reason: .SessionEnded } }
+    let .Answered { answer } = call.event else { return account_request("account") }
+    account(answer)
+}
+
+fn account_request(then: str) -> bd.plugin.Step {
+    let request = bd.plugin.Request { url: "$REST/user", headers: [bd.plugin.bearer("access_token")] }
+    .Ask { request, then: then.clone() }
+}
+
+/// Only the type and the end of the premium time are read. The answer also has the user's name and email
+/// address, which are not kept.
+fn account(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if !succeeded(answer) { return .Failed { reason: problem(answer) } }
+    let json = parsed(answer)
+    let .Some(kind) = string_at(json, "type") else { return out_of_date("the account's type") }
+    let premium = kind == "premium"
+    let until: Option<i64> = if premium { seconds_of(string_at(json, "expiration")) } else { .None }
+    .Account { account: bd.plugin.AccountInfo { premium, kind: if premium { "Premium" } else { "Free" }, until } }
+}
+
+/// A date such as `2032-06-06T04:42:42.000Z`, in seconds since 1970.
+fn seconds_of(date: Option<str>) -> Option<i64> {
+    let .Some(text) = date else { return .None }
+    let found: Option<std.time.Timestamp> = try std.time.parse_rfc3339(text)
+    let .Some(instant) = found else { return .None }
+    .Some(instant.ns / 1_000_000_000)
+}
+
+// Supported hosts. The list needs no sign-in.
+
+fn list_hosts(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        return .Ask { request: bd.plugin.Request { url: "$REST/hosts/domains" }, then: "domains" }
+    }
+    if !succeeded(answer) { return .Failed { reason: problem(answer) } }
+    let json = parsed(answer)
+    if !json.is_array() { return out_of_date("the list of hosts") }
+    let hosts: Vec<str> = []
+    for at in 0..json.len() {
+        if json.at_view(at) is .Some(item) {
+            if item.as_str() is .Some(host) { hosts.push(host.clone()) }
+        }
+    }
+    .Hosts { hosts }
+}
+
+// Answers and errors.
+
+fn succeeded(answer: bd.plugin.Answer) -> bool {
+    answer.status >= 200 && answer.status < 300
+}
+
+/// The answer's JSON, or `null` if it is not JSON.
+fn parsed(answer: bd.plugin.Answer) -> std.json.Value {
+    let value: Option<std.json.Value> = try std.json.Value.parse(answer.body)
+    value ?? .Null
+}
+
+fn string_at(json: std.json.Value, key: str) -> Option<str> {
+    let .Some(value) = json.get_view(key) else { return .None }
+    value.as_str()
+}
+
+fn number_at(json: std.json.Value, key: str) -> Option<u64> {
+    let .Some(value) = json.get_view(key) else { return .None }
+    value.as_u64()
+}
+
+fn out_of_date(missing: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: missing.clone() } }
+}
+
+/// The service's own text, or the status if it gives none.
+fn message(answer: bd.plugin.Answer) -> str {
+    string_at(parsed(answer), "error") ?? "HTTP ${answer.status}"
+}
+
+/// Codes 9, 14, 15 and 22: permission denied, account locked or not activated, address not allowed.
+fn is_locked(answer: bd.plugin.Answer) -> bool {
+    match number_at(parsed(answer), "error_code") ?? 0 {
+        9 | 14 | 15 | 22 => true,
+        _ => false,
+    }
+}
+
+/// What an error means for the app, by the number in `error_code`.
+fn problem(answer: bd.plugin.Answer) -> bd.plugin.Reason {
+    if answer.status == 429 { return .TooManyRequests { seconds: .None } }
+    let text = message(answer)
+    match number_at(parsed(answer), "error_code") ?? 0 {
+        5 | 34 => .TooManyRequests { seconds: .None },
+        8 => .SessionEnded,
+        9 | 14 | 15 | 20 | 22 => .Refused { message: text },
+        16 | 17 | 18 | 19 => .NotSupported { message: text },
+        23 | 36 => .TrafficUsedUp { seconds: .None },
+        24 | 35 => .Gone,
+        25 => .TryLater { message: text },
+        _ => if answer.status == 401 {
+            .SessionEnded
+        } else if answer.status >= 500 {
+            .TryLater { message: text }
+        } else {
+            .Refused { message: text }
+        },
+    }
+}

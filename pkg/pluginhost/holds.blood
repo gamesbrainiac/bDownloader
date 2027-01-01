@@ -1,0 +1,22 @@
+/// Downloads that wait, and why. The reason is not saved: after a start, a download that still waits says only
+/// until when.
+namespace bd.pluginhost
+
+pub struct Holds {
+    priv words: Map<u64, str>
+}
+
+pub fn Holds.new() -> Holds { Holds { words: Map.new() } }
+
+/// Makes this download wait until the wall-clock time `until_ms`. [[release_due]] puts it back.
+pub fn Holds.hold(mut holds: Holds, mut queue: bd.engine.Queue, id: bd.model.DownloadId, until_ms: i64, why: str) {
+    holds.words.insert(id.n, why.clone())
+    change(mut queue, id, .Block { need: .Time { until_ms } })
+}
+
+/// Why the download waits, in words for the user. `.None` if it does not.
+pub fn Holds.why(holds: Holds, queue: bd.engine.Queue, id: bd.model.DownloadId) -> Option<str> {
+    let phase: Option<bd.model.Phase> = try { queue.get(id)?.state.phase }
+    if !(phase is .Some(.WaitingFor { need: .Time { .. } })) { return .None }
+    holds.words.lookup(id.n)
+}

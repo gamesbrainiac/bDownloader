@@ -15,13 +15,40 @@ import { scanBlood } from './access.mjs';
 // The one plugin that may send secrets over plain http.
 const PLAIN_HTTP = 'fakehost';
 
-// The plugins that a release build does not have, and why. Task 5.5 lifts TorBox's hold when
-// docs/protocols/torbox.md records TorBox's written permission; until then it is always held.
-export function heldBack() {
-  return new Map([
-    ['fakehost', 'it is for tests only'],
-    ['torbox', "TorBox's written permission is not recorded"],
-  ]);
+// TorBox forbids public applications without its written permission. The owner records that it was given in
+// docs/protocols/torbox.md, as one line of its own in a section `## Written permission`:
+//
+//     TorBox written permission: granted 2027-03-04, <where it is kept>
+//
+// Anything else, such as no file, no section, no date or a second such line, leaves the plugin out.
+const RECORD = 'TorBox written permission:';
+
+export function hasTorboxPermission(text) {
+  // An example in a code block or a comment is no record, and neither is what follows one that never ends.
+  const plain = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n')
+    .replace(/^ *(`{3,}|~{3,})[\s\S]*?(?:^ *\1[`~]* *$|(?![\s\S]))/gm, '\n');
+  const records = (part) => part.split('\n').filter((line) => line.startsWith(RECORD));
+  const section = /^## Written permission *$([\s\S]*?)(?=^#{1,2} |(?![\s\S]))/m.exec(plain);
+  if (!section || records(plain).length !== 1 || records(section[1]).length !== 1) return false;
+  const found = /^ granted (\d{4}-\d{2}-\d{2}), *\S.*$/.exec(records(section[1])[0].slice(RECORD.length));
+  if (!found) return false;
+  const day = new Date(`${found[1]}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(found[1]);
+}
+
+// The plugins that a release build does not have, and why.
+export function heldBack(root) {
+  const held = new Map([['fakehost', 'it is for tests only']]);
+  let notes = '';
+  try {
+    notes = readFileSync(join(root, 'docs', 'protocols', 'torbox.md'), 'utf8');
+  } catch {
+    // Without the notes there is no record.
+  }
+  if (!hasTorboxPermission(notes)) held.set('torbox', "TorBox's written permission is not recorded");
+  return held;
 }
 
 const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
@@ -135,7 +162,7 @@ function registry(folder, name, what, plugins) {
 }
 
 // The generated files by path.
-export function generate(plugins, held = heldBack()) {
+export function generate(plugins, held) {
   const released = plugins.filter(({ id }) => !held.has(id));
   return {
     ...registry('pkg/registry', 'bd.registry', 'The plugins of a release build', released),
@@ -164,7 +191,7 @@ function main(argv) {
     return 1;
   }
   const stale = [];
-  for (const [path, text] of Object.entries(generate(result.plugins))) {
+  for (const [path, text] of Object.entries(generate(result.plugins, heldBack(root)))) {
     const file = join(root, path);
     if (existsSync(file) && readFileSync(file, 'utf8') === text) continue;
     stale.push(path);

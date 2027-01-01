@@ -1,0 +1,36 @@
+/// The order in which accounts and services are tried.
+namespace bd.accounts
+
+/// Puts the accounts in the order that the user set: the named ones first, in that order, and the others after
+/// them. From then on the list's order decides, also between a host's own account and a service's.
+pub fn List.set_order(mut list: List, ids: Vec<str>) {
+    let ordered: Vec<Account> = []
+    for id in ids {
+        for account in list.accounts {
+            if account.id == id { ordered.push(account.clone()) }
+        }
+    }
+    for account in list.accounts {
+        if !ids.contains(account.id) { ordered.push(account.clone()) }
+    }
+    list.accounts = ordered
+    list.ordered = true
+}
+
+/// The accounts to try for a link, first first: the usable ones of the plugin of the link's host, `own`, and of
+/// `services`. Until the user sets an order, the host's own accounts come before those of services.
+pub fn List.candidates(list: List, own: str, services: Vec<str>) -> Vec<str> {
+    if !list.ordered {
+        let found = list.usable(own)
+        for account in list.accounts {
+            if services.contains(account.service) && list.usable(account.service).contains(account.id) {
+                found.push(account.id.clone())
+            }
+        }
+        return found
+    }
+    [
+        account.id.clone() for account in list.accounts
+        if (account.service == own || services.contains(account.service)) && list.usable(account.service).contains(account.id)
+    ]
+}

@@ -1,7 +1,7 @@
 // The reference of the plugin SDK, made by tools/sdk-reference.mjs. Needs Blood.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -93,4 +93,26 @@ test('the reference check fails on an old page and on an item in no list', (t) =
   const stray = run('--check');
   assert.equal(stray.status, 1);
   assert.match(stray.stderr, /demo\.stray is public but is neither in the SDK list nor internal/);
+});
+
+test('another blood on the same source is waited out, and not for ever', (t) => {
+  const dir = scratch(t);
+  fixture(dir, '/// One.\npub fn lonely() -> u64 { 1 }\n');
+  // A `blood` that gives up so often first, and then is the real one.
+  const real = execFileSync('sh', ['-c', 'command -v blood'], { env, encoding: 'utf8' }).trim();
+  const fake = join(dir, 'blood');
+  writeFileSync(
+    fake,
+    `#!/bin/sh\nn=$(cat "${dir}/left")\nif [ "$n" -gt 0 ]; then echo $((n - 1)) > "${dir}/left"; echo '{"message":"source was superseded by a newer owner"}'; exit 1; fi\nexec "${real}" "$@"\n`,
+  );
+  chmodSync(fake, 0o755);
+  const run = (times) => {
+    writeFileSync(join(dir, 'left'), `${times}`);
+    const args = [tool, '--root', dir, '--list', 'sdk.json', '--out', 'reference.md'];
+    return spawnSync(process.execPath, args, { env: { ...env, PATH: `${dir}:${env.PATH}` }, encoding: 'utf8' });
+  };
+  assert.equal(run(2).status, 0);
+  const never = run(1000);
+  assert.equal(never.status, 2);
+  assert.match(never.stderr, /superseded/);
 });

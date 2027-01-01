@@ -32,7 +32,10 @@ try {
 }
 const root = resolve(options.root);
 
-function blood(...args) {
+// Another `blood` on the same source at the same time makes this one give up, which says nothing about the source.
+const SUPERSEDED = 'superseded by a newer owner';
+
+function blood(args, tries = 5) {
   try {
     const env = { ...process.env, BLOOD_TOOLCHAIN: 'local', BLOOD_TOOLCHAIN_AUTO: '0' };
     const out = execFileSync('blood', ['--json', ...args], { cwd: root, env, encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -45,6 +48,7 @@ function blood(...args) {
     } catch {
       // Not JSON: show it as it is.
     }
+    if (tries > 1 && String(why).includes(SUPERSEDED)) return blood(args, tries - 1);
     stop(`blood ${args.slice(0, 2).join(' ')} failed: ${why}`);
   }
 }
@@ -59,7 +63,7 @@ const sources = readdirSync(join(root, list.package), { recursive: true })
   .map((file) => join(list.package, file))
   .sort();
 
-const publicNames = blood('map', '--sig', '--limit', '100000', ...sources)
+const publicNames = blood(['map', '--sig', '--limit', '100000', ...sources])
   .sigs.filter((s) => s.kind !== 'impl' && s.sig.startsWith('pub ') && sources.includes(s.file))
   .map((s) => s.name.slice(list.namespace.length + 1));
 
@@ -79,7 +83,7 @@ for (const name of [...listed, ...list.internal]) {
 // `show` with one name answers with the item itself, and with more names with a list of them.
 function show(flags, names) {
   if (!names.length) return [];
-  const answer = blood('show', ...flags, ...names);
+  const answer = blood(['show', ...flags, ...names]);
   return answer.items ?? [answer];
 }
 const found = listed.filter((name) => publicNames.includes(name));

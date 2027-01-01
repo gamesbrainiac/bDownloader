@@ -1,0 +1,104 @@
+/// Every answer here is made up, in the shape of `docs/protocols/premiumize.md`.
+namespace bd.plugins.premiumize
+
+const LINK: str = "https://bighost.test/f/123"
+const API_KEY: str = "made-up-key-1234"
+const ACCOUNT: str = "GET https://www.premiumize.me/api/account/info"
+const LIST: str = "GET https://www.premiumize.me/api/services/list"
+const DIRECT: str = "POST https://www.premiumize.me/api/transfer/directdl"
+
+fn run(move task: bd.plugin.Task, request: str, status: u16, body: str) -> bd.plugin.Played fails { bd.plugin.ScriptError } {
+    let key = bd.plugin.Secret { name: "key", value: std.Redacted.new(API_KEY.clone()) }
+    let job = bd.plugin.Job { task, link: 1, account: "premiumize/1", secrets: [key] }
+    let plugin = bd.plugin.Plugin { manifest: MANIFEST, step }
+    bd.plugin.play(plugin, move job, .{ replies: [bd.plugin.reply(request, status, body)] })?
+}
+
+fn download(status: u16, body: str) -> bd.plugin.Outcome fails { bd.plugin.ScriptError } {
+    run(.Download { url: LINK }, DIRECT, status, body)?.outcome.clone()
+}
+
+fn error(code: str) -> bd.plugin.Outcome fails { bd.plugin.ScriptError } {
+    download(200, "{\"status\":\"error\",\"message\":\"Made up.\",\"code\":\"$code\"}")?
+}
+
+fn failed(reason: bd.plugin.Reason) -> bd.plugin.Outcome { .Failed { reason: reason.clone() } }
+
+test "signing in and checking send the key as a bearer token and read the account" {
+    let tasks: Vec<bd.plugin.Task> = [.SignIn, .CheckAccount]
+    for task in tasks {
+        let body = "{\"status\":\"success\",\"customer_id\":\"1\",\"premium_until\":1830000000,\"limit_used\":0.25,\"booster_points\":0}"
+        let played = run(task.clone(), ACCOUNT, 200, body)?
+        assert played.sent[0].header("Authorization") == .Some("Bearer $API_KEY")
+        let account = bd.plugin.AccountInfo { premium: true, kind: "Premium", until: .Some(1830000000) }
+        assert played.outcome == .Account { account }
+    }
+}
+
+test "a free account has no end date" {
+    let played = run(.CheckAccount, ACCOUNT, 200, "{\"status\":\"success\",\"premium_until\":null}")?
+    assert played.outcome == .Account { account: bd.plugin.AccountInfo { premium: false, kind: "Free" } }
+}
+
+test "the hosts are those with an instant link" {
+    let body = "{\"status\":\"success\",\"directdl\":[\"bighost.test\",\"other.test\"],\"queue\":[\"slow.test\"]}"
+    let played = run(.ListHosts, LIST, 200, body)?
+    assert played.outcome == .Hosts { hosts: ["bighost.test", "other.test"] }
+}
+
+test "one file is ready with its name and size, without the key" {
+    let body = "{\"status\":\"success\",\"content\":[{\"path\":\"a/file.bin\",\"size\":1048576,\"link\":\"https://dl.example.test/x/file.bin\"}]}"
+    let played = run(.Download { url: LINK }, DIRECT, 200, body)?
+    assert played.sent[0].body == "src=https%3A%2F%2Fbighost.test%2Ff%2F123"
+    let .Ready { download: file } = played.outcome else { assert false; return }
+    assert file.url.expose() == "https://dl.example.test/x/file.bin"
+    assert file.headers.expose().len() == 0
+    assert !file.private
+    assert file.name == .Some("file.bin")
+    assert file.size == .Some(1048576)
+    assert file.connections == .Some(4)
+}
+
+test "several files go to the link grabber" {
+    let body = "{\"status\":\"success\",\"content\":[{\"path\":\"f/a.bin\",\"size\":1,\"link\":\"https://dl.example.test/a\"},{\"path\":\"f/b.bin\",\"size\":2,\"link\":\"https://dl.example.test/b\"}]}"
+    let links: Vec<bd.plugin.FoundLink> = [
+        bd.plugin.FoundLink { url: "https://dl.example.test/a", name: .Some("a.bin"), size: .Some(1) },
+        bd.plugin.FoundLink { url: "https://dl.example.test/b", name: .Some("b.bin"), size: .Some(2) },
+    ]
+    assert download(200, body)? == .Links { links }
+}
+
+test "no file at all is tried again later" {
+    let outcome = download(200, "{\"status\":\"success\",\"content\":[]}")?
+    assert outcome == failed(.TryLater { message: "Premiumize gave no file" })
+}
+
+test "each error of the notes has the reason that makes the app act on it" {
+    assert error("authentication_failed")? == failed(.WrongLogin { message: "Made up." })
+    assert error("permission_denied")? == failed(.Refused { message: "Made up." })
+    for code in ["service_unsupported", "service_down", "service_limit_reached"] {
+        assert error(code)? == failed(.NotSupported { message: "Made up." })
+    }
+    assert error("account_limit_reached")? == failed(.TrafficUsedUp { seconds: .None })
+    assert error("rate_limit_reached")? == failed(.TooManyRequests { seconds: .None })
+    for code in ["link_generation_failed", "transient_error", "unknown_error", "semi_permanent_error"] {
+        assert error(code)? == failed(.TryLater { message: "Made up." })
+    }
+    assert error("not_found")? == failed(.Gone)
+    assert error("permanent_error")? == failed(.Gone)
+    assert error("invalid_request")? == failed(.OutOfDate { missing: "a request that Premiumize accepts" })
+    assert error("a_new_code")? == failed(.Refused { message: "Made up." })
+}
+
+test "an error in an answer with another status is read too" {
+    let body = "{\"status\":\"error\",\"message\":\"Made up.\",\"code\":\"unknown_error\"}"
+    assert download(500, body)? == failed(.TryLater { message: "Made up." })
+}
+
+test "an answer that is not the API's" {
+    assert download(429, "slow down")? == failed(.TooManyRequests { seconds: .None })
+    assert download(502, "<html>")? == failed(.TryLater { message: "Premiumize answered with status 502" })
+    assert download(200, "<html>")? == failed(.OutOfDate { missing: "an answer with a status" })
+    assert download(200, "{\"status\":\"maybe\"}")? == failed(.OutOfDate { missing: "a status that is known" })
+    assert download(200, "{\"status\":\"success\"}")? == failed(.OutOfDate { missing: "the direct link" })
+}

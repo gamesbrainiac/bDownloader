@@ -18,7 +18,7 @@
 
 - [x] 3.1 [model:opus] [after:1.1] Write `bd.secrets` for Keychain and file, with the passphrase. Cover "Credentials are protected"; verify: those scenarios pass, and a container test checks the file's mode
 - [x] 3.2 [model:sonnet] [after:1.3,3.1] Manage accounts. Cover "Managing accounts"; verify: those scenarios pass
-- [ ] 3.3 [model:sonnet] [after:2.4,3.2] Use accounts for downloads. Cover "Using accounts"; verify: those scenarios pass
+- [x] 3.3 [model:sonnet] [after:2.4,3.2] Use accounts for downloads. Cover "Using accounts"; verify: those scenarios pass
 
 ## 4. Captchas
 
@@ -26,11 +26,11 @@
 
 ## 5. Services
 
-- [ ] 5.1 [model:sonnet] [after:1.2,3.3] Choose between services, show the notice and keep to limits. Cover "The user's order", "Agreement to share links" and "Service limits" with a scripted service; verify: those scenarios pass
-- [ ] 5.2 [model:sonnet] [after:1.2,1.3] Write the Real-Debrid plugin. Cover "Link through Real-Debrid"; verify: it passes with recorded answers
-- [ ] 5.3 [model:sonnet] [after:1.2,1.3] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
-- [ ] 5.4 [model:sonnet] [after:1.2,1.3] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
-- [ ] 5.5 [model:sonnet] [after:5.3] Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission; verify: a release build without that record has no TorBox plugin, and a test build has it
+- [x] 5.1 [model:sonnet] [after:1.2,3.3] Choose between services, show the notice and keep to limits. Cover "The user's order", "Agreement to share links" and "Service limits" with a scripted service; verify: those scenarios pass
+- [x] 5.2 [model:sonnet] [after:1.2,1.3] Write the Real-Debrid plugin. Cover "Link through Real-Debrid"; verify: it passes with recorded answers
+- [x] 5.3 [model:sonnet] [after:1.2,1.3] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
+- [x] 5.4 [model:sonnet] [after:1.2,1.3] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
+- [x] 5.5 [model:sonnet] [after:5.3] Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission; verify: a release build without that record has no TorBox plugin, and a test build has it
 
 ## 6. Gate
 

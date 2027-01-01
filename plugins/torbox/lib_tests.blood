@@ -1,0 +1,181 @@
+/// The plugin against written answers, all made up, in the shape of docs/protocols/torbox.md.
+namespace bd.plugins.torbox
+
+const LINK: str = "https://bighost.test/f/abc"
+const FILE_URL: str = "https://cdn.example.test/f/abc123"
+const TOKEN: str = "made-up-key-123456"
+
+const HOSTERS: str = "GET https://api.torbox.app/v1/api/webdl/hosters"
+const ADD: str = "POST https://api.torbox.app/v1/api/webdl/createwebdownload"
+const ITEM: str = "GET https://api.torbox.app/v1/api/webdl/mylist?id=7"
+const ME: str = "GET https://api.torbox.app/v1/api/user/me"
+
+fn success(data: str) -> str { "{\"success\":true,\"error\":null,\"detail\":\"ok\",\"data\":$data}" }
+
+fn failure(code: str, detail: str) -> str {
+    "{\"success\":false,\"error\":\"$code\",\"detail\":\"$detail\",\"data\":null}"
+}
+
+fn hosters() -> str {
+    success("[{\"name\":\"Bighost\",\"domains\":[\"bighost.test\"],\"status\":true,\"daily_link_limit\":10,\"daily_link_used\":2},{\"name\":\"Down\",\"domains\":[\"down.test\"],\"status\":false}]")
+}
+
+fn download_job() -> bd.plugin.Job {
+    let key = bd.plugin.Secret { name: "api_key", value: std.Redacted.new(TOKEN.clone()) }
+    bd.plugin.Job { task: .Download { url: LINK }, link: 1, account: "torbox/1", secrets: [key] }
+}
+
+fn account_job(task: bd.plugin.Task) -> bd.plugin.Job {
+    let key = bd.plugin.Secret { name: "api_key", value: std.Redacted.new(TOKEN.clone()) }
+    bd.plugin.Job { task: task.clone(), account: "torbox/1", secrets: [key] }
+}
+
+fn plugin() -> bd.plugin.Plugin { bd.plugin.Plugin { manifest: MANIFEST.clone(), step } }
+
+fn play(move job: bd.plugin.Job, move replies: Vec<bd.plugin.Scripted>) -> bd.plugin.Played
+    fails { bd.plugin.ScriptError } {
+    bd.plugin.play(plugin(), move job, bd.plugin.Script { replies, private: [TOKEN] })?
+}
+
+test "a link is added, waited for and turned into a direct link" {
+    let direct = "GET https://api.torbox.app/v1/api/webdl/requestdl?token=$TOKEN&web_id=7"
+    let played = play(download_job(), [
+        bd.plugin.reply(HOSTERS, 200, hosters()),
+        bd.plugin.reply(ADD, 200, success("{\"webdownload_id\":7}")),
+        bd.plugin.reply(ITEM, 200, success("{\"progress\":0.4,\"download_state\":\"downloading\",\"eta\":60,\"download_present\":false}")),
+        bd.plugin.reply(ITEM, 200, success("{\"progress\":1,\"download_present\":true,\"error\":null}")),
+        bd.plugin.reply(direct, 200, success("\"$FILE_URL\"")),
+    ])?
+    assert played.outcome is .Ready { .. }
+    let .Ready { download } = played.outcome else { return }
+    assert download.url.expose().to_owned() == FILE_URL
+    assert download.connections == .Some(4)
+    assert !download.private
+    assert played.shown == ["not ready 40% 10"]
+    assert played.sent[1].body == "link=https%3A%2F%2Fbighost.test%2Ff%2Fabc"
+    assert played.sent[1].header("Authorization") == .Some("Bearer $TOKEN")
+}
+
+/// What a link to this address ends in when TorBox lists the hosts like this. Nothing else is sent.
+fn unsent(url: str, hosts: str) -> bd.plugin.Outcome fails { bd.plugin.ScriptError } {
+    let job = download_job()
+    job.task = .Download { url: url.clone() }
+    play(move job, [bd.plugin.reply(HOSTERS, 200, hosts)])?.outcome.clone()
+}
+
+test "a link that TorBox does not serve is not sent to it" {
+    assert unsent("https://small.test/f", hosters())?
+        == .Failed { reason: .NotSupported { message: "TorBox does not support small.test." } }
+    assert unsent("https://down.test/f", hosters())?
+        == .Failed { reason: .NotSupported { message: "TorBox cannot download from down.test now." } }
+    let full = success("[{\"domains\":[\"bighost.test\"],\"status\":true,\"daily_bandwidth_limit\":5,\"daily_bandwidth_used\":5}]")
+    assert unsent("https://www.bighost.test/f", full)? == .Failed { reason: .TrafficUsedUp { seconds: .None } }
+}
+
+test "the listed hosts are those that are up" {
+    let played = play(account_job(.ListHosts), [bd.plugin.reply(HOSTERS, 200, hosters())])?
+    assert played.outcome == .Hosts { hosts: ["bighost.test"] }
+}
+
+test "the account's plan and end, and never its address" {
+    let me = success("{\"plan\":2,\"premium_expires_at\":\"2030-01-02T00:00:00Z\",\"is_subscribed\":true,\"email\":\"someone@example.test\"}")
+    let played = play(account_job(.CheckAccount), [bd.plugin.reply(ME, 200, me)])?
+    assert played.outcome == .Account {
+        account: bd.plugin.AccountInfo { premium: true, kind: "Pro", until: .Some(1_893_542_400) }
+    }
+    let free = play(account_job(.CheckAccount), [bd.plugin.reply(ME, 200, success("{\"plan\":0,\"premium_expires_at\":null}"))])?
+    assert free.outcome == .Account { account: bd.plugin.AccountInfo { premium: false, kind: "Free" } }
+}
+
+const START: str = "GET https://api.torbox.app/v1/api/user/auth/device/start?app=bDownloader"
+const POLL: str = "POST https://api.torbox.app/v1/api/user/auth/device/token"
+
+fn device(expires: u64) -> str {
+    success("{\"device_code\":\"dev-1\",\"code\":\"AB-12\",\"interval\":5,\"expires_in\":$expires,\"verification_url\":\"https://torbox.app/device\",\"friendly_verification_url\":\"https://tor.box.test/d\"}")
+}
+
+fn signing_in_with(move replies: Vec<bd.plugin.Scripted>) -> bd.plugin.Played fails { bd.plugin.ScriptError } {
+    bd.plugin.play(plugin(), .{ task: .SignIn, account: "torbox/1" }, bd.plugin.Script { replies, private: [TOKEN] })?
+}
+
+test "signing in with a code keeps the token as the key" {
+    let waiting = failure("DEVICE_CODE_NOT_USED", "not yet")
+    let played = signing_in_with([
+        bd.plugin.reply(START, 200, device(600)),
+        bd.plugin.reply(POLL, 400, waiting),
+        bd.plugin.reply(POLL, 200, success("{\"access_token\":\"$TOKEN\"}")),
+        bd.plugin.reply(ME, 200, success("{\"plan\":1}")),
+    ])?
+    assert played.outcome == .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Essential" } }
+    assert played.shown == ["code AB-12 https://torbox.app/device 5", "wait 5"]
+    assert played.secret("api_key") == .Some(TOKEN)
+    assert played.sent[1].body == "{\"device_code\":\"dev-1\"}"
+    assert played.sent[3].header("Authorization") == .Some("Bearer $TOKEN")
+}
+
+test "a code that expires or was used ends the sign-in" {
+    let waiting = failure("DEVICE_CODE_NOT_USED", "not yet")
+    let expired = signing_in_with([bd.plugin.reply(START, 200, device(5)), bd.plugin.reply(POLL, 400, waiting)])?
+    assert expired.outcome == .Failed { reason: .WrongLogin { message: "The code has expired." } }
+    let used = signing_in_with([bd.plugin.reply(START, 200, device(600)), bd.plugin.reply(POLL, 400, failure("DEVICE_CODE_USED", "used"))])?
+    assert used.outcome == .Failed { reason: .WrongLogin { message: "The code has already been used." } }
+}
+
+test "a key that is there is only checked" {
+    let refused = failure("BAD_TOKEN", "Bad token.")
+    let played = play(account_job(.SignIn), [bd.plugin.reply(ME, 401, refused)])?
+    assert played.outcome == .Failed { reason: .WrongLogin { message: "Bad token." } }
+}
+
+/// The plugin's own reason for an answer to the request for the hosts, with this status and code.
+fn reason_for(status: u16, code: str, move headers: Vec<bd.plugin.Header>) -> bd.plugin.Reason {
+    let answer = bd.plugin.Answer { status, url: "https://api.torbox.app/v1/api/webdl/hosters", headers, body: failure(code, "text") }
+    let call = bd.plugin.Call {
+        task: .Download { url: LINK }
+        event: .Answered { answer }
+        then: std.json.encode(State { at: "hosts" })
+        secrets: ["api_key"]
+    }
+    match step(call) {
+        .Failed { reason } => reason.clone(),
+        _ => .Gone,
+    }
+}
+
+test "every error of the notes has the reason that lets the app do the right thing" {
+    assert reason_for(401, "NO_AUTH", []) == .SessionEnded
+    assert reason_for(401, "BAD_TOKEN", []) == .SessionEnded
+    for code in ["AUTH_ERROR", "PLAN_RESTRICTED_FEATURE", "UPGRADE_REQUIRED"] {
+        assert reason_for(403, code, []) == .Refused { message: "text" }
+    }
+    assert reason_for(400, "UNSUPPORTED_SITE", []) == .NotSupported { message: "text" }
+    assert reason_for(503, "TEMPORARILY_DISABLED", []) == .NotSupported { message: "text" }
+    assert reason_for(503, "LINK_OFFLINE", []) == .NotSupported { message: "text" }
+    assert reason_for(400, "DOWNLOAD_TOO_LARGE", []) == .NotSupported { message: "text" }
+    for code in ["MONTHLY_LIMIT", "DOWNLOAD_LIMIT_REACHED", "DAILY_BANDWIDTH_LIMIT_EXCEEDED"] {
+        assert reason_for(429, code, []) == .TrafficUsedUp { seconds: .None }
+    }
+    assert reason_for(429, "ACTIVE_LIMIT", []) == .Limit { seconds: .None }
+    assert reason_for(429, "COOLDOWN_LIMIT", []) == .Limit { seconds: .None }
+    let after: Vec<bd.plugin.Header> = [bd.plugin.Header { name: "retry-after", value: "30" }]
+    assert reason_for(429, "RATE_LIMIT_EXCEEDED", after) == .TooManyRequests { seconds: .Some(30) }
+    assert reason_for(429, "RATE_LIMIT_EXCEEDED", []) == .TooManyRequests { seconds: .None }
+}
+
+test "a web download that failed, and a link that is not one" {
+    let broken = play(download_job(), [
+        bd.plugin.reply(HOSTERS, 200, hosters()),
+        bd.plugin.reply(ADD, 200, success("{\"webdownload_id\":7}")),
+        bd.plugin.reply(ITEM, 200, success("{\"error\":\"the fetch broke\"}")),
+    ])?
+    assert broken.outcome == .Failed { reason: .TryLater { message: "the fetch broke" } }
+    let odd = play(download_job(), [bd.plugin.reply(HOSTERS, 200, "<html></html>")])?
+    assert odd.outcome == .Failed { reason: .OutOfDate { missing: "an answer that can be read" } }
+    let down = play(download_job(), [bd.plugin.reply(HOSTERS, 502, "bad gateway")])?
+    assert down.outcome == .Failed { reason: .TryLater { message: "TorBox answered with status 502." } }
+}
+
+test "without an account nothing is asked" {
+    let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
+    assert play(move job, [])?.outcome == .Failed { reason: .NeedAccount }
+}

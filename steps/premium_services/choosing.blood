@@ -1,0 +1,434 @@
+/// The steps of order.feature, notice.feature, limits.feature and unsupported.feature: which account or service
+/// gets a link. The accounts, the vault, the session, the queue and the gate are the real ones. The plugins and
+/// their servers are scripted, see [[ScriptedServices]].
+namespace acceptance.steps.premium_services
+
+/// The wall-clock time at the start.
+const T0_MS: i64 = 1_800_000_000_000
+const HOSTED: str = "https://bighost.test/f/1"
+const FIRST_DOWNLOAD: bd.model.DownloadId = bd.model.DownloadId { n: 1 }
+
+/// One answer that a server gives, in place of the usual one, as often as `times` says.
+pub struct Failing {
+    pub url: str
+    pub status: u16
+    /// The `Retry-After` header, and `""` for none.
+    pub retry_after: str
+    pub times: u64
+}
+
+pub struct ChoosingWorld {
+    pub list: bd.accounts.List
+    pub gate: bd.consent.Gate
+    /// The services that there are, and the plugin of `bighost.test` if that has one.
+    pub services: Vec<bd.plugin.Manifest>
+    pub own: Option<bd.plugin.Manifest>
+    pub failing: Vec<Failing>
+    /// What the servers got.
+    pub seen: Vec<bd.engine.Transfer.Seen>
+    /// The account that the link went to, and `""` for none.
+    pub account: str
+    pub direct: bool
+    /// For each request the second in which it was sent.
+    pub sent_at: Vec<(u64, str)>
+    /// What the download showed as the reason to wait, second by second.
+    pub whys: Vec<Option<str>>
+    /// The same for the case where there is no next service.
+    pub alone_why: Option<str>
+    pub alone_waits: bool
+    pub notice: Option<bd.accounts.Notice>
+}
+
+pub fn ChoosingWorld.new() -> ChoosingWorld {
+    ChoosingWorld {
+        list: bd.accounts.List.new(),
+        gate: bd.consent.Gate.new(),
+        services: [],
+        own: .None,
+        failing: [],
+        seen: [],
+        account: "",
+        direct: false,
+        sent_at: [],
+        whys: [],
+        alone_why: .None,
+        alone_waits: false,
+        notice: .None,
+    }
+}
+
+fn service_manifest(id: str, name: str) -> bd.plugin.Manifest {
+    bd.plugin.Manifest { id: id.clone(), name: name.clone(), links: [], hosts: ["api.$id.test"] }
+}
+
+fn torbox() -> bd.plugin.Manifest { service_manifest("torbox", "TorBox") }
+
+fn real_debrid() -> bd.plugin.Manifest { service_manifest("realdebrid", "Real-Debrid") }
+
+fn bighost() -> bd.plugin.Manifest {
+    bd.plugin.Manifest { id: "bighost", name: "Big host", links: ["bighost.test"], hosts: ["bighost.test"] }
+}
+
+/// The plugins of the scripted services and of the host. A service lists its hosts at `/hosts` and takes a link
+/// at `/link`; the host gives a file at `/direct`. The status says what happens.
+layer ScriptedServices: bd.plugin.Steps {
+    fn step(plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { .Ok(scripted(plugin, call)) }
+}
+
+fn scripted(plugin: str, call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        let request = match call.task {
+            .ListHosts => bd.plugin.Request { url: "https://api.$plugin.test/hosts" },
+            .Download { url } if plugin == "bighost" => bd.plugin.Request { url: "$url/direct" },
+            .Download { url } => bd.plugin.Request {
+                url: "https://api.$plugin.test/link",
+                body: .Form { fields: [bd.plugin.text("url", url)] },
+            },
+            .SignIn | .CheckAccount => return .Failed { reason: .Gone },
+        }
+        return .Ask { request, then: "answer" }
+    }
+    if answer.status == 429 {
+        let seconds: Option<u64> = try std.num.parse_u64(answer.header("Retry-After") ?? "")
+        return .Failed { reason: .TooManyRequests { seconds } }
+    }
+    if answer.status == 503 { return .Failed { reason: .NotSupported { message: "the host is down" } } }
+    if answer.status == 509 { return .Failed { reason: .TrafficUsedUp { seconds: .None } } }
+    if call.task is .ListHosts { return .Hosts { hosts: answer.body.split(",") } }
+    .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: answer.body.clone() } } }
+}
+
+/// What the servers have: each service supports `bighost.test`, and gives a link of its own.
+fn put_up(world: ChoosingWorld) needs { bd.engine.Transfer.FakeControl } {
+    for failing in world.failing {
+        let headers: Vec<bd.consent.Header> = []
+        if !failing.retry_after.is_empty() { headers.push(bd.consent.Header { name: "Retry-After", value: failing.retry_after.clone() }) }
+        for _ in 0..failing.times {
+            bd.engine.Transfer.FakeControl.plan(failing.url, .Answer { head: .{ status: failing.status, headers: headers.clone() } })
+        }
+    }
+    for id in ["torbox", "realdebrid"] {
+        bd.engine.Transfer.FakeControl.serve("https://api.$id.test/hosts", .{ bytes: std.bytes.of_str("bighost.test") })
+        bd.engine.Transfer.FakeControl.serve("https://api.$id.test/link", .{ bytes: std.bytes.of_str("https://cdn.test/$id") })
+    }
+    bd.engine.Transfer.FakeControl.serve("$HOSTED/direct", .{ bytes: std.bytes.of_str("https://cdn.test/bighost") })
+}
+
+/// Adds an account of this plugin, as after a sign-in that worked.
+fn add_to_list(
+    mut c: ChoosingWorld,
+    manifest: bd.plugin.Manifest,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error, bd.secrets.Error } {
+    let vault = open_vault()?
+    let typed: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "apikey", value: std.Redacted.new("key-of-${manifest.id}") }]
+    let pending = bd.accounts.start_adding(manifest.clone()).agree(mut c.list, mut c.gate, move typed)
+    let info: bd.plugin.Outcome = .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Premium" } }
+    let verdict = c.list.finish_add(mut vault, mut c.gate, move pending, info)?
+    haemo.is_true("the account was added: ${verdict.words()}", verdict is .Valid { .. })?
+}
+
+fn open_vault() -> bd.secrets.Vault needs { std.sys.Fs } fails { haemo.Mismatch, bd.secrets.Error } {
+    let .Some(place) = bd.secrets.Place.of(.Linux) else { fail haemo.Mismatch { what: "a place for credentials", want: "one", got: "none" } }
+    bd.secrets.open(place, CREDENTIALS_FOLDER)?.vault.clone()
+}
+
+/// The app at work on one download of this link for `seconds` seconds: it finds the file when the queue runs
+/// the download, holds it when that has to wait, and releases it when the time has come. Leaves in the world
+/// what the servers got and when, and what the download showed.
+fn app_runs(
+    mut c: ChoosingWorld,
+    link: str,
+    seconds: u64,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.secrets.Error, NotFound,
+} {
+    let vault = open_vault()?
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(1))
+    queue.add(bd.model.Download.new(FIRST_DOWNLOAD, .{ url: link.clone(), source: .User }))
+    let _ = queue.fill()
+    c.gate.add_plugin("bighost", bighost().hosts)
+    c.gate.add_plugin("torbox", torbox().hosts)
+    c.gate.add_plugin("realdebrid", real_debrid().hosts)
+    c.gate.add_link(FIRST_DOWNLOAD.n, link)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(c.gate.clone())
+    defer std.sync.Shared.release_mutex(move gate)
+    let jars: Map<str, bd.plugin.Cookies> = Map.new()
+    let services = bd.pluginhost.Services.new()
+    let holds = bd.pluginhost.Holds.new()
+    let sent_at: Vec<(u64, str)> = []
+    let whys: Vec<Option<str>> = []
+    let found_by = ""
+    let direct = false
+    let done = false
+    provide { bd.engine.Transfer.Fake, ScriptedServices } {
+        put_up(c)
+        for second in 0..=seconds {
+            let now_ms = T0_MS + second.to_i64() * 1_000
+            bd.pluginhost.release_due(mut queue, now_ms)
+            let before = bd.engine.Transfer.FakeControl.seen().len()
+            if !done && queue.get(FIRST_DOWNLOAD)?.state.phase is .Running {
+                let request = bd.pluginhost.Request {
+                    own: c.own.clone(),
+                    services: c.services.clone(),
+                    link: FIRST_DOWNLOAD.n,
+                    url: link.clone(),
+                    now_ms,
+                }
+                let found = bd.pluginhost.find_file(mut c.list, mut vault, mut jars, mut services, request, gate) { _, _ => true }
+                match move found {
+                    .Through { resolved } => {
+                        if resolved.halt is .Done { outcome: .Ready { .. } } {
+                            found_by = resolved.account.clone()
+                            done = true
+                        }
+                    }
+                    .Waits { until_ms, why, .. } => holds.hold(mut queue, FIRST_DOWNLOAD, until_ms, why),
+                    .Direct { .. } => {
+                        direct = true
+                        done = true
+                    }
+                }
+            }
+            let seen = bd.engine.Transfer.FakeControl.seen()
+            for i in before..seen.len() { sent_at.push((second, seen[i].url.clone())) }
+            whys.push(holds.why(queue, FIRST_DOWNLOAD))
+        }
+        c.seen = bd.engine.Transfer.FakeControl.seen()
+    }
+    c.sent_at = sent_at
+    c.whys = whys
+    c.account = found_by
+    c.direct = direct
+}
+
+/// Whether a request to this service carried the link.
+fn got_the_link(c: ChoosingWorld, id: str) -> bool {
+    for request in c.seen {
+        let body = std.text.from_utf8_lossy(request.post ?? [])
+        if request.url.starts_with("https://api.$id.test/") && (body.contains("bighost.test") || request.url.contains("bighost.test")) {
+            return true
+        }
+    }
+    false
+}
+
+/// @given the order TorBox, then Real-Debrid
+pub fn order_torbox_then_real_debrid(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error, bd.secrets.Error } {
+    w.choosing.services = [real_debrid(), torbox()]
+    // Added the other way round, so that the order is the user's.
+    add_to_list(mut w.choosing, real_debrid())?
+    add_to_list(mut w.choosing, torbox())?
+    w.choosing.list.set_order(["torbox/2", "realdebrid/1"])
+    let order = w.choosing.list.candidates("", ["torbox", "realdebrid"])
+    haemo.equal("the order of the accounts", order, ["torbox/2", "realdebrid/1"])?
+}
+
+/// @when both support a link
+pub fn both_support_a_link(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.secrets.Error, NotFound,
+} {
+    app_runs(mut w.choosing, HOSTED, 0)?
+}
+
+/// @then only TorBox gets the link
+pub fn only_torbox_gets_the_link(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("TorBox got the link", got_the_link(w.choosing, "torbox"))?
+    haemo.is_false("Real-Debrid got the link", got_the_link(w.choosing, "realdebrid"))?
+    haemo.equal("the account that gave the file", w.choosing.account, "torbox/2")?
+}
+
+/// @when TorBox reports that the host is down
+pub fn torbox_reports_host_down(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.secrets.Error, NotFound,
+} {
+    w.choosing.failing = [.{ url: "https://api.torbox.test/link", status: 503, retry_after: "", times: 1 }]
+    app_runs(mut w.choosing, HOSTED, 0)?
+}
+
+/// @then Real-Debrid is tried
+pub fn real_debrid_is_tried(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("TorBox got the link first", got_the_link(w.choosing, "torbox"))?
+    haemo.is_true("Real-Debrid got the link", got_the_link(w.choosing, "realdebrid"))?
+    haemo.equal("the account that gave the file", w.choosing.account, "realdebrid/1")?
+}
+
+/// @given a premium account for the host and one for a service
+pub fn accounts_for_host_and_service(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error, bd.secrets.Error } {
+    w.choosing.own = .Some(bighost())
+    w.choosing.services = [torbox()]
+    // The service's account first, so that the order of adding does not decide.
+    add_to_list(mut w.choosing, torbox())?
+    add_to_list(mut w.choosing, bighost())?
+    haemo.is_true("the host's account is a premium one", haemo.some("the account", w.choosing.list.get("bighost/2"))?.premium)?
+    haemo.is_true("the service's account is a premium one", haemo.some("the account", w.choosing.list.get("torbox/1"))?.premium)?
+}
+
+/// @when a link to that host is downloaded
+pub fn link_to_that_host_is_downloaded(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.secrets.Error, NotFound,
+} {
+    app_runs(mut w.choosing, HOSTED, 0)?
+}
+
+/// @then the host's own account is used, unless the user set another order
+pub fn hosts_own_account_unless_ordered(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the account that gave the file", w.choosing.account, "bighost/2")?
+    haemo.is_false("the service got the link", got_the_link(w.choosing, "torbox"))?
+    // With another order set by the user, the same accounts are tried in that one.
+    let ordered = bd.accounts.List.restore(w.choosing.list.saved()) catch {
+        std.json.Bad { .. } => fail haemo.Mismatch { what: "the saved list", want: "readable", got: "not" }
+    }
+    ordered.set_order(["torbox/1", "bighost/2"])
+    haemo.equal("the order with the user's own", ordered.candidates("bighost", ["torbox"]), ["torbox/1", "bighost/2"])?
+}
+
+/// A service that supports `bighost.test` and nothing else, for the shared download.
+///
+/// @given a service that does not support `{word}`
+pub fn service_without_support(mut w: World, host: str) fails { haemo.Mismatch } {
+    let hosts: Vec<str> = ["bighost.test"]
+    haemo.is_false("the service supports $host", hosts.contains(host))?
+    w.service = .Some(ServiceAccount {
+        manifest: bd.plugins.premiumize.MANIFEST.clone()
+        secrets: [bd.plugin.Secret { name: "key", value: std.Redacted.new("key-of-premiumize") }]
+        hosts
+        // It would take the link if it got it.
+        answers: [("$PREMIUMIZE_API/transfer/directdl", says("{\"status\":\"success\",\"content\":[{\"link\":\"$PREMIUMIZE_DIRECT\"}]}"))]
+        files: [("https://$host/f/1", std.bytes.of_str("data")), (PREMIUMIZE_DIRECT.clone(), std.bytes.of_str("data"))]
+    })
+}
+
+/// @then the link is not sent to the service
+pub fn link_not_sent_to_service(mut w: World) fails { haemo.Mismatch } {
+    let account = haemo.some("the service account", w.service.clone())?
+    let sent_to_service = account.seen.filter { request => request.url.starts_with("https://www.premiumize.me/") }
+    haemo.equal("requests that sent the link to the service", sent_to_service.len(), 0)?
+}
+
+/// @when the user starts to add a service account
+pub fn user_starts_to_add_service(mut w: World) {
+    let service = torbox()
+    let adding = bd.accounts.start_adding(move service)
+    w.choosing.notice = adding.notice.clone()
+}
+
+/// @then the app names the service and says that it will see links to supported hosts
+pub fn app_names_service_and_says(mut w: World) fails { haemo.Mismatch } {
+    let notice = haemo.some("a notice", w.choosing.notice.clone())?
+    haemo.equal("the service that is named", notice.service, "TorBox")?
+    haemo.contains_text("the notice", notice.words, "TorBox will see the links to hosts that it supports")?
+}
+
+/// @when the user cancels at the notice
+pub fn user_cancels_at_notice(mut w: World) fails { haemo.Mismatch } {
+    provide { bd.engine.Transfer.Fake } {
+        let adding = bd.accounts.start_adding(torbox())
+        haemo.is_true("there is a notice to cancel at", adding.notice.is_some())?
+        adding.cancel()
+        w.choosing.seen = bd.engine.Transfer.FakeControl.seen()
+    }
+}
+
+/// @then no account is saved and nothing was sent
+pub fn no_account_saved_nothing_sent(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the accounts", w.choosing.list.accounts(), [])?
+    haemo.is_false("a file of credentials exists", std.sys.Fs.exists("$CREDENTIALS_FOLDER/accounts")?)?
+    haemo.equal("requests that were sent", w.choosing.seen.len(), 0)?
+}
+
+/// The requests to the service's address for links.
+fn link_requests_at(c: ChoosingWorld) -> Vec<u64> {
+    [second for (second, url) in c.sent_at if url == "https://api.torbox.test/link"]
+}
+
+/// @when a service answers that there were too many requests and names a wait of {int} seconds
+pub fn too_many_requests_with_wait(
+    mut w: World,
+    seconds: u64,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error, NotFound,
+} {
+    w.choosing.services = [torbox()]
+    add_to_list(mut w.choosing, torbox())?
+    w.choosing.failing = [.{ url: "https://api.torbox.test/link", status: 429, retry_after: "$seconds", times: 1 }]
+    app_runs(mut w.choosing, HOSTED, seconds + 5)?
+}
+
+/// @then the app sends it nothing for {int} seconds, and the download shows why it waits
+pub fn sends_nothing_and_shows_why(mut w: World, seconds: u64) fails { haemo.Mismatch } {
+    let during = [at for (at, _) in w.choosing.sent_at if at > 0 && at < seconds]
+    haemo.equal("requests to the service before the time was over", during.len(), 0)?
+    haemo.equal("the seconds of the requests for the link", link_requests_at(w.choosing), [0, seconds])?
+    for second in 0..seconds {
+        let why = haemo.some("why it waits in second $second", w.choosing.whys[second].clone())?
+        haemo.equal("why it waits", why, "TorBox: too many requests")?
+    }
+    haemo.is_true("it waits no longer", w.choosing.whys[seconds] is .None)?
+}
+
+/// The service keeps answering so, and the app runs for three quarters of an hour.
+///
+/// @when a service answers that there were too many requests and names no wait
+pub fn too_many_requests_without_wait(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error, NotFound,
+} {
+    w.choosing.services = [torbox()]
+    add_to_list(mut w.choosing, torbox())?
+    w.choosing.failing = [.{ url: "https://api.torbox.test/link", status: 429, retry_after: "", times: 100 }]
+    app_runs(mut w.choosing, HOSTED, 2_700)?
+}
+
+/// @then the app sends it nothing for {int} seconds, and for twice as long after each repeat, up to {int} minutes
+pub fn waits_twice_as_long(mut w: World, first: u64, minutes: u64) fails { haemo.Mismatch } {
+    let at = link_requests_at(w.choosing)
+    let waited: Vec<u64> = [at[i] - at[i - 1] for i in 1..at.len()]
+    let most = minutes * 60
+    let want: Vec<u64> = [first, 2 * first, 4 * first, 8 * first, most, most]
+    haemo.equal("the waits between the requests", waited, want)?
+    let others = [second for (second, _) in w.choosing.sent_at if !at.contains(second)]
+    haemo.equal("requests to the service at other times", others.len(), 0)?
+}
+
+/// The report reaches the app once with another service after this one, and once without.
+///
+/// @when a service reports that the account's traffic is used up
+pub fn traffic_used_up(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error, NotFound,
+} {
+    let used_up = Failing { url: "https://api.torbox.test/link", status: 509, retry_after: "", times: 1 }
+    let alone = ChoosingWorld.new()
+    alone.services = [torbox()]
+    add_to_list(mut alone, torbox())?
+    alone.failing = [.{ url: used_up.url.clone(), status: 509, retry_after: "", times: 1 }]
+    app_runs(mut alone, HOSTED, 0)?
+    w.choosing.alone_why = alone.whys[0].clone()
+    w.choosing.alone_waits = alone.account.is_empty() && !alone.direct
+
+    w.choosing.services = [torbox(), real_debrid()]
+    add_to_list(mut w.choosing, torbox())?
+    add_to_list(mut w.choosing, real_debrid())?
+    w.choosing.failing = [used_up]
+    app_runs(mut w.choosing, HOSTED, 0)?
+}
+
+/// @then the next service in the order is used, or the download waits with that reason
+pub fn next_service_or_waits(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the first service got the link", got_the_link(w.choosing, "torbox"))?
+    haemo.equal("the account that gave the file, with a next service", w.choosing.account, "realdebrid/2")?
+    haemo.is_true("without a next service no account gave the file", w.choosing.alone_waits)?
+    haemo.equal("why the download waits then", w.choosing.alone_why, .Some("TorBox: the account's traffic is used up"))?
+}

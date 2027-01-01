@@ -15,7 +15,7 @@
 
 - [ ] 3.1 [model:sonnet] [after:1.2] Write the template and the test kit. Cover "Test with written answers"; verify: that scenario passes, and the template builds and passes its test outside this repository
 - [ ] 3.2 [model:sonnet] [after:2.2,3.1,phase-6-desktop-app#3.2] Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a plugin"; verify: those scenarios pass
-- [ ] 3.3 [model:sonnet] [after:phase-4-accounts-plugins#1.3] Make the reference from the doc comments, and check that it is complete. Cover "Every public item is described" and "Undescribed item"; verify: those scenarios pass
+- [x] 3.3 [model:sonnet] [after:phase-4-accounts-plugins#1.3] Make the reference from the doc comments, and check that it is complete. Cover "Every public item is described" and "Undescribed item"; verify: those scenarios pass
 - [ ] 3.4 [model:opus] [after:3.1,2.3] Write the tutorial and the guide in `docs/plugins/`, with code from tested packages. Cover "Examples work"; verify: that scenario passes, and an agent that sees only the SDK and these pages writes a working plugin for a made-up host
 - [ ] 3.5 [model:sonnet] [after:3.2,3.3,3.4] Run the tutorial in a container, and put the pages on the website. Cover "Tutorial from start to end"; verify: that scenario passes, and the website's own scenarios still do
 - [ ] 3.6 [model:haiku] [after:3.1,2.3] Keep a built plugin of the first SDK as a test file. Cover "Plugin of an earlier SDK"; verify: that scenario passes, and a check fails if the file changes
