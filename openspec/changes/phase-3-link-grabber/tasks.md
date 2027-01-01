@@ -7,16 +7,16 @@
 
 ## 2. Grabber
 
-- [ ] 2.1 [model:sonnet] [after:1.1] Find, clean up and compare links. Cover "Finding links"; verify: those scenarios pass, and a property test finds links in random text
-- [ ] 2.2 [model:sonnet] [after:2.1] Group links into packages. Cover "Packages"; verify: those scenarios pass
-- [ ] 2.3 [model:sonnet] [after:2.1] Check links online. Cover "Online check"; verify: those scenarios pass
-- [ ] 2.4 [model:sonnet] [after:2.2,2.3] Move packages to the queue. Cover "Starting downloads"; verify: those scenarios pass
-- [ ] 2.5 [model:sonnet] [after:2.1] Add clipboard watching behind its setting. Cover "Clipboard watching"; verify: those scenarios pass
+- [x] 2.1 [model:sonnet] [after:1.1] Find, clean up and compare links. Cover "Finding links"; verify: those scenarios pass, and a property test finds links in random text
+- [x] 2.2 [model:sonnet] [after:2.1] Group links into packages. Cover "Packages"; verify: those scenarios pass
+- [x] 2.3 [model:sonnet] [after:2.1] Check links online. Cover "Online check"; verify: those scenarios pass
+- [x] 2.4 [model:sonnet] [after:2.2,2.3] Move packages to the queue. Cover "Starting downloads"; verify: those scenarios pass
+- [x] 2.5 [model:sonnet] [after:2.1] Add clipboard watching behind its setting. Cover "Clipboard watching"; verify: those scenarios pass
 
 ## 3. Click'n'Load
 
-- [ ] 3.1 [model:sonnet] [after:1.1,1.2] Read requests: forms, the key literal and decryption. Cover "Compatible with existing pages" and "Refused input"; verify: those scenarios pass
-- [ ] 3.2 [model:opus] [after:3.1] Serve port 9666 with its limits and host check. Cover "Local only"; verify: those scenarios pass, and a container test posts from a page in Chromium
+- [x] 3.1 [model:sonnet] [after:1.1,1.2] Read requests: forms, the key literal and decryption. Cover "Compatible with existing pages" and "Refused input"; verify: those scenarios pass
+- [x] 3.2 [model:opus] [after:3.1] Serve port 9666 with its limits and host check. Cover "Local only"; verify: those scenarios pass, and a container test posts from a page in Chromium
 
 ## 4. Watch folder
 

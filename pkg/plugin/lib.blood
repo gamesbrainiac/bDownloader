@@ -1,6 +1,71 @@
+/// What a site plugin is, and what runs it.
+///
+/// A plugin turns a link into a request that gives the file. It is a package with `caps: []`, one
+/// constant and one function:
+///
+///     pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest { id: "example", .. }
+///     pub fn step(call: bd.plugin.Call) -> bd.plugin.Step { .. }
+///
+/// `step` gets what happened last and says what to do next. It keeps nothing between calls: what it
+/// needs later goes into `then`, which comes back with the next call. So a call can run in a worker
+/// that has just been started, and never sees another link's data.
+///
+/// A plugin asks, and the app does:
+/// - **Requests.** They go to the hosts in the manifest or to the link's own host, and nowhere else.
+///   The app keeps cookies and follows redirects between these hosts. A redirect to any other place
+///   comes back as an [[Answer]] with its `Location`, which is often the file to return as `Ready`.
+/// - **Secrets.** A plugin names a secret, and never sees its value. See [[Value]] and [[Keep]].
+/// - **Trouble.** A plugin is not told about a network failure, a crash or a limit: its run ends. What the
+///   site says is the plugin's to report, with the [[Reason]] that fits best.
+///
+/// Test a plugin with [[play]]. `sample_tests.blood` is a whole plugin with its tests.
+///
+/// For the app: [[Run]] takes one job through a plugin and decides what is allowed. [[Worker]] runs
+/// the plugin's function in another process, where [[serve]] is the whole program.
 namespace bd.plugin
 
-/// Placeholder for the plugin package. Real items arrive with their tasks.
-pub fn placeholder() -> bool {
-    true
+/// What the app must know of a plugin before it runs any of its code. It is a constant, so the
+/// compiler works it out and a plugin cannot do anything here.
+@derive(std.Eq, std.Show)
+pub struct Manifest {
+    /// The package's name without `bd.plugins.`.
+    pub id: str
+    /// The name to show.
+    pub name: str
+    /// The hosts whose links it takes, with their subdomains. Empty for a service that takes links to
+    /// other hosts, which it lists itself when asked to [[Task.ListHosts]].
+    pub links: Vec<str> = []
+    /// The hosts that its requests may go to, as `host` or `host:port`. Subdomains are not included.
+    /// Secrets and cookies go to these hosts only.
+    pub hosts: Vec<str>
+    /// The ways to sign in, the best one first. Empty if it has no accounts.
+    pub sign_in: Vec<SignInWay> = []
+    /// Lets secrets go over `http`. Only for the fake host in tests.
+    pub plain_http: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub enum SignInWay {
+    /// The user types these. Each becomes a secret with the field's name.
+    Form { fields: Vec<SignInField> }
+    /// The user enters a code on the service's page. The plugin gets no secrets at first, and shows
+    /// the code with [[Step.ShowCode]].
+    Code
+}
+
+@derive(std.Eq, std.Show)
+pub struct SignInField {
+    /// The secret's name, such as `password`.
+    pub secret: str
+    pub label: str
+    /// Whether the value is hidden while the user types, and taken out of what the plugin gets. Turn it
+    /// off only for a user name.
+    pub hidden: bool = true
+}
+
+/// An entry of the registry. A function that needs any access cannot be stored in `step`, so the
+/// compiler refuses such a plugin.
+pub struct Plugin {
+    pub manifest: Manifest
+    pub step: fn(Call) -> Step
 }

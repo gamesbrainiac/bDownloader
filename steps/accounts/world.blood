@@ -2,9 +2,10 @@ namespace acceptance.steps.accounts
 
 /// The state shared by the steps of the accounts suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub protected: ProtectedWorld
+}
 
 pub fn World.new() -> World {
-    World {}
+    World { protected: ProtectedWorld.new() }
 }

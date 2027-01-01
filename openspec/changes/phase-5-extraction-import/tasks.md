@@ -7,8 +7,8 @@
 
 ## 2. Extraction
 
-- [ ] 2.1 [model:sonnet] [after:1.1] Unpack zip and tar formats through a staging folder. Cover "Harmful archives"; verify: those scenarios pass, and container tests pass with harmful samples
-- [ ] 2.2 [model:sonnet] [after:2.1] Run 7-Zip and read its results. Cover "Passwords"; verify: those scenarios pass, and container tests pass with real 7-Zip
+- [x] 2.1 [model:sonnet] [after:1.1] Unpack zip and tar formats through a staging folder. Cover "Harmful archives"; verify: those scenarios pass, and container tests pass with harmful samples
+- [x] 2.2 [model:sonnet] [after:2.1] Run 7-Zip and read its results. Cover "Passwords"; verify: those scenarios pass, and container tests pass with real 7-Zip
 - [ ] 2.3 [model:sonnet] [after:2.2] Start unpacking when packages are complete. Cover "Automatic unpacking"; verify: those scenarios pass
 
 ## 3. Import

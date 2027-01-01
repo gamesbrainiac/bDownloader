@@ -1,0 +1,186 @@
+/// Runs a plugin against a script: the whole way of a job with the app's own rules, and without a
+/// network, a clock or a user.
+namespace bd.plugin
+
+/// What the plugin meets. Everything must happen in this order, and all of it.
+pub struct Script {
+    pub replies: Vec<Scripted> = []
+    /// What the user does with each captcha.
+    pub user: Vec<UserDoes> = []
+    /// Values in the replies that the plugin must never see, such as the tokens of a sign-in. The
+    /// job's secrets and those that the plugin has the app keep are always checked.
+    pub private: Vec<str> = []
+}
+
+/// One request and its answer.
+pub struct Scripted {
+    /// As it is sent, with the secrets in it: `GET https://api.test/file?id=1`.
+    pub request: str
+    pub response: Response
+}
+
+/// A scripted request that gets this text.
+pub fn reply(request: str, status: u16, body: str) -> Scripted {
+    Scripted { request: request.clone(), response: Response { status, body: std.bytes.of_str(body) } }
+}
+
+/// A scripted request that is sent somewhere else.
+pub fn reply_redirect(request: str, to: str) -> Scripted {
+    let headers: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: to.clone() }]
+    Scripted { request: request.clone(), response: Response { status: 302, headers } }
+}
+
+@derive(std.Eq, std.Show)
+pub enum UserDoes {
+    Types { text: str }
+    Clicks { x: u64, y: u64 }
+    /// Nothing, until the captcha is no longer valid.
+    TooLate
+}
+
+/// What happened, for the test to check.
+pub struct Played {
+    pub outcome: Outcome
+    pub sent: Vec<Sent>
+    /// What the user saw while nothing else happened, in order: `wait 30`, `not ready 40% 10`,
+    /// `code AB-12 https://example.test/device 5`, `captcha text`, `captcha click`.
+    pub shown: Vec<str>
+    /// The secrets at the end, such as new ones after `SignIn`.
+    pub secrets: Vec<Secret>
+}
+
+@derive(std.Eq, std.Show)
+pub struct Sent {
+    /// As in [[Scripted]].
+    pub request: str
+    pub headers: Vec<bd.consent.Header>
+    pub body: str
+}
+
+/// The header that was sent with this name.
+pub fn Sent.header(sent: Sent, name: str) -> Option<str> {
+    for header in sent.headers {
+        if std.text.eq_ignore_ascii_case(header.name, name) { return .Some(header.value.clone()) }
+    }
+    .None
+}
+
+/// The value of a secret at the end, for a comparison in a test.
+pub fn Played.secret(played: Played, name: str) -> Option<str> {
+    for known in played.secrets {
+        if known.name == name { return .Some(known.value.expose().to_owned()) }
+    }
+    .None
+}
+
+@derive(std.Eq, std.Show)
+pub enum ScriptError {
+    /// The plugin made another request than the script says, or one more.
+    Unexpected { got: str, want: str }
+    /// The run ended before this was used.
+    Unused { what: str }
+    /// The plugin showed a captcha, but the script has no fitting answer.
+    NoUserAnswer
+    /// The plugin got a secret's value. Use [[Keep]] for a secret in an answer.
+    SecretSeen { call: u64 }
+}
+
+/// Runs the plugin's function here. Each call and step is also written and read as JSON.
+pub fn play(plugin: Plugin, move job: Job, script: Script) -> Played fails { ScriptError } {
+    play_with(plugin.manifest, move job, script) { call =>
+        let crossed: Option<Step> = try cross(plugin, call)
+        match crossed {
+            .Some(step) => .Ok(step.clone()),
+            .None => .Err(.BadMessage),
+        }
+    }?
+}
+
+fn cross(plugin: Plugin, call: Call) -> Step fails { std.json.Bad } {
+    let step = plugin.step
+    let arrived = std.json.decode<Call>(std.json.encode(call))?
+    std.json.decode<Step>(std.json.encode(step(arrived).clone()))?
+}
+
+/// The same with another way to get a step, such as [[Worker.step]].
+pub fn play_with(
+    manifest: Manifest,
+    move job: Job,
+    script: Script,
+    ask: |Call| -> Result<Step, Fault>,
+) -> Played fails { ScriptError } {
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin(manifest.id, manifest.hosts)
+    if job.account != "" { gate.add_account(job.account, manifest.hosts) }
+    if job.task is .Download { url } { gate.add_link(job.link, url) }
+    let run = Run.new(manifest.clone(), move job)
+    let sent: Vec<Sent> = []
+    let shown: Vec<str> = []
+    let calls: u64 = 0
+    let users: u64 = 0
+    let next = run.start()
+    while true {
+        next = match move next {
+            .Call { call } => {
+                calls += 1
+                if sees_secret(call, run.secrets(), script.private) { fail .SecretSeen { call: calls } }
+                run.stepped(mut gate, ask(call))
+            }
+            .Send { send } => {
+                let method = if send.body is .Some(_) { "POST" } else { "GET" }
+                let line = "$method ${send.permit.url()}"
+                let at = sent.len()
+                if at >= script.replies.len() { fail .Unexpected { got: line, want: "nothing" } }
+                if script.replies[at].request != line {
+                    fail .Unexpected { got: line, want: script.replies[at].request.clone() }
+                }
+                sent.push(Sent { request: line, headers: send.headers, body: send.body ?? "" })
+                run.received(mut gate, script.replies[at].response.clone())
+            }
+            .Wait { seconds, why } => {
+                shown.push(match why {
+                    .Site => "wait $seconds",
+                    .NotReady { percent: .Some(percent) } => "not ready $percent% $seconds",
+                    .NotReady { percent: .None } => "not ready $seconds",
+                })
+                run.waited()
+            }
+            .ShowCode { page, code, seconds } => {
+                shown.push("code $code $page $seconds")
+                run.waited()
+            }
+            .Captcha { kind, .. } => {
+                shown.push(if kind == .Text { "captcha text" } else { "captcha click" })
+                let .Some(does) = script.user.get_cloned(users) else { fail .NoUserAnswer }
+                users += 1
+                match does {
+                    .Types { text } if kind == .Text => run.typed(text),
+                    .Clicks { x, y } if kind == .Click => run.clicked(x, y),
+                    .TooLate => run.captcha_expired(),
+                    _ => fail .NoUserAnswer,
+                }
+            }
+            .Done { outcome } => {
+                if sent.len() < script.replies.len() {
+                    fail .Unused { what: script.replies[sent.len()].request.clone() }
+                }
+                if users < script.user.len() { fail .Unused { what: "an answer of the user" } }
+                return Played { outcome, sent, shown, secrets: run.secrets() }
+            }
+        }
+    }
+    fail .NoUserAnswer
+}
+
+fn sees_secret(call: Call, secrets: Vec<Secret>, private: Vec<str>) -> bool {
+    let .Answered { answer } = call.event else { return false }
+    let values = private.clone()
+    for known in secrets {
+        if known.hidden { values.push(known.value.expose().to_owned()) }
+    }
+    for value in values {
+        if answer.body.contains(value) || answer.url.contains(value) { return true }
+        for header in answer.headers { if header.value.contains(value) { return true } }
+    }
+    false
+}

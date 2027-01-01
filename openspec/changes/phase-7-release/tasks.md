@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] 1.1 [model:sonnet] [after:phase-6-desktop-app#4.2] Build libcurl from a pinned source with the smallest set of features, and check it for known problems; verify: "Known security problem in libcurl" passes
+- [ ] 1.1 [model:sonnet] [after:phase-2-engine#3.2] Build libcurl from a pinned source with the smallest set of features, and check it for known problems; verify: "Known security problem in libcurl" passes
 - [ ] 1.2 [model:sonnet] [after:1.1] Build the Linux archives in Docker with licences. Cover the rest of "Archives"; verify: those scenarios pass in empty containers on both architectures
 - [ ] 1.3 [model:sonnet] [after:1.1] Write the release job for macOS, with optional signing; verify: a run by hand builds an archive that starts
 - [ ] 1.4 [model:sonnet] [after:phase-6-desktop-app#4.2] Add the update check. Cover "Update check by choice"; verify: those scenarios pass
@@ -11,5 +11,5 @@
 - [ ] 1.9 [model:opus] [after:1.8] Run the benchmark in full, check the numbers for unfair setups, and write `docs/benchmarks.md` with a chart for each case; verify: a second full run gives medians within 10%, or the report says which do not
 - [x] 1.10 [model:opus] [after:-] Write the website in `site/`. Cover "Feature showcase", "Private website" and "Usable by everyone" with Node tests in a real browser; verify: those scenarios pass
 - [x] 1.11 [model:sonnet] [after:-] Write the packaging scripts for every installer in `packaging/` with a stand-in program, `installers.yml` and `pages.yml`, and extend `tools/workflows.mjs` to check them. Cover "Installers are not published by CI"; verify: that scenario passes, and the `.deb`, `.rpm` and AppImage of the stand-in install, start and go away in empty containers
-- [ ] 1.12 [model:opus] [after:1.11,phase-2-engine#3.2] Try Windows on a GitHub runner: build and unit test every package, and open a window. Record what each part needs in `docs/findings/windows.md`; verify: every claim links to a run
+- [x] 1.12 [model:opus] [after:1.11,phase-2-engine#3.2] Try Windows on a GitHub runner: build and unit test every package, and open a window. Record what each part needs in `docs/findings/windows.md`; verify: every claim links to a run
 - [ ] 1.13 [model:opus] [after:1.12,phase-6-desktop-app#4.2] Write the Windows versions of the parts that need one, and build the experimental installer. Cover "Experimental platform"; verify: that scenario passes, and the installed app downloads a file on the runner

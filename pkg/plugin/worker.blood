@@ -1,0 +1,109 @@
+namespace bd.plugin
+
+/// How long a plugin may take for one step.
+pub const STEP_SECONDS: u64 = 5
+
+/// The process that runs plugins. It starts with the first call, and again after a fault.
+///
+/// It takes one call at a time. Close it with [[Worker.stop]].
+pub linear struct Worker {
+    priv command: std.sys.Command
+    /// None or one.
+    priv running: Vec<std.sys.IoChild>
+    priv next_id: u64
+}
+
+/// A worker that runs `program`, by its full path, with `args`. That program calls [[serve]] and
+/// does nothing else. It gets an empty environment.
+///
+/// `memory` is the most address space that it may have, in bytes. Where the system
+/// cannot set this limit, only macOS goes on without it.
+pub fn Worker.new(program: str, args: Vec<str>, memory: u64) -> Worker {
+    let command = std.sys.command("/bin/sh")
+    std.sys.arg(mut command, "-c")
+    std.sys.arg(mut command, "ulimit -v \"$1\" 2>/dev/null || [ \"$(uname)\" = Darwin ] || exit 1; shift; exec \"$@\"")
+    std.sys.arg(mut command, "sh")
+    std.sys.arg(mut command, "${memory / 1024}")
+    std.sys.arg(mut command, program)
+    for arg in args { std.sys.arg(mut command, arg) }
+    command.env = .Some([])
+    Worker { command, running: Vec.new_linear<std.sys.IoChild>(), next_id: 1 }
+}
+
+/// Runs one step of a plugin. After a fault the process is gone, and the next call starts another.
+pub fn Worker.step(mut w: Worker, plugin: str, call: Call) -> Result<Step, Fault>
+needs { std.sys.Process, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + STEP_SECONDS * 1_000_000_000
+    let id = w.next_id
+    w.next_id += 1
+    let line = "${std.json.encode(Question { id, plugin: plugin.clone(), call: call.clone() })}\n"
+    let .Some(child) = w.take() else { return .Err(.NotStarted) }
+    let result = exchange(mut child, id, line, deadline)
+    if result.is_ok() {
+        w.running.push_linear(move child)
+    } else {
+        child.abort()
+    }
+    result
+}
+
+/// The running process, or a new one if there is none or if it ended between two calls.
+fn Worker.take(mut w: Worker) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    if w.running.len_linear() > 0 {
+        let child = w.running.pop_linear() catch { NotFound {} => return .None }
+        let exit: Option<std.sys.Exit> = child.try_wait() catch { std.sys.IoError { .. } => .Some(.Unknown) }
+        if exit is .None { return .Some(move child) }
+        child.abort()
+    }
+    let options = std.sys.SpawnOptions.piped()
+    // What a crash prints can hold parts of a page, so nobody reads it.
+    options.stderr = .Null
+    let child = std.sys.spawn_io(w.command, options) catch { std.sys.IoError { .. } => return .None }
+    .Some(move child)
+}
+
+/// Sends one line and reads one line, both before the deadline.
+fn exchange(mut child: std.sys.IoChild, id: u64, line: str, deadline: u64) -> Result<Step, Fault>
+needs { std.sys.Clock } {
+    let bytes = std.bytes.of_str(line)
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        if std.sys.Clock.now() >= deadline { return .Err(.NoAnswer) }
+        let wrote = child.write_some(bytes.view_of()[sent..bytes.len()]) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != .WouldBlock { return .Err(.Crashed) }
+                std.sys.Clock.sleep(std.time.nanos(200_000))
+                0
+            }
+        }
+        sent += wrote
+    }
+    let input = std.bytes.Bytes.new()
+    while true {
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .Err(.NoAnswer) }
+        let before = input.len()
+        let got = child.read_stdout_within(mut input, deadline - now) catch {
+            std.sys.IoError { kind, .. } => return .Err(if kind == .TimedOut { .NoAnswer } else { .Crashed })
+        }
+        if got == 0 { return .Err(.Crashed) }
+        if input.len() > STEP_LIMIT { return .Err(.BadMessage) }
+        for at in before..input.len() {
+            if input.view_of()[at] != '\n' { continue }
+            // There is one answer to one call, so nothing may follow it.
+            if at + 1 != input.len() { return .Err(.BadMessage) }
+            let reply = std.json.decode_bytes<Reply>(input.view_of()[0..at]) catch {
+                std.json.Bad { .. } => return .Err(.BadMessage)
+            }
+            if reply.id != id { return .Err(.BadMessage) }
+            return .Ok(reply.step)
+        }
+    }
+    .Err(.Crashed)
+}
+
+/// Ends the process.
+pub fn Worker.stop(move w: Worker) needs { std.sys.Process } {
+    let Worker { running, .. } = move w
+    for child in move running { child.abort() }
+}

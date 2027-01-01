@@ -1,0 +1,667 @@
+/// The app's side of one job: it takes what a plugin asks for, and says what to do about it.
+///
+/// Every step is untrusted. What is not allowed ends the run as `Broken`, and nothing here can trap.
+namespace bd.plugin
+
+/// The most requests for one link, with redirects and pictures.
+pub const REQUEST_LIMIT: u64 = 50
+/// The same for signing in, where the app asks every few seconds whether the user has entered a code.
+pub const SIGN_IN_REQUEST_LIMIT: u64 = 400
+/// The most steps, so that a plugin cannot go on for ever without requests.
+const STEP_COUNT_LIMIT: u64 = 1_000
+/// The longest body that a plugin gets. Read at most one byte more than this.
+pub const BODY_LIMIT: u64 = 2_097_152
+/// How often a wrong captcha is replaced.
+const WRONG_CAPTCHAS: u64 = 3
+const LONGEST_WAIT: u64 = 3_600
+const LONGEST_LIMIT: u64 = 604_800
+/// Shorter secrets are not looked for in answers, because they match ordinary text.
+const SHORTEST_SECRET: u64 = 6
+const LONGEST_MESSAGE: u64 = 300
+
+pub struct Secret {
+    pub name: str
+    pub value: std.Redacted<str>
+    /// Whether to take it out of answers. Off for a user name.
+    pub hidden: bool = true
+}
+
+/// What to run a plugin for.
+pub struct Job {
+    pub task: Task
+    /// The link's number at the gate. Only for `Download`.
+    pub link: u64 = 0
+    /// The account's name at the gate, which is not shown to the plugin. Empty to use none.
+    pub account: str = ""
+    pub secrets: Vec<Secret> = []
+}
+
+/// What the app does next. Each says which function of [[Run]] to call with the result.
+pub enum Next {
+    /// Run the plugin's function, such as with [[Worker.step]], and give the result to `stepped`.
+    Call { call: Call }
+    /// Send this, without following redirects, and give the answer to `received`. If there is no
+    /// answer, call `unreachable`.
+    Send { send: Send }
+    /// Show the time that is left, and then call `waited`.
+    Wait { seconds: u64, why: Why }
+    /// Show this until the run ends, and after this time call `waited`.
+    ShowCode { page: str, code: str, seconds: u64 }
+    /// Ask the user, and call `typed` or `clicked`. After `seconds`, call `captcha_expired` once the
+    /// user is there to see the new one. The picture is from the site, in any format.
+    Captcha { picture: Vec<u8>, kind: CaptchaKind, seconds: Option<u64> }
+    /// The run is over.
+    Done { outcome: Outcome }
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Why {
+    /// The site makes free users wait.
+    Site
+    /// The service still fetches the file.
+    NotReady { percent: Option<u64> }
+}
+
+/// A request with the secrets in it. Its URL, headers and body are never logged or shown.
+pub struct Send {
+    pub permit: bd.consent.Permit
+    /// POST if there is a body, even an empty one, and otherwise GET.
+    pub body: Option<str>
+    /// All but those that HTTP itself needs, and the cookies.
+    pub headers: Vec<bd.consent.Header>
+}
+
+/// A server's answer, as it came.
+pub struct Response {
+    pub status: u16
+    pub headers: Vec<bd.consent.Header> = []
+    pub body: Vec<u8> = []
+}
+
+@derive(std.Eq, std.Show)
+pub enum Outcome {
+    Ready { download: Download }
+    Account { account: AccountInfo }
+    /// Each is a host name that could be read, in lower case.
+    Hosts { hosts: Vec<str> }
+    /// The plugin's reason. Its texts have no secrets and no control characters.
+    Failed { reason: Reason }
+    /// The user gave the wrong answer too often.
+    CaptchaWrong
+    /// A server did not answer. This says nothing about the link or the account.
+    Unreachable
+    /// Show `plugin error`. What happened is for the log.
+    Broken { fault: Fault }
+}
+
+/// Where the file is. The URL may be good for only a short time, so do not save it.
+@derive(std.Show)
+pub struct Download {
+    pub url: std.Redacted<str>
+    /// For the host of `url` only. Leave them out after a redirect to another host.
+    pub headers: std.Redacted<Vec<bd.consent.Header>>
+    /// Whether the URL or a header holds a secret. Then ask the gate with `Account` as the reason. If not,
+    /// tell the gate about the URL with `add_page_link`, and ask with `UserLink`.
+    pub private: bool
+    /// The site's suggestion. Make it a safe file name before use.
+    pub name: Option<str>
+    pub size: Option<u64>
+    pub connections: Option<u64>
+}
+
+impl std.Eq for Download {
+    fn eq(a: Download, b: Download) -> bool {
+        a.url.expose().to_owned() == b.url.expose().to_owned() && a.headers.expose().to_owned() == b.headers.expose().to_owned()
+            && a.private == b.private && a.name == b.name && a.size == b.size && a.connections == b.connections
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub enum Fault {
+    /// A request to a host that the plugin may not use, or not with a secret.
+    NotAllowed { host: str }
+    TooManyRequests
+    TooManySteps
+    /// A step that makes no sense, such as an account at the end of a download.
+    BadStep { why: str }
+    /// The answer is longer than a plugin may get.
+    AnswerTooLong
+    /// No step within 5 seconds.
+    NoAnswer
+    /// The plugin's process ended.
+    Crashed
+    /// The plugin's process sent something that is not a step.
+    BadMessage
+    /// The plugin's process could not be started.
+    NotStarted
+    /// The app called a function of [[Run]] that does not fit what the run waits for.
+    WrongTurn
+}
+
+enum Waiting {
+    Plugin
+    Server { request: Request, url: str, then: str, captcha: Option<Shown> }
+    Time { then: str }
+    User { kind: CaptchaKind, then: str }
+    Nothing
+}
+
+@derive(Copy)
+struct Shown {
+    kind: CaptchaKind
+    seconds: Option<u64>
+}
+
+/// One job on its way through a plugin.
+///
+///     let run = bd.plugin.Run.new(manifest, job)
+///     let next = run.start()
+///     // until it is `Done`: do what `next` says, and give the result to `run`, which says what is next
+pub struct Run {
+    priv manifest: Manifest
+    priv job: Job
+    priv waiting: Waiting = .Nothing
+    priv requests: u64 = 0
+    priv steps: u64 = 0
+    priv not_ready: u64 = 0
+    priv wrong: u64 = 0
+    priv had_secrets: bool
+    priv kept: bool = false
+}
+
+/// The gate must know the plugin and the account, each with `manifest.hosts`, and the link.
+pub fn Run.new(move manifest: Manifest, move job: Job) -> Run {
+    let had_secrets = !job.secrets.is_empty()
+    Run { manifest, job, had_secrets }
+}
+
+pub fn Run.start(mut run: Run) -> Next {
+    run.call(.Start, "")
+}
+
+/// The secrets, with those that the plugin had the app keep. See [[Run.has_new_secrets]].
+pub fn Run.secrets(run: Run) -> Vec<Secret> {
+    run.job.secrets.clone()
+}
+
+/// Whether `SignIn` brought new secrets. Save them when it ends in `Account`. If it renewed a session,
+/// save them however it ends, because the old ones may not work any more.
+pub fn Run.has_new_secrets(run: Run) -> bool {
+    run.kept
+}
+
+fn Run.call(mut run: Run, move event: Event, then: str) -> Next {
+    run.waiting = .Plugin
+    let names: Vec<str> = []
+    for known in run.job.secrets { names.push(known.name.clone()) }
+    .Call { call: Call { task: run.job.task.clone(), event, then: then.clone(), secrets: names } }
+}
+
+fn Run.done(mut run: Run, move outcome: Outcome) -> Next {
+    run.waiting = .Nothing
+    .Done { outcome }
+}
+
+fn Run.broken(mut run: Run, move fault: Fault) -> Next {
+    run.done(.Broken { fault })
+}
+
+/// Takes the plugin's step, or why there is none.
+pub fn Run.stepped(mut run: Run, mut gate: bd.consent.Gate, move result: Result<Step, Fault>) -> Next {
+    if !(run.waiting is .Plugin) { return run.broken(.WrongTurn) }
+    match move result {
+        .Err(fault) => run.broken(move fault),
+        .Ok(step) => run.take(mut gate, move step) catch { fault => run.broken(move fault) },
+    }
+}
+
+fn bad(why: str) -> Fault { .BadStep { why: why.clone() } }
+
+fn Run.take(mut run: Run, mut gate: bd.consent.Gate, move step: Step) -> Next fails { Fault } {
+    run.steps += 1
+    if run.steps > STEP_COUNT_LIMIT { fail .TooManySteps }
+    match move step {
+        .Ask { request, then } => run.send(mut gate, move request, then, .None)?,
+        .Wait { seconds, then } => {
+            if seconds > LONGEST_WAIT { fail bad("a wait of $seconds seconds") }
+            run.waiting = .Time { then }
+            .Wait { seconds: std.num.max(seconds, 1), why: .Site }
+        }
+        .NotReady { percent, seconds, then } => {
+            if !(run.job.task is .Download { .. }) { fail bad("not ready outside a download") }
+            let least = std.num.min(10 + 2 * run.not_ready * run.not_ready, 900)
+            run.not_ready += 1
+            run.waiting = .Time { then }
+            let shown: Option<u64> = if percent is .Some(p) { .Some(std.num.min(p, 100)) } else { .None }
+            .Wait { seconds: std.num.clamp(seconds, least, LONGEST_WAIT), why: .NotReady { percent: shown } }
+        }
+        .ShowCode { page, code, seconds, then } => {
+            if run.job.task != .SignIn || run.had_secrets { fail bad("a code that nobody asked for") }
+            let url = parse(page)?
+            if url.scheme != "https" || !run.declares(url) || url.userinfo != "" {
+                fail .NotAllowed { host: url.host.clone() }
+            }
+            run.waiting = .Time { then }
+            .ShowCode { page: url.text.clone(), code: clean(code), seconds: std.num.clamp(seconds, 1, 60) }
+        }
+        .Captcha { picture, kind, wrong, seconds, then } => {
+            if !(run.job.task is .Download { .. }) && run.job.task != .SignIn {
+                fail bad("a captcha that nobody waits for")
+            }
+            if picture.keep.len() > 0 { fail bad("secrets in a picture") }
+            if wrong {
+                run.wrong += 1
+                if run.wrong > WRONG_CAPTCHAS { return run.done(.CaptchaWrong) }
+            }
+            run.send(mut gate, move picture, then, .Some(Shown { kind, seconds }))?
+        }
+        .Ready { file } => {
+            if !(run.job.task is .Download { .. }) { fail bad("a file outside a download") }
+            let download = run.download(move file)?
+            run.done(.Ready { download })
+        }
+        .Account { account } => {
+            if run.job.task != .SignIn && run.job.task != .CheckAccount { fail bad("an account from another task") }
+            account.kind = run.show(account.kind)
+            run.done(.Account { account })
+        }
+        .Hosts { hosts } => {
+            if run.job.task != .ListHosts { fail bad("hosts from another task") }
+            let known: Vec<str> = []
+            for host in hosts {
+                let url: Option<std.url.Url> = try std.url.parse("https://$host/")
+                if url is .Some(u) && u.userinfo == "" && u.path == "/" && u.host.contains(".") {
+                    known.push(u.host.clone())
+                }
+            }
+            run.done(.Hosts { hosts: known })
+        }
+        .Failed { reason } => {
+            let reason = run.reason(move reason)
+            run.done(.Failed { reason })
+        }
+    }
+}
+
+fn parse(url: str) -> std.url.Url fails { Fault } {
+    let parsed = try { std.url.parse(url)? } catch { _ => fail bad("an address that cannot be read") }
+    if (parsed.scheme != "http" && parsed.scheme != "https") || parsed.host == "" {
+        fail bad("an address that is not on the web")
+    }
+    parsed
+}
+
+/// Whether the address is on a host of the manifest.
+fn Run.declares(run: Run, url: std.url.Url) -> bool {
+    for host in run.manifest.hosts {
+        let declared: Option<std.url.Url> = try std.url.parse("${url.scheme}://$host/")
+        if declared is .Some(d) && d.host == url.host && d.port == url.port { return true }
+    }
+    false
+}
+
+/// A request with its values filled in.
+struct Filled {
+    url: str
+    headers: Vec<bd.consent.Header>
+    body: Option<str>
+    private: bool
+}
+
+fn Run.fill(run: Run, value: Value, mut private: bool) -> str fails { Fault } {
+    match value {
+        .Text { text } => text.clone(),
+        .Secret { name, before } => {
+            for known in run.job.secrets {
+                if known.name == name {
+                    private = true
+                    return "$before${known.value.expose()}"
+                }
+            }
+            fail bad("there is no secret with this name: ${clean(name)}")
+        }
+    }
+}
+
+fn Run.filled(run: Run, request: Request) -> Filled fails { Fault } {
+    let private = false
+    let url = parse(request.url)?.text.clone()
+    for field in request.query {
+        let longer = ""
+        std.url.push_with_query(mut longer, url, field.name, run.fill(field.value, mut private)?, .Percent)
+        url = longer
+    }
+    let headers: Vec<bd.consent.Header> = []
+    for field in request.headers {
+        let value = run.fill(field.value, mut private)?
+        if !header_allowed(field.name) || !header_value(value) { fail bad("a header that is not allowed") }
+        headers.push(bd.consent.Header { name: field.name.clone(), value })
+    }
+    let body: Option<str> = match request.body {
+        .None => .None,
+        .Form { fields } => {
+            let form = ""
+            for field in fields {
+                if !form.is_empty() { form.push("&") }
+                std.url.encode_form(mut form, field.name)
+                form.push("=")
+                std.url.encode_form(mut form, run.fill(field.value, mut private)?)
+            }
+            headers.push(bd.consent.Header { name: "Content-Type", value: "application/x-www-form-urlencoded" })
+            .Some(form)
+        }
+        .Json { fields } => {
+            let json = "{"
+            for field in fields {
+                if json.len() > 1 { json.push(",") }
+                json.push("${std.json.encode(field.name)}:${std.json.encode(run.fill(field.value, mut private)?)}")
+            }
+            json.push("}")
+            headers.push(bd.consent.Header { name: "Content-Type", value: "application/json" })
+            .Some(json)
+        }
+    }
+    let target = parse(url)?
+    if private && !run.manifest.plain_http && target.scheme != "https" {
+        fail .NotAllowed { host: target.host.clone() }
+    }
+    Filled { url, headers, body, private }
+}
+
+fn header_allowed(name: str) -> bool {
+    for byte in std.bytes.of_str(name) {
+        if !std.text.is_ascii_alnum(byte) && byte != '-' { return false }
+    }
+    let lower = std.text.ascii_lower_str(name)
+    let known: Vec<str> = ["accept", "authorization", "origin", "referer"]
+    known.contains(lower) || lower.starts_with("x-")
+}
+
+fn header_value(value: str) -> bool {
+    for byte in std.bytes.of_str(value) {
+        if byte < ' ' || byte == 127 { return false }
+    }
+    true
+}
+
+/// Asks the gate about a request. The account is the reason if a secret goes along or there is no link.
+fn Run.send(
+    mut run: Run,
+    mut gate: bd.consent.Gate,
+    move request: Request,
+    then: str,
+    captcha: Option<Shown>,
+) -> Next fails { Fault } {
+    let most = if run.job.task == .SignIn { SIGN_IN_REQUEST_LIMIT } else { REQUEST_LIMIT }
+    run.requests += 1
+    if run.requests > most { fail .TooManyRequests }
+    if run.job.task != .SignIn && request.keep.len() > 0 { fail bad("only signing in brings secrets") }
+    let filled = run.filled(request)?
+    let target = parse(filled.url)?
+    let reason: bd.consent.Reason = match run.job.task {
+        .Download { url } if !filled.private => .Plugin {
+            plugin: run.manifest.id.clone(),
+            link: run.job.link,
+            url: url.clone(),
+        },
+        _ => .Account { account: run.job.account.clone() },
+    }
+    let permit = gate.permit(move reason, filled.url) catch {
+        _ => fail .NotAllowed { host: target.host.clone() }
+    }
+    let headers: Vec<bd.consent.Header> = []
+    for standard in bd.consent.default_headers(permit) {
+        let replaced = false
+        for own in filled.headers {
+            if std.text.eq_ignore_ascii_case(own.name, standard.name) { replaced = true }
+        }
+        if !replaced { headers.push(standard.clone()) }
+    }
+    for own in filled.headers { headers.push(own.clone()) }
+    // The plugin knows this address, and not the one with the secrets in its query.
+    let url = parse(request.url)?.text.clone()
+    run.waiting = .Server { request, url, then: then.clone(), captcha }
+    .Send { send: Send { permit, body: filled.body, headers } }
+}
+
+/// Takes the answer to a `Send`.
+pub fn Run.received(mut run: Run, mut gate: bd.consent.Gate, move response: Response) -> Next {
+    run.answered(mut gate, move response) catch { fault => run.broken(move fault) }
+}
+
+fn Run.answered(mut run: Run, mut gate: bd.consent.Gate, move response: Response) -> Next fails { Fault } {
+    let .Server { request, url, then, captcha } = run.waiting.clone() else { fail .WrongTurn }
+    if response.body.len() > BODY_LIMIT { fail .AnswerTooLong }
+    let headers: Vec<Header> = []
+    for header in response.headers {
+        let name = std.text.ascii_lower_str(header.name)
+        if name == "set-cookie" || name == "set-cookie2" { continue }
+        let value = header.value.clone()
+        if name == "location" {
+            let absolute: Option<std.url.Url> = try std.url.resolve(url, value)
+            if absolute is .Some(to) { value = to.text.clone() }
+        }
+        headers.push(Header { name: header.name.clone(), value })
+    }
+    let answer = Answer { status: response.status, url, headers }
+    let redirects: Vec<u16> = [301, 302, 303, 307, 308]
+    if request.follow && redirects.contains(response.status) {
+        if answer.header("Location") is .Some(to) {
+            if redirected(request, response.status, to) is .Some(again) {
+                let requests = run.requests
+                let next = try { run.send(mut gate, move again, then, captcha)? } catch {
+                    // Another place: the plugin gets the address instead.
+                    Fault.NotAllowed { host } => {
+                        if captcha is .Some(_) { fail .NotAllowed { host } }
+                        run.requests = requests
+                        run.hide(mut answer)
+                        return run.call(.Answered { answer }, then)
+                    }
+                    other => fail other
+                }
+                return next
+            }
+        }
+    }
+    if captcha is .Some(shown) {
+        if response.status != 200 || response.body.is_empty() {
+            return run.done(.Failed { reason: .OutOfDate { missing: "the captcha's picture" } })
+        }
+        run.waiting = .User { kind: shown.kind, then }
+        return .Captcha { picture: response.body, kind: shown.kind, seconds: shown.seconds }
+    }
+    answer.body = std.text.from_utf8_lossy(response.body)
+    run.keep(request.keep, answer.body)?
+    run.hide(mut answer)
+    run.call(.Answered { answer }, then)
+}
+
+/// The request to send after a redirect, if it can be followed. Another host gets no headers, secrets or
+/// body of the first one.
+fn redirected(request: Request, status: u16, to: str) -> Option<Request> {
+    let target: Option<std.url.Url> = try std.url.parse(to)
+    let .Some(url) = target else { return .None }
+    let again = Request { url: url.text.clone(), keep: request.keep.clone() }
+    // A POST stays one only for 307 and 308.
+    let same_body = status == 307 || status == 308 || request.body == .None
+    if same_origin(request.url, url) {
+        again.headers = request.headers.clone()
+        if same_body { again.body = request.body.clone() }
+        return .Some(again)
+    }
+    if same_body && request.body != .None { return .None }
+    .Some(again)
+}
+
+fn same_origin(first: str, second: std.url.Url) -> bool {
+    let parsed: Option<std.url.Url> = try std.url.parse(first)
+    let .Some(url) = parsed else { return false }
+    url.scheme == second.scheme && url.host == second.host && url.port == second.port
+}
+
+/// Moves secrets from an answer into the job.
+fn Run.keep(mut run: Run, keep: Vec<Keep>, body: str) fails { Fault } {
+    if keep.is_empty() { return }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(body)
+    let .Some(json) = parsed else { return }
+    for wanted in keep {
+        let .Some(value) = at_path(json, wanted.path) else { continue }
+        if value.len() < SHORTEST_SECRET { fail bad("a secret that is too short to protect") }
+        let fresh = Secret { name: wanted.secret.clone(), value: std.Redacted.new(value) }
+        let found = false
+        for known in mut run.job.secrets {
+            if known.name == fresh.name {
+                known = fresh.clone()
+                found = true
+            }
+        }
+        if !found { run.job.secrets.push(fresh) }
+        run.kept = true
+    }
+}
+
+fn at_path(json: std.json.Value, path: str) -> Option<str> {
+    let here = json.clone()
+    for key in path.split(".") {
+        let .Some(next) = here.get_view(key) else { return .None }
+        here = next.to_owned()
+    }
+    here.as_str()
+}
+
+/// Puts `(secret)` in the place of every secret in an answer.
+fn Run.hide(run: Run, mut answer: Answer) {
+    answer.url = run.without_secrets(answer.url)
+    for header in mut answer.headers { header.value = run.without_secrets(header.value) }
+    let text = answer.body.trim()
+    if text.starts_with("{") || text.starts_with("[") {
+        // A string in JSON can be written in many ways, so look at what it means.
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+        if parsed is .Some(json) {
+            let hidden = run.json_without_secrets(json)
+            if hidden != json { answer.body = hidden.encode() }
+        }
+    }
+    answer.body = run.without_secrets(answer.body)
+}
+
+fn Run.without_secrets(run: Run, given: str) -> str {
+    let out = given.clone()
+    for known in run.job.secrets {
+        let value = known.value.expose().to_owned()
+        if !known.hidden || value.len() < SHORTEST_SECRET { continue }
+        let percent = ""
+        std.url.encode_component(mut percent, value)
+        let form = ""
+        std.url.encode_form(mut form, value)
+        for written in [value, percent, form] {
+            if out.contains(written) { out = out.replace(written, "(secret)") }
+        }
+    }
+    out
+}
+
+fn Run.json_without_secrets(run: Run, json: std.json.Value) -> std.json.Value {
+    match json {
+        .Str { value } => .Str { value: run.without_secrets(value) },
+        .List { items } => {
+            let all: Vec<std.json.Value> = []
+            for i in 0..items.len() { all.push(run.json_without_secrets(items[i])) }
+            .List { items: all.items }
+        }
+        .Object { keys, values } => {
+            let names: Vec<str> = []
+            for i in 0..keys.len() { names.push(run.without_secrets(keys[i])) }
+            let all: Vec<std.json.Value> = []
+            for i in 0..values.len() { all.push(run.json_without_secrets(values[i])) }
+            .Object { keys: names.items, values: all.items }
+        }
+        _ => json.clone(),
+    }
+}
+
+/// There was no answer to a `Send`: no connection, or it broke.
+pub fn Run.unreachable(mut run: Run) -> Next {
+    if !(run.waiting is .Server { .. }) { return run.broken(.WrongTurn) }
+    run.done(.Unreachable)
+}
+
+/// The time of a `Wait` or `ShowCode` is over.
+pub fn Run.waited(mut run: Run) -> Next {
+    let .Time { then } = run.waiting.clone() else { return run.broken(.WrongTurn) }
+    run.call(.Waited, then)
+}
+
+pub fn Run.typed(mut run: Run, text: str) -> Next {
+    let .User { kind: .Text, then } = run.waiting.clone() else { return run.broken(.WrongTurn) }
+    run.call(.Typed { text: text.clone() }, then)
+}
+
+/// In the picture's own pixels, from its top left corner.
+pub fn Run.clicked(mut run: Run, x: u64, y: u64) -> Next {
+    let .User { kind: .Click, then } = run.waiting.clone() else { return run.broken(.WrongTurn) }
+    run.call(.Clicked { x, y }, then)
+}
+
+pub fn Run.captcha_expired(mut run: Run) -> Next {
+    let .User { then, .. } = run.waiting.clone() else { return run.broken(.WrongTurn) }
+    run.call(.CaptchaExpired, then)
+}
+
+fn Run.download(run: Run, move file: File) -> Download fails { Fault } {
+    if file.request.body != .None || file.request.keep.len() > 0 { fail bad("a file link with a body") }
+    let filled = run.filled(file.request)?
+    let url = parse(filled.url)?
+    if url.userinfo != "" { fail bad("a file link with a login") }
+    if (filled.private || filled.headers.len() > 0) && !run.declares(url) {
+        fail .NotAllowed { host: url.host.clone() }
+    }
+    if file.connections is .Some(0) { fail bad("a file that allows no connection") }
+    let name: Option<str> = match file.name {
+        .Some(given) => {
+            let shown = clean(given)
+            if shown.is_empty() { .None } else { .Some(shown) }
+        }
+        .None => .None,
+    }
+    Download {
+        url: std.Redacted.new(filled.url),
+        headers: std.Redacted.new(filled.headers),
+        private: filled.private,
+        name,
+        size: if file.size == .Some(0) { .None } else { file.size },
+        connections: file.connections,
+    }
+}
+
+/// The reason with texts that can be shown and times that are not absurd.
+fn Run.reason(run: Run, move reason: Reason) -> Reason {
+    match move reason {
+        .WrongLogin { message } => .WrongLogin { message: run.show(message) },
+        .NotSupported { message } => .NotSupported { message: run.show(message) },
+        .TryLater { message } => .TryLater { message: run.show(message) },
+        .Refused { message } => .Refused { message: run.show(message) },
+        .OutOfDate { missing } => .OutOfDate { missing: run.show(missing) },
+        .TrafficUsedUp { seconds } => .TrafficUsedUp { seconds: limited(seconds) },
+        .Limit { seconds } => .Limit { seconds: limited(seconds) },
+        .TooManyRequests { seconds } => .TooManyRequests { seconds: limited(seconds) },
+        other => other,
+    }
+}
+
+fn limited(seconds: Option<u64>) -> Option<u64> {
+    if seconds is .Some(s) { .Some(std.num.min(s, LONGEST_LIMIT)) } else { .None }
+}
+
+fn Run.show(run: Run, message: str) -> str {
+    clean(run.without_secrets(message))
+}
+
+/// At most 300 bytes, on one line, without characters that hide or reorder text.
+fn clean(message: str) -> str {
+    let out = ""
+    for char: u32 in message[0..message.floor_char_boundary(LONGEST_MESSAGE)].chars() {
+        out.push_char(if std.text.is_term_hazard(char) { std.text.Char(32) } else { std.text.Char(char) })
+    }
+    out.trim().clone()
+}

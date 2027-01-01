@@ -1,0 +1,36 @@
+namespace acceptance.steps.site_plugins
+
+/// A plugin step for a plugin that is only chosen and never run.
+fn not_run(call: bd.plugin.Call) -> bd.plugin.Step {
+    .Failed { reason: .Gone }
+}
+
+/// @given a plugin for `{word}`
+pub fn plugin_for(mut w: World, host: str) fails { haemo.Mismatch } {
+    let manifest = bd.plugin.Manifest { id: "pretend", name: "Pretend", links: [host.clone()], hosts: [host.clone()] }
+    w.plugins.push(bd.plugin.Plugin { manifest, step: not_run })
+    haemo.equal("plugins", w.plugins.len(), 1)?
+    haemo.is_true("the plugin takes the links of $host", w.plugins[0].manifest.links.contains(host))?
+}
+
+/// @when `{word}` is added
+pub fn link_added(mut w: World, url: str) {
+    let link = bd.model.Link { url: url.clone(), source: .User }
+    w.queue.add(bd.model.Download.new(bd.model.DownloadId { n: 1 }, move link))
+}
+
+/// @then that plugin handles it
+pub fn that_plugin_handles_it(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let added = w.queue.downloads().get(0) ?? fail NotFound {}
+    let chosen = bd.registry.choose(w.plugins, added.link.url)
+    let handles = if chosen is .Some(manifest) { manifest.id.clone() } else { "no plugin" }
+    haemo.equal("the plugin that handles the link", handles, w.plugins[0].manifest.id)?
+}
+
+/// @then it is treated as a direct link
+pub fn treated_as_direct(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let added = w.queue.downloads().get(0) ?? fail NotFound {}
+    let chosen = bd.registry.choose(w.plugins, added.link.url)
+    let handles = if chosen is .Some(manifest) { manifest.id.clone() } else { "no plugin" }
+    haemo.equal("the plugin that handles the link", handles, "no plugin")?
+}

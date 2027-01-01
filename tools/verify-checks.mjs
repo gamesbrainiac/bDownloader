@@ -92,6 +92,7 @@ const CHECKS = [
   // A package can give itself file access through `test_caps` or a missing `caps` line, and
   // `blood test` then runs that code. The manifest check only protects if nothing has run yet.
   command('package access', 'node', 'tools/access.mjs'),
+  command('plugin registry', 'node', 'tools/registry.mjs', '--check'),
   command('blood check', 'blood', 'check'),
   command('blood lint', 'blood', 'lint'),
   command('format', 'sh', '.githooks/format', '--all'),

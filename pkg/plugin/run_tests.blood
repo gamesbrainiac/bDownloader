@@ -1,0 +1,278 @@
+namespace bd.plugin
+
+const PAGE: str = "https://files.test/f/1"
+
+fn manifest() -> Manifest {
+    Manifest { id: "files", name: "Files", links: ["files.test"], hosts: ["files.test", "api.files.test:8443", "login.test"] }
+}
+
+fn gate() -> bd.consent.Gate {
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin("files", manifest().hosts)
+    gate.add_account("files/1", manifest().hosts)
+    gate.add_link(7, PAGE)
+    gate
+}
+
+fn key() -> Vec<Secret> {
+    [Secret { name: "key", value: std.Redacted.new("s3cr+t/key") }]
+}
+
+fn job(task: Task) -> Job {
+    Job { task: task.clone(), link: 7, account: "files/1", secrets: key() }
+}
+
+/// A download with an account that waits for the plugin's first step.
+fn downloading() -> Run {
+    let run = Run.new(manifest(), job(.Download { url: PAGE }))
+    let _ = run.start()
+    run
+}
+
+fn doing(task: Task) -> Run {
+    let run = Run.new(manifest(), job(task))
+    let _ = run.start()
+    run
+}
+
+fn get(url: str) -> Step {
+    .Ask { request: Request { url: url.clone() }, then: "x" }
+}
+
+fn with_key(url: str) -> Step {
+    .Ask { request: Request { url: url.clone(), headers: [bearer("key")] }, then: "x" }
+}
+
+/// What a new run for this task says to this step.
+fn first(task: Task, move result: Result<Step, Fault>) -> Next {
+    let gate = gate()
+    let run = doing(task)
+    run.stepped(mut gate, move result)
+}
+
+/// What goes wrong when the plugin answers with this step, or `.None`.
+fn fault(mut run: Run, move step: Step) -> Option<Fault> {
+    let gate = gate()
+    fault_of(run.stepped(mut gate, .Ok(step)))
+}
+
+fn fault_of(next: Next) -> Option<Fault> {
+    if next is .Done { outcome: .Broken { fault } } { return .Some(fault.clone()) }
+    .None
+}
+
+fn refused(host: str) -> Option<Fault> {
+    .Some(.NotAllowed { host: host.clone() })
+}
+
+test "a plugin only reaches its own hosts and the link's host" {
+    assert fault(mut downloading(), get(PAGE)) == .None
+    assert fault(mut downloading(), get("https://api.files.test:8443/x")) == .None
+    assert fault(mut downloading(), get("https://tracker.test/")) == refused("tracker.test")
+    assert fault(mut downloading(), get("https://api.files.test/x")) == refused("api.files.test")
+    assert fault(mut downloading(), get("https://www.files.test/")) == refused("www.files.test")
+    assert fault(mut downloading(), get("https://me:pw@files.test/")) == refused("files.test")
+    assert fault(mut downloading(), get("file:///etc/passwd")) is .Some(.BadStep { .. })
+}
+
+test "a secret goes neither to the link's host nor over http" {
+    let link = "https://other.test/f"
+    let gate = gate()
+    gate.add_link(8, link)
+    let run = Run.new(manifest(), Job { task: .Download { url: link.clone() }, link: 8, account: "files/1", secrets: key() })
+    let _ = run.start()
+    assert fault_of(run.stepped(mut gate, .Ok(with_key(link)))) == refused("other.test")
+    assert fault(mut downloading(), with_key(PAGE)) == .None
+    assert fault(mut downloading(), with_key("http://files.test/")) == refused("files.test")
+    let in_query: Step = .Ask { request: Request { url: "http://files.test/", query: [secret("t", "key")] }, then: "" }
+    assert fault(mut downloading(), in_query) == refused("files.test")
+}
+
+test "headers cannot change the request or carry a line break" {
+    for name in ["Cookie", "Host", "Range", "User-Agent", "Content-Length", "X-A: b", "X-A\r\nB"] {
+        let step: Step = .Ask { request: Request { url: PAGE, headers: [text(name, "v")] }, then: "" }
+        assert fault(mut downloading(), step) is .Some(.BadStep { .. })
+    }
+    let split: Step = .Ask { request: Request { url: PAGE, headers: [text("X-A", "v\r\nCookie: a=b")] }, then: "" }
+    assert fault(mut downloading(), split) is .Some(.BadStep { .. })
+}
+
+/// Sends the step and gives this answer.
+fn after(mut run: Run, mut gate: bd.consent.Gate, move step: Step, move response: Response) -> Next {
+    let _ = run.stepped(mut gate, .Ok(step))
+    run.received(mut gate, move response)
+}
+
+fn moved(status: u16, to: str) -> Response {
+    Response { status, headers: [bd.consent.Header { name: "location", value: to.clone() }] }
+}
+
+test "a redirect to another host of the plugin carries no secret, and one on the same host does" {
+    let gate = gate()
+    let run = downloading()
+    let .Send { send } = after(mut run, mut gate, with_key(PAGE), moved(302, "/f/2")) else { assert false; return }
+    assert send.permit.url() == "https://files.test/f/2"
+    assert send.headers.contains(bd.consent.Header { name: "Authorization", value: "Bearer s3cr+t/key" })
+    let .Send { send: other } = run.received(mut gate, moved(307, "https://login.test/")) else { assert false; return }
+    assert other.permit.url() == "https://login.test/"
+    for header in other.headers { assert header.name != "Authorization" }
+}
+
+test "a redirect to an unknown host is not followed, and the plugin gets its address" {
+    let gate = gate()
+    let run = downloading()
+    let .Call { call } = after(mut run, mut gate, with_key(PAGE), moved(302, "//cdn.test/x")) else { assert false; return }
+    let .Answered { answer } = call.event else { assert false; return }
+    assert answer.status == 302 && answer.header("Location") == .Some("https://cdn.test/x")
+}
+
+test "a body is not sent on to another host" {
+    let post: Step = .Ask {
+        request: Request { url: PAGE, body: .Form { fields: [secret("k", "key")] } }
+        then: ""
+    }
+    let gate = gate()
+    let next = after(mut downloading(), mut gate, post.clone(), moved(307, "https://login.test/"))
+    assert next is .Call { .. }
+    let seen = after(mut downloading(), mut gate, post, moved(303, "https://login.test/"))
+    let .Send { send } = seen else { assert false; return }
+    assert send.body == .None
+}
+
+test "the 51st request for a link is refused, with redirects" {
+    let gate = gate()
+    let run = downloading()
+    let next = run.stepped(mut gate, .Ok(get(PAGE)))
+    for _ in 1..50 {
+        assert next is .Send { .. }
+        next = run.received(mut gate, moved(302, PAGE))
+    }
+    assert next is .Send { .. }
+    assert fault_of(run.received(mut gate, moved(302, PAGE))) == .Some(.TooManyRequests)
+}
+
+test "a plugin that only waits is stopped" {
+    let gate = gate()
+    let run = downloading()
+    for _ in 0..1_000 {
+        assert run.stepped(mut gate, .Ok(.Wait { seconds: 0, then: "" })) is .Wait { seconds: 1, .. }
+        let _ = run.waited()
+    }
+    assert fault_of(run.stepped(mut gate, .Ok(.Wait { seconds: 1, then: "" }))) == .Some(.TooManySteps)
+}
+
+test "a file that is not ready is asked for less and less often" {
+    let gate = gate()
+    let run = downloading()
+    let waits: Vec<u64> = []
+    for _ in 0..40 {
+        let step: Step = .NotReady { percent: .Some(250), seconds: 0, then: "" }
+        let .Wait { seconds, why } = run.stepped(mut gate, .Ok(step)) else { assert false; return }
+        assert why == .NotReady { percent: .Some(100) }
+        waits.push(seconds)
+        let _ = run.waited()
+    }
+    assert waits[0] == 10 && waits[5] == 60 && waits[39] == 900
+}
+
+test "cookies and secrets are taken out of what the plugin gets" {
+    let gate = gate()
+    let response = Response {
+        status: 200
+        headers: [
+            bd.consent.Header { name: "Set-Cookie", value: "session=1" },
+            bd.consent.Header { name: "X-Echo", value: "s3cr+t/key" },
+        ]
+        body: std.bytes.of_str("a=s3cr%2Bt%2Fkey b=s3cr+t/key")
+    }
+    let next = after(mut downloading(), mut gate, with_key(PAGE), move response)
+    let .Call { call } = next else { assert false; return }
+    let .Answered { answer } = call.event else { assert false; return }
+    assert answer.headers == [Header { name: "X-Echo", value: "(secret)" }]
+    assert answer.body == "a=(secret) b=(secret)"
+    let json = Response { status: 200, body: std.bytes.of_str("{\"n\":1.50,\"k\":[\"s3cr\\u002bt\\/key\"]}") }
+    let .Call { call: second } = after(mut downloading(), mut gate, with_key(PAGE), move json) else { assert false; return }
+    let .Answered { answer: hidden } = second.event else { assert false; return }
+    assert hidden.body == "{\"n\":1.50,\"k\":[\"(secret)\"]}"
+}
+
+test "the file's link may be anywhere, but without secrets" {
+    let next = first(.Download { url: PAGE }, .Ok(.Ready { file: File { request: Request { url: "https://cdn.test/a" }, size: .Some(0) } }))
+    let .Done { outcome: .Ready { download } } = next else { assert false; return }
+    assert download.url.expose() == "https://cdn.test/a" && !download.private && download.size == .None
+    let leak = File { request: Request { url: "https://cdn.test/a", query: [secret("k", "key")] } }
+    assert fault(mut downloading(), .Ready { file: leak }) == refused("cdn.test")
+    let own = File { request: Request { url: "https://files.test/a", query: [secret("k", "key")] } }
+    let .Done { outcome: .Ready { download: private } } = first(.Download { url: PAGE }, .Ok(.Ready { file: own })) else {
+        assert false
+        return
+    }
+    assert !"$private".contains("s3cr")
+    assert private.private && private.url.expose() == "https://files.test/a?k=s3cr%2Bt%2Fkey"
+}
+
+test "a step that belongs to another task is refused" {
+    let account: Step = .Account { account: AccountInfo { premium: true, kind: "" } }
+    assert fault(mut downloading(), account) is .Some(.BadStep { .. })
+    assert fault(mut downloading(), .Hosts { hosts: [] }) is .Some(.BadStep { .. })
+    assert fault(mut doing(.CheckAccount), .Ready { file: File { request: Request { url: PAGE } } }) is .Some(.BadStep { .. })
+    let keeps = Request { url: PAGE, keep: [Keep { path: "a", secret: "b" }] }
+    assert fault(mut downloading(), .Ask { request: keeps, then: "" }) is .Some(.BadStep { .. })
+}
+
+test "a code is only shown for a first sign-in, on a page of the service" {
+    let code: Step = .ShowCode { page: "https://login.test/device", code: "AB-1", seconds: 5, then: "" }
+    assert fault(mut doing(.SignIn), code.clone()) is .Some(.BadStep { .. })
+    let fresh = Run.new(manifest(), Job { task: .SignIn, account: "files/1" })
+    let _ = fresh.start()
+    let gate = gate()
+    let next = fresh.stepped(mut gate, .Ok(code))
+    assert next is .ShowCode { seconds: 5, .. }
+    let _ = fresh.waited()
+    let other: Step = .ShowCode { page: "https://login.test.evil.test/", code: "AB-1", seconds: 5, then: "" }
+    assert fault_of(fresh.stepped(mut gate, .Ok(other))) == refused("login.test.evil.test")
+}
+
+test "the fourth wrong captcha answer ends the run, and an expired captcha does not count" {
+    let gate = gate()
+    let run = downloading()
+    for turn in 0..6 {
+        let step: Step = .Captcha { picture: Request { url: PAGE }, kind: .Click, wrong: turn > 2, seconds: .None, then: "c" }
+        let next = after(mut run, mut gate, step, Response { status: 200, body: [1, 2] })
+        assert next is .Captcha { .. }
+        let .Call { call } = (if turn < 2 { run.captcha_expired() } else { run.clicked(3, 4) }) else { assert false; return }
+        assert call.then == "c"
+    }
+    let last: Step = .Captcha { picture: Request { url: PAGE }, kind: .Click, wrong: true, seconds: .None, then: "c" }
+    assert run.stepped(mut gate, .Ok(last)) is .Done { outcome: .CaptchaWrong }
+}
+
+test "a call out of turn, a dead server and a fault end the run" {
+    let gate = gate()
+    let early = downloading()
+    assert fault_of(early.waited()) == .Some(.WrongTurn)
+    let unasked = downloading()
+    assert fault_of(unasked.received(mut gate, Response { status: 200 })) == .Some(.WrongTurn)
+    let run = downloading()
+    let _ = run.stepped(mut gate, .Ok(get(PAGE)))
+    assert run.unreachable() is .Done { outcome: .Unreachable }
+    assert fault_of(run.stepped(mut gate, .Ok(get(PAGE)))) == .Some(.WrongTurn)
+    assert fault_of(first(.Download { url: PAGE }, .Err(.Crashed))) == .Some(.Crashed)
+    let long = Response { status: 200, body: Vec.filled(BODY_LIMIT + 1, 97) }
+    assert fault_of(after(mut downloading(), mut gate, get(PAGE), move long)) == .Some(.AnswerTooLong)
+}
+
+test "what a service says is shown on one line without secrets, and its times have a limit" {
+    let said: Step = .Failed { reason: .Refused { message: " no\n\u{202e}s3cr+t/key " } }
+    let .Done { outcome } = first(.Download { url: PAGE }, .Ok(said)) else { assert false; return }
+    assert outcome == .Failed { reason: .Refused { message: "no  (secret)" } }
+    let for_ever: Step = .Failed { reason: .Limit { seconds: .Some(std.u64.MAX) } }
+    let .Done { outcome: limit } = first(.Download { url: PAGE }, .Ok(for_ever)) else { assert false; return }
+    assert limit == .Failed { reason: .Limit { seconds: .Some(604_800) } }
+}
+
+test "only hosts that can be read are listed" {
+    let step: Step = .Hosts { hosts: ["BigHost.test", "a/b", "", "localhost", "x@y.test", "two.test"] }
+    let .Done { outcome } = first(.ListHosts, .Ok(step)) else { assert false; return }
+    assert outcome == .Hosts { hosts: ["bighost.test", "two.test"] }
+}

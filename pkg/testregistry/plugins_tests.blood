@@ -1,0 +1,9 @@
+namespace bd.testregistry
+
+// The generator reads the manifests as text. This looks at the values that the compiler made of them.
+test "only the fake host may send secrets over http" {
+    for plugin in plugins() {
+        let manifest = plugin.manifest
+        assert !manifest.plain_http || manifest.id == "fakehost"
+    }
+}

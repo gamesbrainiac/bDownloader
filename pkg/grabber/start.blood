@@ -33,7 +33,10 @@ pub fn Grabber.start_package(mut g: Grabber, id: bd.model.PackageId, mut queue: 
 }
 
 /// To be called when results of a check have been recorded. With automatic start on, moves each
-/// package whose links are all online to the download list.
+/// package whose links are all online to the download list, numbering from `first_id` on.
+///
+/// A package waits for the user if one of its links is already downloaded, or came from a web page:
+/// any page can send links, so those never start by themselves.
 pub fn Checks.start_automatically(
     c: Checks,
     mut g: Grabber,
@@ -41,5 +44,21 @@ pub fn Checks.start_automatically(
     mut queue: bd.engine.Queue,
     first_id: u64,
 ) -> Vec<Started> {
-    []
+    let started: Vec<Started> = []
+    if !settings.start_automatically { return started }
+    let next = first_id
+    for package in g.packages() {
+        let all_ready = true
+        for member in package.downloads {
+            let .Some(entry) = g.link(member) else { continue }
+            if c.state(member) != .Some(.Online) || entry.already_downloaded || !(entry.link.source is .User) {
+                all_ready = false
+            }
+        }
+        if !all_ready { continue }
+        let moved = g.start_package(package.id, mut queue, next) catch { NotFound {} => continue }
+        next += moved.package.downloads.len()
+        started.push(move moved)
+    }
+    started
 }

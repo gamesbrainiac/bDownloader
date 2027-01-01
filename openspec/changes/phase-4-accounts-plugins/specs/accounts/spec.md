@@ -70,4 +70,7 @@ Credentials SHALL be stored in the system's keychain, or in a file that only the
 #### Scenario: Not in logs or state
 - **GIVEN** an account with the password `hunter2`
 - **WHEN** it is added, used and fails
-- **THEN** `hunter2` is not in the log, the saved state or any message
+- **THEN** the log names the account, and does not have `hunter2`
+- **AND** the saved state has the download, and does not have `hunter2`
+- **AND** the user is told of the failure, and no message has `hunter2`
+- **AND** the only file with `hunter2` is the credentials file

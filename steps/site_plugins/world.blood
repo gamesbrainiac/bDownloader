@@ -2,9 +2,13 @@ namespace acceptance.steps.site_plugins
 
 /// The state shared by the steps of the site_plugins suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    /// The plugins that there are.
+    pub plugins: Vec<bd.plugin.Plugin>
+    /// The list that links are added to.
+    pub queue: bd.engine.Queue
+}
 
 pub fn World.new() -> World {
-    World {}
+    World { plugins: [], queue: bd.engine.Queue.new(bd.engine.Limits.at_once(1)) }
 }

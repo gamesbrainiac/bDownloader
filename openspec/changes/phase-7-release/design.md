@@ -12,7 +12,19 @@ Linux archives are built in Docker, on both architectures. macOS is built by the
 
 The packaging scripts take a built program, so they can be tested with a small stand-in before the app exists. `installers.yml` runs for a release tag or by hand, and stores the installers as artifacts of the run. It does not publish them: the owner does.
 
-**Windows is experimental.** Haemoglobin does not run there, and Blood calls its own support experimental. Unit tests run on the GitHub runner. The installer's name, the website and the app say "experimental". A trial comes first, because storing credentials, the command line's socket, libcurl and the worker process all need their own Windows version. If the trial shows that something cannot work, the owner decides.
+**Windows is experimental.** Haemoglobin does not run there, and Blood calls its own support experimental. Unit tests run on the GitHub runner. The installer's name, the website and the app say "experimental". The trial found nothing that cannot work ([findings](../../../docs/findings/windows.md)).
+
+### What Windows needs (task 1.13)
+| Part | Recommendation |
+|---|---|
+| Credentials | **DPAPI**, with the encrypted data in a file of `bd.secrets`. It has no useful size limit, while Credential Manager stops at 2,560 bytes for an entry, and one file is what Linux has too. Like Credential Manager, it does not protect against the user's own programs. If Windows cannot open the file any more, the app asks for the credentials again. Start from `secret.c` of the trial. |
+| Command line to app | A **named pipe** that only the user may open, as in `pipe.c` of the trial. Its name must contain the user's SID, or two users could not both run the app. The client checks who owns the pipe before it sends anything. The trial's C code blocks while it waits, so it needs a thread of its own or a version that the app can poll. |
+| libcurl shim | `InitOnceExecuteOnce` in place of `pthread_once`, and Windows' socket headers. **Blood cannot wait for curl's sockets on Windows**, so the shim waits itself with `curl_multi_poll`, at most 50 ms at a time so that cancelling stays quick. Each waiting transfer then holds a pool thread: measure this with many connections. |
+| Command line program | A second, small console program, `bdownloader-cli.exe`, because a desktop program cannot print in a console. It shares the code of the command line, and only talks to the pipe and starts the app. |
+| `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` | Put both beside the programs in the `.msi`, from Visual Studio's redistributable folder on the runner. That needs no administrator, unlike Microsoft's own installer. Check Microsoft's terms for these files first, and list them with the licences. |
+| A file that another program holds | **`bd.store` tries the rename again, for 2 seconds in all**, waiting longer each time, only on Windows and only for "permission denied". Blood gives up after about 75 ms. After that the save fails, the last good copy stays, and the next save tries again. The step that gives a finished download its name needs the same, because virus scanners open new files. Neither may run in the window's own task. |
+
+Then start `windows-trial.yml` again: the packages of phases 3 to 5 were empty in the first run.
 
 ## Website
 A static page in `site/`, without a build step, on GitHub Pages. It keeps the app's promise: no cookies, no analytics, and nothing loaded from other hosts. Its structure is inspired by product pages such as PyCharm's: a clear opening, then features one by one with a picture of each, then downloads. It uses none of their text, pictures or trademarks.

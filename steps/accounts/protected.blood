@@ -1,0 +1,226 @@
+namespace acceptance.steps.accounts
+
+/// Where the app keeps its files, and the credentials among them.
+const STATE: str = "/state"
+const CREDENTIALS: str = "/state/credentials"
+const CREDENTIALS_FILE: str = "/state/credentials/accounts"
+
+const ACCOUNT: str = "real-debrid/1"
+const PASSWORD: str = "correct horse"
+const PASSPHRASE: str = "open sesame"
+
+/// What the scenarios about stored credentials remember.
+pub struct ProtectedWorld {
+    /// The credentials as the running app has them.
+    pub vault: Option<bd.secrets.Vault>
+    /// The password of the account that the scenario is about.
+    pub password: std.Redacted<str>
+    /// Everything that the user was told.
+    pub messages: Vec<str>
+    pub log: bd.consent.Log
+}
+
+pub fn ProtectedWorld.new() -> ProtectedWorld {
+    ProtectedWorld { vault: .None, password: std.Redacted.new(""), messages: [], log: bd.consent.Log.new() }
+}
+
+/// Opens the credentials as the app does when it starts on this system, and keeps what it tells the user.
+fn open_credentials(mut w: World, os: std.os.Os) needs { std.sys.Fs } fails { haemo.Mismatch, bd.secrets.Error } {
+    let .Some(place) = bd.secrets.Place.of(os) else {
+        fail haemo.Mismatch { what: "a place for credentials", want: "one", got: "none" }
+    }
+    let opened = bd.secrets.open(place, CREDENTIALS)?
+    w.protected.messages.push(opened.vault.words())
+    for notice in opened.notices { w.protected.messages.push(notice.words()) }
+    w.protected.vault = .Some(opened.vault.clone())
+}
+
+/// The credentials that the app has open.
+fn World.vault(w: World) -> bd.secrets.Vault fails { haemo.Mismatch } {
+    w.protected.vault.clone() ?? fail haemo.Mismatch { what: "the credentials", want: "open", got: "not open" }
+}
+
+/// Stores [[PASSWORD]] for [[ACCOUNT]] on a device with this system.
+fn add_account_on(
+    mut w: World,
+    os: std.os.Os,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error } {
+    open_credentials(mut w, os)?
+    let vault = w.vault()?
+    vault.set(ACCOUNT, std.Redacted.new(PASSWORD.clone()))?
+}
+
+/// @when an account is added on macOS
+pub fn added_on_macos(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error } {
+    add_account_on(mut w, .MacOs)?
+}
+
+/// @when an account is added on Linux
+pub fn added_on_linux(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error } {
+    add_account_on(mut w, .Linux)?
+}
+
+/// The paths of all files in the folder and in the folders below it.
+fn files_below(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, entry.name)
+        if entry.kind is .Dir {
+            for inner in files_below(path)? { found.push(inner.clone()) }
+        } else {
+            found.push(path)
+        }
+    }
+    found
+}
+
+/// The files on the device that hold this text.
+fn files_with(text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [path.clone() for path in files_below("/")? if std.text.from_utf8_lossy(std.sys.Fs.read(path)?).contains(text)]
+}
+
+/// @then its credentials are in the Keychain and not in the app's files
+pub fn in_the_keychain(
+    mut w: World,
+) needs { std.sys.Fs, bd.secrets.SystemStore.FakeControl } fails { haemo.Mismatch, std.sys.IoError } {
+    let in_keychain = bd.secrets.SystemStore.FakeControl.held(ACCOUNT)
+    haemo.equal("the password in the Keychain", in_keychain ?? "none", PASSWORD)?
+    haemo.equal("files with the password", files_with(PASSWORD)?, [])?
+    haemo.equal("files with the account's name", files_with(ACCOUNT)?, [])?
+}
+
+/// @then its credentials are in a file with mode 0600, and the app says how they are stored
+pub fn in_a_private_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("files with the password", files_with(PASSWORD)?, [CREDENTIALS_FILE])?
+    let permissions = std.sys.Fs.stat(CREDENTIALS_FILE)?.mode & 0o777
+    haemo.equal("the permissions of the file", permissions, 0o600)?
+    let said = std.text.join(w.protected.messages, "\n")
+    haemo.contains_text("what the app says", said, "Your credentials are in $CREDENTIALS_FILE, which is not encrypted")?
+}
+
+/// @given a passphrase for stored credentials
+pub fn passphrase_for_credentials(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, std.sys.IoError, bd.secrets.Error } {
+    add_account_on(mut w, .Linux)?
+    haemo.equal("files with the password before", files_with(PASSWORD)?, [CREDENTIALS_FILE])?
+    let vault = w.vault()?
+    vault.set_passphrase(std.Redacted.new(PASSPHRASE.clone()))?
+    haemo.equal("files with the password after", files_with(PASSWORD)?, [])?
+    // The app that set the passphrase is closed.
+    vault.lock()
+    w.protected = ProtectedWorld.new()
+}
+
+/// @when the app starts
+pub fn app_starts(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, bd.secrets.Error } {
+    open_credentials(mut w, .Linux)?
+}
+
+/// @then accounts are locked until the passphrase is entered
+pub fn locked_until_passphrase(
+    mut w: World,
+) needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error } {
+    let vault = w.vault()?
+    haemo.is_true("the accounts are locked at the start", vault.locked())?
+    let before = try vault.get(ACCOUNT)
+    haemo.is_true("reading the password is refused as locked", before is .Err(bd.secrets.Error.Locked))?
+
+    let wrong = try vault.unlock(std.Redacted.new("open sesam"))
+    haemo.is_true("a wrong passphrase is refused", wrong is .Err(bd.secrets.Error.WrongPassphrase))?
+    haemo.is_true("the accounts are still locked", vault.locked())?
+
+    vault.unlock(std.Redacted.new(PASSPHRASE.clone()))?
+    haemo.is_false("the accounts are locked after the passphrase", vault.locked())?
+    haemo.is_true("the password can be read", vault.get(ACCOUNT)?.eq_str(PASSWORD))?
+}
+
+/// @given a credentials file that other users can read
+pub fn file_open_to_others(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore, bd.secrets.FileModes } fails { haemo.Mismatch, std.sys.IoError, bd.secrets.Error } {
+    add_account_on(mut w, .Linux)?
+    bd.secrets.change_mode(CREDENTIALS_FILE, 0o644)?
+    let others_can_read = (std.sys.Fs.stat(CREDENTIALS_FILE)?.mode & 0o044) == 0o044
+    haemo.is_true("other users can read the credentials file", others_can_read)?
+    // The app that wrote the file is closed.
+    w.protected = ProtectedWorld.new()
+}
+
+/// @then it makes the file private again and tells the user
+pub fn private_again_and_told(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let permissions = std.sys.Fs.stat(CREDENTIALS_FILE)?.mode & 0o777
+    haemo.equal("the permissions of the file", permissions, 0o600)?
+    haemo.equal("files with the password", files_with(PASSWORD)?, [CREDENTIALS_FILE])?
+    let told = std.text.join(w.protected.messages, "\n")
+    haemo.contains_text("what the user is told", told, "Other users of this computer could read $CREDENTIALS_FILE. It is private again")?
+}
+
+/// @given an account with the password `{}`
+pub fn account_with_password(mut w: World, password: str) {
+    w.protected.password = std.Redacted.new(password.clone())
+}
+
+/// A service that refuses every sign-in, and says whether it was sent the right password.
+fn sign_in(sent: std.Redacted<str>, right: std.Redacted<str>) -> (u64, bool) {
+    (403, sent.eq_str(right.expose()))
+}
+
+/// @when it is added, used and fails
+pub fn added_used_and_fails(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error, bd.store.Newer, bd.model.Refused, std.sys.IoError } {
+    // Added.
+    open_credentials(mut w, .Linux)?
+    let vault = w.vault()?
+    vault.set(ACCOUNT, w.protected.password)?
+    w.protected.log.write("added $ACCOUNT with ${w.protected.password}")
+
+    // Used for a download.
+    let used = vault.get(ACCOUNT)?
+    w.protected.log.write("signing in to $ACCOUNT with $used")
+    let download = bd.model.Download.new(
+        bd.model.DownloadId { n: 1 },
+        bd.model.Link { url: "https://files.test/a.zip", source: .User },
+    )
+    download.apply(.Run)?
+    let (status, was_right) = sign_in(used, w.protected.password)
+    haemo.is_true("the account's password was used", was_right)?
+
+    // Fails, because the service refuses the sign-in.
+    let reason: bd.model.FailReason = .Server { status }
+    download.apply(.Fail { reason })?
+    w.protected.messages.push(reason.words())
+    w.protected.log.write("signing in to $ACCOUNT failed: ${reason.words()}")
+    bd.store.save(STATE, bd.store.List { packages: [], downloads: [download] })?
+}
+
+/// @then the log names the account, and does not have `{}`
+pub fn not_in_log(mut w: World, password: str) fails { haemo.Mismatch } {
+    let log = std.text.join(w.protected.log.lines().to_vec(), "\n")
+    haemo.contains_text("the log", log, "added $ACCOUNT")?
+    haemo.is_false("the log has the password", log.contains(password))?
+}
+
+/// @then the saved state has the download, and does not have `{}`
+pub fn not_in_saved_state(mut w: World, password: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let state = std.text.from_utf8_lossy(std.sys.Fs.read("$STATE/downloads.json")?)
+    haemo.contains_text("the saved state", state, "https://files.test/a.zip")?
+    haemo.is_false("the saved state has the password", state.contains(password))?
+}
+
+/// @then the user is told of the failure, and no message has `{}`
+pub fn not_in_any_message(mut w: World, password: str) fails { haemo.Mismatch } {
+    let messages = std.text.join(w.protected.messages, "\n")
+    haemo.contains_text("the messages", messages, "server error 403")?
+    haemo.is_false("a message has the password", messages.contains(password))?
+}
+
+/// @then the only file with `{}` is the credentials file
+pub fn only_in_credentials_file(mut w: World, password: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("files with the password", files_with(password)?, [CREDENTIALS_FILE])?
+}

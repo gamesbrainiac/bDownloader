@@ -1,0 +1,37 @@
+namespace bd.registry
+
+fn not_run(call: bd.plugin.Call) -> bd.plugin.Step {
+    .Failed { reason: .Gone }
+}
+
+fn plugin(id: str, links: Vec<str>) -> bd.plugin.Plugin {
+    let manifest = bd.plugin.Manifest { id: id.clone(), name: id.clone(), links: links.clone(), hosts: links.clone() }
+    bd.plugin.Plugin { manifest, step: not_run }
+}
+
+fn chosen(url: str) -> str {
+    let plugins: Vec<bd.plugin.Plugin> = [
+        plugin("service", []),
+        plugin("one", ["one.test"]),
+        plugin("two", ["two.test", "files.example.test"]),
+    ]
+    if choose(plugins, url) is .Some(manifest) { manifest.id.clone() } else { "direct" }
+}
+
+test "a link goes to the plugin that declares its host" {
+    assert chosen("https://one.test/f/1") == "one"
+    assert chosen("http://files.example.test/f/1") == "two"
+    assert chosen("https://a.b.two.test/f/1") == "two"
+    assert chosen("https://ONE.test:8443/f/1") == "one"
+    assert chosen("https://one.test./f/1") == "one"
+}
+
+test "other hosts, and links that are not on the web, are direct" {
+    assert chosen("https://example.test/f/1") == "direct"
+    assert chosen("https://one.test.evil.test/f/1") == "direct"
+    assert chosen("https://evil.test/one.test?u=https://one.test/") == "direct"
+    assert chosen("https://one.test@evil.test/f/1") == "direct"
+    assert chosen("ftp://one.test/f/1") == "direct"
+    assert chosen("one.test/f/1") == "direct"
+    assert chosen("") == "direct"
+}

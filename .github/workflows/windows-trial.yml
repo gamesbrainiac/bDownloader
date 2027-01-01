@@ -18,6 +18,8 @@ jobs:
         shell: pwsh
     env:
       OUT: ${{ github.workspace }}\windows-trial
+      # PowerShell sends usage data to Microsoft unless this is set before it starts.
+      POWERSHELL_TELEMETRY_OPTOUT: '1'
     steps:
       - name: Keep line endings as they are in the repository
         run: |

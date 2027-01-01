@@ -77,15 +77,41 @@ VERBOSE=1 docs/findings/plugins/run.sh fs_call test_caps_test_reads
    and never passes a plugin a closure. The generator writes only `bd.plugins.x.step` references.
 5. Plugin files declare only their own `namespace` (also a `scripts/verify` check). Ban `dbg` and
    `std.perf.now_ns` there too: `dbg` could print credentials in a dev build.
-6. **Run plugin steps in a worker process** (the app's own binary in a worker mode), with
-   `std.sys.timeout`. Nothing in-process stops a loop or survives a trap. Treat timeout, crash and
-   bad output as `Failed`. Send the step its data over a pipe, not in arguments.
+6. **Run plugin steps in a worker process** (the app's own binary in a worker mode). Nothing
+   in-process stops a loop or survives a trap. See "The worker process" below.
 7. The request limit and host-name checks stay in the host, as design.md says.
+
+## The worker process
+
+Measured with `pkg/plugin/worker_check.sh` (P4AP-103), which runs the sample plugin and broken ones
+through `bd.plugin.Worker` and `bd.plugin.serve`, over pipes. Linux x86-64, 4 cores that other work
+kept busy, several runs. The program is small: it has no window and no TLS.
+
+| What | Result |
+|---|---|
+| Start and first call (mean of 20) | 2 to 6 ms |
+| One call (mean of 50) | 0.004 to 0.06 ms |
+| One call with a page of 100 KB | 0.3 to 0.6 ms |
+| One call with a page of 2 MB, the most allowed | 8 to 10 ms |
+| Memory when idle | 2.3 MB in use, 3.5 MB of addresses |
+| Index out of range, or endless recursion | the call fails within 15 ms |
+| Endless loop | the call fails after 5.0 s |
+| A plugin that fills its memory, with a limit of 512 MB | the call fails after 0.1 to 0.2 s |
+| The same with a limit of 16 GB, to see that the limit matters | does not fail that way |
+| A step of more than 256 KB | refused |
+
+After each failure the next call works, in a new process.
+
+**Keep one worker running**, since a start costs about as much as 100 calls. Blood's `Process` cannot set a
+memory limit, so the worker starts through `/bin/sh` with `ulimit -v`, which limits addresses and not
+memory in use. macOS was not tried. As far as we know it does not enforce this limit, so there a plugin
+could fill the memory for up to 5 seconds.
 
 ## Unchecked
 
-- macOS. The worker was tried with an argument only, not with `Event`/`Step` passed over pipes.
-- A memory limit for the worker, and the cost of starting one per step.
+- macOS, and what its `/bin/sh` does with `ulimit -v`.
+- The cost and the address space of the worker in the real app's binary, which also has the window
+  and TLS. Measure both before the 512 MB are kept.
 - `ld_flags`, `archives` and `@export`/`@c_fn` from an `ffi` package, with or without `allow_ffi`.
 - Packages fetched from Git (they get no access by default, per `blood guide packages`).
 - That the deriver `needs` message is a deliberate refusal: it reads like a compiler limitation.

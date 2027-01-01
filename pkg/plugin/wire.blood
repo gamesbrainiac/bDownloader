@@ -1,0 +1,60 @@
+/// How calls and steps cross the pipes: one JSON object on each line. JSON has no line breaks inside
+/// strings, so a line is always a whole message.
+namespace bd.plugin
+
+/// The longest step that the app reads. Steps are small; a plugin never sends a page back.
+pub const STEP_LIMIT: u64 = 262_144
+
+@derive(std.Json)
+struct Question {
+    id: u64
+    plugin: str
+    call: Call
+}
+
+@derive(std.Json)
+struct Reply {
+    id: u64
+    step: Step
+}
+
+/// The program of the worker process: answers each call until the input ends.
+///
+/// It has no way to report a bad call, and needs none: it ends, and the app sees that.
+pub fn serve(plugins: Vec<Plugin>) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let input = std.bytes.Bytes.new()
+    // Where to go on looking for the end of the line, so that a long one is not read twice.
+    let seen: u64 = 0
+    while true {
+        let end: Option<u64> = .None
+        for at in seen..input.len() {
+            if input.view_of()[at] == '\n' {
+                end = .Some(at)
+                break
+            }
+        }
+        if end is .Some(at) {
+            let question = std.json.decode_bytes<Question>(input.view_of()[0..at])?
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(input.view_of()[at + 1..input.len()])
+            input = rest
+            seen = 0
+            let id = question.id
+            let .Some(step) = ask(plugins, move question) else { return }
+            std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(Reply { id, step })}\n"))?
+            continue
+        }
+        seen = input.len()
+        if std.sys.Stdio.read_in(mut input)? == 0 { return }
+    }
+}
+
+fn ask(plugins: Vec<Plugin>, move question: Question) -> Option<Step> {
+    for plugin in plugins {
+        if plugin.manifest.id == question.plugin {
+            let step = plugin.step
+            return .Some(step(question.call).clone())
+        }
+    }
+    .None
+}

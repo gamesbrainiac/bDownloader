@@ -8,7 +8,7 @@ pub fn user_starts(mut w: World) fails { haemo.Mismatch, NotFound } {
         "https://files.test/film.part3.rar",
         "https://files.test/film.part1.rar",
     ]
-    w.paste(std.text.join(w.start.addresses.clone(), "\n"))
+    w.paste(std.text.join(w.start.addresses, "\n"))
     let packages = w.grabber.packages()
     haemo.equal("packages in the grabber", packages.len(), 1)?
     let _ = w.grabber.start_package(packages[0].id, mut w.start.queue, 1)?
@@ -35,7 +35,7 @@ pub fn all_checked_online(mut w: World) needs { bd.engine.Transfer, bd.engine.Tr
     for address in w.start.addresses {
         bd.engine.Transfer.FakeControl.serve(address, bd.engine.Transfer.File { bytes: [1, 2, 3] })
     }
-    w.paste(std.text.join(w.start.addresses.clone(), "\n"))
+    w.paste(std.text.join(w.start.addresses, "\n"))
     haemo.equal("packages in the grabber", w.grabber.packages().len(), 1)?
     w.check_all()
     for id in w.last_added() {

@@ -20,7 +20,7 @@
 
 - [x] 3.1 [model:opus] [after:1.3,1.4] Write the native layer over `http.Client.Reactor` and `tls.awslc`; verify: container tests download from the TLS 1.3 port with 4 connections
 - [x] 3.2 [model:opus] [after:1.3,1.4] Write `bd.curl` and its layer, from the phase 1 spike; verify: container tests pass for TLS 1.2, HTTP proxy and SOCKS5, under AddressSanitizer
-- [ ] 3.3 [model:opus] [after:3.1,3.2] Route between the backends. Cover "Backend choice"; verify: those scenarios pass, and a container test confirms each against real servers
+- [x] 3.3 [model:opus] [after:3.1,3.2] Route between the backends. Cover "Backend choice"; verify: those scenarios pass, and a container test confirms each against real servers
 
 ## 4. Queue
 

@@ -1,7 +1,7 @@
 # Findings
 
-What the spikes found about Blood 0.0.30 and the platforms. All of it was checked on Linux x86-64 only;
-macOS and Linux arm64 were not tried. Each page says how to run it again and what else it did not check.
+What the spikes found about Blood 0.0.30 and the platforms. All but the Windows part was checked on Linux x86-64
+only; macOS and Linux arm64 were not tried. Each page says how to run it again and what else it did not check.
 
 ## TLS fallback ([full](findings/tls.md))
 - Blood's client speaks TLS 1.3 only. A server without it shows up as a handshake alert 70 or a
@@ -34,8 +34,10 @@ macOS and Linux arm64 were not tried. Each page says how to run it again and wha
 - Nothing inside one process stops an endless loop or survives a trap. Plugins run in a worker process.
 
 ## Windows ([full](findings/windows.md))
-- From the sources only, until the trial has run: Blood has no credential storage, Unix sockets or named
-  pipe server there, and its programs need `VCRUNTIME140.dll`. Our libcurl shim does not compile.
+- Seen in one run on a GitHub runner: windows, TLS 1.3, files, locks and worker processes work, and so do the
+  unit tests of every package that had code, except `bd.curl`.
+- Needs code of its own: credentials, the command line's pipe, and the libcurl shim, whose sockets Blood
+  cannot wait for there. Programs need `VCRUNTIME140.dll`, and a file that another program holds cannot be saved.
 
 ## Blood itself
 - `blood fmt` is not implemented, so the format check covers whitespace only.

@@ -1,0 +1,105 @@
+namespace bd.plugin
+
+const LINK: str = "https://sample.test/f/1"
+
+fn sample() -> Plugin {
+    Plugin { manifest: bd.plugin.sample.MANIFEST, step: bd.plugin.sample.step }
+}
+
+fn password() -> Vec<Secret> {
+    [
+        Secret { name: "user", value: std.Redacted.new("alice"), hidden: false },
+        Secret { name: "password", value: std.Redacted.new("hunter2") },
+    ]
+}
+
+fn token() -> Vec<Secret> {
+    [Secret { name: "token", value: std.Redacted.new("tok/en-123") }]
+}
+
+fn download(move secrets: Vec<Secret>) -> Job {
+    let account = if secrets.is_empty() { "" } else { "sample/1" }
+    Job { task: .Download { url: LINK }, link: 1, account, secrets }
+}
+
+test "a free download waits, asks the user again after a wrong captcha, and gets the file" {
+    let script = Script {
+        replies: [
+            reply("GET $LINK", 200, "<p>wait=30</p>"),
+            reply("GET $LINK/captcha.png", 200, "picture 1"),
+            reply("POST $LINK/free", 200, "wrong"),
+            reply("GET $LINK/captcha.png", 200, "picture 2"),
+            reply("GET $LINK/captcha.png", 200, "picture 3"),
+            reply_redirect("POST $LINK/free", "https://cdn.elsewhere.test/x/file.bin"),
+        ],
+        user: [.Types { text: "a&b" }, .TooLate, .Types { text: "cat" }],
+    }
+    let played = play(sample(), download([]), script)?
+    assert played.shown == ["wait 30", "captcha text", "captcha text", "captcha text"]
+    assert played.sent[2].body == "code=a%26b"
+    let .Ready { download: file } = played.outcome else { assert false; return }
+    assert file.url.expose() == "https://cdn.elsewhere.test/x/file.bin"
+    assert file.connections == .Some(1)
+    assert !file.private
+}
+
+test "signing in keeps the token from the plugin" {
+    let script = Script {
+        replies: [
+            reply("POST https://api.sample.test/login", 200, "{\"data\":{\"token\":\"tok\\/en-123\"}}"),
+            reply("GET https://api.sample.test/me", 200, "{\"premium\":true,\"echo\":\"tok\\u002fen-123\"}"),
+        ],
+        private: ["tok/en-123", "tok\\/en-123", "tok\\u002fen-123"],
+    }
+    let job = Job { task: .SignIn, account: "sample/1", secrets: password() }
+    let played = play(sample(), move job, script)?
+    assert played.outcome == .Account { account: AccountInfo { premium: true, kind: "Sample" } }
+    assert played.sent[0].body == "{\"user\":\"alice\",\"password\":\"hunter2\"}"
+    assert played.sent[1].header("authorization") == .Some("Bearer tok/en-123")
+    assert played.secret("token") == .Some("tok/en-123")
+}
+
+test "a refused login shows the site's text without the password" {
+    let script = Script {
+        replies: [reply("POST https://api.sample.test/login", 403, "hunter2 is\nwrong")],
+    }
+    let played = play(sample(), Job { task: .SignIn, account: "sample/1", secrets: password() }, script)?
+    assert played.outcome == .Failed { reason: .WrongLogin { message: "(secret) is wrong" } }
+}
+
+test "a paid download uses the account and needs no wait" {
+    let answer = "{\"name\":\"a.bin\",\"size\":5,\"link\":\"https://dl.sample.test/a\"}"
+    let asked = "GET https://api.sample.test/link?url=https%3A%2F%2Fsample.test%2Ff%2F1"
+    let played = play(sample(), download(token()), Script { replies: [reply(asked, 200, answer)] })?
+    let .Ready { download: file } = played.outcome else { assert false; return }
+    assert file.name == .Some("a.bin") && file.size == .Some(5)
+    assert played.shown.is_empty()
+    let ended = play(sample(), download(token()), Script { replies: [reply(asked, 401, "")] })?
+    assert ended.outcome == .Failed { reason: .SessionEnded }
+}
+
+fn played_error(script: Script, move job: Job) -> Option<ScriptError> {
+    let result: Result<Played, ScriptError> = try play(sample(), move job, script)
+    match result {
+        .Ok(_) => .None,
+        .Err(error) => .Some(error.clone()),
+    }
+}
+
+test "a script fails on a request that it does not expect, and on one that is missing" {
+    assert played_error(Script { replies: [] }, download([])) == .Some(.Unexpected { got: "GET $LINK", want: "nothing" })
+    let more = Script { replies: [reply("GET $LINK", 404, ""), reply("GET $LINK/2", 200, "")] }
+    assert played_error(more, download([])) == .Some(.Unused { what: "GET $LINK/2" })
+    let no_user = Script {
+        replies: [reply("GET $LINK", 200, "wait=30"), reply("GET $LINK/captcha.png", 200, "picture")],
+    }
+    assert played_error(no_user, download([])) == .Some(.NoUserAnswer)
+}
+
+test "a script fails when the plugin sees a secret that it did not have the app keep" {
+    let script = Script {
+        replies: [reply("GET $LINK", 200, "wait=30 refresh=abcdefgh")],
+        private: ["abcdefgh"],
+    }
+    assert played_error(script, download([])) == .Some(.SecretSeen { call: 2 })
+}

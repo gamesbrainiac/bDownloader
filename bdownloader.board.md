@@ -26,6 +26,10 @@ agents:
   sonnet-12: { model: sonnet, role: features }
   opus-6: { model: opus, role: hard parts }
   opus-7: { model: opus, role: hard parts }
+  opus-8: { model: opus, role: hard parts }
+  sonnet-13: { model: sonnet, role: features }
+  sonnet-14: { model: sonnet, role: features }
+  sonnet-15: { model: sonnet, role: features }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -418,10 +422,10 @@ Log:
 ### P2E-202 Plan segments and split them while running
 status: doing
 agent: opus-1
-lease: 2027-01-01T15:08:32Z
+lease: 2027-01-01T15:30:46Z
 depends: P2E-201
 group: phase-2-engine
-updated: 2027-01-01T14:23:32Z
+updated: 2027-01-01T14:45:46Z
 x-model: opus
 x-openspec: phase-2-engine#2.2
 
@@ -431,6 +435,8 @@ verify: those scenarios pass, and a property test shows that segments never over
 
 Log:
 - 2027-01-01T14:23:32Z opus-1: claimed
+- 2027-01-01T14:39:35Z opus-1: heartbeat
+- 2027-01-01T14:45:46Z opus-1: heartbeat
 
 ### P2E-203 Add resume and validators
 status: ready
@@ -475,10 +481,10 @@ Log:
 ### P2E-206 Check checksums
 status: doing
 agent: sonnet-2
-lease: 2027-01-01T15:08:29Z
+lease: 2027-01-01T15:24:22Z
 depends: P2E-201
 group: phase-2-engine
-updated: 2027-01-01T14:23:29Z
+updated: 2027-01-01T14:39:22Z
 x-model: haiku
 x-openspec: phase-2-engine#2.6
 
@@ -488,6 +494,8 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T14:23:29Z sonnet-2: claimed
+- 2027-01-01T14:39:22Z sonnet-2: Checksum module and 2 scenarios done in pkg/engine/checksum.blood, features/transfers/checksums.feature, steps/transfers/checksums.blood. Scenarios fail: engine does not read the checksum (needs opus-1 wiring in fetch_run/fetch.blood before Place). MD5 has no streaming std form. Not marked done.
+- 2027-01-01T14:39:22Z sonnet-2: heartbeat
 
 ### P2E-301 Write the native layer over `http.Client.Reactor` and `tls.awslc`
 status: done
@@ -529,12 +537,11 @@ Log:
 - 2027-01-01T14:18:57Z opus-2: done
 
 ### P2E-303 Route between the backends
-status: doing
+status: done
 agent: opus-4
-lease: 2027-01-01T15:08:29Z
 depends: P2E-301, P2E-302
 group: phase-2-engine
-updated: 2027-01-01T14:23:29Z
+updated: 2027-01-01T14:46:37Z
 x-model: opus
 x-openspec: phase-2-engine#3.3
 
@@ -544,6 +551,8 @@ verify: those scenarios pass, and a container test confirms each against real se
 
 Log:
 - 2027-01-01T14:23:29Z opus-4: claimed
+- 2027-01-01T14:39:31Z opus-4: heartbeat
+- 2027-01-01T14:46:37Z opus-4: done
 
 ### P2E-401 Choose what runs next
 status: done
@@ -700,9 +709,11 @@ Log:
 - 2027-01-01T13:48:46Z sonnet-9: done
 
 ### P3LG-201 Find, clean up and compare links
-status: ready
+status: done
+agent: sonnet-3
 depends: P3LG-101
 group: phase-3-link-grabber
+updated: 2027-01-01T14:31:39Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#2.1
 
@@ -710,10 +721,16 @@ Find, clean up and compare links. Cover "Finding links"
 
 verify: those scenarios pass, and a property test finds links in random text
 
+Log:
+- 2027-01-01T14:25:23Z sonnet-3: claimed
+- 2027-01-01T14:31:39Z sonnet-3: done
+
 ### P3LG-202 Group links into packages
-status: ready
+status: done
+agent: sonnet-3
 depends: P3LG-201
 group: phase-3-link-grabber
+updated: 2027-01-01T14:32:35Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#2.2
 
@@ -721,10 +738,16 @@ Group links into packages. Cover "Packages"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:31:39Z sonnet-3: claimed
+- 2027-01-01T14:32:35Z sonnet-3: done
+
 ### P3LG-203 Check links online
-status: ready
+status: done
+agent: sonnet-11
 depends: P3LG-201
 group: phase-3-link-grabber
+updated: 2027-01-01T14:45:42Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#2.3
 
@@ -732,10 +755,16 @@ Check links online. Cover "Online check"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:37:35Z sonnet-11: claimed
+- 2027-01-01T14:45:42Z sonnet-11: done
+
 ### P3LG-204 Move packages to the queue
-status: ready
+status: done
+agent: sonnet-11
 depends: P3LG-202, P3LG-203
 group: phase-3-link-grabber
+updated: 2027-01-01T14:51:33Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#2.4
 
@@ -743,10 +772,16 @@ Move packages to the queue. Cover "Starting downloads"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:45:42Z sonnet-11: claimed
+- 2027-01-01T14:51:33Z sonnet-11: done
+
 ### P3LG-205 Add clipboard watching behind its setting
-status: ready
+status: done
+agent: sonnet-3
 depends: P3LG-201
 group: phase-3-link-grabber
+updated: 2027-01-01T14:34:55Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#2.5
 
@@ -754,10 +789,16 @@ Add clipboard watching behind its setting. Cover "Clipboard watching"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:32:36Z sonnet-3: claimed
+- 2027-01-01T14:34:55Z sonnet-3: done
+
 ### P3LG-301 Read requests: forms, the key literal and decryption
-status: ready
+status: done
+agent: sonnet-4
 depends: P3LG-101, P3LG-102
 group: phase-3-link-grabber
+updated: 2027-01-01T14:41:28Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#3.1
 
@@ -765,10 +806,20 @@ Read requests: forms, the key literal and decryption. Cover "Compatible with exi
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:25:12Z sonnet-4: claimed
+- 2027-01-01T14:37:36Z sonnet-4: Not done: Encrypted links and Wrong key blocked, Blood 0.0.30 has no AES decryption or CBC (std has AES-GCM only, block encrypt is private). 'Package name and password' needs unpacking (phase 5). Forms, key literal, limits, plaintext reading and 4 scenarios are in place.
+- 2027-01-01T14:38:21Z sonnet-4: released
+- 2027-01-01T14:38:58Z sonnet-4: claimed
+- 2027-01-01T14:41:28Z sonnet-4: Done with own CBC decoder (coordinator's instruction). 'Package name and password' left unwritten until unpacking: pass CnlBatch.details.package, .passwords and .source on (Candidate.package, .passwords, .source).
+- 2027-01-01T14:41:28Z sonnet-4: done
+
 ### P3LG-302 Serve port 9666 with its limits and host check
-status: ready
+status: done
+agent: opus-8
 depends: P3LG-301
 group: phase-3-link-grabber
+updated: 2027-01-01T14:55:23Z
 x-model: opus
 x-openspec: phase-3-link-grabber#3.2
 
@@ -776,16 +827,29 @@ Serve port 9666 with its limits and host check. Cover "Local only"
 
 verify: those scenarios pass, and a container test posts from a page in Chromium
 
+Log:
+- 2027-01-01T14:42:22Z opus-8: claimed
+- 2027-01-01T14:51:00Z opus-8: heartbeat
+- 2027-01-01T14:53:42Z opus-8: heartbeat
+- 2027-01-01T14:55:23Z opus-8: done
+
 ### P3LG-401 Read both `.crawljob` forms
-status: ready
+status: doing
+agent: sonnet-6
+lease: 2027-01-01T15:40:18Z
 depends: P3LG-101, P3LG-102
 group: phase-3-link-grabber
+updated: 2027-01-01T14:55:18Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#4.1
 
 Read both `.crawljob` forms. Cover "Problems with jobs"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:25:13Z sonnet-6: claimed
+- 2027-01-01T14:55:18Z sonnet-6: heartbeat
 
 ### P3LG-402 Watch the folder
 status: ready
@@ -851,10 +915,11 @@ Log:
 - 2027-01-01T13:49:23Z sonnet-10: done
 
 ### P4AP-103 Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin…
-status: ready
+status: done
+agent: opus-7
 depends: P4AP-101, P2E-201
 group: phase-4-accounts-plugins
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T14:45:35Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#1.3
 
@@ -864,17 +929,29 @@ verify: a sample plugin with a wait, a captcha and an account passes
 
 Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:25:16Z opus-7: claimed
+- 2027-01-01T14:37:31Z opus-7: heartbeat
+- 2027-01-01T14:39:34Z opus-7: heartbeat
+- 2027-01-01T14:45:30Z opus-7: heartbeat
+- 2027-01-01T14:45:35Z opus-7: done
 
 ### P4AP-201 Choose plugins and generate the registry
-status: ready
+status: done
+agent: sonnet-12
 depends: P4AP-101, P4AP-103
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:53:53Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#2.1
 
 Choose plugins and generate the registry. Cover "Choosing a plugin"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:46:07Z sonnet-12: claimed
+- 2027-01-01T14:53:52Z sonnet-12: heartbeat
+- 2027-01-01T14:53:53Z sonnet-12: done
 
 ### P4AP-202 Run plugins within their limits
 status: ready
@@ -892,15 +969,21 @@ Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P4AP-203 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
-status: ready
+status: done
+agent: sonnet-9
 depends: P4AP-101
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:29:41Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#2.3
 
 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
 
 verify: a script walks through each
+
+Log:
+- 2027-01-01T14:25:13Z sonnet-9: claimed
+- 2027-01-01T14:29:41Z sonnet-9: done
 
 ### P4AP-204 Write the fake host's plugin
 status: ready
@@ -914,9 +997,11 @@ Write the fake host's plugin. Cover "Clear results"
 verify: those scenarios pass
 
 ### P4AP-301 Write `bd.secrets` for Keychain and file, with the passphrase
-status: ready
+status: done
+agent: opus-5
 depends: P4AP-101
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:50:57Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#3.1
 
@@ -924,16 +1009,28 @@ Write `bd.secrets` for Keychain and file, with the passphrase. Cover "Credential
 
 verify: those scenarios pass, and a container test checks the file's mode
 
+Log:
+- 2027-01-01T14:25:11Z opus-5: claimed
+- 2027-01-01T14:38:50Z opus-5: heartbeat
+- 2027-01-01T14:50:57Z opus-5: done
+
 ### P4AP-302 Manage accounts
-status: ready
-depends: P4AP-202, P4AP-301
+status: doing
+agent: sonnet-13
+lease: 2027-01-01T15:39:02Z
+depends: P4AP-103, P4AP-301
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:54:02Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#3.2
 
 Manage accounts. Cover "Managing accounts"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:53:32Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:54:02Z sonnet-13: claimed
 
 ### P4AP-303 Use accounts for downloads
 status: ready
@@ -947,15 +1044,22 @@ Use accounts for downloads. Cover "Using accounts"
 verify: those scenarios pass
 
 ### P4AP-401 Write the captcha queue
-status: ready
-depends: P4AP-202
+status: doing
+agent: sonnet-14
+lease: 2027-01-01T15:39:05Z
+depends: P4AP-103
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:54:05Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#4.1
 
 Write the captcha queue. Cover both captcha requirements
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:53:32Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:54:05Z sonnet-14: claimed
 
 ### P4AP-501 Choose between services, show the notice and keep to limits
 status: ready
@@ -1038,10 +1142,10 @@ Log:
 ### P5EI-102 Describe JDownloader's settings and list files in…
 status: doing
 agent: sonnet-8
-lease: 2027-01-01T14:56:38Z
+lease: 2027-01-01T15:36:34Z
 depends: P1F-501
 group: phase-5-extraction-import
-updated: 2027-01-01T14:11:38Z
+updated: 2027-01-01T14:51:34Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#1.2
 
@@ -1051,11 +1155,20 @@ verify: each field has a fixture, and nothing personal is in them
 
 Log:
 - 2027-01-01T14:11:38Z sonnet-8: claimed
+- 2027-01-01T14:26:47Z sonnet-8: Blocked: JDownloader's first start needs update.jdownloader.org:443 (fallback http://update.appwork.org), neither allowed in this environment. JDownloader.jar from https://installer.jdownloader.org/JDownloader.jar, 2027-01-01, 5318309 bytes, sha256 b288c25b308e29aa203a8b1ccd5ae50ab00752a628d86c79087864aaf7d33a0d. No doc, fixtures or script written.
+- 2027-01-01T14:26:47Z sonnet-8: released
+- 2027-01-01T14:27:29Z sonnet-8: claimed
+- 2027-01-01T14:30:14Z sonnet-8: Blocked again: update.jdownloader.org works, but the files come over plain HTTP from cdn{1,4,6,7,8,9,10,11,12}.appwork.org. None allowed. The session proxy carries only HTTPS. Nothing installed; no doc, fixtures or script.
+- 2027-01-01T14:30:14Z sonnet-8: released
+- 2027-01-01T14:35:11Z sonnet-8: claimed
+- 2027-01-01T14:51:34Z sonnet-8: heartbeat
 
 ### P5EI-201 Unpack zip and tar formats through a staging folder
-status: ready
+status: done
+agent: sonnet-10
 depends: P5EI-101
 group: phase-5-extraction-import
+updated: 2027-01-01T14:35:00Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#2.1
 
@@ -1063,10 +1176,16 @@ Unpack zip and tar formats through a staging folder. Cover "Harmful archives"
 
 verify: those scenarios pass, and container tests pass with harmful samples
 
+Log:
+- 2027-01-01T14:25:12Z sonnet-10: claimed
+- 2027-01-01T14:35:00Z sonnet-10: done
+
 ### P5EI-202 Run 7-Zip and read its results
-status: ready
+status: done
+agent: sonnet-10
 depends: P5EI-201
 group: phase-5-extraction-import
+updated: 2027-01-01T14:45:26Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#2.2
 
@@ -1074,16 +1193,32 @@ Run 7-Zip and read its results. Cover "Passwords"
 
 verify: those scenarios pass, and container tests pass with real 7-Zip
 
+Log:
+- 2027-01-01T14:36:28Z sonnet-10: claimed
+- 2027-01-01T14:38:52Z sonnet-10: heartbeat
+- 2027-01-01T14:43:33Z sonnet-10: heartbeat
+- 2027-01-01T14:45:26Z sonnet-10: done
+
 ### P5EI-203 Start unpacking when packages are complete
-status: ready
+status: doing
+agent: sonnet-10
+lease: 2027-01-01T15:39:56Z
 depends: P5EI-202
 group: phase-5-extraction-import
+updated: 2027-01-01T14:54:56Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#2.3
 
 Start unpacking when packages are complete. Cover "Automatic unpacking"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:45:44Z sonnet-10: claimed
+- 2027-01-01T14:47:05Z sonnet-10: heartbeat
+- 2027-01-01T14:50:56Z sonnet-10: heartbeat
+- 2027-01-01T14:53:54Z sonnet-10: heartbeat
+- 2027-01-01T14:54:56Z sonnet-10: heartbeat
 
 ### P5EI-301 Find and read a JDownloader folder
 status: ready
@@ -1281,15 +1416,22 @@ Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 
 ### P7R-101 Build libcurl from a pinned source with the smallest set of features, and…
-status: ready
-depends: P6DA-402
+status: doing
+agent: sonnet-15
+lease: 2027-01-01T15:39:05Z
+depends: P2E-302
 group: phase-7-release
+updated: 2027-01-01T14:54:05Z
 x-model: sonnet
 x-openspec: phase-7-release#1.1
 
 Build libcurl from a pinned source with the smallest set of features, and check it for known problems
 
 verify: "Known security problem in libcurl" passes
+
+Log:
+- 2027-01-01T14:53:32Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:54:05Z sonnet-15: claimed
 
 ### P7R-102 Build the Linux archives in Docker with licences
 status: ready
@@ -1362,15 +1504,21 @@ Review the whole app against the privacy and security specs, and list what the o
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 ### P4AP-205 Add the manifest rules for plugins to `tools/access.mjs`
-status: ready
+status: done
+agent: sonnet-9
 depends: P4AP-101
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:32:44Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#2.5
 
 Add the manifest rules for plugins to `tools/access.mjs`. Cover "Plugin that widens its own access"
 
 verify: a test breaks each rule once, with the cases from `docs/findings/plugins/run.sh`
+
+Log:
+- 2027-01-01T14:29:42Z sonnet-9: claimed
+- 2027-01-01T14:32:44Z sonnet-9: done
 
 ### P7R-108 Build the benchmark in `bench/`: the fake host with set delay, bandwidth and…
 status: ready
@@ -1423,12 +1571,11 @@ Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` r
 verify: a release build without that record has no TorBox plugin, and a test build has it
 
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
-status: doing
+status: done
 agent: opus-3
-lease: 2027-01-01T15:06:15Z
 depends: P1F-203
 group: phase-6-desktop-app
-updated: 2027-01-01T14:21:15Z
+updated: 2027-01-01T14:43:14Z
 x-model: opus
 x-openspec: phase-6-desktop-app#3.3
 
@@ -1444,6 +1591,10 @@ Log:
 - 2027-01-01T14:13:18Z opus-3: heartbeat
 - 2027-01-01T14:19:48Z opus-3: heartbeat
 - 2027-01-01T14:21:15Z opus-3: heartbeat
+- 2027-01-01T14:28:05Z opus-3: heartbeat
+- 2027-01-01T14:32:03Z opus-3: heartbeat
+- 2027-01-01T14:42:45Z opus-3: heartbeat
+- 2027-01-01T14:43:14Z opus-3: done
 
 ### P7R-110 Write the website in `site/`
 status: done
@@ -1481,12 +1632,11 @@ Log:
 - 2027-01-01T14:22:22Z sonnet-7: done
 
 ### P7R-112 Try Windows on a GitHub runner: build and unit test every package, and open a…
-status: doing
+status: done
 agent: opus-6
-lease: 2027-01-01T15:08:28Z
 depends: P7R-111, P2E-302
 group: phase-7-release
-updated: 2027-01-01T14:23:28Z
+updated: 2027-01-01T14:55:16Z
 x-model: opus
 x-openspec: phase-7-release#1.12
 
@@ -1496,6 +1646,14 @@ verify: every claim links to a run
 
 Log:
 - 2027-01-01T14:23:28Z opus-6: claimed
+- 2027-01-01T14:31:17Z opus-6: heartbeat
+- 2027-01-01T14:37:49Z opus-6: heartbeat
+- 2027-01-01T14:40:35Z opus-6: heartbeat
+- 2027-01-01T14:41:01Z opus-6: heartbeat
+- 2027-01-01T14:42:04Z opus-6: heartbeat
+- 2027-01-01T14:54:06Z opus-6: heartbeat
+- 2027-01-01T14:55:04Z opus-6: heartbeat
+- 2027-01-01T14:55:16Z opus-6: done
 
 ### P7R-113 Write the Windows versions of the parts that need one, and build the…
 status: ready

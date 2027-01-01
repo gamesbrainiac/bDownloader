@@ -1,0 +1,231 @@
+/// The messages between the app and a plugin. They are plain data, because they cross a pipe as JSON
+/// and because a function in them would carry the app's access to the plugin.
+namespace bd.plugin
+
+/// What a plugin is asked, with all that it may know.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Call {
+    /// The same for the whole run.
+    pub task: Task
+    /// What happened since the last step.
+    pub event: Event
+    /// The `then` of the last step, and empty at the start.
+    pub then: str = ""
+    /// The names of the secrets that there are. Empty means that no account is used.
+    pub secrets: Vec<str> = []
+}
+
+/// Whether there is a secret with this name.
+pub fn Call.has(call: Call, secret: str) -> bool {
+    call.secrets.contains(secret)
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub enum Task {
+    /// Find the file behind this link. Ends in `Ready`. It also runs again when a file's link has
+    /// expired, so never return an old one.
+    Download { url: str }
+    /// Turn what the user typed, or a code, into secrets that work. Ends in `Account`. It also runs
+    /// when a session has ended: then the kept secrets are there, and the plugin must use them and
+    /// not show a code.
+    SignIn
+    /// See whether the account works. Ends in `Account`.
+    CheckAccount
+    /// For a service: list the hosts that it can download from now. Ends in `Hosts`.
+    ListHosts
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub enum Event {
+    Start
+    /// The answer to `Ask`.
+    Answered { answer: Answer }
+    /// The time of `Wait`, `NotReady` or `ShowCode` is over.
+    Waited
+    /// The user's answer to a captcha.
+    Typed { text: str }
+    /// Where the user clicked, in the picture's own pixels from its top left corner.
+    Clicked { x: u64, y: u64 }
+    /// The captcha is no longer valid. Show a new one, with `wrong: false`.
+    CaptchaExpired
+}
+
+/// A server's answer. Any status can come here, such as 404 or 429.
+///
+/// The app has taken out cookies, and has put `(secret)` in the place of every secret that it knows.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Answer {
+    pub status: u16
+    /// The address that answered, after redirects. Resolve a page's links against it.
+    pub url: str
+    pub headers: Vec<Header> = []
+    /// The body as text. What is not UTF-8 is replaced.
+    pub body: str = ""
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+/// The first header with this name, in any letter case.
+pub fn Answer.header(answer: Answer, name: str) -> Option<str> {
+    for header in answer.headers {
+        if std.text.eq_ignore_ascii_case(header.name, name) { return .Some(header.value.clone()) }
+    }
+    .None
+}
+
+/// What to do next. The steps with `then` go on: the next call has the same `then`. The others end
+/// the run.
+@derive(std.Eq, std.Show, std.Json)
+pub enum Step {
+    /// Make a request. At most 50 for one link.
+    Ask { request: Request, then: str }
+    /// The site makes this user wait, for 3600 seconds at most. For a longer wait, fail with `Limit`.
+    Wait { seconds: u64, then: str }
+    /// A service is still fetching the file. The app shows `percent` and comes back after `seconds` or
+    /// later: it waits longer each time, so that 50 requests are enough for some hours.
+    NotReady { percent: Option<u64>, seconds: u64, then: str }
+    /// Show a code that the user enters on this page, which must be `https` on a host of the
+    /// manifest. The app shows the code until the run ends, and comes back after `seconds`, which is
+    /// at most 60. To look again later, use `Wait`. Return this once only.
+    ShowCode { page: str, code: str, seconds: u64, then: str }
+    /// Show a captcha. The app gets the picture, which counts as a request. `wrong` says that the
+    /// user's last answer was wrong. `seconds` is how long the captcha is valid, if that is known.
+    Captcha { picture: Request, kind: CaptchaKind, wrong: bool, seconds: Option<u64>, then: str }
+    /// The end of `Download`.
+    Ready { file: File }
+    /// The end of `SignIn` and `CheckAccount`.
+    Account { account: AccountInfo }
+    /// The end of `ListHosts`. Leave out hosts that are down.
+    Hosts { hosts: Vec<str> }
+    Failed { reason: Reason }
+}
+
+@derive(std.Eq, std.Show, std.Json, Copy)
+pub enum CaptchaKind {
+    Text
+    Click
+}
+
+/// A request: GET without a body, and POST with one.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Request {
+    pub url: str
+    /// Added to the URL. Values are encoded for you.
+    pub query: Vec<Field> = []
+    /// Only `Accept`, `Authorization`, `Origin`, `Referer`, and names that start with `X-`.
+    pub headers: Vec<Field> = []
+    pub body: Body = .None
+    /// Turn this off to see a redirect instead of following it, such as after a login.
+    pub follow: bool = true
+    /// Secrets in the answer. Only in `SignIn`.
+    pub keep: Vec<Keep> = []
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub enum Body {
+    None
+    /// `application/x-www-form-urlencoded`.
+    Form { fields: Vec<Field> }
+    /// A JSON object whose values are strings.
+    Json { fields: Vec<Field> }
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct Field {
+    pub name: str
+    pub value: Value
+}
+
+/// A value, or the name of a secret. The app puts the secret in when it sends the request, and only
+/// sends it to a host of the manifest.
+@derive(std.Eq, std.Show, std.Json)
+pub enum Value {
+    Text { text: str }
+    /// `before` is put in front of the secret, such as `Bearer `.
+    Secret { name: str, before: str = "" }
+}
+
+/// Takes a secret out of a JSON answer, such as a token. The app stores it under the name `secret`
+/// and the plugin gets `(secret)` in its place. Name every secret that an answer can have. Nothing
+/// happens if the answer does not have it.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Keep {
+    /// The keys on the way to it, such as `data.access_token`.
+    pub path: str
+    pub secret: str
+}
+
+/// The file, as a link that works now.
+@derive(std.Eq, std.Show, std.Json)
+pub struct File {
+    /// A request without a body. It may go to any host. Secrets and headers are only allowed for a
+    /// host of the manifest, and are not sent on if that host redirects to another.
+    pub request: Request
+    pub name: Option<str> = .None
+    /// In bytes, if the site says. 0 counts as not said.
+    pub size: Option<u64> = .None
+    /// The most connections that the site allows for this file.
+    pub connections: Option<u64> = .None
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AccountInfo {
+    pub premium: bool
+    /// What the service calls it, such as `Pro`.
+    pub kind: str
+    /// When it ends, in seconds since 1970.
+    pub until: Option<i64> = .None
+    /// In bytes, if the service says.
+    pub traffic_left: Option<u64> = .None
+}
+
+/// Why there is no file or no account, chosen by what the app does then. A `message` is the
+/// service's own text, for the user.
+@derive(std.Eq, std.Show, std.Json)
+pub enum Reason {
+    /// The file does not exist, or may not be shared. The link fails.
+    Gone
+    /// The site gives this file only to paying users.
+    NeedAccount
+    /// The user name, password, key or code was refused. The user must act.
+    WrongLogin { message: str }
+    /// The session or token is no longer valid. The app signs in again once and starts over.
+    SessionEnded
+    /// The account is no longer premium.
+    AccountExpired
+    /// The account's traffic is used up. The app tries the next account or service.
+    TrafficUsedUp { seconds: Option<u64> }
+    /// This user may not download from the host for now. Its other downloads wait too.
+    Limit { seconds: Option<u64> }
+    /// The app asked too often. It sends nothing until the time has passed, or chooses a time itself.
+    TooManyRequests { seconds: Option<u64> }
+    /// The service cannot get files from this host now, or never could. The app tries the next one.
+    NotSupported { message: str }
+    /// A failure that may pass. The app tries again later.
+    TryLater { message: str }
+    /// A captcha that is not a picture.
+    CaptchaNotSupported
+    /// The page does not have what the plugin expects. `missing` says what, for the log.
+    OutOfDate { missing: str }
+    /// Anything else that the service refuses, such as a locked account.
+    Refused { message: str }
+}
+
+/// A field with plain text.
+pub fn text(name: str, value: str) -> Field {
+    Field { name: name.clone(), value: .Text { text: value.clone() } }
+}
+
+/// A field that holds the secret with the name `secret`.
+pub fn secret(name: str, secret: str) -> Field {
+    Field { name: name.clone(), value: .Secret { name: secret.clone() } }
+}
+
+/// The header `Authorization: Bearer` with this secret.
+pub fn bearer(secret: str) -> Field {
+    Field { name: "Authorization", value: .Secret { name: secret.clone(), before: "Bearer " } }
+}
