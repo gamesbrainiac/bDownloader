@@ -174,17 +174,22 @@ fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     cell(mut v, "name", l.title, l.name, .Fill, ui.StyleId.none())
     cell(mut v, "host", l.host, l.host, .Fixed(HOST_W), soft)
     cell(mut v, "size", l.size, l.size, .Fixed(SIZE_W), soft)
-    v.row("state", ui.Box { w: .Fixed(STATE_W), align: .Center }) { mut v =>
-        if l.state is .Some(state) {
-            let mark: bd.window.parts.Mark = match state {
-                .Online => .Finished,
-                .Offline => .Failed,
-                .Unknown => .Waiting,
-                .Page => .NeedsUser,
+    // A reason why it is not checked is longer than a state, so it may take the next column too.
+    let wide = l.state.is_none() && !l.already_downloaded
+    let w = if wide { STATE_W + bd.window.parts.COLUMN_GAP + DONE_W } else { STATE_W }
+    v.row("state", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
+        if !l.words.is_empty() {
+            let mark: bd.window.parts.Mark = match l.state {
+                .Some(.Online) => .Finished,
+                .Some(.Offline) => .Failed,
+                .Some(.Unknown) => .Waiting,
+                .Some(.Page) => .NeedsUser,
+                .None => .Paused,
             }
-            bd.window.parts.mark(mut v, "mark", mark, state.words(), look)
+            bd.window.parts.mark_in(mut v, "mark", mark, l.words, w, look)
         }
     }
+    if wide { return }
     let done = if l.already_downloaded { "already downloaded" } else { "" }
     cell(mut v, "done", done, done, .Fixed(DONE_W), soft)
 }

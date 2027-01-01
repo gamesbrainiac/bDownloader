@@ -217,7 +217,7 @@ fn remove(mut engine: bd.window.StandIn, id: str) {
             }
         }
         engine.for_plugins.plugins.uninstall(id, mut accounts, mut opened.vault, mut engine.gate) catch {
-            error => engine.for_plugins.failed = .Some(not_removed_words(error))
+            error => engine.for_plugins.failed = .Some(bd.pluginstore.not_removed_words(error))
         }
     }
     if engine.for_plugins.plugins.installed(id).is_none() {
