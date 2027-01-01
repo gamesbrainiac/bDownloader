@@ -212,7 +212,7 @@ test "the settings say how many consents are on" {
     w.engine.gate.answer("two", .Yes, 1)?
     w.refresh()
     w.press("Settings, button")?
-    assert w.says("Optional uses of data: 1 of 2 on. See the Privacy view.")
+    assert w.says("Consents: 1 of 2 on. See the Privacy view.")
 }
 
 /// Every control of the open group can be seen in the smallest window, with our title bar too.
@@ -243,7 +243,6 @@ test "every group fits into the smallest window, with all that it can show" {
     all.downloads_at_once = 5
     all.downloads_per_host = 1
     all.connections_per_file = 5
-    all.connections_per_host = 1
     all.retries = 1
     all.speed_limit = 1024
     all.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 8080 })
@@ -268,4 +267,10 @@ test "every group fits into the smallest window, with all that it can show" {
     w.press("Use this proxy, button")?
     assert w.says("Problem: proxy host") && w.says("Problem: speed limit")
     assert_all_fits(w)
+}
+
+test "without consents the settings say nothing of them" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Settings, button")?
+    assert !w.says("Consents") && !w.says("of data")
 }

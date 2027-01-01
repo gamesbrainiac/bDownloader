@@ -1,0 +1,74 @@
+#!/bin/sh
+# Kills the app at random moments while it unpacks an archive in volumes with real 7-Zip, and starts it again.
+# The moments are spread over a whole run, so they also meet the move into the folder and the saves. SEED gives the
+# same moments, but not always the same failure.
+set -eu
+KILLS=40
+bad=0
+fail() { echo "FAIL $*"; bad=1; }
+echo "seed $SEED"
+
+# Many files, so that moving them takes a while, and a few large ones.
+mkdir -p /work/src/d /work/parts
+cd /work/src
+for i in $(seq 3000); do echo "file $i" > "d/$i"; done
+for i in 1 2 3; do head -c 8000000 /dev/urandom > "large$i"; done
+7z a -bd -mx=1 -v5m /work/parts/a.7z . >/dev/null
+names=$(cd /work/parts && ls)
+wanted=$(find . -type f | wc -l)
+
+ms() { echo $(($(date +%s%N) / 1000000)); }
+fresh() {
+    rm -rf /work/app
+    mkdir -p /work/app/dl
+    cp /work/parts/* /work/app/dl/
+    echo mine > /work/app/dl/mine
+    # shellcheck disable=SC2086 # one argument for each name
+    /extract finished /work/app/state /work/app/dl $names
+}
+# Every file of the archive that is in the folder is whole. Prints how many there are.
+whole() {
+    (cd /work/app/dl && find . -type f ! -name 'a.7z.*' ! -name mine) | while read -r file; do
+        cmp -s "/work/app/dl/$file" "/work/src/$file" && echo x || echo "$file" >> /work/differ
+    done | wc -l
+}
+: > /work/differ
+
+fresh
+start=$(ms)
+/extract app /work/app/state > /work/result || fail "it ended with $?"
+took=$(($(ms) - start))
+grep -qx "unpacked $wanted files" /work/result || fail "without a kill: $(cat /work/result)"
+echo "ok   without a kill it takes $took ms for $wanted files"
+
+moments=$(awk -v seed="$SEED" -v n=$KILLS -v ms="$took" 'BEGIN { srand(seed); for (i = 0; i < n; i++) printf "%.3f\n", (i + rand()) / n * ms / 1000 }')
+none=0 some=0 all=0
+for moment in $moments; do
+    fresh
+    /extract app /work/app/state > /work/result 2>&1 &
+    app=$!
+    sleep "$moment"
+    kill -9 $app 2>/dev/null || :
+    wait $app 2>/dev/null || :
+    count=$(whole)
+    case $count in 0) none=$((none + 1)) ;; "$wanted") all=$((all + 1)) ;; *) some=$((some + 1)) ;; esac
+    # Another kill while it recovers, at a moment of its own.
+    /extract app /work/app/state > /work/result 2>&1 &
+    app=$!
+    sleep "0.0$((count % 10))"
+    kill -9 $app 2>/dev/null || :
+    wait $app 2>/dev/null || :
+    /extract app /work/app/state > /work/result 2>&1 || fail "$moment s: the next start ended with $?"
+    grep -q '^marked true true' /work/result && ! grep -q 'false\|Outcome' /work/result || fail "$moment s: $(cat /work/result)"
+    [ "$(whole)" = "$wanted" ] || fail "$moment s: $(whole) of $wanted files"
+    [ "$(cat /work/app/dl/mine)" = mine ] || fail "$moment s: the user's file changed"
+    [ "$(ls -A /work/app | tr '\n' ' ')" = "dl state " ] || fail "$moment s: left $(ls -A /work/app)"
+    # What was unpacked once stays as the user leaves it.
+    rm /work/app/dl/large1
+    /extract app /work/app/state > /work/result
+    [ ! -e /work/app/dl/large1 ] && ! grep -q unpacked /work/result || fail "$moment s: it was unpacked twice"
+done
+[ ! -s /work/differ ] || fail "files that are not whole: $(sort -u /work/differ | head -5)"
+[ $some -gt 0 ] || fail "no kill came while the files moved"
+[ $bad = 1 ] || echo "ok   $KILLS kills: $none before the files moved, $some while they did, $all after; all files are there once and whole"
+exit $bad

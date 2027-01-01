@@ -1,0 +1,48 @@
+namespace bd.grabber
+
+fn kept(mut g: Grabber) -> Grabber {
+    let read = std.json.decode<SavedGrabber>(std.json.encode(g.saved())) catch {
+        std.json.Bad { .. } => { assert false; return Grabber.new() }
+    }
+    let again = Grabber.new()
+    again.restore(read, [], Set.new())
+    again
+}
+
+/// Each package with its name, folder, passwords and links in order.
+fn shown(g: Grabber) -> Vec<str> {
+    let all: Vec<str> = []
+    for p in g.packages() {
+        all.push("${p.name} ${p.folder} ${p.passwords}")
+        for id in p.downloads {
+            if g.link(id) is .Some(entry) { all.push(entry.link.url.clone()) }
+        }
+    }
+    all
+}
+
+test "packages, their order and what they wait for come back" {
+    let g = Grabber.new()
+    let _ = g.add(Batch { text: "https://a.test/1 https://a.test/2", source: .User, package_name: .Some("one"), passwords: ["pw"] }, [])
+    let _ = g.add(
+        Batch { text: "https://a.test/3", source: .User, package_name: .Some("two"), asks_folder: .Some("/elsewhere"), wish: .Start },
+        [],
+    )
+    // The user puts the last link of the first package in front of nothing: it goes to the second.
+    g.move_link(.{ n: 1 }, .{ n: 2 }) catch { NotFound {} => assert false }
+    let again = kept(mut g)
+    assert shown(again) == shown(g)
+    assert [e.link.url.clone() for e in again.links()] == [e.link.url.clone() for e in g.links()]
+    assert again.asks_folder(.{ n: 2 }) == .Some("/elsewhere") && again.links()[2].wish == .Start
+}
+
+test "further links join a package that came back, and unknown pages stay apart" {
+    let g = Grabber.new()
+    let page: bd.model.Source = .Page { address: CNL_UNKNOWN_PAGE }
+    let _ = g.add(Batch { text: "https://a.test/film.part1.rar", source: .User }, [])
+    let _ = g.add(Batch { text: "https://a.test/x.part1.rar", source: page.clone() }, [])
+    let again = kept(mut g)
+    let _ = again.add(Batch { text: "https://a.test/film.part2.rar", source: .User }, [])
+    let _ = again.add(Batch { text: "https://a.test/x.part2.rar", source: page }, [])
+    assert again.packages().len() == 3
+}

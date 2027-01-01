@@ -107,7 +107,7 @@ function haemoTest() {
 
 // The changes whose phase is closed: trace fails for any of their scenarios that has no test. The
 // gate task of each phase adds its change here.
-const STRICT = ['phase-1-foundation'];
+const STRICT = ['phase-1-foundation', 'phase-2-engine', 'phase-3-link-grabber', 'phase-4-accounts-plugins', 'phase-5-extraction-import'];
 
 const CHECKS = [
   { name: 'toolchain', run: toolchain },

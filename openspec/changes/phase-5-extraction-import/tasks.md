@@ -19,4 +19,4 @@
 
 ## 4. Gate
 
-- [ ] 4.1 [model:sonnet] [after:2.3,3.3,phase-3-link-grabber#5.1] Close the phase; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [x] 4.1 [model:sonnet] [after:2.3,3.3,phase-3-link-grabber#5.1] Close the phase; verify: `scripts/verify --docker` exits 0 with trace strict for this change

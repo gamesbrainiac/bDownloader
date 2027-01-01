@@ -200,7 +200,7 @@ test "a removing that fails shows why, and the plugin stays" {
     assert ids(w).len() == 1
     assert w.says("The plugin was not removed. The app's data folder could not be written.")
     let failed: bd.pluginstore.NotRemoved = .Account { error: .NotFound { id: "a/1" } }
-    assert not_removed_words(failed) == "The plugin was not removed. There is no account a/1."
+    assert bd.pluginstore.not_removed_words(failed) == "The plugin was not removed. There is no account a/1."
 }
 
 test "a changed file is said in words and as a notice, until the user dismisses it or adds the plugin again" {
@@ -338,4 +338,14 @@ test "the buttons stay in the window with the longest details of an update that 
     assert w.says("The change was not saved")
     inside(w, "Agree and update, button")
     inside(w, "Cancel, button")
+}
+
+test "a turned-off plugin says that its file has changed, and can still be turned on" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    w.press("Turn off, button")?
+    restart_without_file(mut w.engine, "installed:videos")
+    w.refresh()
+    assert w.around("Videos").contains("file has changed, not used, text")
+    assert w.says("Turn on, button") && !w.says("Turn off, button")
 }

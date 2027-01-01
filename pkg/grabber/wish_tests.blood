@@ -1,0 +1,66 @@
+namespace bd.grabber
+
+fn added(mut g: Grabber, url: str, wish: Wish, asks_folder: Option<str>) {
+    let _ = g.add(Batch { text: url.clone(), source: .User, package_name: .Some("p"), wish, asks_folder: asks_folder.clone() }, [])
+}
+
+fn all_checked(mut g: Grabber) -> Checks {
+    let checks = Checks.new()
+    for entry in g.links() { checks.record(mut g, Checked { id: entry.id, state: .Online }) }
+    checks
+}
+
+fn moved(mut g: Grabber, automatic: bool) -> Vec<(u64, bool, str)> {
+    let checks = all_checked(mut g)
+    let settings = bd.model.SettingValues { start_automatically: automatic }
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(0))
+    [
+        (started.package.downloads.len(), started.stop, started.package.folder.clone())
+        for started in checks.start_automatically(mut g, settings, mut queue, 1)
+    ]
+}
+
+test "a job that asks to start moves once it is checked, and one that asks to confirm moves stopped" {
+    let g = Grabber.new()
+    added(mut g, "https://files.test/a", .Start, .None)
+    assert moved(mut g, false) == [(1, false, "")]
+    added(mut g, "https://files.test/b", .Confirm, .None)
+    assert moved(mut g, false) == [(1, true, "")]
+    added(mut g, "https://files.test/c", .Wait, .None)
+    assert moved(mut g, false) == []
+}
+
+test "nothing moves a package that waits for its folder, until the user agrees" {
+    let g = Grabber.new()
+    added(mut g, "https://files.test/a", .Start, .Some("/elsewhere"))
+    let id = g.packages()[0].id
+    assert moved(mut g, true) == [] && g.asks_folder(id) == .Some("/elsewhere")
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(0))
+    let by_user: Option<Started> = try g.start_package(id, mut queue, 1)
+    assert by_user is .None && queue.downloads().len() == 0
+    g.agree_folder(id)
+    assert g.asks_folder(id) is .None
+    assert moved(mut g, false) == [(1, false, "/elsewhere")]
+}
+
+test "a link that waits for a folder shares no package with one that does not" {
+    let g = Grabber.new()
+    added(mut g, "https://files.test/a", .Wait, .None)
+    added(mut g, "https://files.test/b", .Wait, .Some("/elsewhere"))
+    assert g.packages().len() == 2
+}
+
+test "a job says what it wants and which folder it waits for" {
+    let job = Job {
+        links: ["https://files.test/a"],
+        package_name: .None,
+        folder: .Asks("/elsewhere"),
+        file_name: .None,
+        passwords: [],
+        auto_start: true,
+        auto_confirm: false,
+    }
+    assert job.batch().wish == .Start && job.batch().asks_folder == .Some("/elsewhere")
+    job.agree_to_folder()
+    assert job.batch().asks_folder is .None && job.batch().folder == .Some("/elsewhere")
+}

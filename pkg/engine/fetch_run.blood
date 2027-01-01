@@ -235,6 +235,12 @@ fn Fetch.prepare(
                 fail error
             } }
             close_part(std.mem.replace(mut part, .Some(move fd)))
+            // Or one that had the name has finished since then, and its `.part` file made way for this one.
+            if target.if_taken != .Replace && std.sys.Fs.exists(path_in(target.folder, name))? {
+                close_part(std.mem.replace(mut part, .None))
+                std.sys.Fs.remove(part_of(target.folder, name))?
+                continue
+            }
             return .Prepared { name: name.clone() }
         }
     } catch {

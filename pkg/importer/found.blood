@@ -81,6 +81,8 @@ pub enum Note {
     FtpLeftOut { count: u64 }
     /// ftp links that go into the list, where they cannot be downloaded yet.
     FtpKept { count: u64 }
+    /// Links whose user name and password were taken out, as they are not supported.
+    LoginsRemoved { count: u64 }
     /// A list has more than the import takes.
     TooMany
     /// A package whose folder cannot be used, so it gets the download folder.
@@ -117,6 +119,7 @@ pub fn Note.words(n: Note) -> str {
         .LinksLeftOut { count } => "Links that are not http, https or ftp, or cannot be understood, and are left out: $count.",
         .FtpLeftOut { count } => "ftp links of the link grabber that are left out: $count.",
         .FtpKept { count } => "ftp links that are imported but cannot be downloaded yet: $count.",
+        .LoginsRemoved { count } => "Links with a user name and password, which are not supported and were taken out: $count.",
         .TooMany => "The list is longer than an import takes, so the rest is left out.",
         .UsualFolder { package } => "The folder of the package \"$package\" cannot be used, so it gets the download folder.",
         .CommentsNotImported { count } => "Comments that are not imported: $count.",

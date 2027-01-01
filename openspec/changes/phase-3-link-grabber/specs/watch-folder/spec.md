@@ -41,3 +41,35 @@ A job that cannot be used fully SHALL be reported, and SHALL NOT affect other jo
 #### Scenario: Target outside the allowed folders
 - **WHEN** a job has a `downloadFolder` outside the download folder
 - **THEN** the job waits in the grabber until the user agrees to the folder
+
+### Requirement: Job files are not trusted
+A job file SHALL NOT make the app contact an address of the user's own network, and the app SHALL NOT read as a job what it downloaded itself.
+
+#### Scenario: Job with a local address
+- **GIVEN** automatic start is on
+- **WHEN** a job with `autoStart=TRUE` has a link to a private address
+- **THEN** nothing is sent to that address, and the link waits and says why
+
+#### Scenario: User starts a local link by hand
+- **GIVEN** a link to a private address from a job
+- **WHEN** the user starts it in the link grabber
+- **THEN** the app downloads it
+
+#### Scenario: User pastes a local link that waits
+- **GIVEN** a link to a private address from a job
+- **WHEN** the user pastes the link `http://192.168.1.1/file.bin`
+- **THEN** it is checked and counts as the user's own
+
+#### Scenario: Watch folder in the download folder
+- **WHEN** the user sets a watch folder inside the download folder
+- **THEN** it is refused with the reason
+
+#### Scenario: Watch folder that is the download folder by another name
+- **GIVEN** a watch folder that is a symbolic link to the download folder
+- **WHEN** a job file appears there
+- **THEN** it is not read, and the user is told why
+
+#### Scenario: Downloaded job file
+- **GIVEN** a package that downloads into the watch folder
+- **WHEN** the app downloads a file named `x.crawljob`
+- **THEN** the file is saved in the watch folder, and the link grabber stays empty

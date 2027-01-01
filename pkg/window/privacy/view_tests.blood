@@ -61,7 +61,7 @@ test "a consent whose text changed is off, and says why until the user agrees ag
 
 test "without consents the app has nothing to ask" {
     let w = opened(false)
-    assert w.says("bDownloader has nothing to ask you.")
+    assert w.says("No part of bDownloader needs a consent, so there is nothing to turn on here.")
     assert w.says("nothing is sent unless its consent is on")
     assert !w.says(", switch")
 }

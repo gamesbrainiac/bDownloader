@@ -119,10 +119,20 @@ test "a download stays unpacked across a restart, until it is started over" {
     assert !d.unpacked
 }
 
+test "an unconfirmed length is remembered across a restart, until it is started over" {
+    let d = sample(.None)
+    d.length_unconfirmed = true
+    d.apply(.Restart)?
+    assert d.length_unconfirmed
+    d.apply(.Reset)?
+    assert !d.length_unconfirmed
+}
+
 test "a saved package and download without the newer fields have nothing in them" {
     let p = std.json.decode<Package>("{\"id\":{\"n\":1},\"name\":\"p\",\"folder\":\"\",\"downloads\":[]}")?
     assert p.passwords.is_empty()
-    let text = std.json.encode(sample(.None)).replace(",\"unpacked\":false", "")
-    assert !text.contains("unpacked")
-    assert !std.json.decode<Download>(text)?.unpacked
+    let text = std.json.encode(sample(.None)).replace(",\"unpacked\":false", "").replace(",\"length_unconfirmed\":false", "")
+    assert !text.contains("unpacked") && !text.contains("length_unconfirmed")
+    let d = std.json.decode<Download>(text)?
+    assert !d.unpacked && !d.length_unconfirmed
 }

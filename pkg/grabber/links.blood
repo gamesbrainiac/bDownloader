@@ -18,16 +18,37 @@ pub struct Found {
     pub links: Vec<str>
     /// Whether a limit was reached, so that the text may hold more.
     pub left_out: bool
+    /// Whether a link had a user name or password, which was taken out.
+    pub had_login: bool = false
 }
 
 /// The link as it is kept and compared: the host in lower case, no default port, and what is not
-/// allowed in an address encoded. `.None` unless it is an HTTP or HTTPS address with a host.
+/// allowed in an address encoded, without a user name and password: they would be saved in plain text, and
+/// are not used. `.None` unless it is an HTTP or HTTPS address with a host.
 pub fn clean_link(url: str) -> Option<str> {
     if url.len() > MAX_URL_BYTES { return .None }
     let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
     if parsed.scheme != "http" && parsed.scheme != "https" { return .None }
     if parsed.host.is_empty() { return .None }
-    .Some(parsed.text.clone())
+    .Some(without_login(parsed.text))
+}
+
+/// The address without what stands before an `@` in its host part.
+pub fn without_login(url: str) -> str {
+    let start = (url.find("://") catch { NotFound {} => return url.clone() }) + 3
+    let after: u64 = 0
+    for i in start..url.len() {
+        let b = url.byte(i)
+        if b == '/' || b == '?' || b == '#' { break }
+        if b == '@' { after = i + 1 }
+    }
+    if after == 0 { url.clone() } else { "${url[0..start]}${url[after..url.len()]}" }
+}
+
+/// Whether this link has a user name or password, which [[clean_link]] takes out.
+pub fn has_login(url: str) -> bool {
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    without_login(parsed.text) != parsed.text
 }
 
 /// Every HTTP and HTTPS link in the text, whatever surrounds it.
@@ -42,7 +63,9 @@ pub fn find_links(text: str) -> Found {
         }
         let stop = link_end(text, i, end)
         if stop - i <= MAX_URL_BYTES && text.is_char_boundary(stop) {
-            if clean_link(without_entities(trimmed(text, i, stop))) is .Some(link) {
+            let written = without_entities(trimmed(text, i, stop))
+            if clean_link(written) is .Some(link) {
+                if has_login(written) { found.had_login = true }
                 if found.links.len() == MAX_LINKS_PER_TEXT {
                     found.left_out = true
                     break

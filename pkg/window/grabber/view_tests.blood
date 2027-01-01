@@ -242,3 +242,29 @@ test "lines without spaces around them give the same links in the field as with 
     assert added.len() == 3
     assert added == bd.grabber.find_links(lines).links
 }
+
+test "a link that is not checked yet says why, beside its own mark, and a long reason is said in full" {
+    let engine = bd.window.StandIn.new()
+    let text = "https://files.test/router.bin https://other.test/other.bin"
+    let _ = engine.grabber.add(bd.grabber.Batch { text, source: .User }, [])
+    let links = engine.grabber.links()
+    let why = "a private address, which is only checked once you start it, because the link came from a web page"
+    engine.for_grabber.held.insert(links[0].id, why.clone())
+    let w = bd.window.TestWindow.open(engine)
+    w.press("Link grabber, button")?
+    assert w.around("router.bin").contains("$why, text")
+    assert !w.around("router.bin").contains("online, text") && !w.around("other.bin").contains("$why, text")
+    // The row ends inside the window.
+    let at = w.place(why) ?? ui.Rect.zero()
+    assert at.w > 0.0 && at.x + at.w <= bd.window.SMALLEST.w && at.h < 24.0
+    // Its columns are in line with those of the other link.
+    find_online(mut w, links[1].id)
+    let (host, other) = (w.place("files.test") ?? ui.Rect.zero(), w.place("other.test") ?? ui.Rect.zero())
+    assert host.x > 0.0 && host.x == other.x
+    assert at.x == (w.place("online") ?? ui.Rect.zero()).x
+}
+
+fn find_online(mut w: bd.window.TestWindow, id: bd.model.DownloadId) {
+    w.engine.for_grabber.checks.record(mut w.engine.grabber, bd.grabber.Checked { id, state: .Online })
+    w.refresh()
+}

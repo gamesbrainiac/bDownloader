@@ -1,0 +1,221 @@
+/// The steps of features/queue/removal.feature. The app runs here without its window, with a server and a clock
+/// in memory. Steps cannot share a running app, so each opens it on the state that the last one left. It goes
+/// on with what was running, as after every start.
+namespace acceptance.steps.queue
+
+const STATE: str = "/state"
+const FOLDER: str = "/downloads"
+const SIZE: u64 = 200_000
+/// The download that the scenario is about, and its package.
+const SUBJECT: bd.model.DownloadId = .{ n: 1 }
+
+/// What the user does to the list.
+@derive(Copy)
+enum Act {
+    Nothing
+    Remove
+    ClearFinished
+}
+
+pub struct RemovalWorld {
+    /// What the user saw, and how many connections were open, just before they acted and a second after.
+    pub before: Option<bd.runner.Snapshot>
+    pub after: Option<bd.runner.Snapshot>
+    pub open_before: u64
+    pub open_after: u64
+}
+
+pub fn RemovalWorld.new() -> RemovalWorld {
+    RemovalWorld { before: .None, after: .None, open_before: 0, open_after: 0 }
+}
+
+fn address(id: bd.model.DownloadId) -> str { "https://files.test/${id.n}.bin" }
+
+/// Saves a list with these downloads, each in a package of its own.
+fn save_list(downloads: Vec<bd.model.Download>) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.store.List.new()
+    for d in downloads {
+        list.packages.push(.{ id: .{ n: d.id.n }, name: "package ${d.id.n}", folder: FOLDER, downloads: [d.id] })
+    }
+    list.downloads = downloads.clone()
+    bd.store.save(STATE, list)?
+}
+
+fn new_download(n: u64) -> bd.model.Download {
+    bd.model.Download.new(.{ n }, .{ url: address(.{ n }), source: .User })
+}
+
+/// Opens the app for `seconds`, in which the speed limit lets 50 kB through each second. Then the user acts, and
+/// a second later the app closes.
+fn open_app(mut w: RemovalWorld, seconds: u64, act: Act) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let loaded = bd.runner.read(STATE)?
+    let settings = bd.model.Settings.restore(.{ speed_limit: 50_000, connections_per_file: 2 }).settings.clone()
+    provide {
+        bd.engine.Transfer.Fake, std.tasks.SimClock, std.tasks.Tasks.Deterministic,
+        acceptance.steps.transfers.OpenConnections.Memory,
+    } {
+        for d in loaded.list.downloads {
+            bd.engine.Transfer.FakeControl.serve(address(d.id), .{
+                bytes: Vec.filled(SIZE, 7),
+                validator: .Some(.ETag("\"v1\"")),
+            })
+        }
+        provide {
+            acceptance.steps.transfers.Watched,
+            bd.runner.Runner.Live(STATE, settings, bd.consent.Gate.new(), loaded.list),
+        } {
+            scope {
+                let work = fork { bd.runner.run() }
+                pause(seconds * 1_000)
+                w.before = .Some(bd.runner.Runner.snapshot())
+                w.open_before = acceptance.steps.transfers.OpenConnections.open_now()
+                match act {
+                    .Nothing => {},
+                    .Remove => bd.runner.Runner.remove([SUBJECT]),
+                    .ClearFinished => bd.runner.Runner.remove_finished(),
+                }
+                pause(1_000)
+                w.after = .Some(bd.runner.Runner.snapshot())
+                w.open_after = acceptance.steps.transfers.OpenConnections.open_now()
+                bd.runner.Runner.close()
+                work.join_ok()
+            }
+        }
+    }
+}
+
+fn pause(ms: u64) needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(ms.to_i64())) catch { std.tasks.Cancelled {} => return }
+}
+
+fn ids(seen: Option<bd.runner.Snapshot>) -> Vec<bd.model.DownloadId> fails { haemo.Mismatch } {
+    [row.download.id for row in haemo.some("the list", seen.clone())?.rows]
+}
+
+fn phase_of(seen: Option<bd.runner.Snapshot>, id: bd.model.DownloadId) -> bd.model.Phase fails { haemo.Mismatch } {
+    for row in haemo.some("the list", seen.clone())?.rows {
+        if row.download.id == id { return row.download.state.phase }
+    }
+    fail haemo.Mismatch { what: "download ${id.n}", want: "in the list", got: "not there" }
+}
+
+/// @given a running download
+pub fn a_running_one(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    save_list([new_download(1)])?
+    open_app(mut w.removal, 1, .Nothing)?
+    haemo.is_true("it runs", phase_of(w.removal.after, SUBJECT)? == .Running)?
+    haemo.is_true("it has connections", w.removal.open_after > 0)?
+    haemo.is_true("its .part file is there", std.sys.Fs.exists("$FOLDER/1.bin.part")?)?
+}
+
+/// @given a finished download
+pub fn a_finished_one(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    save_list([new_download(1)])?
+    open_app(mut w.removal, 6, .Nothing)?
+    haemo.is_true("it is finished", phase_of(w.removal.after, SUBJECT)? is .Finished)?
+    haemo.is_true("its file is there", std.sys.Fs.exists("$FOLDER/1.bin")?)?
+}
+
+/// @given a package with one download, and another package
+pub fn package_with_one(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    save_list([new_download(1), new_download(2)])?
+    let packages = bd.store.load(STATE)?.list.packages
+    haemo.is_true("the package has only this download", packages[0].downloads == [SUBJECT])?
+    haemo.equal("packages", packages.len(), 2)?
+}
+
+/// @given a finished, a failed and a waiting download
+pub fn one_of_each(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer, bd.model.Refused } {
+    let finished = new_download(1)
+    finished.apply(.Run)?
+    finished.file_name = .Some("1.bin")
+    finished.apply(.Finish { checked: false })?
+    let failed = new_download(2)
+    failed.apply(.Run)?
+    failed.apply(.Fail { reason: .NotFound })?
+    save_list([finished, failed, new_download(3)])?
+    std.sys.Fs.make_dir_all(FOLDER)?
+    std.sys.write_text("$FOLDER/1.bin", "the file")?
+    let list = bd.store.load(STATE)?.list
+    haemo.is_true("the first is finished", list.downloads[0].state.phase is .Finished)?
+    haemo.is_true("the second has failed", list.downloads[1].state.phase is .Failed)?
+    haemo.is_true("the third waits", list.downloads[2].state.phase == .Waiting)?
+}
+
+/// @given a download that was removed
+pub fn one_that_was_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    save_list([new_download(1)])?
+    open_app(mut w.removal, 1, .Remove)?
+    haemo.is_true("it was in the list", ids(w.removal.before)?.contains(SUBJECT))?
+    haemo.is_false("it still is", ids(w.removal.after)?.contains(SUBJECT))?
+}
+
+/// @when the user removes it
+pub fn user_removes_it(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let phase = phase_of(w.removal.after, SUBJECT)?
+    open_app(mut w.removal, 1, .Remove)?
+    haemo.is_true("it is as it was when the user removes it", phase_of(w.removal.before, SUBJECT)? == phase)?
+}
+
+/// @when the user removes that download
+pub fn user_removes_that(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    open_app(mut w.removal, 1, .Remove)?
+}
+
+/// @when the user clears the finished ones
+pub fn user_clears_finished(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    open_app(mut w.removal, 0, .ClearFinished)?
+}
+
+/// @when the app is started again
+pub fn app_starts_again(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    open_app(mut w.removal, 0, .Nothing)?
+}
+
+/// @then its connections end
+pub fn connections_end(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("connections were open", w.removal.open_before > 0)?
+    haemo.equal("connections open a second later", w.removal.open_after, 0)?
+}
+
+/// @then it is no longer in the list
+pub fn no_longer_in_list(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("it was in the list", ids(w.removal.before)?.contains(SUBJECT))?
+    haemo.is_false("it still is", ids(w.removal.after)?.contains(SUBJECT))?
+}
+
+/// @then its `.part` file is deleted
+pub fn part_is_deleted(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_false("the .part file is there", std.sys.Fs.exists("$FOLDER/1.bin.part")?)?
+}
+
+/// The test server sends SIZE bytes, and each is a 7.
+///
+/// @then the finished file is still in its folder, with all its bytes
+pub fn file_is_still_there(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the file is whole", std.sys.Fs.read("$FOLDER/1.bin")? == Vec.filled(SIZE, 7))?
+}
+
+/// @then the package is no longer in the list
+pub fn package_is_gone(mut w: World) fails { haemo.Mismatch } {
+    let packages = haemo.some("the list", w.removal.after.clone())?.packages
+    haemo.is_true("only the other package is left", [p.id.n for p in packages] == [2])?
+}
+
+/// @then the failed and the waiting download are still in the list
+pub fn failed_and_waiting_stay(mut w: World) fails { haemo.Mismatch } {
+    let left = ids(w.removal.after)?
+    haemo.is_true("the failed one is in the list", left.contains(.{ n: 2 }))?
+    haemo.is_true("the waiting one is in the list", left.contains(.{ n: 3 }))?
+}
+
+/// @then the finished one is not
+pub fn finished_is_not(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("it was in the list", ids(w.removal.before)?.contains(SUBJECT))?
+    haemo.is_false("it still is", ids(w.removal.after)?.contains(SUBJECT))?
+}
+
+/// @then it is not in the list
+pub fn not_in_list(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_false("it is in the list", ids(w.removal.after)?.contains(SUBJECT))?
+}

@@ -166,7 +166,7 @@ for i in $(seq 1 30); do
     fi
     sleep "0.0$((i % 9))"
     kill -KILL $! 2>/dev/null || :
-    wait $! || :
+    wait $! 2>/dev/null || :
     if [ -e "$data/deleting.json" ]; then
         killed=$((killed + 1))
         [ "$("$erase" next "$home" "$data")" = done ] || check "start $i after a kill" failed done

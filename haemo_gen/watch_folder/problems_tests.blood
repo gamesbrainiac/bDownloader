@@ -25,7 +25,7 @@ priv fn case_4() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("watch-folder")
 test "Problems with jobs > Unreadable job" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, bd.engine.Transfer.Fake, std.tasks.PoolTasks, std.sys.Clock.Live } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/watch_folder/problems.feature:4")) }
     }
 }
@@ -45,7 +45,7 @@ priv fn case_9() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("watch-folder")
 test "Problems with jobs > Unsupported field" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, bd.engine.Transfer.Fake, std.tasks.PoolTasks, std.sys.Clock.Live } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/watch_folder/problems.feature:9")) }
     }
 }
@@ -66,7 +66,7 @@ priv fn case_13() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("watch-folder")
 test "Problems with jobs > Target outside the allowed folders" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, bd.engine.Transfer.Fake, std.tasks.PoolTasks, std.sys.Clock.Live } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/watch_folder/problems.feature:13")) }
     }
 }

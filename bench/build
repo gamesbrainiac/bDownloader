@@ -31,9 +31,9 @@ build() { # FOLDER ARGUMENT..
 }
 build "$root" -o /out/fakehost apps/fakehost/loop.blood
 
-# A workspace of its own, because only the app may link native code. As in docker/headless/run.
+# A workspace of its own, because only the app may link native code. As in docker/headless/build.
 mkdir -p "$work/ws/pkg"
-cp -r "$root"/pkg/{model,consent,engine,store,runner,net,curl} "$work/ws/pkg/"
+cp -r "$root"/pkg/{model,consent,engine,store,runner,grabber,intake,net,curl} "$work/ws/pkg/"
 cp -r "$root/docker/headless" "$work/ws/headless"
 cp "$root/docker/net/package.lock" "$work/ws/"
 libcurl=$("$root/packaging/libcurl/build")

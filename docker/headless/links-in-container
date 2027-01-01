@@ -1,0 +1,102 @@
+#!/bin/sh
+# Drives `headless links` in a container whose network has a server at fakehost.test, with a public address,
+# and no way out. A second server runs in here, at a private address. Started by docker/headless/links.
+set -eu
+mkdir -p /tmp/t && cd /tmp/t
+mkdir state watch downloads
+bad=0
+check() {
+    if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3', got '$2'"; bad=1; fi
+}
+PUBLIC=http://fakehost.test:8080
+PRIVATE=http://127.0.0.1:8080
+SIZE=3000000
+/work/fakehost >private.log 2>&1 &
+curl -fsS -o /dev/null --retry 50 --retry-delay 1 --retry-connrefused $PRIVATE/health
+
+# Pasted: one from the public server, and one that the user themself has on this device.
+printf 'Get %s/files/%s/pasted.bin and %s/files/%s/own.bin\n' $PUBLIC $SIZE $PRIVATE $SIZE >pasted.txt
+# Job files: one that starts, with a password, and one that wants a folder outside the download folder.
+printf 'text=%s/files/%s/job.bin\nautoStart=TRUE\nextractPasswords=["s3cret-job"]\n' $PUBLIC $SIZE >watch/a.crawljob
+printf 'text=%s/files/%s/held.bin\nautoStart=TRUE\ndownloadFolder=/tmp/t/elsewhere\n' $PUBLIC $SIZE >watch/b.crawljob
+
+timeout 90 /work/program links /tmp/t/state /etc/ssl/certs/ca-certificates.crt /tmp/t/watch /tmp/t/downloads /tmp/t/pasted.txt 15 >out.txt 2>&1 &
+app=$!
+for _ in $(seq 1 100); do grep -qx listening out.txt 2>/dev/null && break; sleep 0.1; done
+# A page sends a link to the public server and one to the private one.
+grep -qx listening out.txt || { echo "FAIL the program does not listen:"; cat out.txt; exit 1; }
+curl -fsS -o /dev/null -H 'Origin: http://page.test' -H 'Host: 127.0.0.1:9666' \
+    --data-urlencode "urls=$PUBLIC/files/$SIZE/page.bin
+$PRIVATE/files/$SIZE/secret.bin" --data-urlencode 'passwords=s3cret-page' --data-urlencode 'package=From a page' \
+    http://127.0.0.1:9666/flash/add
+status=0
+wait $app || status=$?
+cat out.txt
+check "the program ends well" "$status" 0
+
+# The state and the source (`user` or `page`) of a file's row.
+row() { grep -P "^row\t[^\t]*\t[^\t]*\t.*/$1\$" out.txt | cut -f2; }
+from() { grep -P "^row\t[^\t]*\t[^\t]*\t.*/$1\$" out.txt | cut -f3; }
+identical() {
+    want=$(curl -fsS "$PUBLIC/sha256/$SIZE/$1")
+    got=$(sha256sum "downloads/$1" 2>/dev/null | cut -d' ' -f1)
+    check "$2 ends in a finished file, identical to the server's" "$(row "$1") $got" "finished $want"
+}
+identical pasted.bin "pasted text"
+identical job.bin "a job of the watch folder"
+identical page.bin "a page's link through Click'n'Load"
+identical own.bin "the user's link to this device"
+check "the page's link to a private address fails" "$(row secret.bin | grep -c -v '^finished$')" 1
+check "it is listed as the page's" "$(from secret.bin)" page
+check "it leaves no file" "$(ls downloads | grep -c secret || true)" 0
+check "the private server got no request for it" "$(curl -fsS $PRIVATE/log | grep -c secret.bin || true)" 0
+check "the job that waits for its folder is not started" "$(grep -c 'the user starts .*: held' out.txt)" 1
+check "it is not in the list" "$(row held.bin | wc -l)" 0
+check "and no folder was made for it" "$(ls -d elsewhere 2>/dev/null | wc -l)" 0
+check "no password is printed" "$(grep -c s3cret out.txt || true)" 0
+check "the passwords are kept with the packages" "$(grep -o 's3cret-[a-z]*' state/downloads.json | sort -u | tr '\n' ' ')" "s3cret-job s3cret-page "
+check "only the user can read what holds them" "$(stat -c %a state/downloads.json state/intake.json | tr '\n' ' ')" "600 600 "
+check "both job files were moved" "$(ls watch/added | tr '\n' ' ')" "a.crawljob b.crawljob "
+
+# After a start, the job that waits is still there, and a page's link is still a page's.
+: >pasted.txt
+status=0
+timeout 60 /work/program links /tmp/t/state /etc/ssl/certs/ca-certificates.crt /tmp/t/watch /tmp/t/downloads /tmp/t/none 3 >again.txt 2>&1 || status=$?
+cat again.txt
+check "the program ends well after a start" "$status" 0
+check "the job still waits for its folder" "$(grep -c 'the user starts .*: held' again.txt)" 1
+# The user asks for the failed download once more, now from a list that was read from disk.
+status=0
+timeout 60 /work/program retry /tmp/t/state /etc/ssl/certs/ca-certificates.crt >retry.txt 2>&1 || status=$?
+cat retry.txt
+check "the page's link is refused after a start too" "$status $(grep -P '^row\t[^\t]*\tpage\t.*secret.bin$' retry.txt | grep -c -v finished)" "0 1"
+check "the private server still got no request for it" "$(curl -fsS $PRIVATE/log | grep -c secret.bin || true)" 0
+
+# What still waits is in the link grabber after a start, and a page's link is still the page's then.
+links() { # the file of pasted links, and then `keep` if the user does nothing
+    timeout 60 /work/program links /tmp/t/state /etc/ssl/certs/ca-certificates.crt /tmp/t/watch /tmp/t/downloads "$@"
+}
+links /tmp/t/none 10 keep >keep.txt 2>&1 &
+app=$!
+for _ in $(seq 1 100); do grep -qx listening keep.txt 2>/dev/null && break; sleep 0.1; done
+curl -fsS -o /dev/null -H 'Origin: http://page.test' -H 'Host: 127.0.0.1:9666' \
+    --data-urlencode "urls=$PUBLIC/files/$SIZE/later.bin
+$PRIVATE/files/$SIZE/later-secret.bin" --data-urlencode 'passwords=s3cret-later' --data-urlencode 'package=Later' \
+    http://127.0.0.1:9666/flash/add
+status=0
+wait $app || status=$?
+cat keep.txt
+check "the program ends well while links wait" "$status" 0
+check "a page's links are not started by themselves" "$(grep -P '^row' keep.txt | grep -c later || true)" 0
+check "they are saved with their password, for the user alone" \
+    "$(grep -c s3cret-later state/intake.json) $(stat -c %a state/intake.json)" "1 600"
+status=0
+links /tmp/t/none 3 >out.txt 2>&1 || status=$?
+cat out.txt
+check "the program ends well after that start" "$status" 0
+identical later.bin "a page's link that waited over a start"
+check "the private one fails after that start too" "$(row later-secret.bin | grep -c -v '^finished$')" 1
+check "it is still the page's" "$(from later-secret.bin)" page
+check "the private server got no request for it either" "$(curl -fsS $PRIVATE/log | grep -c later-secret.bin || true)" 0
+check "the password came with the package" "$(grep -c s3cret-later state/downloads.json) $(grep -c s3cret out.txt || true)" "1 0"
+exit $bad

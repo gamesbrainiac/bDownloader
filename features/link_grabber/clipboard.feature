@@ -11,3 +11,8 @@ Feature: Clipboard watching
     Given clipboard watching is on
     When the user copies a password
     Then it is not in the grabber, the log or the saved state
+
+  Scenario: Local address from the clipboard
+    Given clipboard watching is on
+    When the user copies a link to a private address
+    Then nothing is sent to that address, and the link says why it was not checked

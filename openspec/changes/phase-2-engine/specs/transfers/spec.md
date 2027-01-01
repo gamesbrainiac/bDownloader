@@ -27,6 +27,12 @@ A finished download SHALL have exactly the bytes that the server offers, and SHA
 - **WHEN** the file is downloaded
 - **THEN** one connection is used, and progress shows the bytes so far without a percentage
 
+#### Scenario: Length not confirmed
+- **GIVEN** a server that never says how long the file is
+- **WHEN** the app downloads the file, and every byte arrives
+- **THEN** it is finished
+- **AND** the app says that its length was not confirmed
+
 #### Scenario: Disk is full
 - **WHEN** a write fails because the disk is full
 - **THEN** the download pauses with `disk full`, and the data so far is kept

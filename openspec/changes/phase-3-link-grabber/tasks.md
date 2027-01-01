@@ -25,4 +25,4 @@
 
 ## 5. Gate
 
-- [ ] 5.1 [model:sonnet] [after:2.4,2.5,3.2,4.2,phase-2-engine#6.2] Connect all three to the engine in the headless test program; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [x] 5.1 [model:sonnet] [after:2.4,2.5,3.2,4.2,phase-2-engine#6.2] Connect all three to the engine in the headless test program; verify: `scripts/verify --docker` exits 0 with trace strict for this change

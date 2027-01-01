@@ -1,0 +1,44 @@
+namespace bd.grabber
+
+test "a login is taken out of a link, and the user is told without being shown it" {
+    let g = Grabber.new()
+    let added = g.add(Batch { text: "https://me:hunter2@files.test/a?x=@y and https://files.test/b", source: .User }, [])
+    assert [e.link.url.clone() for e in g.links()] == ["https://files.test/a?x=@y", "https://files.test/b"]
+    assert added.words().contains("user name and password in a link are not supported")
+    assert !added.words().contains("hunter2")
+    assert clean_link("http://me@files.test:8080/a") == .Some("http://files.test:8080/a")
+}
+
+test "only the user's own start makes a link from a job or the clipboard the user's" {
+    for source in [bd.model.Source.WatchFolder, .Clipboard, .Page { address: "https://page.test" }] {
+        let g = Grabber.new()
+        let _ = g.add(Batch { text: "http://192.168.1.1/x", source: source.clone(), wish: .Start }, [])
+        let checks = Checks.new()
+        checks.record(mut g, Checked { id: .{ n: 1 }, state: .Unknown, local: true })
+        let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(0))
+        assert checks.start_automatically(mut g, .{ start_automatically: true }, mut queue, 1).is_empty()
+        let _ = g.start_package(.{ n: 1 }, mut queue, 1) catch { NotFound {} => { assert false; return } }
+        let from_a_page = source is .Page { .. }
+        assert (queue.downloads()[0].link.source is .User) == !from_a_page
+    }
+}
+
+test "a link list saved before the new sources loads" {
+    let old = std.json.decode<Vec<bd.model.Source>>("[\"User\",{\"Page\":{\"address\":\"https://a.test\"}}]")?
+    assert old.len() == 2 && old[0] is .User && old[1] is .Page { .. }
+}
+
+test "pasting a waiting link makes it the user's own, and nothing else does" {
+    let url = "http://192.168.1.1/x"
+    let page: bd.model.Source = .Page { address: "https://page.test" }
+    for first in [bd.model.Source.WatchFolder, .Clipboard, page.clone()] {
+        let g = Grabber.new()
+        let _ = g.add(Batch { text: url.clone(), source: first.clone() }, [])
+        for other in [bd.model.Source.WatchFolder, .Clipboard, page.clone()] {
+            let _ = g.add(Batch { text: url.clone(), source: other.clone() }, [])
+        }
+        assert !(g.links()[0].link.source is .User)
+        let _ = g.add(Batch { text: url.clone(), source: .User }, [])
+        assert g.len() == 1 && g.links()[0].link.source is .User
+    }
+}

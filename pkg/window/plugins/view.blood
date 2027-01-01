@@ -127,7 +127,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         bd.window.parts.button(mut v, "add", "Add a plugin", .Main, look, .Add)
         v.space()
         if picked is .Some(at) {
-            let on = shown.plugins[at].state != .Off
+            let on = shown.plugins[at].enabled
             let turn = if on { "Turn off" } else { "Turn on" }
             bd.window.parts.button(mut v, "enable", turn, .Plain, look, .Enable { enabled: !on })
             bd.window.parts.button(mut v, "details", "Details", .Plain, look, .About)

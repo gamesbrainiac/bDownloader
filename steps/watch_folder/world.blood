@@ -15,6 +15,7 @@ pub struct World {
     pub messages: Vec<str>
     /// The download list.
     pub queue: bd.engine.Queue
+    pub trust: TrustWorld
 }
 
 pub fn World.new() -> World {
@@ -26,6 +27,7 @@ pub fn World.new() -> World {
         jobs: [],
         messages: [],
         queue: bd.engine.Queue.new(bd.engine.Limits.at_once(3)),
+        trust: TrustWorld.new(),
     }
 }
 

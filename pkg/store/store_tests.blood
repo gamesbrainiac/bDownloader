@@ -148,3 +148,14 @@ test "all passwords and what is unpacked are there after a restart" {
         assert loaded.list.downloads[0].unpacked
     }
 }
+
+test "a list saved before downloads could be removed still loads" {
+    provide { std.sys.MemFs } {
+        let list = List.new()
+        list.last_download = 7
+        save("/state", list)?
+        assert load("/state")?.list.last_download == 7
+    }
+    let old = std.json.decode<SavedList>("{\"packages\":[],\"downloads\":[]}")?.into_list()
+    assert old.unpacking.is_empty() && old.leaving.is_empty() && old.last_download == 0 && old.last_package == 0
+}

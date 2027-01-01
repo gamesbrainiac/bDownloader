@@ -43,6 +43,8 @@ pub fn Rows.visible(r: Rows) -> ui.ListAt {
 /// that is to show a number of rows whole is that much higher than they are.
 pub const RING_ROOM: f32 = 4.0
 const ROW_PAD: f32 = 12.0
+/// Between the columns of a row.
+pub const COLUMN_GAP: f32 = 12.0
 
 /// The rows of the part of the list's place that the list itself takes.
 fn Rows.inside(r: Rows) -> Rows {
@@ -132,7 +134,7 @@ fn row_box<Msg>(mut v: ui.View<Msg>, rows: Rows, i: u64, chosen: bool, look: Loo
     let c = look.colours
     let back = if chosen { c.chosen } else if i % 2 == 0 { c.back } else { c.surface }
     let style = v.style(ui.Style { bg: .Some(look.paint(back)), pad: ui.Insets.xy(ROW_PAD - RING_ROOM, 0.0) })
-    ui.Box { h: .Fixed(rows.row_h), gap: 12.0, align: .Center, style }
+    ui.Box { h: .Fixed(rows.row_h), gap: COLUMN_GAP, align: .Center, style }
 }
 
 fn scroll_keys<Msg>(mut v: ui.View<Msg>, rows: Rows, scrolled: |f32| -> Msg) {

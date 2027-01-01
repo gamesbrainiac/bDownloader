@@ -16,7 +16,7 @@ priv fn case_5() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Finding links > Links in prose" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:5")) }
     }
 }
@@ -33,7 +33,7 @@ priv fn case_9() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Finding links > Links in HTML" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:9")) }
     }
 }
@@ -50,7 +50,7 @@ priv fn case_13() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Finding links > Text without links" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:13")) }
     }
 }
@@ -71,7 +71,7 @@ priv fn case_17() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Finding links > Same link twice" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_17()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:17")) }
     }
 }
@@ -98,7 +98,7 @@ priv fn case_22() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Finding links > Link that is already downloaded" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_22()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:22")) }
     }
 }
@@ -116,7 +116,7 @@ priv fn case_28() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Finding links > Very large paste" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_28()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:28")) }
     }
 }

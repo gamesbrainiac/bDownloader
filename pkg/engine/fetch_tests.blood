@@ -459,6 +459,26 @@ test "a file that gets the name during the download is not replaced" {
     }
 }
 
+test "a name that another download finishes with, just after it was chosen, is not used" {
+    for (if_taken, want) in [(IfTaken.Number, "a (2).bin, a.bin"), (.Skip, "a.bin"), (.Replace, "a.bin")] {
+        provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+            serve_source()
+            let names: Vec<str> = []
+            let (download, _) = run_while(running(.None)?, .{ connections: 1, retries: 0 }, if_taken) { now =>
+                if now.download().claimed == .Some("a.bin") {
+                    let _ = try std.sys.write_text("/dl/a.bin", "another")
+                }
+                if now.download().file_name is .Some(name) { names.push(name.clone()) }
+                true
+            }
+            assert listing()? == want
+            // Nobody saw this download with a name that is not its own.
+            assert names.contains("a.bin") == (if_taken == .Replace)
+            assert download.claimed.is_none()
+        }
+    }
+}
+
 test "a cancelled download is still running, and nothing stays open" {
     provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         Transfer.FakeControl.serve(SOURCE, .{ bytes: std.bytes.of_str(SOURCE_BYTES), ranges: false })
@@ -638,6 +658,35 @@ test "a file is compared with its checksum before it gets its name" {
             assert not_checked(download).is_some() == (want == .Finished { checked: false })
             assert Transfer.FakeControl.seen().len() == 1
         }
+    }
+}
+
+test "a length that nobody confirmed is told, unless chunks or a checksum confirm it" {
+    // Whether the server says the length, whether it sends chunks, the checksum, and whether the user is told.
+    let cases: Vec<(bool, bool, Option<str>, bool)> = [
+        (true, false, .None, false),
+        (false, false, .None, true),
+        (false, true, .None, false),
+        (false, false, .Some(SOURCE_SHA256), false),
+        (false, false, .Some("no checksum"), true),
+    ]
+    for (sized, chunked, hex, told) in cases {
+        provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+            Transfer.FakeControl.serve(SOURCE, .{ bytes: std.bytes.of_str(SOURCE_BYTES), sized, chunked })
+            let d = if hex is .Some(sum) { with_checksum(.Sha256, sum)? } else { running(.None)? }
+            let (download, _) = run_all(d, .{ connections: 1, retries: 0 }, .Number)
+            assert download.state.phase is .Finished
+            assert length_not_confirmed(download).is_some() == told
+        }
+    }
+}
+
+test "a part of a file of which the server hides the size does not confirm the length" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let headers: Vec<bd.consent.Header> = [bd.consent.Header { name: "Content-Range", value: "bytes 0-2/*" }]
+        Transfer.FakeControl.plan(SOURCE, .Answer { head: .{ status: 206, headers }, body: [1, 2, 3] })
+        let (download, _) = run_all(running(.None)?, .{ connections: 1, retries: 0 }, .Number)
+        assert length_not_confirmed(download).is_some()
     }
 }
 

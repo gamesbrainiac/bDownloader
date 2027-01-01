@@ -62,11 +62,18 @@ pub struct FolderWatch {
     priv folder: str
     priv download_folder: str
     priv seen: std.BTreeMap<str, Seen>
+    /// Names that are not read, see [[FolderWatch.leave_alone]].
+    priv left: Set<str>
 }
 
 /// `folder` is the watch folder, and `download_folder` is what folders in jobs are measured against.
 pub fn FolderWatch.new(folder: str, download_folder: str) -> FolderWatch {
-    FolderWatch { folder: folder.clone(), download_folder: download_folder.clone(), seen: std.BTreeMap.new() }
+    FolderWatch { folder: folder.clone(), download_folder: download_folder.clone(), seen: std.BTreeMap.new(), left: Set.new() }
+}
+
+/// Files of these names are not job files, whatever they are called: the app wrote them itself.
+pub fn FolderWatch.leave_alone(mut w: FolderWatch, names: Set<str>) {
+    w.left = names.clone()
 }
 
 /// Looks at the folder at the time `now_ms`, on a clock that does not go back. `saved` are the keys
@@ -77,7 +84,9 @@ pub fn FolderWatch.look(mut w: FolderWatch, now_ms: u64, saved: Set<str>) -> Loo
     let names: Vec<str> = []
     if std.sys.Fs.exists(w.folder)? {
         for entry in std.sys.Fs.list(w.folder)? {
-            if std.text.ascii_lower_str(entry.name).ends_with(".crawljob") { names.push(entry.name.clone()) }
+            if std.text.ascii_lower_str(entry.name).ends_with(".crawljob") && !w.left.contains(entry.name) {
+                names.push(entry.name.clone())
+            }
         }
     }
     names.sort()

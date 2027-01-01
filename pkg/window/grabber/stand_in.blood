@@ -6,10 +6,18 @@ pub struct Made {
     pub checks: bd.grabber.Checks = bd.grabber.Checks.new()
     /// What the last add did.
     pub added: Option<bd.grabber.Added> = .None
+    /// Why a link is not checked yet, as `Checks.shown` says it of a private address.
+    pub held: Map<bd.model.DownloadId, str> = Map.new()
 }
 
 pub fn show(engine: bd.window.StandIn) -> Shown {
-    Shown.of(engine.grabber, engine.for_grabber.checks, engine.for_grabber.added)
+    let shown = Shown.of(engine.grabber, engine.for_grabber.checks, engine.for_grabber.added)
+    for p in mut shown.packages {
+        for l in mut p.links {
+            if engine.for_grabber.held.lookup(l.id) is .Some(why) { l.words = why.clone() }
+        }
+    }
+    shown
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
@@ -37,7 +45,7 @@ fn remove(mut engine: bd.window.StandIn, link: bd.model.DownloadId) {
 pub fn sample(mut engine: bd.window.StandIn, picture: str) {
     if picture == "grabber-empty" { return }
     serve(mut engine, .Add {
-        text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/beach.mkv https://mirror.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv https://other.test/readme.txt https://other.test/gone.iso",
+        text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/beach.mkv https://mirror.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv https://other.test/readme.txt https://other.test/gone.iso https://files.test/router.bin",
         package_name: .None,
         passwords: [],
         folder: .None,
@@ -50,6 +58,7 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
         (5, .Offline, .None),
     ]
     let links = engine.grabber.links()
+    engine.for_grabber.held.insert(links[6].id, "private address, checked once you start it")
     for (at, state, size) in found {
         engine.for_grabber.checks.record(mut engine.grabber, bd.grabber.Checked { id: links[at].id, state, size })
     }

@@ -20,6 +20,7 @@ pub struct World {
     pub clipboard: ClipboardWorld
     pub check: CheckWorld
     pub start: StartWorld
+    pub restart: RestartWorld
 }
 
 pub fn World.new() -> World {
@@ -35,6 +36,7 @@ pub fn World.new() -> World {
         clipboard: ClipboardWorld.new(),
         check: CheckWorld.new(),
         start: StartWorld.new(),
+        restart: RestartWorld.new(),
     }
 }
 

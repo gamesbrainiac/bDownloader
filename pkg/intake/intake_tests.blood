@@ -1,0 +1,255 @@
+namespace bd.intake
+
+const ONE: str = "https://files.test/one.bin"
+const TWO: str = "https://files.test/two.bin"
+const STATE: str = "/state"
+const DOWNLOADS: str = "/dl"
+const WATCH: str = "/watch"
+
+fn settings(automatic: bool) -> bd.model.SettingValues { bd.model.SettingValues { start_automatically: automatic } }
+
+fn served(url: str) needs { bd.engine.Transfer.FakeControl } {
+    bd.engine.Transfer.FakeControl.serve(url, .{ bytes: std.bytes.of_str("data") })
+}
+
+/// Reads what is in the watch folder, checks it, and moves what may go.
+fn step(mut i: Intake, now_ms: u64, automatic: bool)
+    needs { bd.engine.Transfer, std.sys.Fs, std.tasks.Tasks, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+    defer std.sync.Shared.release_mutex(move gate)
+    i.look(now_ms)?
+    // A file is read once it has not changed for two seconds.
+    i.look(now_ms + 3_000)?
+    i.check(gate)
+    i.move_ready(settings(automatic))?
+}
+
+fn job(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(WATCH)?
+    std.sys.write_text("$WATCH/$name.crawljob", text)?
+}
+
+fn open() -> Intake needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    Intake.open(STATE, DOWNLOADS, .Some(WATCH), .None)?
+}
+
+/// What is in the download list: the address, whether it was stopped, and who it came from.
+fn list() -> Vec<(str, bool, bool)> needs { bd.runner.Runner } {
+    [
+        (row.download.link.url.clone(), row.download.state.phase is .Paused { .. }, row.download.link.source is .User)
+        for row in bd.runner.Runner.snapshot().rows
+    ]
+}
+
+layer Device = {
+    std.sys.MemFs,
+    bd.engine.Transfer.Fake,
+    std.tasks.SimClock,
+    std.tasks.Tasks.Deterministic,
+}
+
+fn empty_list() -> bd.store.List { bd.store.List.new() }
+
+test "a pasted link goes to the list once it is checked, if the user wants that" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(ONE)
+            let i = open()?
+            i.paste(ONE)
+            step(mut i, 0, false)?
+            assert list() == [] && i.links().len() == 1
+            i.move_ready(settings(true))?
+            assert list() == [(ONE, false, true)] && i.links().is_empty()
+            assert bd.runner.Runner.snapshot().packages[0].folder == DOWNLOADS
+        }
+    }
+}
+
+test "a job starts after the check, stopped if it only asks to be confirmed, with its passwords" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(ONE)
+            served(TWO)
+            job("a", "text=$ONE\nautoStart=TRUE\nextractPasswords=[\"s3cret\"]\n")?
+            job("b", "text=$TWO\nautoConfirm=TRUE\n")?
+            let i = open()?
+            step(mut i, 0, false)?
+            assert list() == [(ONE, false, false), (TWO, true, false)]
+            let packages = bd.runner.Runner.snapshot().packages
+            assert packages[0].passwords == ["s3cret"] && packages[0].id != packages[1].id
+            assert std.sys.Fs.exists("$WATCH/added/a.crawljob")?
+            assert !i.take_messages().any({ m => m.contains("s3cret") })
+        }
+    }
+}
+
+test "a job that waits for its folder does not move until the user agrees" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(ONE)
+            job("a", "text=$ONE\nautoStart=TRUE\ndownloadFolder=/elsewhere\n")?
+            let i = open()?
+            step(mut i, 0, true)?
+            let id = i.packages()[0].id
+            assert list() == [] && i.asks_folder(id) == .Some("/elsewhere") && !i.start(id)?
+            i.agree_folder(id)?
+            i.move_ready(settings(false))?
+            assert list() == [(ONE, false, false)]
+            assert bd.runner.Runner.snapshot().packages[0].folder == "/elsewhere"
+        }
+    }
+}
+
+test "what a job asked for and has not yet moved is there after a start" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(ONE)
+            job("a", "text=$ONE\npackageName=Work\nextractPasswords=[\"s3cret\"]\n")?
+            let first = open()?
+            step(mut first, 0, false)?
+            assert first.links().len() == 1
+            let again = open()?
+            assert again.links().len() == 1 && again.packages()[0].name == "Work"
+            step(mut again, 10_000, false)?
+            assert again.links().len() == 1
+            assert again.start(again.packages()[0].id)?
+            assert bd.runner.Runner.snapshot().packages[0].passwords == ["s3cret"]
+            // Once the list has saved it, the job is forgotten.
+            step(mut again, 100_000, false)?
+            step(mut again, 200_000, false)?
+            assert open()?.links().is_empty()
+        }
+    }
+}
+
+test "a page's links wait for the user, and are added as a page's" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(ONE)
+            let i = open()?
+            let details = bd.grabber.CnlDetails { package: .None, passwords: ["s3cret"], source: .None }
+            i.page(.Links { page: "https://page.test", batch: .{ links: [ONE], details } })
+            step(mut i, 0, true)?
+            assert list() == []
+            assert i.start(i.packages()[0].id)?
+            assert list() == [(ONE, false, false)]
+        }
+    }
+}
+
+const HOME_LINK: str = "http://192.168.1.1/x.bin"
+
+test "an id that was used is not used again, also after its download is removed and after a start" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            let i = open()?
+            i.paste(ONE)
+            assert i.start(i.packages()[0].id)?
+            let first = bd.runner.Runner.snapshot().rows[0].download.id
+            bd.runner.Runner.remove([first])
+            i.paste(TWO)
+            assert i.start(i.packages()[0].id)?
+            assert bd.runner.Runner.snapshot().rows[0].download.id.n == first.n + 1
+        }
+    }
+}
+
+test "what is on its way to the list is neither lost nor doubled by a kill" {
+    provide { Device } {
+        // The runner saves nothing here, as if it was killed before it could.
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            let i = open()?
+            i.paste("$ONE $TWO")
+            assert i.start(i.packages()[0].id)?
+        }
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            assert open()?.links().len() == 2
+        }
+        // Here the list has one of the two, as if it had been saved in part.
+        let list = bd.store.List.new()
+        list.downloads.push(bd.model.Download.new(.{ n: 1 }, .{ url: ONE, source: .User }))
+        list.packages.push(.{ id: .{ n: 1 }, name: "p", folder: DOWNLOADS, downloads: [.{ n: 1 }] })
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+            assert [e.link.url.clone() for e in open()?.links()] == [TWO]
+        }
+    }
+}
+
+test "a link that the user removes from the list soon after does not come back" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            let i = open()?
+            i.paste(ONE)
+            assert i.start(i.packages()[0].id)?
+            bd.runner.Runner.remove([bd.runner.Runner.snapshot().rows[0].download.id])
+            i.look(0)?
+            assert open()?.links().is_empty()
+        }
+    }
+}
+
+test "what cannot be saved does not move" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            let i = open()?
+            i.paste(ONE)
+            i.save()?
+            // A file where the state folder was.
+            std.sys.Fs.rename(STATE, "/kept")?
+            std.sys.write_text(STATE, "x")?
+            let started: Option<bool> = try i.start(i.packages()[0].id)
+            assert started is .None && list() == [] && i.links().len() == 1
+        }
+    }
+}
+
+test "after a start, a page's link to a private address still gets no request" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(HOME_LINK)
+            let i = open()?
+            let details = bd.grabber.CnlDetails { package: .None, passwords: [], source: .None }
+            i.page(.Links { page: "https://page.test", batch: .{ links: [HOME_LINK], details } })
+            i.save()?
+            let again = open()?
+            let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+            defer std.sync.Shared.release_mutex(move gate)
+            again.check(gate)
+            assert bd.engine.Transfer.FakeControl.seen().is_empty()
+            // And it goes to the list as the page's, which is how the runner tells its gate.
+            assert again.start(again.packages()[0].id)?
+            assert list() == [(HOME_LINK, false, false)]
+        }
+    }
+}
+
+test "a pasted link that a page sent is checked again, as the user's own" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(HOME_LINK)
+            let i = open()?
+            let details = bd.grabber.CnlDetails { package: .None, passwords: [], source: .None }
+            i.page(.Links { page: "https://page.test", batch: .{ links: [HOME_LINK], details } })
+            let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+            defer std.sync.Shared.release_mutex(move gate)
+            i.check(gate)
+            assert bd.engine.Transfer.FakeControl.seen().is_empty()
+            i.paste(HOME_LINK)
+            i.check(gate)
+            assert bd.engine.Transfer.FakeControl.seen().len() == 1
+            assert (i.shown(i.links()[0].id) ?? fail NotFound {}).state == "online"
+        }
+    }
+}
+
+test "a saved state that cannot be read is said, in words" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            std.sys.Fs.make_dir_all(STATE)?
+            std.sys.write_text("$STATE/intake.json", "not what was saved")?
+            let i = open()?
+            let told = std.text.join(i.take_messages(), "\n")
+            assert told.contains("Link grabber: The saved state could not be read")
+        }
+    }
+}

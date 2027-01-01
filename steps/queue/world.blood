@@ -13,6 +13,7 @@ pub struct World {
     pub ran: Vec<bd.model.DownloadId>
     /// The paths of the files on a pretend disk. The steps delete from it what the queue says.
     pub files: Set<str>
+    pub removal: RemovalWorld
 }
 
 pub fn World.new() -> World {
@@ -23,6 +24,7 @@ pub fn World.new() -> World {
         ran: [],
         files: Set.new(),
         speed: SpeedWorld.new(),
+        removal: RemovalWorld.new(),
     }
 }
 
