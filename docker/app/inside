@@ -99,6 +99,7 @@ sleep 4 # the app saves how far it is every 8 MiB
 kill -9 "$app"
 wait "$app" 2>/dev/null || :
 check "after a kill no worker is left" within 10 alone
+check "  and no crash file" sh -c "! ls $data/crash* 2>/dev/null"
 open
 # The download goes on by itself.
 check "after a kill and a new start the download is complete and identical" within 60 same slow.bin 60000000
@@ -266,8 +267,58 @@ import -window "$win" /out/asks.png
 check "  and Start all leaves it there" in_grabber 1
 check "  with nothing written in that folder" test ! -e "$HOME/Elsewhere"
 close_messages
+# The question about the folder has the keys, on Cancel. The other answers come after it: the download folder, and Allow.
+ask_folder() { click 686 67; sleep 1; }
+ask_folder
+import -window "$win" /out/asks-folder.png
+xdotool key Return # Cancel
+sleep 1
+check "  and Cancel too" in_grabber 1
+ask_folder
+xdotool key Tab Return
+check "  and Use download folder puts it there" within 10 same elsewhere.bin 1000
+check "  and not in the other folder" test ! -e "$HOME/Elsewhere"
+for name in allowed removed; do
+    printf 'text=%s\npackageName=%s\ndownloadFolder=%s\n' "$direct/files/1000/$name.bin" "$name" "$HOME/Elsewhere/$name" >/tmp/$name.crawljob
+    mv "/tmp/$name.crawljob" "$data/watch/"
+    check "  the job $name comes too" within 10 in_grabber 1
+    click 160 22
+    if [ "$name" = allowed ]; then
+        ask_folder
+        xdotool key Tab Tab Return
+        check "  and Allow and start puts its file in that folder" within 10 test -s "$HOME/Elsewhere/allowed/allowed.bin"
+    fi
+    check "  and no file goes to the download folder" test ! -e "$downloads/$name.bin"
+    [ "$name" = removed ] || check "  and it leaves the link grabber" within 5 in_grabber 0
+done
 click 820 67 # Remove package
 check "  until it is removed" within 5 in_grabber 0
+check "  with nothing written for it" test ! -e "$HOME/Elsewhere/removed"
+
+# An archive of a folder and a file, where one of both is the most that may be unpacked.
+click 492 22
+click 60 205  # Unpacking
+click 400 357 # Most unpacked files
+xdotool key ctrl+a
+xdotool type 1
+xdotool key Return
+check "a limit for archives is saved" within 5 grep -q '"max_unpacked_files":1,' "$data/settings.json"
+limited() { # limited NAME X: adds the archive by this name, and answers the question at this place
+    rm -rf "$downloads/inner"
+    paste_link "http://files.test:8000/$1.zip"
+    start_all
+    check "the archive $1.zip is there" within 10 test -s "$downloads/$1.zip"
+    sleep 3
+    import -window "$win" /out/limit.png
+    check "  but is over the limit, and not unpacked" test ! -e "$downloads/inner"
+    click "$2" 536
+}
+limited left 183 # Leave it
+sleep 3
+check "  nor after Leave it" test ! -e "$downloads/inner"
+limited anyway 75 # Unpack anyway
+check "  but after Unpack anyway" within 10 grep -qs 'what was inside' "$downloads/inner/open.txt"
+close_messages
 
 check "nobody asked GitHub for a newer version" not_asked_for github
 click 414 22  # Privacy
@@ -294,21 +345,44 @@ sleep 20
 check "an app with nothing to do sends nothing" test "$(sent)" = "$before"
 echo "      and needs $((($(ticks) - used) * 10)) ms of processor time in 20 seconds"
 
-xdotool windowquit "$win" 2>/dev/null || kill "$app"
+/app/close-window "$win"
 check "a closed window ends the app" within 20 ended
 wait "$app" && code=0 || code=$?
 check "  with 0" test "$code" = 0
-check "  and leaves no process" alone
+check "  and leaves no process" within 5 alone
 cli status >/dev/null 2>&1 && code=0 || code=$?
 check "  so that a terminal hears that it is not running" test "$code" = 3
 
 open
+check "an app that ended normally leaves no crash file" sh -c "! ls $data/crash* 2>/dev/null"
+paste_link "$direct/files/8000000/crash.bin?rate=200000"
+start_all
+within 30 parts || bad "a slow download runs"
+touch /tmp/crash-now # only this build looks for it
+check "the app crashes" within 10 ended
+rm /tmp/crash-now
+check "  and leaves no process" within 5 alone
+check "  and a file that only the user can read" test "$(stat -c %a "$data/crash-new.txt")" = 600
+check "  which says where" grep -q 'bd.app.take_handed at apps/bdownloader/main.blood' "$data/crash-new.txt"
+check "  and has no link, name or folder of the user" sh -c "! grep -Eq 'http|crash.bin|home|premium' $data/crash-new.txt"
+before=$(files_log | wc -c)$(get /log | grep -v '/files/8000000/crash.bin' | wc -l)
+open
+import -window "$win" /out/crashed.png
+check "  which the next start tells of" sh -c "test -f $data/crash.txt && ! test -e $data/crash-new.txt"
+sleep 3
+check "  and sends to nobody" test "$(files_log | wc -c)$(get /log | grep -v '/files/8000000/crash.bin' | wc -l)" = "$before"
+close_messages
+kill -SEGV "$app"
+check "  a signal is a crash too" within 10 grep -qs SIGSEGV "$data/crash-new.txt"
+check "  and its file is the only one" test ! -e "$data/crash.txt"
+open
+close_messages
 paste_link "$direct/files/8000000/gone.bin?rate=200000"
 start_all
 within 30 parts || bad "a slow download runs"
 kill "$app"
 check "SIGTERM ends the app during a download" within 20 ended
-check "  and leaves no process" alone
+check "  and leaves no process" within 5 alone
 check "  and its unfinished file stays" parts
 open
 click 414 22  # Privacy

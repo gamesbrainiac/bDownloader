@@ -11,12 +11,16 @@
 namespace bd.app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, Waker, bd.windows.Sys, bd.windows.Seal.Dpapi, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ends, Waker, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.windows.Sys, bd.windows.Seal.Dpapi, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
         let args = std.os.args()
         // First, so that a plugin's process never opens anything of the user's.
         let mode = if args.is_empty() { "" } else { args[0].clone() }
         if mode == PLUGIN_WORKER { return worked(try bd.worker.serve(bd.registry.plugins())) }
         if mode == PLUGIN_FILE_WORKER { provide { bd.wasm.Engine } { return worked(try bd.worker.serve_file()) } }
+        if mode == CRASH_WATCH && args.len() == 2 {
+            bd.control.watch_for_crash(args[1], bd.store.APP_VERSION)
+            return 0
+        }
         let places = match places() {
             .Ok(places) => places,
             .Err(why) => return stop(why),
@@ -47,6 +51,7 @@ pub fn main() -> u8 {
         let roots = trusted_pem() catch { e => return stop("the certificates of this system cannot be read: ${e.kind}") }
         let first = bd.store.start(places.state, link) catch { e => return stop("${places.state} cannot be used: ${e.kind}") }
         let .Some(running) = first else { return 0 }
+        start_crash_watch(program, places.state)
         let start = load(places, system) catch {
             bd.store.Newer { file, needs_version } => {
                 running.close()

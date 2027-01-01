@@ -1,0 +1,45 @@
+/// The crash watch: another process of this program, which reads what the app writes to standard error. See
+/// [[bd.control.watch_for_crash]].
+namespace bd.app
+
+/// How the app starts itself as the crash watch, followed by the folder with its data.
+const CRASH_WATCH: str = "--crash-watch"
+
+extern service Ends {
+    /// Makes `to` another number for the open file `from`.
+    fn dup2(from: i32, to: i32) -> i32 = "dup2"
+}
+
+/// Starts the crash watch, and leads standard error to it. Blood's runtime writes there when the app crashes, and the
+/// watch passes all of it on to where it went before. It ends when the app has ended, however that came about. If it
+/// cannot be started, the app runs without it.
+///
+/// The app must have no other thread yet, because standard input is another file for a moment.
+fn start_crash_watch(program: str, state: str) needs { Ends, bd.windows.Sys, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Unix } {
+    if on_windows() {
+        let _ = bd.windows.heard_by(program, [CRASH_WATCH.clone(), state.clone()])
+        return
+    }
+    let (mine, its) = std.sys.Unix.pair() catch { std.sys.IoError { .. } => return }
+    defer std.sys.Net.close_quiet(move mine)
+    defer std.sys.Net.close_quiet(move its)
+    // The app itself reads nothing from standard input.
+    let _ = Ends.dup2(its.borrow().raw_fd(), 0)
+    let command = std.sys.command(program)
+    command.args.push(CRASH_WATCH.clone())
+    command.args.push(state.clone())
+    // A session of its own, so that Ctrl+C in a terminal ends the app first.
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Null, stderr: .Inherit, own_group: false, reset_sigpipe: true, detached: true }
+    let started = false
+    match move (try std.sys.spawn_io(command, options)) {
+        .Ok(child) => {
+            started = true
+            runs_on(move child)
+        }
+        .Err(_) => {}
+    }
+    if started { let _ = Ends.dup2(mine.borrow().raw_fd(), 2) }
+    let nothing: std.os.Fd = std.sys.Fs.open("/dev/null", .Read) catch { std.sys.IoError { .. } => return }
+    defer std.sys.Fs.close(move nothing) ?? ()
+    let _ = Ends.dup2(nothing.borrow().raw_fd(), 0)
+}

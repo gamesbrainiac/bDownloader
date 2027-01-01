@@ -6,11 +6,12 @@ fn on_windows() -> bool { std.os.target() is .Windows }
 
 /// The one function of Blood's window host that other tasks may call too. `ui.WindowHost` has it as well, but only for the
 /// task of the window.
-pub shareable extern service Waker {
-    priv fn post_event(window: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+shareable extern service Waker {
+    fn post_event(window: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
 }
 
 /// How other tasks wake the window where it cannot wait for a socket. `Shell.fd` would look every 4 ms there.
+@derive(Copy)
 struct Door {
     /// The window's handle, and 0 before it is open.
     window: u64 = 0

@@ -293,6 +293,74 @@ test "a package that asks for another folder is not started before the user has 
     }
 }
 
+test "a package goes to the folder that the user has seen and agreed to, or to the download folder" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            for name in ["Agreed", "Mine", "Moved"] {
+                c.intake.add(bd.grabber.Batch {
+                    text: "https://direct.test/$name.zip", source: .WatchFolder, package_name: .Some(name.clone()), asks_folder: .Some("/elsewhere"),
+                })
+            }
+            let ids = [p.id for p in c.intake.packages()]
+            // The user saw another folder than it asks for now, so that is no agreement.
+            c.serve(.Grabber { request: .AgreeFolder { package: ids[0], folder: "/seen-before" } })
+            c.serve(.Grabber { request: .Start { package: ids[0] } })
+            assert bd.runner.Runner.snapshot().rows.is_empty() && c.notices.len() == 1 && c.notices[0].contains("/elsewhere")
+            c.serve(.Grabber { request: .AgreeFolder { package: ids[0], folder: "/elsewhere" } })
+            c.serve(.Grabber { request: .Start { package: ids[0] } })
+            c.serve(.Grabber { request: .UseDownloadFolder { package: ids[1] } })
+            c.serve(.Grabber { request: .Start { package: ids[1] } })
+            let now = bd.runner.Runner.snapshot()
+            assert [p.folder.clone() for p in now.packages] == ["/elsewhere", c.folders.downloads.clone()]
+            // The last one, and its link goes to a package of its own choice only while both are there.
+            let .Some(last) = c.intake.packages().view_of().find({ p => p.id == ids[2] }) else { fail std.NotFound {} }
+            let link = last.downloads[0]
+            c.serve(.Grabber { request: .MoveLink { link, to: bd.model.PackageId { n: 99 } } })
+            c.intake.add(bd.grabber.Batch { text: "https://direct.test/new.zip", source: .User, package_name: .Some("New") })
+            let .Some(new) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
+            c.serve(.Grabber { request: .MoveLink { link, to: new.id } })
+            let .Some(after) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
+            assert after.downloads.contains(link)
+        }
+    }
+}
+
+test "an archive that stopped at a limit is asked about, and only goes on if the user wants that" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let (package, limits) = (bd.model.PackageId { n: 1 }, bd.extract.Limits { max_entries: 1 })
+            let go_on = limits.lifted(.Entries)
+            c.take(.NeedsPassword { package, name: "Work", archive: "/dl/locked.zip" })
+            for archive in ["/dl/a.zip", "/dl/b.zip"] {
+                c.take(.OverLimit { package, name: "Work", archive: archive.clone(), limit: .Entries, limits, written: 5, go_on })
+            }
+            let shown = c.questions(bd.runner.Runner.snapshot())
+            assert [q.archive.clone() for q in shown.limits] == ["a.zip", "b.zip"] && shown.limits[0].limits == limits
+            assert shown.passwords.len() == 1 && shown.passwords[0].id != shown.limits[0].id && shown.passwords[0].id != shown.limits[1].id
+            assert c.notices.is_empty()
+            c.serve(.Questions { request: .LeaveArchive { id: shown.limits[0].id } })
+            assert c.orders.unpack.is_empty() && c.stopped.len() == 1
+            c.serve(.Questions { request: .UnpackAnyway { id: shown.limits[1].id } })
+            assert c.stopped.is_empty() && c.passwords.len() == 1 && c.orders.unpack.len() == 1
+            assert c.orders.unpack[0] is .Anyway { archive, limits: used, .. } && archive == "/dl/b.zip" && used == go_on
+        }
+    }
+}
+
 test "only the import that the user saw is agreed to" {
     provide { Device } {
         let start = load(places(), system())?

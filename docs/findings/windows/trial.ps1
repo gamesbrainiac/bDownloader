@@ -551,6 +551,15 @@ function Invoke-PartsPart {
             }
         }
 
+        Ask 'a crash' {
+            $file = Join-Path $files 'crash.txt'
+            $run = Invoke-Tool $exe @('crash', $file) 30 'crash'
+            for ($i = 0; $i -lt 20 -and -not (Test-Path -LiteralPath $file); $i++) { Start-Sleep -Milliseconds 250 }
+            $heard = if (Test-Path -LiteralPath $file) { Get-Content -Raw -LiteralPath $file } else { 'nothing' }
+            Add-Check ($heard -match 'blood trap: ') 'another process hears how the app crashed' $heard $run.Log
+            Add-Check ($run.Text -match 'blood trap: ') 'the words of a crash still go where they went before' "code $($run.Code)" $run.Log
+        }
+
         # The last one, because nothing is left after it.
         Ask 'deleting all app data' {
             $handle = [System.IO.File]::Open((Join-Path $data 'downloads.json'), 'Open', 'Read', 'Read')
@@ -805,6 +814,8 @@ function Invoke-AppPart {
         } finally {
             $run = Wait-Tool $tool 30 'run the app'
             Add-Check ($run.Code -eq 0) 'the app ends when its window is closed' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+            Start-Sleep -Seconds 1
+            Add-Check (-not (Test-Path -Path (Join-Path $data 'crash*'))) 'and leaves no crash file' (@(Get-ChildItem -LiteralPath $data -Name -ErrorAction SilentlyContinue) -join ', ')
             Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
         }
     }

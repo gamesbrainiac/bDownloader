@@ -9,6 +9,8 @@ pub struct Made {
     /// Why a link is not checked yet, as `Checks.shown` says it of a private address.
     pub held: Map<bd.model.DownloadId, str> = Map.new()
     pub feed: Feed = Feed.new()
+    /// The packages that go to the download folder and not where they asked to.
+    pub in_download_folder: Vec<bd.model.PackageId> = []
     /// How many links were held when the feed was last asked, as it does not know of them.
     pub held_then: u64 = 0
 }
@@ -44,14 +46,29 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             let batch = bd.grabber.Batch { text, source: .User, package_name, passwords: plain, folder }
             engine.for_grabber.added = .Some(engine.grabber.add(move batch, engine.queue.downloads()))
         },
-        .Start { package } => engine.start_package(package),
-        .StartAll => for p in engine.grabber.packages() { engine.start_package(p.id) },
+        .Start { package } => start(mut engine, package),
+        .StartAll => for p in engine.grabber.packages() { start(mut engine, p.id) },
+        .AgreeFolder { package, folder } => {
+            if engine.grabber.asks_folder(package) == .Some(folder) { engine.grabber.agree_folder(package) }
+        },
+        .UseDownloadFolder { package } => {
+            // The grabber cannot pass over a folder that was asked for, so `start` puts the right one in.
+            engine.grabber.agree_folder(package)
+            engine.for_grabber.in_download_folder.push(package)
+        },
         .RemovePackage { package } => for p in engine.grabber.packages() {
             if p.id != package { continue }
             for link in p.downloads { remove(mut engine, link) }
         },
         .RemoveLink { link } => remove(mut engine, link),
+        .MoveLink { link, to } => engine.grabber.move_link(link, to) catch { NotFound {} => return },
     }
+}
+
+fn start(mut engine: bd.window.StandIn, package: bd.model.PackageId) {
+    let before = engine.packages.len()
+    engine.start_package(package)
+    if engine.packages.len() > before && engine.for_grabber.in_download_folder.contains(package) { engine.packages[before].folder = "/downloads" }
 }
 
 /// A link that is no longer there is passed over.
@@ -61,12 +78,20 @@ fn remove(mut engine: bd.window.StandIn, link: bd.model.DownloadId) {
 
 pub fn sample(mut engine: bd.window.StandIn, picture: str) {
     if picture == "grabber-empty" { return }
+    if picture == "grabber-folder" {
+        let batch = bd.grabber.Batch { text: "https://files.test/report.pdf https://files.test/figures.zip", source: .WatchFolder, package_name: .Some("Reports"), asks_folder: .Some("/home/you/Documents/Work/Reports") }
+        let _ = engine.grabber.add(move batch, engine.queue.downloads())
+        return
+    }
     serve(mut engine, .Add {
         text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/beach.mkv https://mirror.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv https://other.test/readme.txt https://other.test/gone.iso https://files.test/router.bin",
         package_name: .None,
         passwords: [],
         folder: .None,
     })
+    if picture == "grabber-missing" {
+        serve(mut engine, .Add { text: "https://files.test/photos.part5.rar", package_name: .None, passwords: [], folder: .None })
+    }
     let found: [(u64, bd.grabber.LinkState, Option<u64>); 5] = [
         (0, .Online, .Some(734003200)),
         (1, .Online, .Some(251658240)),

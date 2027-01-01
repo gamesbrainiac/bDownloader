@@ -22,6 +22,8 @@ pub struct World {
     pub preview: Option<bd.importer.Preview>
     /// What the preview says in words about what is not taken over.
     pub said: Vec<str>
+    /// The settings that the import left alone, as its result names them.
+    pub left: Vec<str>
     /// What the user was told when the folder was not read.
     pub refusal: str
 }
@@ -35,6 +37,7 @@ pub fn World.new() -> World {
         suggested: .None,
         preview: .None,
         said: [],
+        left: [],
         refusal: "",
     }
 }
@@ -62,5 +65,6 @@ pub fn World.agree(mut w: World) fails { haemo.Mismatch } {
     let .Some(preview) = w.preview.take() else {
         fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" }
     }
-    let _ = preview.agree(mut w.packages, mut w.downloads, mut w.settings, mut w.grabber, USUAL_FOLDER)
+    let done = preview.agree(mut w.packages, mut w.downloads, mut w.settings, mut w.grabber, USUAL_FOLDER)
+    w.left = done.left
 }

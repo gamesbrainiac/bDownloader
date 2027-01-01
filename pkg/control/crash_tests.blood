@@ -1,0 +1,56 @@
+namespace bd.control
+
+const TRAP: str = "
+libEGL warning: cannot open /home/ann/private.zip
+bdownloader: https://files.test/secret?key=abc
+blood trap: bounds_check in bd.control:bd.control.Control.take at pkg/control/control.blood:61: index 9 out of bounds for len 2
+hint: see https://files.test/secret
+backtrace:
+  #0 bd_control.take (0x55818abc17ef)
+  #1 0x7f83cfa2a1c9
+  [... 1022 frames repeated ...]
+  #2 main (0x55818ac4e8ad) /home/ann/private.zip and more
+/home/ann/private.zip
+"
+
+test "the crash file says where in the program it was, and nothing that else was printed" {
+    let words = crash_words(TRAP, "1.2.3") ?? ""
+    assert "\n$words" == "
+bDownloader 1.2.3 on ${system_name()} ended unexpectedly.
+What: bounds_check
+Where: bd.control:bd.control.Control.take at pkg/control/control.blood:61
+Steps, the last one first:
+0 bd_control.take (0x55818abc17ef)
+1 0x7f83cfa2a1c9
+... and 1022 more like these
+"
+    let deep = crash_words("blood crash: SIGSEGV (signal 11) addr=0x7fff (possible stack overflow)", "1") ?? ""
+    assert deep.contains("What: SIGSEGV, and may have run out of stack")
+    let on_windows = crash_words("blood crash: exception 0xC00000FD (stack overflow) pc=0x7ff6\n  #0 f + 0x12\n  #1 a b c d\n  #2 app.exe+0x1\n", "1") ?? ""
+    assert on_windows.contains("What: exception 0xC00000FD, and may have run out of stack\n0 f + 0x12\n2 app.exe+0x1\n")
+    // Where it was built is nobody's business, and a name is a name.
+    let built = crash_words("blood trap: x in f at /home/ann/src/a.blood:7: /home/ann", "1") ?? ""
+    assert built.contains("Where: f at a.blood:7") && !built.contains("ann")
+    assert crash_words("all is well\n  #0 main\n", "1") is .None
+    let step = "  #1 ${"f".repeat(200)} (0x1)\n"
+    assert (crash_words("blood trap: x in f at a.blood:7\n${step.repeat(1000)}", "1") ?? "").len() <= CRASH_FILE_BYTES
+}
+
+test "a crash leaves one file that only the user can read, and the next start tells of it once" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/state")?
+        // The app ended by itself, or was killed.
+        std.sys.Stdio.Capture.feed_text("bdownloader: no window\n")
+        watch_for_crash("/state", "1")
+        assert std.sys.Fs.list("/state")?.is_empty() && new_crash("/state") is .None
+        for n in 1..3 {
+            std.sys.Stdio.Capture.feed_text("${"noise\n".repeat(100_000)}blood trap: kind$n in f at a.blood:$n\n")
+            watch_for_crash("/state", "1")
+            assert [e.name.clone() for e in std.sys.Fs.list("/state")?] == ["crash-new.txt"]
+            assert new_crash("/state") == .Some("/state/crash.txt") && new_crash("/state") is .None
+            assert std.bytes.to_str(std.sys.Fs.read("/state/crash.txt")?)?.contains("kind$n")
+        }
+        // What the app said still reaches who started it.
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("bdownloader: no window\n")
+    }
+}

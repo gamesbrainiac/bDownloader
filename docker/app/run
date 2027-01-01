@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opens the real app in a container and uses it against apps/fakehost: links, a plugin, an account, a kill, the command
 # line, archives, a plugin file, an import from JDownloader, the watch folder, the clipboard, links from web pages, a proxy,
-# closing and deleting all data. The build has the test plugins.
+# closing, a crash and deleting all data. The build has the test plugins.
 #
 #   docker/app/run [PICTURES]     pictures of each view, and of failures, go to the folder PICTURES
 #
@@ -27,7 +27,7 @@ trap clean EXIT
 if [ -n "${APP_WS:-}" ]; then built=$APP_WS; else "$here/build" "$work" --test-plugins; built=$work/ws; fi
 mkdir -p "$work/app" "$work/out"
 "$here/fixtures" "$work/app" >"$work/fixtures.log" 2>&1 || { cat "$work/fixtures.log" >&2; exit 2; }
-cp "$built/bdownloader" "$built/fakehost" "$here/inside" "$here/hands.sh" "$work/app/"
+cp "$built/bdownloader" "$built/fakehost" "$here/inside" "$here/hands.sh" "$here/close-window" "$work/app/"
 {
     docker build -q --target desktop -t bd-window-desktop "$root/docker/window"
     # The image has no certificates, and the app does not start without.
@@ -46,7 +46,7 @@ cp "$built/bdownloader" "$built/fakehost" "$here/inside" "$here/hands.sh" "$work
 } >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; exit 2; }
 
 status=0
-timeout 600 docker run --rm --init --name "$name-app" --network "$name" -e PATH=/app/bin:/usr/local/bin:/usr/bin:/bin --user "$(id -u):$(id -g)" \
+timeout 900 docker run --rm --init --name "$name-app" --network "$name" -e PATH=/app/bin:/usr/local/bin:/usr/bin:/bin --user "$(id -u):$(id -g)" \
     -v "$work/app/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro" -v "$work/app:/app:ro" -v "$work/out:/out" \
     bd-window-desktop bash /app/inside || status=1
 if [ -n "${1:-}" ]; then mkdir -p "$1"; cp "$work"/out/* "$1/" 2>/dev/null || :; fi

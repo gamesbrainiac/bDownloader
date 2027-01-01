@@ -23,6 +23,12 @@ fn got(account: str) -> Result<Vec<u8>, bd.secrets.SystemStore.Error> needs { bd
     try bd.secrets.SystemStore.get(account)
 }
 
+test "a command line has each word in quotes, and none that quotes cannot hold" {
+    let path = "C:\\Program Files\\b\\app.exe"
+    assert command_line(path, ["--crash-watch", "C:\\Users\\Ann B"]) == .Some("\"$path\" \"--crash-watch\" \"C:\\Users\\Ann B\"")
+    for bad in ["a\"b", "C:\\x\\", "a\0b"] { assert command_line(path, [bad.clone()]) is .None }
+}
+
 test "credentials are kept for each account, whatever its name holds" {
     provide { std.sys.MemFs, OpenSeal } {
         provide { SealedStore(FOLDER.clone()) } {

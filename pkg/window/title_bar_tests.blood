@@ -34,3 +34,12 @@ test "pressing twice on the bar maximises, and a maximised window offers Restore
     w.refresh()
     assert w.says("Restore, button") && !w.says("Maximise, button")
 }
+
+test "the window says on Windows that it is experimental, and nowhere else" {
+    assert title_on(.Windows) == "bDownloader (experimental)"
+    assert title_on(.MacOs) == "bDownloader" && title_on(.Linux) == "bDownloader"
+    let w = TestWindow.open_framed(StandIn.new(), ui.WaylandFrame { app_draws: true })
+    w.state.title = title_on(.Windows)
+    w.refresh()
+    assert w.says("bDownloader (experimental), text")
+}

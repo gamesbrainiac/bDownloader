@@ -204,6 +204,19 @@ fn Shown.file_can(shown: Shown, package: u64, file: u64) -> Can {
     can_do(a.state, a.done)
 }
 
+/// A file as the engine has it.
+fn Shown.entry(shown: Shown, package: u64, file: u64) -> view Entry {
+    shown.list.entries[shown.groups[package].files[file]]
+}
+
+/// The row at `line`, by what it shows.
+fn Shown.picked_as(shown: Shown, line: Line) -> Picked {
+    match line {
+        .Package { package } => .Package { id: shown.package_id(package) },
+        .File { package, file } => .File { id: shown.file_id(package, file) },
+    }
+}
+
 /// How many bytes of a file are there, and whether it is complete. The app never deletes a complete file, but
 /// removing or starting over throws the bytes of another away.
 fn Shown.done(shown: Shown, package: u64, file: u64) -> (u64, bool) {

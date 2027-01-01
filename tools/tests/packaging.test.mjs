@@ -25,7 +25,7 @@ function sh(script, args, env = {}) {
   });
 }
 
-test('packaging: installers.yml stops early while there is no app', (t) => {
+test('packaging: installers.yml packages the app, or a stand-in only when a person asks', (t) => {
   const dir = scratch(t);
   const plan = (event, ref, standin) => {
     const output = join(dir, 'output');
@@ -35,16 +35,23 @@ test('packaging: installers.yml stops early while there is no app', (t) => {
     });
     return { ...result, output: readFileSync(output, 'utf8') };
   };
-  assert.equal(plan('workflow_dispatch', 'main', 'true').output, 'version=0.0.0\ntest=1\n');
-  for (const [event, ref, standin] of [['push', 'v1.0.0', ''], ['push', 'v1.0.0', 'true'], ['workflow_dispatch', 'main', 'false']]) {
-    const result = plan(event, ref, standin);
+  const refused = (why, ...args) => {
+    const result = plan(...args);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /apps\/bdownloader does not exist/);
+    assert.match(result.stderr, why);
     assert.equal(result.output, '');
-  }
-  assert.match(plan('push', 'v1;rm', '').stderr, /not a version/);
+  };
+  assert.equal(plan('workflow_dispatch', 'main', 'true').output, 'version=0.0.0\ntest=1\n');
+  refused(/apps\/bdownloader does not exist/, 'push', 'v1.0.0', '');
   mkdirSync(join(dir, 'apps', 'bdownloader'), { recursive: true });
-  assert.match(plan('push', 'v1.0.0', '').stderr, /not set up yet/);
+  refused(/no APP_VERSION/, 'workflow_dispatch', 'main', 'false');
+  mkdirSync(join(dir, 'pkg', 'store'), { recursive: true });
+  writeFileSync(join(dir, 'pkg', 'store', 'lib.blood'), 'pub const APP_VERSION: str = "1.0.0"\n');
+  assert.equal(plan('workflow_dispatch', 'main', 'false').output, 'version=1.0.0\ntest=\n');
+  assert.equal(plan('push', 'v1.0.0', '').output, 'version=1.0.0\ntest=\n');
+  assert.equal(plan('push', 'v1.0.0-rc.1', 'true').output, 'version=1.0.0-rc.1\ntest=\n');
+  refused(/the app says 1\.0\.0/, 'push', 'v1.0.1', '');
+  refused(/not a version/, 'push', 'v1;rm', '');
 });
 
 const macCredentials = Object.fromEntries(

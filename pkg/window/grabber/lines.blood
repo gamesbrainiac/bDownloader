@@ -9,6 +9,14 @@ pub enum Line {
     Link { package: u64, at: u64 }
 }
 
+/// The place of its package.
+fn Line.package(line: Line) -> u64 {
+    match line {
+        .Package { at } => at,
+        .Link { package, .. } => package,
+    }
+}
+
 /// The packages that are there and closed, by place in rising order, with their numbers of links.
 pub struct Lines {
     priv closed: Vec<(u64, u64)>

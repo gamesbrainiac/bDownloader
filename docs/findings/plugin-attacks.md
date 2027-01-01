@@ -99,7 +99,8 @@ tell the public host that it names that somebody uses it. It gets no secret ther
 | A manifest that is no text | `text`, `empty`, `cut`, `manifest_text`, `manifest_bytes` | Refused |
 | 5,000 hosts | `hosts_many` | Can be added |
 | **The name of a built-in plugin** | `name_taken` | **Can be added.** It gets an id of its own, so no account of the other |
-| **The id of an installed plugin, from another author** | `same_id` | **Is an update of it.** The app shows the new hosts |
+| **The id of an installed plugin, from another author** | `same_id` | **Can replace it, if the user agrees.** The app names both authors and shows all hosts. The accounts and credentials of the old plugin are deleted. Until 1 January 2027 it was an update and kept them |
+| A newer version by the same author, with a new host | `next_version` | Is an update. The app shows the new host |
 
 ## Not checked
 

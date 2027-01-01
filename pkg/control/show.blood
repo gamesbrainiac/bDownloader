@@ -67,7 +67,8 @@ fn Control.questions(c: Control, list: bd.runner.Snapshot) -> bd.window.question
     // Only these can be asked about.
     let downloads = [r.download.clone() for r in list.rows if r.download.state.phase is .Running | .WaitingFor { need: .Captcha }]
     let asked = [p.question.clone() for p in c.passwords]
-    bd.window.questions.Shown.of(c.turn, picture_of(c.turn), asked.view_of(), c.settings.values().click_n_load, downloads.view_of())
+    let stopped = [s.question.clone() for s in c.stopped]
+    bd.window.questions.Shown.of(c.turn, picture_of(c.turn), asked.view_of(), stopped.view_of(), c.settings.values().click_n_load, downloads.view_of())
 }
 
 fn Changed.any(c: Changed) -> bool {

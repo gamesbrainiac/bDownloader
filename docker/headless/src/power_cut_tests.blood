@@ -1,0 +1,153 @@
+/// A disk in memory that forgets what was not flushed, as a power cut does. Each time that the list is saved, its
+/// progress is compared with what would be left.
+namespace headless
+
+struct Unwritten {
+    inode: u64
+    at: u64
+    bytes: Vec<u8>
+}
+
+shareable service Cut {
+    /// Data that is not flushed yet.
+    fn hold(inode: u64, at: u64, bytes: Vec<u8>)
+    /// Takes out what belongs to this file.
+    fn flushed(inode: u64) -> Vec<Unwritten>
+    /// How much is held now.
+    fn held() -> u64
+    /// The progress in a list that was just saved, and whether all of it would be left.
+    fn saved(progress: u64, is_true: bool)
+    /// The progress of each save that had some.
+    fn saves() -> Vec<u64>
+    fn all_true() -> bool
+}
+
+struct CutState {
+    unwritten: Vec<Unwritten>
+    saves: Vec<u64>
+    all_true: bool
+}
+
+layer Cut.Memory: Cut {
+    let state: std.sync.Mutex<CutState> = std.sync.Mutex.new(CutState { unwritten: [], saves: [], all_true: true })
+    fn hold(inode: u64, at: u64, bytes: Vec<u8>) {
+        std.sync.Mutex.with(state, |mut s: CutState| { s.unwritten.push(Unwritten { inode, at, bytes: bytes.clone() }) })
+    }
+    fn flushed(inode: u64) -> Vec<Unwritten> {
+        std.sync.Mutex.with(state, |mut s: CutState| {
+            let (out, rest): (Vec<Unwritten>, Vec<Unwritten>) = ([], [])
+            for it in s.unwritten {
+                let copy = Unwritten { inode: it.inode, at: it.at, bytes: it.bytes.clone() }
+                if it.inode == inode { out.push(copy) } else { rest.push(copy) }
+            }
+            s.unwritten = rest
+            out
+        })
+    }
+    fn held() -> u64 {
+        std.sync.Mutex.with(state, |mut s: CutState| {
+            let sum: u64 = 0
+            for it in s.unwritten { sum += it.bytes.len() }
+            sum
+        })
+    }
+    fn saved(progress: u64, is_true: bool) {
+        std.sync.Mutex.with(state, |mut s: CutState| {
+            if progress > 0 { s.saves.push(progress) }
+            if !is_true { s.all_true = false }
+        })
+    }
+    fn saves() -> Vec<u64> { std.sync.Mutex.with(state, |mut s: CutState| { s.saves.clone() }) }
+    fn all_true() -> bool { std.sync.Mutex.with(state, |mut s: CutState| { s.all_true }) }
+}
+
+/// What is under this layer is what a power cut would leave of the file `bytes` in `/dl`.
+layer Forgets(bytes: Vec<u8>): std.sys.Fs needs { std.sys.Fs, Cut } {
+    fn write_at(fd: std.os.Fd, at: u64, data: [u8]) -> u64 fails { std.sys.IoError } {
+        Cut.hold(std.sys.Fs.stat_fd(fd)?.inode, at, data.to_vec())
+        data.len()
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        for it in Cut.flushed(std.sys.Fs.stat_fd(fd)?.inode) { let _ = std.sys.Fs.write_at(fd, it.at, it.bytes.view_of())? }
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        if to == "/state/downloads.json" { check_saved(bytes) }
+    }
+    ..
+}
+
+/// Compares the progress in the saved list with the `.part` file, or with the file if that has its name already.
+fn check_saved(bytes: Vec<u8>) needs { std.sys.Fs, Cut } {
+    let result: Result<(u64, bool), std.sys.IoError> = try {
+        let list = bd.store.load("/state") catch { bd.store.Newer { .. } => fail std.sys.io(.Invalid, "list"), _ => ? }
+        let d = list.list.downloads[0].clone()
+        let name = d.file_name ?? "-"
+        let path = if std.sys.Fs.exists("/dl/$name.part")? { "/dl/$name.part" } else { "/dl/$name" }
+        let here = if d.progress.total() > 0 { std.sys.Fs.read(path)? } else { [] }
+        let good = true
+        for range in d.progress.ranges() {
+            if here.len() < range.end || here.slice(range.start, range.end) != bytes.slice(range.start, range.end) { good = false }
+        }
+        (d.progress.total(), good)
+    }
+    match result {
+        .Ok((progress, good)) => Cut.saved(progress, good),
+        .Err(_) => Cut.saved(1, false),
+    }
+}
+
+/// Runs the saved list for at most `millis`, and then closes the app as the user would, or pauses first.
+fn run_for(millis: u64, pause: bool) needs { bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError, bd.store.Newer } {
+    let loaded = bd.runner.read("/state")?
+    provide { bd.runner.Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), loaded.list) } {
+        scope {
+            let work = fork { bd.runner.run() }
+            let start = std.sys.Clock.now()
+            while (std.sys.Clock.now() - start) / 1_000_000 < millis {
+                std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled {} => break }
+                if is_over(bd.runner.Runner.snapshot()) { break }
+            }
+            if pause {
+                bd.runner.Runner.pause_all()
+                for _ in 0..200 {
+                    std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled {} => break }
+                    if bd.runner.Runner.snapshot().running == 0 { break }
+                }
+            }
+            bd.runner.Runner.close()
+            work.join_ok()
+        }
+    }
+}
+
+test "the saved list never claims what a power cut would take, and a pause or the end keeps everything" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Work.Memory, Sent.Memory, Cut.Memory } {
+        let bytes = large(3_500_007)
+        let list = listed(1)
+        bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: bytes.clone(), validator: .Some(.ETag("\"v1\"")) })
+        bd.store.save("/state", list)?
+        provide { Steady(600, std.u64.MAX, std.u64.MAX), Forgets(bytes.clone()) } {
+            // Paused, then closed while it runs, and then until the end.
+            for (millis, pause) in [(2_500u64, true), (1_300, false), (20_000, false)] {
+                run_for(millis, pause)?
+                assert Cut.held() == 0
+                let now = bd.store.load("/state")?.list.downloads[0].clone()
+                if pause {
+                    // Flushed while it ran too, and not only at the pause.
+                    assert Cut.saves().len() >= 2
+                    now.state.phase = .Waiting
+                    let again = bd.store.load("/state")?.list
+                    again.downloads = [now]
+                    bd.store.save("/state", again)?
+                }
+            }
+        }
+        assert Cut.all_true()
+        assert bd.store.load("/state")?.list.downloads[0].state.phase == DONE
+        assert std.sys.Fs.read("/dl/1.bin")? == bytes
+        assert files()? == "1.bin"
+    }
+}

@@ -10,6 +10,7 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 |---|---|---|
 | Running, finished, failed, paused and waiting files | ![Running, finished, failed, paused and waiting files, light](ui/views/downloads-light.png) | ![Running, finished, failed, paused and waiting files, dark](ui/views/downloads-dark.png) |
 | After clearing finished files | ![After clearing finished files, light](ui/views/downloads-cleared-light.png) | ![After clearing finished files, dark](ui/views/downloads-cleared-dark.png) |
+| Before a pause that throws bytes away | ![Before a pause that throws bytes away, light](ui/views/downloads-pause-light.png) | ![Before a pause that throws bytes away, dark](ui/views/downloads-pause-dark.png) |
 | An empty list | ![An empty list, light](ui/views/downloads-empty-light.png) | ![An empty list, dark](ui/views/downloads-empty-dark.png) |
 | The message when the system cannot open a folder | ![The message when the system cannot open a folder, light](ui/views/downloads-open-folder-light.png) | ![The message when the system cannot open a folder, dark](ui/views/downloads-open-folder-dark.png) |
 
@@ -19,6 +20,9 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 |---|---|---|
 | Links that were found and checked | ![Links that were found and checked, light](ui/views/grabber-light.png) | ![Links that were found and checked, dark](ui/views/grabber-dark.png) |
 | The dialog to add links, after a text without links | ![The dialog to add links, after a text without links, light](ui/views/grabber-add-light.png) | ![The dialog to add links, after a text without links, dark](ui/views/grabber-add-dark.png) |
+| A link file asks for a folder outside the download folder | ![A link file asks for a folder outside the download folder, light](ui/views/grabber-folder-light.png) | ![A link file asks for a folder outside the download folder, dark](ui/views/grabber-folder-dark.png) |
+| A package that lacks parts of an archive | ![A package that lacks parts of an archive, light](ui/views/grabber-missing-light.png) | ![A package that lacks parts of an archive, dark](ui/views/grabber-missing-dark.png) |
+| Moving a link to another package | ![Moving a link to another package, light](ui/views/grabber-move-light.png) | ![Moving a link to another package, dark](ui/views/grabber-move-dark.png) |
 | No links | ![No links, light](ui/views/grabber-empty-light.png) | ![No links, dark](ui/views/grabber-empty-dark.png) |
 
 ## Accounts
@@ -68,4 +72,5 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 |---|---|---|
 | The question at the first start | ![The question at the first start, light](ui/views/question-click-n-load-light.png) | ![The question at the first start, dark](ui/views/question-click-n-load-dark.png) |
 | A captcha | ![A captcha, light](ui/views/question-captcha-light.png) | ![A captcha, dark](ui/views/question-captcha-dark.png) |
+| An archive that stopped at a limit | ![An archive that stopped at a limit, light](ui/views/question-limit-light.png) | ![An archive that stopped at a limit, dark](ui/views/question-limit-dark.png) |
 | Closing while downloads run | ![Closing while downloads run, light](ui/views/question-closing-light.png) | ![Closing while downloads run, dark](ui/views/question-closing-dark.png) |

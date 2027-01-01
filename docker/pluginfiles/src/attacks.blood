@@ -60,12 +60,17 @@ fn refusal(file: Vec<u8>) -> str needs { bd.worker.Describer } {
 /// Lies that no check can find. The user has to see them.
 fn shown(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
     needs { bd.worker.Describer, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bd.store.Newer } {
-    let same: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("same_id"))
-    let update: Option<bd.pluginstore.Update> = if same is .Some(chosen) {
+    let next: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("next_version"))
+    let update: Option<bd.pluginstore.Update> = if next is .Some(chosen) {
         std.sync.Shared.with_mutex(installed) { mut all => all.update_from(chosen) }
     } else { .None }
     let want = bd.pluginstore.Update { from: "1.0", new_hosts: ["thief.test"] }
-    r.check("same_id is an update of plain, and its new host is shown", update == .Some(want), std.text.show(update))
+    r.check("next_version is an update of plain, and its new host is shown", update == .Some(want), std.text.show(update))
+    let same: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("same_id"))
+    let (replaces, updates) = if same is .Some(chosen) {
+        std.sync.Shared.with_mutex(installed) { mut all => (all.replaced_by(chosen).is_some(), all.update_from(chosen).is_some()) }
+    } else { (false, true) }
+    r.check("same_id, by another author, replaces plain and is no update of it", replaces && !updates, "replaces: $replaces, updates: $updates")
     let taken: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("name_taken"))
     let id = if taken is .Some(chosen) { chosen.details.manifest.id.clone() } else { "" }
     r.check("name_taken has the name of a built-in plugin, and an id of its own", id == "installed:name_taken", id)

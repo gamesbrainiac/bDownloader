@@ -28,6 +28,8 @@ mkdir -p "$stage"
 cp "$program" "$stage/bdownloader.exe"
 copy_licences "$(dirname "$here")" "$stage/licenses"
 node "$here/icon.mjs" ico "$stage/bdownloader.ico"
+# The .msi takes exactly these files, so they are what is checked.
+"$here/check.sh" "$stage" "$(licences_to_check licenses)"
 
 # Windows tools want Windows paths.
 winpath() {

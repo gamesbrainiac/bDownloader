@@ -201,6 +201,7 @@ fn ask(mut e: bd.window.StandIn, kind: str) {
             let ids = e.put("Concert", ["https://files.test/concert.mkv"])
             bd.window.questions.need_captcha(mut e, ids[0], "4821", if kind == "captcha to type" { .Text } else { .Click })
         },
+        "limit" => bd.window.questions.need_limit(mut e, "Manuals", "camera.zip", .Entries, bd.extract.Limits {}, 5000),
         "password" => bd.window.questions.need_password(mut e, "Manuals", "camera.rar"),
         _ => {},
     }
@@ -275,6 +276,14 @@ test "with a question for a password open, everything is in reach, or it can be 
     }))
 }
 
+test "with a question about a limit open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "limit",
+        controls: ["Unpack anyway, button", "Leave it, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
 test "a question that was put off comes back when a view is opened" {
     let e = full()
     ask(mut e, "password")
@@ -307,6 +316,7 @@ fn every_dialog() -> Vec<Opened> {
     [
         Opened { steps: "Downloads, button;Down;Remove, button", after: "Download list, list" },
         Opened { steps: "Downloads, button;Down;Start over, button", after: "Download list, list" },
+        Opened { steps: "Link grabber, button;Down;Move link, button", after: "Move link, button" },
         Opened { steps: "Privacy, button;Your data, button;Delete all app data, button", after: "Delete all app data, button" },
         Opened { steps: "Link grabber, button;Add links, button", after: "Add links, button" },
         Opened { steps: "Link grabber, button;Add links, button;fill Links|none;Add, button", after: "Add links, button" },
@@ -363,6 +373,16 @@ test "in every dialog Tab stays inside, reaches everything, and Escape closes it
         }
     }
     none(found)
+}
+
+test "the question before a pause is a dialog like the others" {
+    let w = go(bd.window.StandIn.sample("downloads-pause"), ["Downloads, button", "Pause all, button"])?
+    none(dialog_problems(mut w, "Download list, list"))
+}
+
+test "the question about a folder is a dialog like the others" {
+    let w = go(bd.window.StandIn.sample("grabber-folder"), ["Link grabber, button", "Start package, button"])?
+    none(dialog_problems(mut w, "Start package, button"))
 }
 
 test "the question before closing is a dialog like the others" {

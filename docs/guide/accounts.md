@@ -15,8 +15,6 @@ These services download from many file hosts for you. You need a paid account wi
 
 A [plugin file](plugins.md) can add other sites.
 
-**On macOS and Windows, accounts cannot be saved yet.**
-
 ## Add an account
 
 1. Open **Accounts** and press **Add account**.
@@ -39,7 +37,11 @@ If signing in fails twice in a row, the app pauses the account, so that the serv
 
 ## Where your sign-in is kept
 
-On Linux it is in a file on your computer that only your user can open. **The file is not encrypted.** Programs that you run, administrators, and anyone with your disk or a backup can read it.
+It stays on your computer. How well it is protected there depends on the system:
+
+- **macOS:** in the Keychain, under the name bDownloader. We have not tried this on a Mac yet.
+- **Linux:** in a file that only your user can open. **The file is not encrypted.** Programs that you run, administrators, and anyone with your disk or a backup can read it.
+- **Windows:** in files that Windows encrypts for your user. Programs that you run can still read them. This part is written, but [there is no bDownloader for Windows yet](install.md#what-differs-between-the-systems).
 
 **Remove** deletes what you signed in with from this computer. It does not close your account with the service.
 

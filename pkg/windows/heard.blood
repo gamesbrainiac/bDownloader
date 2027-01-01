@@ -1,0 +1,22 @@
+namespace bd.windows
+
+/// Starts this program with these arguments, and from now on gives it what this process writes to standard error, where
+/// Blood's runtime says how it crashed. It reads that from its standard input, which ends when this process has ended,
+/// however that came about. False if it did not start, and then nothing has changed.
+pub fn heard_by(program: str, args: [str]) -> bool needs { Sys } {
+    let .Some(line) = command_line(program, args) else { return false }
+    Sys.hear(std.bytes.of_str(line)) == 0
+}
+
+/// None if a word cannot be quoted in a simple way. Neither a path on Windows nor our own words have a `"`, and a `\\` at
+/// the end would quote ours.
+fn command_line(program: str, args: [str]) -> Option<str> {
+    let words: Vec<str> = [program.clone()]
+    for arg in args { words.push(arg.clone()) }
+    let line = ""
+    for word in words {
+        if word.contains("\"") || word.contains("\0") || word.ends_with("\\") { return .None }
+        line.push(if line.is_empty() { "\"$word\"" } else { " \"$word\"" })
+    }
+    .Some(line)
+}

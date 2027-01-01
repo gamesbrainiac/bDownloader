@@ -1,20 +1,26 @@
-/// Removing downloads and starting them over: what is lost by it, what stays, and the question before.
+/// What throws bytes away: removing downloads, starting them over, and pausing those that cannot go on. What is lost
+/// by it, what stays, and the question before.
 namespace bd.window.downloads
 
 /// The width of a line in the dialog.
 const ASK_W: f32 = 360.0
+/// The longest name in the question before a pause that is shown whole.
+const NAME_CHARS: u64 = 48
 
 /// What the user wants to do that may throw bytes away.
 @derive(Copy, Eq)
 pub enum Risk {
     Remove
     StartOver
+    Pause
+    Disable
 }
 
 /// An open question. What it says is made from the newest snapshot each time.
 @derive(Copy)
 pub struct Question {
-    pub about: Picked
+    /// `.None` for the whole list.
+    pub about: Option<Picked>
     pub risk: Risk
 }
 
@@ -41,7 +47,7 @@ fn files_of(shown: Shown, line: Line) -> std.Range {
     }
 }
 
-/// Both lose the bytes of unfinished files only, because finished files stay.
+/// Of removing and starting over. Both lose the bytes of unfinished files only, because finished files stay.
 fn stake(shown: Shown, line: Line, risk: Risk) -> Stake {
     let stake = Stake { lost: 0, again: 0, finished: 0 }
     for i in files_of(shown, line) {
@@ -54,6 +60,66 @@ fn stake(shown: Shown, line: Line, risk: Risk) -> Stake {
         if risk == .StartOver { stake.again = stake.again.saturating_add(done) }
     }
     stake
+}
+
+/// What a pause loses: the files that run from a server which cannot go on with them. `.None` if it loses nothing.
+struct Restarting {
+    lost: u64
+    files: u64
+    /// The name of the first one.
+    name: str
+}
+
+fn restarting(shown: Shown, lines: [Line]) -> Option<Restarting> {
+    let found: Option<Restarting> = .None
+    for line in lines {
+        for i in files_of(shown, line) {
+            let e = shown.entry(line.package(), i)
+            if e.bytes == 0 || e.download.state.disabled { continue }
+            if bd.engine.before_pause(e.download) is .Pause { continue }
+            let r = move found ?? Restarting { lost: 0, files: 0, name: name_of(e.download) }
+            r.lost = r.lost.saturating_add(e.bytes)
+            r.files += 1
+            found = .Some(move r)
+        }
+    }
+    found
+}
+
+/// The rows that a question is about, or none if they are gone.
+fn lines_of(shown: Shown, about: Option<Picked>) -> Vec<Line> {
+    match about {
+        .None => [.Package { package } for package in 0..shown.len()],
+        .Some(picked) => if line_of(shown, picked) is .Some(line) { [line] } else { [] },
+    }
+}
+
+/// Pauses or disables the picked row, or pauses the whole list, and asks first if that throws bytes away.
+fn ask_or_stop(mut s: State, shown: Shown, risk: Risk, whole: bool, mut out: bd.window.Out<Msg, Request>) {
+    let about: Option<Picked> = if whole { .None } else {
+        let .Some(line) = picked_line(shown, s) else { return }
+        .Some(shown.picked_as(line))
+    }
+    if restarting(shown, lines_of(shown, about).view_of()) is .Some(_) {
+        ask(mut s, Question { about, risk }, mut out)
+    } else {
+        stop(shown, Question { about, risk }, mut out)
+    }
+}
+
+fn stop(shown: Shown, question: Question, mut out: bd.window.Out<Msg, Request>) {
+    if question.about is .None {
+        out.requests.push(.PauseAll)
+        return
+    }
+    for line in lines_of(shown, question.about) {
+        let package = line.package()
+        if question.risk == .Disable {
+            out.requests.push(.Control { ids: [shown.file_id(package, i) for i in files_of(shown, line) if shown.file_can(package, i).disable], action: .Disable })
+        } else {
+            out.requests.push(.Control { ids: [shown.file_id(package, i) for i in files_of(shown, line) if shown.file_can(package, i).pause], action: .Pause })
+        }
+    }
 }
 
 fn ids_of(shown: Shown, line: Line) -> Vec<bd.model.DownloadId> {
@@ -88,9 +154,8 @@ fn neighbour(shown: Shown, line: Line) -> Option<Picked> {
     }
 }
 
-fn ask(mut s: State, risk: Risk, mut out: bd.window.Out<Msg, Request>) {
-    let .Some(about) = s.picked else { return }
-    s.asking = .Some(Question { about, risk })
+fn ask(mut s: State, question: Question, mut out: bd.window.Out<Msg, Request>) {
+    s.asking = .Some(question)
     // On the answer that does no harm.
     out.cmds.focus(ui.key("layers").child("downloads-over").child("ask").child("panel").child("buttons").child("cancel"))
 }
@@ -103,7 +168,7 @@ fn focus_list(mut out: bd.window.Out<Msg, Request>) {
 fn ask_or_remove(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     let .Some(line) = picked_line(shown, s) else { return }
     if stake(shown, line, .Remove).lost > 0 {
-        ask(mut s, .Remove, mut out)
+        ask(mut s, Question { about: s.picked, risk: .Remove }, mut out)
     } else {
         remove(mut s, shown, line, mut out)
     }
@@ -124,7 +189,7 @@ fn start_over(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) 
     let .Some(line) = picked_line(shown, s) else { return }
     let at_stake = stake(shown, line, .StartOver)
     if at_stake.lost > 0 || at_stake.again > 0 {
-        ask(mut s, .StartOver, mut out)
+        ask(mut s, Question { about: s.picked, risk: .StartOver }, mut out)
     } else {
         out.requests.push(.Reset { ids: picked_ids(shown, s, { can => can.start_over }) })
     }
@@ -133,10 +198,16 @@ fn start_over(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) 
 fn confirm(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     let .Some(question) = std.mem.take(mut s.asking) else { return }
     focus_list(mut out)
-    let .Some(line) = line_of(shown, question.about) else { return }
+    if question.risk is .Pause | .Disable {
+        stop(shown, question, mut out)
+        return
+    }
+    let .Some(about) = question.about else { return }
+    let .Some(line) = line_of(shown, about) else { return }
     match question.risk {
         .Remove => remove(mut s, shown, line, mut out),
         .StartOver => out.requests.push(.Reset { ids: ids_of(shown, line) }),
+        .Pause | .Disable => {},
     }
 }
 
@@ -161,10 +232,43 @@ fn clear_finished(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Reques
     out.requests.push(.RemoveFinished)
 }
 
+/// The question before downloads are paused that cannot go on. Once none of them runs any more, nothing would be lost,
+/// and it says so.
+fn draw_stop(shown: Shown, question: Question, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let lines = lines_of(shown, question.about)
+    if lines.is_empty() { return }
+    let loss = restarting(shown, lines.view_of())
+    let (title, verb) = if question.risk == .Disable { ("Disable this download?", "Disable") } else { ("Pause?", "Pause") }
+    bd.window.parts.dialog(mut v, "ask", title, look, .Cancel,
+        { mut v =>
+            let plain = ui.StyleId.none()
+            let .Some(r) = loss else {
+                v.text("none", "Nothing would be thrown away any more.", plain)
+                return
+            }
+            let what = if r.files == 1 {
+                "The server cannot continue ${bd.window.parts.shorten(r.name, NAME_CHARS)}, so it would start again from the beginning."
+            } else {
+                "Their servers cannot continue ${r.files} of the downloads, so those would start again from the beginning."
+            }
+            v.text("what", what, plain)
+            v.text("lost", "${bd.window.parts.bytes(r.lost)} would be thrown away.", plain)
+        },
+        { mut v =>
+            bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
+            bd.window.parts.button(mut v, "confirm", if loss is .Some(_) { "$verb and throw away" } else { "$verb now" }, .Main, look, .Confirm)
+        })
+}
+
 /// The dialogs of this view, over the whole window. A question about downloads that are gone is not drawn.
 pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let .Some(question) = s.asking else { return }
-    let .Some(line) = line_of(shown, question.about) else { return }
+    if question.risk is .Pause | .Disable {
+        draw_stop(shown, question, look, mut v)
+        return
+    }
+    let .Some(about) = question.about else { return }
+    let .Some(line) = line_of(shown, about) else { return }
     let at_stake = stake(shown, line, question.risk)
     let name = match line {
         .Package { package } => shown.package(package).name,
@@ -175,7 +279,7 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
             "Remove from the list?",
             if at_stake.lost > 0 { "Remove and throw away" } else { "Remove from the list" },
         ),
-        .StartOver => ("Start over?", if at_stake.lost > 0 { "Start over and throw away" } else { "Start over now" }),
+        _ => ("Start over?", if at_stake.lost > 0 { "Start over and throw away" } else { "Start over now" }),
     }
     bd.window.parts.dialog(mut v, "ask", title, look, .Cancel,
         { mut v =>

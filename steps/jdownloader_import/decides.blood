@@ -103,3 +103,54 @@ pub fn links_are_not_added_again(mut w: World) fails { haemo.Mismatch } {
         haemo.equal("times that ${d.link.url} is in the list", copies.len(), 1)?
     }
 }
+
+/// A folder that is not in the one where downloads go without an import.
+const ELSEWHERE: str = "/media/films/Made Up Film"
+
+/// @given a package that JDownloader saves in `\/media\/films\/Made Up Film`, outside the download folder
+pub fn a_package_saved_elsewhere(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    let list = list_zip([("00", package_json("Film", ELSEWHERE)), ("00_00", link_json("film.zip", 4096, 0))])?
+    put_folder(JD, [("downloadList.zip", list)])?
+    haemo.is_true("the package's folder is not in the download folder", !ELSEWHERE.starts_with(USUAL_FOLDER))?
+}
+
+/// @then the preview lists the folder `\/media\/films\/Made Up Film`
+pub fn the_preview_lists_the_folder(mut w: World) fails { haemo.Mismatch } {
+    let .Some(preview) = w.preview else { fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" } }
+    haemo.equal("the folders that the preview lists", preview.folders, ["/media/films/Made Up Film"])?
+}
+
+/// @given a preview that would change the speed limit
+pub fn a_preview_that_changes_the_speed_limit(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    put_folder(JD, [(GENERAL_SETTINGS, std.bytes.of_str(GENERAL_JSON))])?
+    w.open(JD)?
+    let .Some(preview) = w.preview else { fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" } }
+    let changes = [change.words() for change in preview.settings]
+    haemo.is_true("the preview shows the speed limit", changes.contains("speed limit: no limit -> 2000 KiB/s"))?
+}
+
+/// The speed limit that the user sets after the preview, in bytes a second.
+const USERS_LIMIT: u64 = 512_000
+
+/// @given the user has changed the speed limit since
+pub fn the_user_has_changed_the_speed_limit(mut w: World) fails { haemo.Mismatch, bd.model.NotAllowed } {
+    let values = w.settings.values()
+    values.speed_limit = USERS_LIMIT
+    w.settings.change(move values)?
+    haemo.equal("the speed limit before the import", w.settings.values().speed_limit, USERS_LIMIT)?
+}
+
+/// @when the user agrees to the preview
+pub fn the_user_agrees_to_the_preview(mut w: World) fails { haemo.Mismatch } {
+    w.agree()?
+}
+
+/// @then the user's speed limit stays
+pub fn the_users_speed_limit_stays(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the speed limit after the import", w.settings.values().speed_limit, USERS_LIMIT)?
+}
+
+/// @then the result names the speed limit
+pub fn the_result_names_the_speed_limit(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the settings that the import left alone", w.left, ["speed limit"])?
+}

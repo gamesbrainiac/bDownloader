@@ -4,11 +4,15 @@ namespace bd.window.questions
 pub struct Made {
     /// The archives that wait for a password, the oldest first.
     pub passwords: Vec<PasswordAsked> = []
+    /// The archives that stopped at a limit, the oldest first.
+    pub limits: Vec<LimitAsked> = []
+    /// Those that the user wants unpacked anyway.
+    pub unpacked_anyway: Vec<str> = []
     /// The passwords that the user gave.
     pub given: Vec<std.Redacted<str>> = []
     /// The captcha answers that the user gave, such as `typed 4821` or `clicked 12, 30`.
     pub answers: Vec<str> = []
-    last_password: u64 = 0
+    last_archive: u64 = 0
     /// What the right typed answer of each download is.
     codes: Map<bd.model.DownloadId, str> = Map.new()
 }
@@ -25,9 +29,16 @@ pub fn need_captcha(mut e: bd.window.StandIn, id: bd.model.DownloadId, code: str
 
 /// Has no known password open an archive.
 pub fn need_password(mut e: bd.window.StandIn, package: str, archive: str) {
-    e.for_questions.last_password += 1
-    let id = e.for_questions.last_password
+    e.for_questions.last_archive += 1
+    let id = e.for_questions.last_archive
     e.for_questions.passwords.push(PasswordAsked { id, package: package.clone(), archive: archive.clone() })
+}
+
+/// Has an archive stop at a limit, after it has written this much.
+pub fn need_limit(mut e: bd.window.StandIn, package: str, archive: str, limit: bd.extract.Limit, limits: bd.extract.Limits, written: u64) {
+    e.for_questions.last_archive += 1
+    let id = e.for_questions.last_archive
+    e.for_questions.limits.push(LimitAsked { id, package: package.clone(), archive: archive.clone(), limit, limits, written })
 }
 
 pub fn show(mut engine: bd.window.StandIn) -> Shown {
@@ -37,7 +48,7 @@ pub fn show(mut engine: bd.window.StandIn) -> Shown {
         _ => .None,
     }
     let settings = engine.settings.values()
-    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), settings.click_n_load, engine.downloads().view_of())
+    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), engine.for_questions.limits.view_of(), settings.click_n_load, engine.downloads().view_of())
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
@@ -69,6 +80,13 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             close_archive(mut engine, id)
         },
         .SkipArchive { id } => close_archive(mut engine, id),
+        .UnpackAnyway { id } => {
+            for a in engine.for_questions.limits {
+                if a.id == id { engine.for_questions.unpacked_anyway.push(a.archive.clone()) }
+            }
+            close_archive(mut engine, id)
+        },
+        .LeaveArchive { id } => close_archive(mut engine, id),
         .WebLinks { allow } => {
             let values = engine.settings.values()
             values.click_n_load = if allow { .Allowed } else { .Refused }
@@ -80,6 +98,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
 
 fn close_archive(mut engine: bd.window.StandIn, id: u64) {
     engine.for_questions.passwords = [p.clone() for p in engine.for_questions.passwords if p.id != id]
+    engine.for_questions.limits = [a.clone() for a in engine.for_questions.limits if a.id != id]
 }
 
 /// The code of the captcha after a wrong answer.
@@ -167,6 +186,10 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
             need_captcha(mut engine, ids[0], "4821", .Text)
             need_captcha(mut engine, ids[1], "9035", .Text)
             need_password(mut engine, "Manuals", "camera.rar")
+        },
+        "question-limit" => {
+            let limits = bd.extract.Limits { max_entries: 10000 }
+            need_limit(mut engine, "Holiday films", "photos.zip", .Size, limits, limits.max_bytes)
         },
         "question-click-n-load" => {
             let values = engine.settings.values()

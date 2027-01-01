@@ -58,6 +58,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 # Dragging the app here installs it; moving it to the Bin removes it.
 ln -s /Applications "$work/dmg/Applications"
+"$here/check.sh" "$work/dmg/bDownloader.app" "$(licences_to_check Contents/Resources/licenses)"
 
 if [ $signed = 1 ]; then
     keychain=$work/signing.keychain-db
@@ -95,6 +96,13 @@ if [ "${BD_DRY_RUN:-}" = 1 ]; then
     cp -R "$app" "$out/"
     echo "dry run: would have written $dmg"
 else
+    # What the finished file holds, not only what went into it.
+    mkdir "$work/mount"
+    hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$dmg" >/dev/null
+    checked=0
+    "$here/check.sh" "$work/mount/bDownloader.app" "$(licences_to_check Contents/Resources/licenses)" || checked=1
+    hdiutil detach "$work/mount" >/dev/null
+    [ $checked = 0 ] || { rm -f "$dmg"; die "the .dmg did not pass the check"; }
     checksum "$dmg"
     ls -l "$out"
 fi

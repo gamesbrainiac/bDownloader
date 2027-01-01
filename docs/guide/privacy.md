@@ -31,7 +31,12 @@ You can take back what you allowed at any time. If a new version of bDownloader 
 
 ## What is saved, and where
 
-Everything is on your computer.
+Everything is on your computer, in the app's own folder:
+
+- **Linux:** `.local/share/bdownloader` in your home folder, unless your system sets another place with `XDG_DATA_HOME`
+- **macOS:** `Library/Application Support/bdownloader` in your home folder
+
+Both are in folders that the system hides at first.
 
 | What | Good to know |
 |---|---|
@@ -40,8 +45,9 @@ Everything is on your computer.
 | What you signed in to accounts with | See [accounts](accounts.md#where-your-sign-in-is-kept). |
 | Plugin files that you added | |
 | What you allowed | |
-| The log | Without passwords, and without the part of a link after the `?`, which can hold a key. |
-| Your downloads | In the folder that you chose |
+| Your downloads | Not in the app's folder, but in [the one that you chose](first-download.md#where-the-files-are) |
+
+There is no log file.
 
 ## Delete everything
 
@@ -55,6 +61,10 @@ Everything is on your computer.
 </picture>
 
 This deletes everything in the table above except your finished files. **Downloads that are not finished are deleted too.** It cannot be undone.
+
+Afterwards the app does nothing any more until you close it and start it again. Then it is as new.
+
+Your graphics driver keeps files of its own in `.cache` in your home folder, which other programs share. They stay, and have nothing about you or your downloads.
 
 If your download folder is on a disk that is not connected, nothing is deleted, so that no file of yours is lost by mistake. Connect the disk and try again.
 

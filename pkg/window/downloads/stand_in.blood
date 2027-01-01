@@ -81,4 +81,5 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
     engine.apply(manuals[2], .Pause { reason: .User })
     engine.write(music[0], 20971520)
     engine.for_downloads.waiting.insert(music[0], bd.engine.Waiting { reason: .Connection, left_ms: 5_000 })
+    if picture == "downloads-pause" { engine.cannot_resume(films[1]) }
 }

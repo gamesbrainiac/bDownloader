@@ -8,6 +8,8 @@ enum UnpackJob {
     Ended { ids: Vec<bd.model.DownloadId> }
     /// The user's password for an archive.
     Password { package: bd.model.PackageId, archive: str, password: std.Redacted<str> }
+    /// The user wants an archive unpacked that had stopped at a limit, with these limits.
+    Anyway { package: bd.model.PackageId, archive: str, limits: bd.extract.Limits }
     /// The user added a password to the settings.
     MorePasswords
 }
@@ -52,6 +54,11 @@ fn unpack(jobs: std.sync.Channel<UnpackJob>)
                 u.unpacker.try_again(archive)
                 packages.push(p.clone())
             }
+            .Anyway { package, archive, limits } => for p in now.packages {
+                if p.id != package { continue }
+                u.unpacker.try_again(archive, .Some(limits))
+                packages.push(p.clone())
+            }
             .MorePasswords => for p in now.packages {
                 u.unpacker.password_added(p, list.view_of(), folder)
                 packages.push(p.clone())
@@ -89,6 +96,11 @@ fn Unpacking.unpack_package(
     for report in reports {
         if report.happened is .Tried(.NeedsPassword) {
             Ways.tell(.NeedsPassword { package: package.id, name: package.name.clone(), archive: report.archive.clone() })
+            continue
+        }
+        if report.happened is .Tried(.OverLimit { limit, written, go_on }) {
+            let limits = u.unpacker.limits_for(report.archive, values)
+            Ways.tell(.OverLimit { package: package.id, name: package.name.clone(), archive: report.archive.clone(), limit, limits, written, go_on })
             continue
         }
         let .Some(words) = report.words() else { continue }

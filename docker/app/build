@@ -36,6 +36,9 @@ if [ -z "$awslc" ]; then cp -r "$here/keychain" "$work/ws/apps/"; fi
 if [ "$plugins" = --test-plugins ]; then
     change "$work/ws/apps/bdownloader/package.blood" 's/bd\.registry"/bd.testregistry"/'
     for file in "$work/ws/apps/bdownloader/"*.blood; do change "$file" 's/bd\.registry\.plugins/bd.testregistry.plugins/'; done
+    # It crashes while it works once this file is there, for ./inside. An empty list has no first element.
+    change "$work/ws/apps/bdownloader/main.blood" 's|^fn take_handed(.*|&\
+    if std.sys.Fs.exists("/tmp/crash-now") ?? false { let none: Vec<u64> = []; let _ = none[none.len()] }|'
     # The fake host listens there, without TLS.
     change "$work/ws/plugins/fakehost/lib.blood" -e 's|hosts: \["fakehost.test"\]|hosts: ["fakehost.test:8080"]|' \
         -e 's|https://fakehost.test|http://fakehost.test:8080|'
@@ -46,12 +49,7 @@ libcurl=$("$root/packaging/libcurl/build") || exit 2
 # The members are the app's and not the tests' and examples' of the checkout.
 sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' -e 's|third_party/blood-ui/src/|blood-ui/|' "$root/workspace.blood" >"$work/ws/workspace.blood"
 
-# The SDK that `plugin new` names is of the commit that is built. It has to be on GitHub for an author.
-# SDK_COMMIT names another commit, for tests.
-sdk=${SDK_COMMIT:-$(git -C "$root" rev-parse HEAD)}
-[[ $sdk =~ ^[0-9a-f]{40}$ ]] || { echo "app: no commit for the plugin SDK" >&2; exit 2; }
-change "$work/ws/apps/bdownloader/author.blood" "s/^const SDK_COMMIT: str = \"SDK_COMMIT\"$/const SDK_COMMIT: str = \"$sdk\"/"
-grep -q "\"$sdk\"" "$work/ws/apps/bdownloader/author.blood" || { echo "app: apps/bdownloader names its commit in another way now" >&2; exit 2; }
+"$root/packaging/app/sdk-commit" "$root" "$work/ws/apps/bdownloader" || exit 2
 
 image() {
     local args=(-q --target "$1" -t "bd-window-$1" "$root/docker/window")

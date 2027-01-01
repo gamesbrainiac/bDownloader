@@ -3,6 +3,8 @@ Package {
     entry: "bd.app.main"
     // The only package that reaches the host. bd.control decides what it does.
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // The app puts the crash watch behind its own standard error, see crash.blood.
+    ffi: Ffi { symbols: ["dup2", "blood_ui_post_event"] }
     deps: [
         Dep { name: "bd.accounts", caps: [] }
         Dep { name: "bd.author", caps: [] }
@@ -33,6 +35,4 @@ Package {
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
     ]
-    // Blood's `ui` has it: see `Waker`.
-    ffi: Ffi { symbols: ["blood_ui_post_event"] }
 }

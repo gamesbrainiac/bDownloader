@@ -21,7 +21,7 @@ pub fn run_finding() needs { Runner, Before, bd.engine.Transfer, std.sys.Fs, std
 
 fn run_all(
     desk: std.sync.Shared<std.sync.Mutex<Desk>>,
-    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+    saved: std.sync.Shared<std.sync.Mutex<Saved>>,
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
     limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>>,
 ) needs { Runner, Before, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -86,9 +86,9 @@ fn Desk.waits_for_save(desk: Desk) -> bool {
 /// wait forever for the room that the file takes up.
 fn delete_removed(
     desk: std.sync.Shared<std.sync.Mutex<Desk>>,
-    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+    saved: std.sync.Shared<std.sync.Mutex<Saved>>,
 ) -> bool needs { Runner, std.sys.Fs } {
-    let done = std.sync.Shared.with_mutex(saved) { mut done => done }
+    let done = std.sync.Shared.with_mutex(saved) { mut done => done.version }
     let due = std.sync.Shared.with_mutex(desk) { mut d =>
         let full = d.problem == .Some(.DiskFull)
         [it.left.clone() for it in d.leaving if (it.since <= done || full) && !d.runs.contains(it.left.id.n)]
@@ -136,14 +136,14 @@ fn is_over(desk: std.sync.Shared<std.sync.Mutex<Desk>>) -> bool {
     std.sync.Shared.with_mutex(desk) { mut d => d.closing && d.runs.is_empty() }
 }
 
-fn is_dirty(desk: std.sync.Shared<std.sync.Mutex<Desk>>, saved: std.sync.Shared<std.sync.Mutex<u64>>) -> bool {
-    std.sync.Shared.with_mutex(saved) { mut done => std.sync.Shared.with_mutex(desk) { mut d => d.version != done } }
+fn is_dirty(desk: std.sync.Shared<std.sync.Mutex<Desk>>, saved: std.sync.Shared<std.sync.Mutex<Saved>>) -> bool {
+    std.sync.Shared.with_mutex(saved) { mut done => std.sync.Shared.with_mutex(desk) { mut d => d.version != done.version } }
 }
 
 /// Saves the list, unless what is on disk is as new as this call. Says what went wrong.
 fn save(
     desk: std.sync.Shared<std.sync.Mutex<Desk>>,
-    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+    saved: std.sync.Shared<std.sync.Mutex<Saved>>,
 ) -> Option<Problem> needs { std.sys.Fs } {
     std.sync.Shared.with_mutex(saved) { mut done =>
         let (version, folder, list) = std.sync.Shared.with_mutex(desk) { mut d =>
@@ -157,15 +157,15 @@ fn save(
             }
             (d.version, d.state_folder.clone(), list)
         }
-        if version == done { return .None }
+        if version == done.version { return .None }
         let problem: Option<Problem> = try {
-            bd.store.save(folder, list)?
+            bd.store.save_again(folder, list, mut done.files)?
             .None
         } catch {
             bd.store.Newer { file, needs_version } => .Some(.Newer { words: (bd.store.Newer { file, needs_version }).words() }),
             std.sys.IoError { kind, .. } => .Some(if kind == std.sys.io_of(std.os.ENOSPC, "").kind { .DiskFull } else { .CannotWrite }),
         }
-        if problem.is_none() { done = version }
+        if problem.is_none() { done.version = version }
         std.sync.Shared.with_mutex(desk) { mut d => d.problem = problem.clone() }
         problem
     }
@@ -175,7 +175,7 @@ fn save(
 fn download(
     id: bd.model.DownloadId,
     desk: std.sync.Shared<std.sync.Mutex<Desk>>,
-    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+    saved: std.sync.Shared<std.sync.Mutex<Saved>>,
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
     limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>>,
 ) needs { Runner, Before, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {

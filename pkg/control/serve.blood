@@ -63,6 +63,24 @@ fn Control.serve_grabber(mut c: Control, move request: bd.window.grabber.Request
             for link in p.downloads { let _ = c.intake.remove(link) }
         },
         .RemoveLink { link } => { let _ = c.intake.remove(link) }
+        // The window sends `.Start` after these two. If the package asks for another folder by now, that says so.
+        .AgreeFolder { package, folder } => if c.intake.asks_folder(package) == .Some(folder) { c.settle_folder(package, true) },
+        .UseDownloadFolder { package } => c.settle_folder(package, false),
+        .MoveLink { link, to } => {
+            let moved = true
+            c.intake.with_grabber { mut g => g.move_link(link, to) catch { NotFound {} => moved = false } }
+            if !moved { c.tell("The link was not moved, because it or the package is no longer in the link grabber.") }
+        }
+    }
+}
+
+/// Where the package goes that asked for a folder: there, or to the user's download folder.
+fn Control.settle_folder(mut c: Control, package: bd.model.PackageId, agreed: bool) needs { std.sys.Fs } {
+    try {
+        if agreed { c.intake.agree_folder(package)? } else { c.intake.use_download_folder(package)? }
+    } catch {
+        std.sys.IoError { .. } => c.tell("Your choice for the folder could not be saved. It counts until the app ends."),
+        bd.store.Newer { file, needs_version } => c.tell((bd.store.Newer { file, needs_version }).words()),
     }
 }
 
@@ -258,6 +276,12 @@ fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Req
             c.close_password(id)
         },
         .SkipArchive { id } => c.close_password(id),
+        .UnpackAnyway { id } => for archive in c.stopped.clone() {
+            if archive.question.id != id { continue }
+            c.orders.unpack.push(.Anyway { package: archive.package, archive: archive.archive.clone(), limits: archive.go_on })
+            c.close_stopped(id)
+        },
+        .LeaveArchive { id } => c.close_stopped(id),
         .WebLinks { allow } => {
             let values = c.settings.values()
             values.click_n_load = if allow { .Allowed } else { .Refused }
@@ -280,10 +304,14 @@ fn Control.answer_captcha(mut c: Control, id: bd.model.DownloadId, did: bd.plugi
 
 fn Control.ask_password(mut c: Control, package: bd.model.PackageId, name: str, archive: str) {
     if c.passwords.view_of().any({ p => p.archive == archive }) { return }
-    c.last_password += 1
-    let question = bd.window.questions.PasswordAsked { id: c.last_password, package: name.clone(), archive: std.path.file_name_in(std.path.host_flavor(), archive) ?? archive.clone() }
+    c.last_archive += 1
+    let question = bd.window.questions.PasswordAsked { id: c.last_archive, package: name.clone(), archive: std.path.file_name_in(std.path.host_flavor(), archive) ?? archive.clone() }
     c.passwords.push(Locked { package, archive: archive.clone(), question })
     c.changed.questions = true
+}
+
+fn Control.close_stopped(mut c: Control, id: u64) {
+    c.stopped = [s.clone() for s in c.stopped if s.question.id != id]
 }
 
 fn Control.close_password(mut c: Control, id: u64) {

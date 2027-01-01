@@ -62,6 +62,16 @@ pub enum Event {
     FoundLinks { from: str, links: Vec<bd.plugin.FoundLink> }
     /// For this package: no known password opens this archive.
     NeedsPassword { package: bd.model.PackageId, name: str, archive: str }
+    /// For this package: an archive reached a limit. It was unpacked with `limits`, and `go_on` has this one lifted.
+    OverLimit {
+        package: bd.model.PackageId
+        name: str
+        archive: str
+        limit: bd.extract.Limit
+        limits: bd.extract.Limits
+        written: u64
+        go_on: bd.extract.Limits
+    }
     /// For this package: what a folder of JDownloader has, or why it cannot be read.
     ReadJDownloader { folder: str, found: Option<bd.importer.Found>, wrong: str }
 }
@@ -116,6 +126,9 @@ pub fn load(places: Places, system: System) -> Start needs { std.sys.Fs, bd.secr
             .Done => std.sys.Fs.make_dir_all(places.state)?,
             .Failed { why } => notices.push("Your data was to be deleted. $why"),
         }
+    }
+    if new_crash(places.state) is .Some(path) {
+        notices.push("bDownloader ended unexpectedly the last time. What it knows about that is in $path, and is sent to nobody.")
     }
     let settings = bd.store.load_settings(places.state)?
     for n in settings.notices { notices.push("Settings: ${n.words()}") }

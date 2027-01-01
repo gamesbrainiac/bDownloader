@@ -24,9 +24,19 @@ Files that belong together are in one package. The parts of an archive, such as 
 
 - **Start package** moves the picked package to the downloads. **Start all** moves all of them.
 - **Hide links** and **Show links** close and open a package.
+- **Move link** moves the picked link to another package. Pick that one in the list, and press **Move here**.
 - **Remove package**, or **Remove link** for a single link, takes it out. Nothing was downloaded yet, so nothing is lost.
 
-To choose the name, the folder or the password of a package, use **Add links** and fill them in there. Changing them later, or moving a file to another package, is not possible yet.
+To choose the name, the folder or the password of a package, use **Add links** and fill them in there. Changing them later is not possible yet.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/grabber-move-dark.png">
+  <img alt="The question to which package a link goes, with a list of the other packages" src="../findings/ui/views/grabber-move-light.png" width="720">
+</picture>
+
+If a package says that a part **is missing**, or that several **parts are missing**, pick it: the line above the list names them. An archive cannot be unpacked without all its parts, so look for their links on the page where you found the others. The app can only notice a gap. It cannot know that there are more parts after the last one.
+
+If a package **asks for a folder**, see [the watch folder](click-n-load.md#the-watch-folder).
 
 The link grabber keeps its links when you close the app.
 

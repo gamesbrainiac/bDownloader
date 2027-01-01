@@ -169,3 +169,51 @@ test "every button above the list is inside the window, also with the longer wor
         end = r.x + r.w
     }
 }
+
+/// [[films_and_books]], whose b.mkv is from a server that cannot resume.
+fn with_one_that_restarts() -> (bd.window.TestWindow, Vec<bd.model.DownloadId>) {
+    let (w, ids) = films_and_books()
+    w.engine.cannot_resume(ids[1])
+    w.refresh()
+    (w, ids)
+}
+
+fn paused(w: bd.window.TestWindow) -> Vec<u64> {
+    [d.id.n for d in w.engine.queue.downloads() if d.state.phase is .Paused { .. }]
+}
+
+test "before a pause that throws bytes away, the app says how many, and pauses only if the user agrees" {
+    for (row, button, all) in [("b.mkv", "Pause, button", false), ("films", "Pause, button", false), ("films", "Pause all, button", true)] {
+        let (w, ids) = with_one_that_restarts()
+        press_row(mut w, row)?
+        w.press(button)?
+        assert w.says("30 MiB would be thrown away., text")
+        assert w.says("The server cannot continue b.mkv, so it would start again from the beginning., text")
+        assert w.focused() == "Cancel, button"
+        w.press("Cancel, button")?
+        assert paused(w).is_empty() && w.focused() == "Download list, list"
+        w.press(button)?
+        w.press("Pause and throw away, button")?
+        assert paused(w).contains(ids[1].n)
+        if all { assert paused(w).len() == 3 }
+    }
+}
+
+test "disabling such a download throws away as much, so the app asks first too" {
+    let (w, ids) = with_one_that_restarts()
+    press_row(mut w, "b.mkv")?
+    w.press("Disable, button")?
+    assert w.says("30 MiB would be thrown away., text")
+    w.press("Disable and throw away, button")?
+    for d in w.engine.queue.downloads() { assert d.state.disabled == (d.id == ids[1]) }
+}
+
+test "a pause without a loss needs no question" {
+    let (w, ids) = with_one_that_restarts()
+    press_row(mut w, "c.mkv")?
+    w.press("Pause, button")?
+    assert paused(w) == [ids[2].n]
+    let (other, _) = films_and_books()
+    other.press("Pause all, button")?
+    assert !other.says("thrown away") && !paused(other).is_empty()
+}

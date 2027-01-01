@@ -77,6 +77,7 @@ pub fn Grabber.restore(mut g: Grabber, saved: SavedGrabber, downloads: [bd.model
         g.by_url.insert(old.link.url.clone(), id.n)
         g.entries.push(Entry {
             id,
+            part: part_of_link(old.link),
             link: old.link.clone(),
             package: .{ n: 0 },
             already_downloaded: finished.contains(old.link.url.clone()),

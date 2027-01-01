@@ -52,6 +52,8 @@ pub struct Entry {
     pub wish: Wish
     /// The user or the source chose the package, so no later check moves the link.
     priv placed: bool
+    /// What its name says about the archive that it is a part of, so that it is worked out once.
+    priv part: Option<Part>
     /// Links go into one package by themselves only if this is the same, see [[origin_of]].
     priv origin: str
     priv removed: bool
@@ -114,7 +116,7 @@ pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Downl
     let finished = finished_addresses(downloads)
     let given = batch.package_name.clone()
     let passwords = usable_passwords(batch.passwords)
-    let file_name: Option<str> = if found.links.len() == 1 { batch.file_name.clone() } else { .None }
+    let chosen_name: Option<str> = if found.links.len() == 1 { batch.file_name.clone() } else { .None }
     let folder = batch.folder ?? ""
     g.serial += 1
     g.version += 1
@@ -132,12 +134,14 @@ pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Downl
             break
         }
         let id = bd.model.DownloadId { n: g.entries.len() + 1 }
-        let link = bd.model.Link { url: url.clone(), name: file_name.clone(), source: batch.source.clone() }
-        let package = g.package_for(link, origin, given, folder, batch.asks_folder)
+        let link = bd.model.Link { url: url.clone(), name: chosen_name.clone(), source: batch.source.clone() }
+        let file = file_name(link)
+        let part = part_of(file)
+        let package = g.package_for(link, file, part, origin, given, folder, batch.asks_folder)
         g.packs[package.n - 1].take(id, passwords)
         let done = finished.contains(url.clone())
         g.by_url.insert(url.clone(), id.n)
-        g.entries.push(Entry { id, link, package, already_downloaded: done, placed: given.is_some(), origin: origin.clone(), removed: false, wish: batch.wish })
+        g.entries.push(Entry { id, part, link, package, already_downloaded: done, placed: given.is_some(), origin: origin.clone(), removed: false, wish: batch.wish })
         g.count += 1
         added.added.push(id)
     }
