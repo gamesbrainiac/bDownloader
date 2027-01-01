@@ -183,3 +183,14 @@ If a checksum is known, the finished file SHALL be checked against it.
 - **GIVEN** a link with another SHA-256
 - **WHEN** the download finishes
 - **THEN** it is marked `checksum failed`, and is not unpacked
+
+### Requirement: The user's own network
+The app SHALL download from an address in a private network, such as a NAS, only if the user added that link by hand. It SHALL refuse a redirect from a public address to a private one, and private addresses in links that a web page or a plugin gave.
+
+#### Scenario: Link to the user's own server
+- **WHEN** the user adds a link to a server in their own network
+- **THEN** the file is downloaded
+
+#### Scenario: Redirect into the user's network
+- **WHEN** a server on the internet redirects a download to an address in the user's network
+- **THEN** the download fails, and nothing is sent to that address

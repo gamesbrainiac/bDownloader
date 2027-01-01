@@ -14,6 +14,8 @@ pub enum Notice {
     UsedPrevious { damaged: Option<str> }
     /// No copy could be read, so the app starts empty. The damaged files are kept.
     Lost { kept: Vec<str> }
+    /// A saved setting is not allowed, so its first value is used.
+    FirstValueUsed { setting: str, range: str }
 }
 
 /// The words that the user sees.
@@ -29,6 +31,9 @@ pub fn Notice.words(n: Notice) -> str {
         .Lost { kept } => {
             let places = std.text.join(kept, ", ")
             "The saved state could not be read, so it starts empty. The damaged files are kept at $places"
+        },
+        .FirstValueUsed { setting, range } => {
+            "The saved $setting is not allowed, so its first value is used. It must be $range."
         },
     }
 }

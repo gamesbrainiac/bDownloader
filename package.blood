@@ -1,6 +1,8 @@
 Package {
     name: "acceptance"
-    caps: []
+    // Nothing here uses these. Blood allows the packages that `http`, in bd.net, depends on no more
+    // than what the root package has.
+    caps: [.Clock, .Fs, .Net]
     test_caps: [.Fs]
     // This package is at the root, so it would also load sources that are only test data or examples.
     unloaded: ["tools/*"]
@@ -17,7 +19,6 @@ Package {
         Dep { name: "bd.consent", caps: [] }
         Dep { name: "bd.model", caps: [] }
         Dep { name: "bd.engine", caps: [] }
-        Dep { name: "bd.net", caps: [] }
         Dep { name: "bd.store", caps: [] }
     ]
 }

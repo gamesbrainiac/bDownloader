@@ -72,11 +72,14 @@ pub struct Queue {
     priv list: Vec<bd.model.Download>
     /// The running downloads that the user forced.
     priv forced: Set<bd.model.DownloadId>
+    priv hold: Queue.Hold
+    /// Those that [[Queue.pause_all]] or [[Queue.stop_all]] ended, to queue again.
+    priv paused_by_queue: Set<bd.model.DownloadId>
 }
 
 /// An empty list.
 pub fn Queue.new(move limits: Limits) -> Queue {
-    Queue { limits, list: [], forced: Set.new() }
+    Queue { limits, list: [], forced: Set.new(), hold: .Open, paused_by_queue: Set.new() }
 }
 
 /// The downloads, in the order of the list.
@@ -96,9 +99,13 @@ pub fn Queue.add(mut q: Queue, move d: bd.model.Download) {
     q.list.push(move d)
 }
 
-/// Starts what may start now, and returns what it started, in that order.
+/// Starts what may start now, and returns what it started, in that order. A held queue starts
+/// nothing, see [[Queue.Hold]].
 pub fn Queue.fill(mut q: Queue) -> Vec<bd.model.DownloadId> {
     let started: Vec<bd.model.DownloadId> = []
+    if q.hold != .Open {
+        return started
+    }
     for id in next_to_run(q.list.view_of(), q.limits, q.forced) {
         for i in 0..q.list.len() {
             if q.list[i].id == id {

@@ -1,0 +1,211 @@
+namespace bd.net
+
+const FILE: str = "https://files.test/a.bin?key=secret"
+
+fn request_for(url: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(7, url)
+    bd.engine.Transfer.Request.new(gate.permit(.UserLink { link: 7, url: url.clone() }, url)?)
+}
+
+fn ten_bytes() -> Vec<u8> { std.bytes.of_str("0123456789") }
+
+/// A server that gives `reply` to every request, in parts of at most 4 bytes.
+fn server(move reply: http.StubReply) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_default_reply(move reply).with_chunk_size(4)
+}
+
+/// Opens, reads to the end and closes. The parts are joined with `|`.
+fn fetch(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, str)
+    needs { bd.engine.Transfer } fails { bd.engine.Transfer.Error, std.Malformed } {
+    let (head, body) = bd.engine.Transfer.open(request)?
+    defer bd.engine.Transfer.close(move body)
+    let parts: Vec<str> = []
+    while bd.engine.Transfer.read(mut body, 100)? is .Some(data) {
+        parts.push(std.text.from_utf8(data)?)
+    }
+    (head, std.text.join(parts, "|"))
+}
+
+/// The error that `fetch` ends with.
+fn failure(request: bd.engine.Transfer.Request) -> Option<bd.engine.Transfer.Error> needs { bd.engine.Transfer } {
+    try {
+        let _ = fetch(request)?
+        .None
+    } catch {
+        std.Malformed { .. } => .None
+        error => .Some(error)
+    }
+}
+
+test "the native layer sends exactly the request's headers, and has no limit for the whole transfer" {
+    provide { http.Client.Stub(server(.Ok { status: 200, body: ten_bytes() })), Native(Limits { connect_ms: 5, silence_ms: 7 }) } {
+        let request = request_for(FILE)?
+        request.headers.push(bd.consent.Header { name: "If-Range", value: "\"v1\"" })
+        request.range = .Some(.{ start: 2, end: .Some(6) })
+        let (_, text) = fetch(request)?
+        assert text == "0123|4567|89"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].url == FILE
+        assert sent[0].method is .Get
+        assert sent[0].timeout == (http.ClientTimeout { connect_ms: 5, headers_ms: 7, total_ms: 0, idle_ms: 7 })
+        let headers: Vec<bd.consent.Header> = []
+        for h in sent[0].headers.entries() {
+            headers.push(bd.consent.Header { name: h.name.clone(), value: std.text.from_utf8_slice(h.value)? })
+        }
+        assert headers == request.all_headers()
+        assert headers.contains(bd.consent.Header { name: "Range", value: "bytes=2-5" })
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "the head keeps the order and spelling, repeated names, and values in an old encoding" {
+    let headers = http.ClientHeaders.new()
+    headers.append("X-b", "1")?
+    headers.append("Set-Cookie", "a")?
+    headers.append("x-B", "2")?
+    let latin: [u8; 4] = ['c', 'a', 'f', 0xe9]
+    headers.append_bytes("Content-Disposition", latin)?
+    provide { http.Client.Stub(server(.Ok { status: 302, headers })), Native(Limits {}) } {
+        let (head, text) = fetch(request_for(FILE)?)?
+        assert text == ""
+        assert head.status == 302
+        let want: Vec<bd.consent.Header> = [
+            .{ name: "X-b", value: "1" }
+            .{ name: "Set-Cookie", value: "a" }
+            .{ name: "x-B", value: "2" }
+            .{ name: "Content-Disposition", value: "café" }
+        ]
+        assert head.headers == want
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "a request with a proxy or a bad header is never sent" {
+    provide { http.Client.Stub(server(.Ok { status: 200 })), Native(Limits {}) } {
+        let proxied = request_for(FILE)?
+        proxied.proxy = .Some(.{ kind: .Http, host: "proxy.test", port: 8080 })
+        assert failure(proxied) is .Some(.Invalid { .. })
+        let split = request_for(FILE)?
+        split.headers.push(bd.consent.Header { name: "X-A", value: "secret\r\nX-B: 1" })
+        assert failure(split) == .Some(.Invalid { detail: "a header is not valid" })
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "a body that breaks fails after its data, and can still be closed" {
+    let broken: http.StubReply = .BodyErr { prefix: ten_bytes(), kind: .Transport { detail: "reset" } }
+    provide { http.Client.Stub(server(move broken)), Native(Limits {}) } {
+        let (_, body) = bd.engine.Transfer.open(request_for(FILE)?)?
+        defer bd.engine.Transfer.close(move body)
+        let got: u64 = 0
+        let error: Option<bd.engine.Transfer.Error> = try {
+            while bd.engine.Transfer.read(mut body, 100)? is .Some(data) { got += data.len() }
+            .None
+        } catch { e => .Some(e) }
+        assert got == 10
+        assert error == .Some(.Lost { detail: "reset" })
+    }
+}
+
+test "bodies left open are closed with the layer, and foreign ones are refused" {
+    provide { http.Client.Stub(server(.Ok { status: 200, body: ten_bytes() })) } {
+        provide { Native(Limits {}) } {
+            let (_, body) = bd.engine.Transfer.open(request_for(FILE)?)?
+            // Forgotten: the id goes, the connection stays.
+            let _ = bd.engine.Transfer.Body.into_id(move body)
+            assert http.ClientStubCtrl.open_body_count() == 1
+            let stranger = bd.engine.Transfer.Body.new()
+            let error: Option<bd.engine.Transfer.Error> = try {
+                let _ = bd.engine.Transfer.read(mut stranger, 4)?
+                .None
+            } catch { e => .Some(e) }
+            assert error is .Some(.Invalid { .. })
+            bd.engine.Transfer.close(move stranger)
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+fn request_failed(move kind: http.RequestError) -> bd.engine.Transfer.Error {
+    error_of(http.ClientError.Request { method: .Get, url: FILE, kind })
+}
+
+fn tls_failed(error: tls.Error, group: http.TlsErrorKind) -> bd.engine.Transfer.Error {
+    request_failed(.Tls { kind: group, detail: std.text.show(error) })
+}
+
+test "only the three errors in place of a ServerHello allow curl" {
+    assert tls_failed(.Alert { code: 70, at: .ServerHello }, .Handshake) is .NoTls13
+    assert tls_failed(.Protocol { rule: .VersionDowngrade, at: .ServerHello }, .Handshake) is .NoTls13
+    assert tls_failed(.Alert { code: 40, at: .ServerHello }, .Handshake) is .HandshakeRefused
+
+    let final: Vec<(tls.Error, http.TlsErrorKind)> = [
+        (.Alert { code: 120, at: .ServerHello }, .Handshake)
+        (.Alert { code: 71, at: .ServerHello }, .Handshake)
+        (.Alert { code: 40, at: .Certificate }, .Handshake)
+        (.Alert { code: 70, at: .Finished }, .Handshake)
+        (.Alert { code: 40, at: .Connected }, .Handshake)
+        (.Protocol { rule: .VersionDowngrade, at: .EncryptedExtensions }, .Handshake)
+        (.Protocol { rule: .NoCommonGroup, at: .ServerHello }, .Handshake)
+        (.Protocol { rule: .BadCertificateVerify, at: .CertificateVerify }, .Handshake)
+        (.Alert { code: 116, at: .Connected }, .BadCert)
+        (.Alert { code: 48, at: .ServerHello }, .UnknownCa)
+        (.Disabled, .Disabled)
+    ]
+    for (error, group) in final {
+        assert tls_failed(error, group) is .Tls { .. }
+    }
+}
+
+test "a refused certificate is always final" {
+    let faults: Vec<(tls.CertError, http.TlsErrorKind)> = [
+        (.Expired, .Expired)
+        (.NotYetValid, .Expired)
+        (.UnknownIssuer, .UnknownCa)
+        (.NameMismatch, .HostnameMismatch)
+        (.BadSignature, .BadCert)
+    ]
+    for (fault, group) in faults {
+        for depth in 0..3 {
+            let error = tls_failed(.Cert { fault, depth: depth.to_u8() }, group)
+            assert error is .Certificate { .. }
+            assert !error.allows_curl()
+        }
+    }
+}
+
+test "a connection that is cut off is lost, also in the middle of the handshake" {
+    assert tls_failed(.Truncated { at: .ServerHello }, .Closed) is .Lost { .. }
+    assert tls_failed(.Truncated { at: .Connected }, .Closed) is .Lost { .. }
+    assert request_failed(.Transport { detail: "Connection reset by peer" }) is .Lost { .. }
+}
+
+test "the other errors keep their meaning, and never show the URL" {
+    assert request_failed(.Cancelled) is .Cancelled
+    assert request_failed(.Timeout { phase: .Connect }) is .TimedOut
+    assert request_failed(.Timeout { phase: .Idle }) is .TimedOut
+    assert request_failed(.Connect { detail: "Connection refused" }) == .Connect { detail: "Connection refused" }
+    let shown: Vec<http.RequestError> = [
+        .Dns { host: "secret", detail: "secret" }
+        .InvalidUrl { detail: "bad url: secret" }
+        .InvalidHeader { err: .BadValueByte { name: "secret", at: 0, byte: 0 } }
+        .PrivateAddress { host: "secret", addr: "secret" }
+        .Downgrade { target: "secret" }
+        .Insecure
+    ]
+    for kind in move shown {
+        assert !std.text.show(request_failed(move kind)).contains("secret")
+    }
+}
+
+fn answer_failed(move kind: http.ResponseError) -> bd.engine.Transfer.Error {
+    error_of(.Response { method: .Get, url: FILE, status: 200, headers: http.ClientHeaders.new(), body: [], kind })
+}
+
+test "an early end and a bad answer are told apart" {
+    assert answer_failed(.Malformed { detail: EARLY_END }) is .Incomplete
+    assert answer_failed(.Malformed { detail: "bad chunked body at byte 3" }) is .BadResponse { .. }
+    assert answer_failed(.BodyTooLarge { seen: 2, max: 1 }) is .BadResponse { .. }
+}

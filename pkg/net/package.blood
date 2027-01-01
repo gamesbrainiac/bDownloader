@@ -1,8 +1,10 @@
 Package {
     name: "bd.net"
-    caps: []
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [
-        Dep { name: "bd.model", caps: [] }
         Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
 }

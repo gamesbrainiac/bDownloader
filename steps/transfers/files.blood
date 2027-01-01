@@ -1,0 +1,223 @@
+/// The steps of features/transfers/files.feature. The server is the scripted one of `bd.engine`,
+/// and the files are really written, to the suite's in-memory file system.
+namespace acceptance.steps.transfers
+
+/// The folder that the files are downloaded to.
+const FOLDER: str = "/downloads"
+
+/// The name of the file on the server.
+const NAME: str = "film.bin"
+
+const URL: str = "https://files.test/film.bin"
+
+const MIB: u64 = 1_048_576
+
+/// How often the engine may try again in these scenarios.
+const RETRIES: u64 = 2
+
+pub struct FilesWorld {
+    /// The file on the server.
+    pub server: bd.engine.Transfer.File
+    /// Where the server closes the connection too early, for every request. `.None` if it never does.
+    pub closes_after: Option<u64>
+    /// The download after it ran.
+    pub download: Option<bd.model.Download>
+    /// What the user saw before each request and each read, and at the end.
+    pub shown: Vec<bd.engine.Shown>
+    /// How many requests the server got.
+    pub requests: u64
+}
+
+pub fn FilesWorld.new() -> FilesWorld {
+    FilesWorld { server: .{ bytes: [] }, closes_after: .None, download: .None, shown: [], requests: 0 }
+}
+
+/// `size` bytes, in which each block of 256 bytes differs from its neighbours.
+fn content(size: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(size)
+    for i in 0..size { bytes.push(((i + i / 256) % 256).to_u8()) }
+    bytes
+}
+
+/// Downloads the server's file with the engine, while `go_on` allows it, and remembers what happened.
+fn download_while(
+    mut files: FilesWorld,
+    go_on: |bd.engine.Shown| -> bool,
+) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, URL)
+    let shared_gate = std.sync.Shared.new_mutex(gate)
+    defer std.sync.Shared.release_mutex(move shared_gate)
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: URL, source: .User })
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
+    let fetch = bd.engine.Fetch.new(download, RETRIES)
+    provide { bd.engine.Transfer.Fake } {
+        bd.engine.Transfer.FakeControl.serve(URL, files.server.clone())
+        if files.closes_after is .Some(after) {
+            for _ in 0..RETRIES + 1 {
+                bd.engine.Transfer.FakeControl.plan(URL, .CutFile { after, error: .Incomplete })
+            }
+        }
+        fetch.run(shared_gate, .{ folder: FOLDER, if_taken: .Number }) { now =>
+            files.shown.push(now.shown())
+            go_on(now.shown())
+        }
+        files.shown.push(fetch.shown())
+        files.requests = bd.engine.Transfer.FakeControl.seen().len()
+    }
+    files.download = .Some(bd.engine.Fetch.into_download(move fetch))
+}
+
+/// The download after it ran.
+fn downloaded(files: FilesWorld) -> bd.model.Download fails { haemo.Mismatch } {
+    haemo.some("the download", files.download.clone())?
+}
+
+/// The bytes of the one file in the folder, which has to be called `name`.
+fn only_file(name: str) -> Vec<u8> needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("files in the folder", entries(FOLDER)?, [name.clone()])?
+    std.sys.Fs.read("$FOLDER/$name")?
+}
+
+/// @given a server with a {int} MiB file
+pub fn server_with_file(mut w: World, size: u64) fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: content(size * MIB) }
+    haemo.equal("bytes on the server", w.files.server.bytes.len(), size * MIB)?
+}
+
+/// @given a server with an empty file
+pub fn server_with_empty_file(mut w: World) fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: [] }
+    haemo.equal("bytes on the server", w.files.server.bytes.len(), 0)?
+}
+
+/// @given a server that closes the connection before the promised length
+pub fn server_closes_early(mut w: World) fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: content(MIB) }
+    w.files.closes_after = .Some(MIB - 1000)
+    haemo.is_true("the server promises a length", w.files.server.sized)?
+    haemo.is_true("it closes before that", MIB - 1000 < w.files.server.bytes.len())?
+}
+
+/// @given a server that does not say how long the file is
+pub fn server_without_length(mut w: World) fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: content(MIB), sized: false }
+    haemo.is_false("the server says the length", w.files.server.sized)?
+}
+
+/// @when the download finishes
+pub fn download_finishes(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    download_while(mut w.files) { _ => true }?
+    haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+}
+
+/// @when the file is downloaded
+pub fn file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    download_while(mut w.files) { _ => true }?
+    haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+}
+
+/// @when a download is half done
+pub fn half_done(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: content(2 * MIB) }
+    download_while(mut w.files) { now => now.bytes < MIB }?
+    haemo.equal("bytes written, of 2 MiB", downloaded(w.files)?.progress.total(), MIB)?
+}
+
+/// The engine tries again by itself, and stops when it may not do so any more.
+///
+/// @when all retries are used
+pub fn all_retries_used(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    download_while(mut w.files) { _ => true }?
+    haemo.equal("requests: the first and all retries", w.files.requests, 1 + RETRIES)?
+}
+
+/// How much room the disk has for a file.
+pub shareable service DiskSpace {
+    fn limit_to(bytes: u64)
+    fn bytes() -> u64
+    /// Counts a write that failed because there was no room.
+    fn refuse()
+    fn refused() -> u64
+}
+
+/// Room for any file, until it is limited.
+pub layer DiskSpace.Memory: DiskSpace {
+    let room: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(std.u64.MAX)
+    let failed: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn limit_to(bytes: u64) { std.sync.Shared.with_mutex(room, |mut r: u64| { r = bytes }) }
+    fn bytes() -> u64 { std.sync.Shared.with_mutex(room, |mut r: u64| { r }) }
+    fn refuse() { std.sync.Shared.with_mutex(failed, |mut n: u64| { n += 1 }) }
+    fn refused() -> u64 { std.sync.Shared.with_mutex(failed, |mut n: u64| { n }) }
+}
+
+/// The file system below, where writes past the room in [[DiskSpace]] fail as on a full disk.
+pub layer LimitedDisk: std.sys.Fs needs { std.sys.Fs, DiskSpace } {
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        if at + bytes.len() > DiskSpace.bytes() {
+            DiskSpace.refuse()
+            fail std.sys.io_of(std.os.ENOSPC, "")
+        }
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    ..
+}
+
+/// @when a write fails because the disk is full
+pub fn disk_is_full(mut w: World) needs { std.sys.Fs, DiskSpace } fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: content(2 * MIB) }
+    DiskSpace.limit_to(MIB)
+    download_while(mut w.files) { _ => true }?
+    haemo.equal("writes that failed because the disk was full", DiskSpace.refused(), 1)?
+}
+
+/// @then the file is identical to the server's, and no `.part` file is left
+pub fn identical_and_no_part(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+    haemo.is_false("a .part file is left", std.sys.Fs.exists("$FOLDER/$NAME.part")?)?
+}
+
+/// @then only `<name>.part` is in the folder
+pub fn only_part(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("files in the folder", entries(FOLDER)?, ["$NAME.part"])?
+}
+
+/// @then an empty file with the right name exists
+pub fn empty_file_exists(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("bytes in the file", only_file(NAME)?.len(), 0)?
+}
+
+/// @then the download has failed with `{}`, and the `.part` file is kept
+pub fn failed_and_part_kept(mut w: World, words: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let .Failed { reason } = downloaded(w.files)?.state.phase else {
+        fail haemo.Mismatch { what: "the download", want: "failed", got: "another state" }
+    }
+    haemo.equal("the reason", reason.words(), words)?
+    let kept = only_file("$NAME.part")?
+    haemo.is_true("the .part file has what the server sent", kept == w.files.server.bytes.slice(0, MIB - 1000))?
+}
+
+/// @then one connection is used, and progress shows the bytes so far without a percentage
+pub fn one_connection_and_bytes_only(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("connections", w.files.requests, 1)?
+    // Until the end, when the length is known: it is the number of bytes received.
+    let size = w.files.server.bytes.len()
+    let so_far: u64 = 0
+    for now in w.files.shown[0..w.files.shown.len() - 1] {
+        haemo.none("percentage", now.percent)?
+        haemo.is_true("${now.bytes} bytes shown after $so_far", now.bytes >= so_far)?
+        so_far = now.bytes
+    }
+    haemo.equal("bytes shown before the end", so_far, size)?
+}
+
+/// @then the download pauses with `{}`, and the data so far is kept
+pub fn pauses_and_keeps_data(mut w: World, words: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let download = downloaded(w.files)?
+    let .Paused { reason } = download.state.phase else {
+        fail haemo.Mismatch { what: "the download", want: "paused", got: "another state" }
+    }
+    haemo.equal("the reason", reason.words(), words)?
+    haemo.equal("bytes in the saved progress", download.progress.total(), MIB)?
+    haemo.is_true("the .part file has them", only_file("$NAME.part")? == w.files.server.bytes.slice(0, MIB))?
+}

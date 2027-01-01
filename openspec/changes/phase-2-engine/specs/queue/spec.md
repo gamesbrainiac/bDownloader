@@ -61,7 +61,7 @@ The user SHALL be able to start, pause, stop, skip and reset single downloads, p
 #### Scenario: Pause everything
 - **GIVEN** 3 running downloads
 - **WHEN** the user pauses the queue
-- **THEN** all 3 pause and none of the waiting ones start
+- **THEN** all 3 downloads are paused, and the waiting downloads still wait
 
 #### Scenario: Disabled download
 - **WHEN** the user disables a waiting download

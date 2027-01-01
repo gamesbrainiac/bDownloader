@@ -1,0 +1,14 @@
+Package {
+    name: "bd.nettest"
+    entry: "bd.nettest.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+}

@@ -1,0 +1,53 @@
+namespace bd.store
+
+fn second(folder: str, link: Option<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match move start(folder, link)? {
+        .Some(running) => {
+            running.close()
+            false
+        },
+        .None => true,
+    }
+}
+
+fn first_of_two() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(running) = start("/state", .None)? else {
+        assert false
+        return
+    }
+    defer running.close()
+    assert second("/state", .Some("https://files.test/a"))?
+    assert second("/state", .Some("https://files.test/b"))?
+    assert second("/state", .None)?
+    let links = running.handed()?
+    assert links.len() == 2
+    assert links.contains("https://files.test/a") && links.contains("https://files.test/b")
+    assert running.handed()?.is_empty()
+}
+
+test "a second start hands its link to the running app, which takes it once" {
+    provide { std.sys.MemFs } {
+        first_of_two()?
+        // The claim ends with the app.
+        assert !second("/state", .None)?
+    }
+}
+
+test "another state folder is another app" {
+    provide { std.sys.MemFs } {
+        let .Some(running) = start("/one", .None)? else {
+            assert false
+            return
+        }
+        defer running.close()
+        assert !second("/two", .None)?
+    }
+}
+
+test "a lock file with the number of a living process does not stop a start" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state/handover")?
+        std.sys.write_text("/state/handover/.app.lock", "${std.os.current_pid()}")?
+        assert !second("/state", .None)?
+    }
+}

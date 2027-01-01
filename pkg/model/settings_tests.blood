@@ -1,0 +1,86 @@
+namespace bd.model
+
+fn refused(mut s: Settings, move values: SettingValues) -> str {
+    try { s.change(values)? } catch { NotAllowed { setting, range } => return "$setting: $range" }
+    ""
+}
+
+test "what reads or sends more than a download needs is off at first" {
+    let v = Settings.new().values()
+    assert !v.clipboard_watching
+    assert !v.watch_folder_on
+    assert v.click_n_load == .NotAsked
+    assert !v.start_automatically
+    assert v.proxy.is_none()
+}
+
+test "the first values are all allowed" {
+    assert Settings.restore(SettingValues {}).rejected.is_empty()
+}
+
+test "a value out of range is refused with its range, and nothing changes" {
+    let s = Settings.new()
+    let v = s.values()
+    v.downloads_at_once = 0
+    v.retries = 7
+    assert refused(mut s, move v) == "downloads at once: from 1 to 20"
+    assert s == Settings.new()
+}
+
+test "the ends of a range are allowed" {
+    let s = Settings.new()
+    for n in [1u64, 20] {
+        let v = s.values()
+        v.downloads_at_once = n
+        assert refused(mut s, move v) == ""
+    }
+    let v = s.values()
+    v.downloads_at_once = 21
+    assert !refused(mut s, move v).is_empty()
+}
+
+test "a proxy cannot carry a password in its host or user name" {
+    let s = Settings.new()
+    for host in ["me:secret@proxy.test", "proxy.test:8080", ""] {
+        let v = s.values()
+        v.proxy = .Some(Proxy { kind: .Http, host: host.clone(), port: 8080 })
+        assert refused(mut s, move v).starts_with("proxy host")
+    }
+    let v = s.values()
+    v.proxy = .Some(Proxy { kind: .Socks5, host: "[::1]", port: 1080, user: .Some("me:secret") })
+    assert refused(mut s, move v).starts_with("proxy user name")
+}
+
+test "a folder has to be a full path" {
+    let s = Settings.new()
+    let v = s.values()
+    v.download_folder = .Some("downloads")
+    assert refused(mut s, move v).starts_with("download folder")
+    for path in ["/home/me/dl", "C:\\dl", "\\\\server\\share"] {
+        let v = s.values()
+        v.download_folder = .Some(path.clone())
+        assert refused(mut s, move v) == ""
+    }
+}
+
+test "a saved value that is not allowed gets its first value, and the others stay" {
+    let v = SettingValues {
+        download_folder: .Some("x"),
+        downloads_at_once: 99,
+        downloads_per_host: 99,
+        connections_per_file: 0,
+        connections_per_host: 101,
+        retries: 101,
+        speed_limit: 1,
+        proxy: .Some(Proxy { kind: .Http, host: "p", port: 0 }),
+        unpack_folder: .Some(""),
+        max_unpacked_bytes: 0,
+        max_unpacked_files: 0,
+        watch_folder: .Some("w"),
+        clipboard_watching: true,
+    }
+    let restored = Settings.restore(move v)
+    assert restored.rejected.len() == 12
+    let kept = SettingValues { clipboard_watching: true }
+    assert restored.settings.values() == kept
+}

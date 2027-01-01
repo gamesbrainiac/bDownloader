@@ -5,6 +5,14 @@ namespace acceptance.steps.saved_state
 pub struct World {
     /// The list that the app holds before it closes, is killed, or saves again.
     pub list: bd.store.List
+    /// The settings that the app holds before it closes.
+    pub settings: bd.model.Settings
+    /// The settings that a start of the app read.
+    pub loaded_settings: Option<bd.model.Settings>
+    /// Whether a start of the app got the state folder.
+    pub claimed: bool
+    /// Whether a second start was told to exit.
+    pub second_exited: bool
     /// What a start of the app read.
     pub loaded: Option<bd.store.Loaded>
     /// Why a start of the app refused the state.
@@ -16,5 +24,15 @@ pub struct World {
 }
 
 pub fn World.new() -> World {
-    World { list: bd.store.List.new(), loaded: .None, refusal: .None, written: [], killed: [] }
+    World {
+        list: bd.store.List.new(),
+        settings: bd.model.Settings.new(),
+        loaded_settings: .None,
+        claimed: false,
+        second_exited: false,
+        loaded: .None,
+        refusal: .None,
+        written: [],
+        killed: [],
+    }
 }

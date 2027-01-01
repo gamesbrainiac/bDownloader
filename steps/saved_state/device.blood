@@ -1,0 +1,38 @@
+namespace acceptance.steps.saved_state
+
+/// The apps that stay running on the device from one step to the next.
+pub service Device {
+    fn keep(move app: bd.store.Running)
+    /// What the running apps have been handed since they were last asked.
+    fn handed() -> Vec<str> fails { std.sys.IoError }
+}
+
+pub layer Device.Test: Device needs { std.sys.Fs } {
+    let apps: std.sync.Shared<std.sync.Mutex<Vec<bd.store.Running>>> = std.sync.Shared.new_mutex(Vec.new_linear<bd.store.Running>())
+    defer close_all(move apps)
+
+    fn keep(move app: bd.store.Running) {
+        apps.with_mutex { running => running.push_linear(move app) }
+    }
+
+    fn handed() -> Vec<str> fails { std.sys.IoError } {
+        apps.with_mutex { running => handed_to(mut running)? }
+    }
+}
+
+fn handed_to(mut apps: Vec<bd.store.Running>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let links: Vec<str> = []
+    for app in apps {
+        for link in app.handed()? {
+            links.push(link.clone())
+        }
+    }
+    links
+}
+
+/// Ends every app at the end of the scenario.
+fn close_all(move apps: std.sync.Shared<std.sync.Mutex<Vec<bd.store.Running>>>) needs { std.sys.Fs } {
+    let held: Vec<bd.store.Running> = Vec.new_linear<bd.store.Running>()
+    apps.release_mutex_with { move running => running.drain_with { move app => held.push_linear(move app) } }
+    held.drain_with { move app => app.close() }
+}

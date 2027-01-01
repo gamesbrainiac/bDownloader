@@ -24,7 +24,7 @@ priv fn case_4() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("saved-state")
 test "State survives a restart > Normal restart" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:4")) }
     }
 }
@@ -50,7 +50,7 @@ priv fn case_9() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("saved-state")
 test "State survives a restart > App is killed" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:9")) }
     }
 }
@@ -71,7 +71,32 @@ priv fn case_14() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("saved-state")
 test "State survives a restart > Progress is never ahead of the data" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
         try { case_14()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:14")) }
+    }
+}
+
+// acceptance.steps.saved_state.restart needs std.sys.Fs.
+priv fn case_18() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.saved_state.World.new()
+    // 19: Given a user who changed the number of downloads at once
+    try { acceptance.steps.saved_state.changed_downloads_at_once(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:19", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/saved_state/restart.feature:19", 0, "$e")
+    }
+    // 20: When the app restarts
+    try { acceptance.steps.saved_state.restart(mut w)? } catch {
+        _ => fail haemo.step_failure("features/saved_state/restart.feature:20", 1, "failed with std.sys.IoError or bd.store.Newer")
+    }
+    // 21: Then the number of downloads at once is the user's, and every other setting has its first value
+    try { acceptance.steps.saved_state.users_value_and_first_values(mut w)? } catch {
+        e => fail haemo.step_failure("features/saved_state/restart.feature:21", 2, "$e")
+    }
+}
+
+@tag("saved-state")
+test "State survives a restart > Settings after a restart" {
+    provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
+        try { case_18()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:18")) }
     }
 }

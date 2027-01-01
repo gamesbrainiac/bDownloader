@@ -3,7 +3,8 @@
 #
 # Every download is fixed: images by digest, archives by version and SHA-256, git by commit, npm
 # packages by the lockfile's integrity hashes. Ubuntu packages come from the signed Ubuntu archive
-# and take the newest security update; they are not version-pinned.
+# and take the newest security update; they are not version-pinned. Two are for pkg/curl: its tests
+# link libcurl4-openssl-dev, and docker/curl uses AddressSanitizer from libclang-rt-18-dev.
 #
 # Optional, for builds behind a proxy that re-signs TLS: the standard HTTPS_PROXY build args, a
 # secret with id "ca" (the CA bundle), and APT_HTTPS=1. None of them is kept in the image.
@@ -20,7 +21,7 @@ if [ "$APT_HTTPS" = 1 ]; then
 fi
 apt-get $opts update
 DEBIAN_FRONTEND=noninteractive apt-get $opts install -y --no-install-recommends \
-    ca-certificates clang-18 curl git libc6-dev xz-utils
+    ca-certificates clang-18 curl git libc6-dev libclang-rt-18-dev libcurl4-openssl-dev xz-utils
 ln -s /usr/bin/clang-18 /usr/local/bin/clang
 rm -rf /etc/apt/sources.list.d /var/lib/apt/lists/*
 mv /tmp/sources.orig /etc/apt/sources.list.d

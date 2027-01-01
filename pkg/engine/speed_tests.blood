@@ -1,0 +1,129 @@
+namespace bd.engine
+
+const KIB: u64 = 1_024
+
+/// Lets time pass in steps of 10 ms, in which each transfer takes all that it is given.
+/// Returns what each one got.
+fn run(mut limiter: SpeedLimiter, tickets: [SpeedLimiter.Ticket], millis: u64) -> Vec<u64> needs { std.sys.Clock } {
+    let got: Vec<u64> = Vec.filled(tickets.len(), 0)
+    for _ in 0..millis / 10 {
+        std.sys.Clock.sleep(std.time.millis(10))
+        for i in 0..tickets.len() {
+            while limiter.take(tickets[i], 65_536) is .Read { bytes } {
+                got[i] += bytes
+            }
+        }
+    }
+    got
+}
+
+fn near(got: u64, want: u64) -> bool {
+    got >= want - want / 20 && got <= want + want / 20
+}
+
+test "transfers share the limit equally and use all of it" {
+    provide { std.sys.Clock.Test } {
+        let limiter = SpeedLimiter.new(300 * KIB)
+        let tickets = [limiter.join(), limiter.join(), limiter.join()]
+        let got = run(mut limiter, tickets, 10_000)
+        assert near(got[0], 1_000 * KIB)
+        assert near(got[1], 1_000 * KIB)
+        assert near(got[2], 1_000 * KIB)
+        assert got[0] + got[1] + got[2] <= 3_000 * KIB
+    }
+}
+
+test "what a transfer does not use goes to the others" {
+    provide { std.sys.Clock.Test } {
+        let limiter = SpeedLimiter.new(300 * KIB)
+        let _ = limiter.join()
+        let busy = [limiter.join()]
+        let got = run(mut limiter, busy, 10_000)
+        assert near(got[0], 3_000 * KIB)
+    }
+}
+
+test "a limit of a few bytes is still shared" {
+    provide { std.sys.Clock.Test } {
+        let limiter = SpeedLimiter.new(2)
+        let tickets = [limiter.join(), limiter.join(), limiter.join()]
+        let got = run(mut limiter, tickets, 30_000)
+        assert got[0] + got[1] + got[2] >= 57
+        assert got[0] + got[1] + got[2] <= 60
+        assert got[0] >= 18 && got[1] >= 18 && got[2] >= 18
+    }
+}
+
+test "idle time gives no more than a tenth of a second" {
+    provide { std.sys.Clock.Test } {
+        let limiter = SpeedLimiter.new(1_000 * KIB)
+        let ticket = limiter.join()
+        std.sys.Clock.sleep(std.time.seconds(60))
+        assert limiter.take(ticket, 10_000 * KIB) == (SpeedLimiter.Grant.Read { bytes: 100 * KIB })
+        assert limiter.take(ticket, 1) is .Wait
+    }
+}
+
+test "a new limit applies at once" {
+    provide { std.sys.Clock.Test } {
+        let limiter = SpeedLimiter.new(1_000 * KIB)
+        let tickets = [limiter.join()]
+        std.sys.Clock.sleep(std.time.seconds(1))
+        limiter.set_limit(10 * KIB)
+        assert limiter.limit() == 10 * KIB
+        assert limiter.take(tickets[0], 10_000 * KIB) == (SpeedLimiter.Grant.Read { bytes: KIB })
+        assert near(run(mut limiter, tickets, 5_000)[0], 50 * KIB)
+
+        limiter.set_limit(0)
+        assert limiter.take(tickets[0], 10_000 * KIB) == (SpeedLimiter.Grant.Read { bytes: 10_000 * KIB })
+        std.sys.Clock.sleep(std.time.seconds(60))
+        limiter.set_limit(1_000 * KIB)
+        assert limiter.take(tickets[0], 1) is .Wait
+    }
+}
+
+test "bytes that were not read are given back" {
+    provide { std.sys.Clock.Test } {
+        let limiter = SpeedLimiter.new(1_000 * KIB)
+        let ticket = limiter.join()
+        std.sys.Clock.sleep(std.time.seconds(1))
+        assert limiter.take(ticket, 100 * KIB) == (SpeedLimiter.Grant.Read { bytes: 100 * KIB })
+        limiter.give_back(ticket, 60 * KIB)
+        assert limiter.take(ticket, 100 * KIB) == (SpeedLimiter.Grant.Read { bytes: 60 * KIB })
+        limiter.leave(ticket)
+        limiter.leave(ticket)
+    }
+}
+
+/// Whether a wait for this limiter ends because its scope was cancelled.
+fn cancelled_wait(shared: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>, ticket: SpeedLimiter.Ticket) -> bool
+    needs { std.sys.Clock, std.tasks.Tasks } {
+    try {
+        let _ = SpeedLimiter.wait(shared, ticket, 1_000)?
+        false
+    } catch {
+        std.tasks.Cancelled { .. } => true
+    }
+}
+
+/// Starts a transfer that has to wait, and cancels it while it waits.
+fn cancel_while_waiting(shared: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>, ticket: SpeedLimiter.Ticket) -> bool
+    needs { std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let waiting = fork { cancelled_wait(shared, ticket) }
+        let _ = try std.tasks.sleep(std.time.millis(50))
+        std.tasks.scope_token().cancel()
+        waiting.join_ok()
+    }
+}
+
+test "a waiting transfer can be cancelled" {
+    provide { std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let limiter = SpeedLimiter.new(1)
+        let ticket = limiter.join()
+        let shared = std.sync.Shared.new_mutex<SpeedLimiter>(move limiter)
+        let cancelled = cancel_while_waiting(shared, ticket)
+        std.sync.Shared.release_mutex(move shared)
+        assert cancelled
+    }
+}

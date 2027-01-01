@@ -4,8 +4,9 @@ namespace acceptance.steps.transfers
 /// @world
 pub struct World {
     pub names: NamesWorld
+    pub files: FilesWorld
 }
 
 pub fn World.new() -> World {
-    World { names: NamesWorld.new() }
+    World { names: NamesWorld.new(), files: FilesWorld.new() }
 }

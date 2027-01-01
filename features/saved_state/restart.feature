@@ -14,3 +14,8 @@ Feature: State survives a restart
   Scenario: Progress is never ahead of the data
     When the app is killed at any moment
     Then the saved progress covers only data that is on the disk
+
+  Scenario: Settings after a restart
+    Given a user who changed the number of downloads at once
+    When the app restarts
+    Then the number of downloads at once is the user's, and every other setting has its first value

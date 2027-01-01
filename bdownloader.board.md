@@ -394,12 +394,11 @@ Log:
 - 2027-01-01T13:57:21Z opus-1: done
 
 ### P2E-201 Write the download state machine for one connection
-status: doing
+status: done
 agent: opus-1
-lease: 2027-01-01T14:50:06Z
 depends: P2E-104
 group: phase-2-engine
-updated: 2027-01-01T14:05:06Z
+updated: 2027-01-01T14:14:58Z
 x-model: opus
 x-openspec: phase-2-engine#2.1
 
@@ -409,6 +408,8 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T14:05:06Z opus-1: claimed
+- 2027-01-01T14:14:10Z opus-1: heartbeat
+- 2027-01-01T14:14:58Z opus-1: done
 
 ### P2E-202 Plan segments and split them while running
 status: ready
@@ -473,12 +474,11 @@ Check checksums (MD5, SHA-1, SHA-256) as a stream. Cover "Checksums"
 verify: those scenarios pass
 
 ### P2E-301 Write the native layer over `http.Client.Reactor` and `tls.awslc`
-status: doing
+status: done
 agent: opus-4
-lease: 2027-01-01T14:50:18Z
 depends: P2E-103, P2E-104
 group: phase-2-engine
-updated: 2027-01-01T14:05:18Z
+updated: 2027-01-01T14:16:30Z
 x-model: opus
 x-openspec: phase-2-engine#3.1
 
@@ -488,14 +488,15 @@ verify: container tests download from the TLS 1.3 port with 4 connections
 
 Log:
 - 2027-01-01T14:05:18Z opus-4: claimed
+- 2027-01-01T14:15:15Z opus-4: heartbeat
+- 2027-01-01T14:16:30Z opus-4: done
 
 ### P2E-302 Write `bd.curl` and its layer, from the phase 1 spike
-status: doing
+status: done
 agent: opus-2
-lease: 2027-01-01T14:50:11Z
 depends: P2E-103, P2E-104
 group: phase-2-engine
-updated: 2027-01-01T14:05:11Z
+updated: 2027-01-01T14:18:57Z
 x-model: opus
 x-openspec: phase-2-engine#3.2
 
@@ -505,6 +506,11 @@ verify: container tests pass for TLS 1.2, HTTP proxy and SOCKS5, under AddressSa
 
 Log:
 - 2027-01-01T14:05:11Z opus-2: claimed
+- 2027-01-01T14:09:47Z opus-2: heartbeat
+- 2027-01-01T14:14:29Z opus-2: heartbeat
+- 2027-01-01T14:15:52Z opus-2: heartbeat
+- 2027-01-01T14:18:14Z opus-2: heartbeat
+- 2027-01-01T14:18:57Z opus-2: done
 
 ### P2E-303 Route between the backends
 status: ready
@@ -535,12 +541,11 @@ Log:
 - 2027-01-01T13:53:44Z sonnet-4: done
 
 ### P2E-402 Add control of downloads, packages and the queue
-status: doing
+status: done
 agent: sonnet-4
-lease: 2027-01-01T14:50:06Z
 depends: P2E-401
 group: phase-2-engine
-updated: 2027-01-01T14:05:06Z
+updated: 2027-01-01T14:17:17Z
 x-model: sonnet
 x-openspec: phase-2-engine#4.2
 
@@ -550,14 +555,14 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T14:05:06Z sonnet-4: claimed
+- 2027-01-01T14:17:17Z sonnet-4: done
 
 ### P2E-403 Write the shared speed limiter
-status: doing
+status: done
 agent: sonnet-6
-lease: 2027-01-01T14:50:05Z
 depends: P2E-104
 group: phase-2-engine
-updated: 2027-01-01T14:05:05Z
+updated: 2027-01-01T14:15:47Z
 x-model: sonnet
 x-openspec: phase-2-engine#4.3
 
@@ -567,6 +572,7 @@ verify: those scenarios pass with a fixed clock
 
 Log:
 - 2027-01-01T14:05:05Z sonnet-6: claimed
+- 2027-01-01T14:15:47Z sonnet-6: done
 
 ### P2E-501 Write versioned files with a previous copy
 status: done
@@ -587,15 +593,23 @@ Log:
 - 2027-01-01T13:57:30Z sonnet-5: done
 
 ### P2E-502 Add the lock and hand-over to a running app
-status: ready
+status: done
+agent: sonnet-5
 depends: P2E-501
 group: phase-2-engine
+updated: 2027-01-01T14:20:36Z
 x-model: sonnet
 x-openspec: phase-2-engine#5.2
 
 Add the lock and hand-over to a running app. Cover "One app at a time"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:10:20Z sonnet-5: claimed
+- 2027-01-01T14:11:41Z sonnet-5: heartbeat
+- 2027-01-01T14:16:10Z sonnet-5: Code, unit tests and 'Lock left by a crash' done. 'Second start' waits: needs one layers line in haemo.toml (not my file).
+- 2027-01-01T14:20:36Z sonnet-5: done
 
 ### P2E-601 Run engine, queue, backends and state together in a headless program for tests
 status: ready
@@ -970,15 +984,21 @@ Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and `jdownloa
 verify: `scripts/verify` exits 0
 
 ### P5EI-102 Describe JDownloader's settings and list files in…
-status: ready
+status: doing
+agent: sonnet-8
+lease: 2027-01-01T14:56:38Z
 depends: P1F-501
 group: phase-5-extraction-import
+updated: 2027-01-01T14:11:38Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#1.2
 
 Describe JDownloader's settings and list files in `docs/protocols/jdownloader-files.md`, from files of a real installation made for the purpose, and not from its source. Add small made-up fixtures
 
 verify: each field has a fixture, and nothing personal is in them
+
+Log:
+- 2027-01-01T14:11:38Z sonnet-8: claimed
 
 ### P5EI-201 Unpack zip and tar formats through a staging folder
 status: ready
@@ -1319,12 +1339,11 @@ Run the benchmark in full, check the numbers for unfair setups, and write `docs/
 verify: a second full run gives medians within 10%, or the report says which do not
 
 ### P2E-503 Define the settings in `bd.model` with first values and allowed ranges, and…
-status: doing
+status: done
 agent: sonnet-5
-lease: 2027-01-01T14:50:11Z
 depends: P2E-501
 group: phase-2-engine
-updated: 2027-01-01T14:05:11Z
+updated: 2027-01-01T14:10:20Z
 x-model: sonnet
 x-openspec: phase-2-engine#5.3
 
@@ -1334,6 +1353,7 @@ verify: that scenario passes, and a unit test shows that clipboard watching, the
 
 Log:
 - 2027-01-01T14:05:11Z sonnet-5: claimed
+- 2027-01-01T14:10:20Z sonnet-5: done
 
 ### P4AP-505 Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md`…
 status: ready
@@ -1349,10 +1369,10 @@ verify: a release build without that record has no TorBox plugin, and a test bui
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
 status: doing
 agent: opus-3
-lease: 2027-01-01T14:52:32Z
+lease: 2027-01-01T15:04:48Z
 depends: P1F-203
 group: phase-6-desktop-app
-updated: 2027-01-01T14:07:32Z
+updated: 2027-01-01T14:19:48Z
 x-model: opus
 x-openspec: phase-6-desktop-app#3.3
 
@@ -1365,13 +1385,14 @@ Log:
 - 2027-01-01T13:58:37Z opus-3: heartbeat
 - 2027-01-01T14:02:13Z opus-3: heartbeat
 - 2027-01-01T14:07:32Z opus-3: heartbeat
+- 2027-01-01T14:13:18Z opus-3: heartbeat
+- 2027-01-01T14:19:48Z opus-3: heartbeat
 
 ### P7R-110 Write the website in `site/`
-status: doing
+status: done
 agent: opus-5
-lease: 2027-01-01T14:50:05Z
 group: phase-7-release
-updated: 2027-01-01T14:05:05Z
+updated: 2027-01-01T14:14:44Z
 x-model: opus
 x-openspec: phase-7-release#1.10
 
@@ -1381,13 +1402,15 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T14:05:05Z opus-5: claimed
+- 2027-01-01T14:12:22Z opus-5: heartbeat
+- 2027-01-01T14:14:44Z opus-5: done
 
 ### P7R-111 Write the packaging scripts for every installer in `packaging/` with a…
 status: doing
 agent: sonnet-7
-lease: 2027-01-01T14:50:06Z
+lease: 2027-01-01T14:56:45Z
 group: phase-7-release
-updated: 2027-01-01T14:05:06Z
+updated: 2027-01-01T14:11:50Z
 x-model: sonnet
 x-openspec: phase-7-release#1.11
 
@@ -1397,6 +1420,8 @@ verify: that scenario passes, and the `.deb`, `.rpm` and AppImage of the stand-i
 
 Log:
 - 2027-01-01T14:05:06Z sonnet-7: claimed
+- 2027-01-01T14:11:45Z sonnet-7: heartbeat
+- 2027-01-01T14:11:50Z sonnet-7: Built; not done: start of .deb/.rpm/AppImage on Debian and Fedora unverified, their package mirrors are blocked here (deb.debian.org, mirrors.fedoraproject.org). Ubuntu 24.04 passed. Run packaging/test-linux.sh <dir> where they are reachable.
 
 ### P7R-112 Try Windows on a GitHub runner: build and unit test every package, and open a…
 status: ready

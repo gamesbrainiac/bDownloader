@@ -1,0 +1,211 @@
+/// What the user does to single downloads, packages and the whole queue. It only decides: the
+/// caller stops and starts transfers and deletes files as [[Queue.Changes]] says.
+///
+/// A single download is a list of one id, and a package is the ids in [[bd.model.Package.downloads]].
+namespace bd.engine
+
+/// What the user does to downloads. Starting over is [[Queue.reset]].
+@derive(Copy, Eq)
+pub enum Queue.Action {
+    /// Queue a paused, stopped, skipped or failed download again.
+    Start
+    Pause
+    Stop
+    Skip
+    Disable
+    Enable
+}
+
+/// Why the queue starts nothing by itself. [[Queue.force]] still works.
+@derive(Copy, Eq)
+pub enum Queue.Hold {
+    /// It starts downloads.
+    Open
+    Paused
+    Stopped
+    /// The running downloads go on, and no others start.
+    AfterRunning
+}
+
+/// What the caller has to do, in this order: end transfers, delete files, begin transfers.
+pub struct Queue.Changes {
+    /// Downloads that no longer run.
+    pub stop: Vec<bd.model.DownloadId>
+    /// Partial files that the user chose to throw away.
+    pub delete: Vec<str>
+    /// Downloads that now run.
+    pub start: Vec<bd.model.DownloadId>
+}
+
+fn Queue.Changes.none() -> Queue.Changes {
+    Queue.Changes { stop: [], delete: [], start: [] }
+}
+
+/// Whether the queue is held, and how.
+pub fn Queue.held_as(q: Queue) -> Queue.Hold {
+    q.hold
+}
+
+/// Does `action` to these downloads, and then fills the free places unless the queue is held.
+/// A download that cannot take the action, such as a finished one that is paused, and an id that
+/// is not in the list, are passed over.
+pub fn Queue.control(mut q: Queue, ids: [bd.model.DownloadId], action: Queue.Action) -> Queue.Changes {
+    let changes = Queue.Changes.none()
+    for id in ids {
+        let i = q.position(id) catch { NotFound {} => continue }
+        let ran = q.list[i].state.phase == .Running
+        // What the user does to one download counts, not what they did to the queue before.
+        let _ = q.paused_by_queue.remove(id)
+        let _ = match action {
+            .Start => q.try_apply(i, .Start),
+            .Pause => q.pause_as(i, .User),
+            .Stop => q.pause_as(i, .Stopped),
+            .Skip => q.pause_as(i, .Skipped),
+            .Disable => q.try_apply(i, .Disable),
+            .Enable => q.try_apply(i, .Enable),
+        }
+        if ran && q.list[i].state.phase != .Running {
+            let _ = q.forced.remove(id)
+            changes.stop.push(id)
+        }
+    }
+    changes.start = q.fill()
+    changes
+}
+
+/// Pauses what runs. Nothing else starts until [[Queue.start_all]].
+pub fn Queue.pause_all(mut q: Queue) -> Queue.Changes {
+    q.halt(.Paused, .User)
+}
+
+/// Stops what runs. Nothing else starts until [[Queue.start_all]].
+pub fn Queue.stop_all(mut q: Queue) -> Queue.Changes {
+    q.halt(.Stopped, .Stopped)
+}
+
+/// Lets the running downloads finish, and starts no others until [[Queue.start_all]].
+pub fn Queue.stop_after_running(mut q: Queue) {
+    q.hold = .AfterRunning
+}
+
+/// Releases the queue. What [[Queue.pause_all]] or [[Queue.stop_all]] ended queues again; what
+/// the user paused, stopped or skipped one by one stays so.
+pub fn Queue.start_all(mut q: Queue) -> Queue.Changes {
+    q.hold = .Open
+    for i in 0..q.list.len() {
+        if q.paused_by_queue.contains(q.list[i].id) {
+            let _ = q.try_apply(i, .Start)
+        }
+    }
+    q.paused_by_queue = Set.new()
+    let changes = Queue.Changes.none()
+    changes.start = q.fill()
+    changes
+}
+
+/// Skips every download that is not finished or failed.
+pub fn Queue.skip_all(mut q: Queue) -> Queue.Changes {
+    let ids: Vec<bd.model.DownloadId> = []
+    for d in q.list {
+        ids.push(d.id)
+    }
+    q.control(ids.view_of(), .Skip)
+}
+
+/// Starts these downloads over: they wait with nothing written, and their partial files in
+/// `folder`, the folder of their package, are to be deleted. Finished files are never deleted.
+///
+/// It starts nothing. Call [[Queue.fill]] once the files are deleted, so that no transfer begins
+/// on a file that is about to go.
+pub fn Queue.reset(mut q: Queue, ids: [bd.model.DownloadId], folder: str) -> Queue.Changes {
+    let changes = Queue.Changes.none()
+    for id in ids {
+        let i = q.position(id) catch { NotFound {} => continue }
+        if q.list[i].state.phase == .Running {
+            changes.stop.push(id)
+        }
+        if partial_file(q.list.view_of(), i, folder) is .Some(path) {
+            changes.delete.push(path.clone())
+        }
+        let _ = q.try_apply(i, .Reset)
+        let _ = q.forced.remove(id)
+        let _ = q.paused_by_queue.remove(id)
+    }
+    changes
+}
+
+/// [[Queue.reset]] for the whole queue, package by package.
+pub fn Queue.reset_all(mut q: Queue, packages: [bd.model.Package]) -> Queue.Changes {
+    let changes = Queue.Changes.none()
+    for package in packages {
+        let part = q.reset(package.downloads.view_of(), package.folder)
+        for id in part.stop {
+            changes.stop.push(id)
+        }
+        for path in part.delete {
+            changes.delete.push(path.clone())
+        }
+    }
+    changes
+}
+
+/// The partial file of the download at `at`, if it is surely its own: it has a name, it is not
+/// finished, the name stays in the folder, and no other unfinished download has that name.
+/// Names are compared without case, and whatever their folder, so in doubt a file is kept.
+fn partial_file(list: [bd.model.Download], at: u64, folder: str) -> Option<str> {
+    if list[at].state.phase is .Finished {
+        return .None
+    }
+    let .Some(name) = list[at].file_name else { return .None }
+    // A damaged saved state must not lead out of the folder.
+    if safe_name(name) != name {
+        return .None
+    }
+    for j in 0..list.len() {
+        if j == at || list[j].state.phase is .Finished {
+            continue
+        }
+        if list[j].file_name is .Some(other) {
+            if std.text.ascii_lower_str(other) == std.text.ascii_lower_str(name) {
+                return .None
+            }
+        }
+    }
+    let path = path_in(folder, name)
+    .Some("$path.part")
+}
+
+fn Queue.halt(mut q: Queue, hold: Queue.Hold, reason: bd.model.PauseReason) -> Queue.Changes {
+    q.hold = hold
+    let changes = Queue.Changes.none()
+    for i in 0..q.list.len() {
+        let id = q.list[i].id
+        if q.list[i].state.phase == .Running {
+            q.paused_by_queue.insert(id)
+            changes.stop.push(id)
+            let _ = q.pause_as(i, reason)
+            let _ = q.forced.remove(id)
+        } else if q.paused_by_queue.contains(id) {
+            let _ = q.pause_as(i, reason)
+        }
+    }
+    changes
+}
+
+/// Pauses for this reason, also a download that the user had already paused for another.
+fn Queue.pause_as(mut q: Queue, i: u64, reason: bd.model.PauseReason) -> bool {
+    let by_user = match q.list[i].state.phase {
+        .Paused { reason: old } => old == .User || old == .Stopped || old == .Skipped,
+        .Waiting | .Running | .WaitingFor { .. } | .Finished { .. } | .Failed { .. } => false,
+    }
+    if by_user {
+        let _ = q.try_apply(i, .Start)
+    }
+    q.try_apply(i, .Pause { reason })
+}
+
+/// Applies the event if the download's state allows it, and says whether it did.
+fn Queue.try_apply(mut q: Queue, i: u64, event: bd.model.Event) -> bool {
+    let applied: Option<()> = try q.list[i].apply(event)
+    applied.is_some()
+}

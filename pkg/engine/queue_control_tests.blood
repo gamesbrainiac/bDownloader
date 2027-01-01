@@ -1,0 +1,87 @@
+namespace bd.engine
+
+fn one(n: u64) -> bd.model.Download {
+    bd.model.Download.new(bd.model.DownloadId { n }, bd.model.Link { url: "https://a.test/f", source: .User })
+}
+
+fn named(n: u64, name: str) -> bd.model.Download {
+    let d = one(n)
+    d.file_name = .Some(name.clone())
+    d
+}
+
+fn phase_of(q: Queue, n: u64) -> bd.model.Phase fails { NotFound } {
+    q.get(.{ n })?.state.phase
+}
+
+test "starting the queue brings back only what the queue paused" {
+    let q = Queue.new(Limits.at_once(2))
+    q.add(one(1))
+    q.add(one(2))
+    q.add(one(3))
+    q.fill()
+    assert q.control([.{ n: 1 }], .Pause).stop.len() == 1
+    assert q.pause_all().stop.len() == 2
+    assert q.stop_all().stop.is_empty()
+    assert phase_of(q, 2)? == (bd.model.Phase.Paused { reason: .Stopped })
+    assert phase_of(q, 1)? == (bd.model.Phase.Paused { reason: .User })
+    assert q.start_all().start.len() == 2
+    assert phase_of(q, 1)? == (bd.model.Phase.Paused { reason: .User })
+}
+
+test "a download skipped while the queue is paused stays skipped" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(one(1))
+    q.fill()
+    q.pause_all()
+    q.control([.{ n: 1 }], .Skip)
+    assert q.start_all().start.is_empty()
+    assert phase_of(q, 1)? == (bd.model.Phase.Paused { reason: .Skipped })
+}
+
+test "control passes over what cannot take the action" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(one(1))
+    q.add(one(2))
+    q.fill()
+    q.apply(.{ n: 1 }, .Finish { checked: false })?
+    let changes = q.control([.{ n: 1 }, .{ n: 2 }, .{ n: 9 }], .Stop)
+    assert changes.stop.len() == 1
+    assert phase_of(q, 1)? == (bd.model.Phase.Finished { checked: false })
+    assert q.control([.{ n: 2 }], .Start).start.len() == 1
+}
+
+test "reset deletes only partial files of the download itself" {
+    let q = Queue.new(Limits.at_once(0))
+    q.add(named(1, "a.bin"))
+    q.add(named(2, "Same.bin"))
+    q.add(named(3, "same.bin"))
+    q.add(named(4, "../out"))
+    q.add(one(5))
+    let changes = q.reset([.{ n: 2 }, .{ n: 4 }, .{ n: 5 }], "in")
+    assert changes.delete.is_empty()
+    assert q.reset([.{ n: 1 }], "in").delete == ["in/a.bin.part"]
+}
+
+test "reset never deletes a finished file" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(named(1, "a.bin"))
+    q.fill()
+    q.apply(.{ n: 1 }, .Finish { checked: false })?
+    assert q.reset([.{ n: 1 }], "in").delete.is_empty()
+    assert phase_of(q, 1)? == .Waiting
+}
+
+test "reset of the whole queue goes by packages" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(named(1, "a.bin"))
+    q.add(named(2, "b.bin"))
+    q.fill()
+    let packages: Vec<bd.model.Package> = [
+        .{ id: .{ n: 1 }, name: "p", folder: "x", password: .None, downloads: [.{ n: 1 }] },
+        .{ id: .{ n: 2 }, name: "r", folder: "y", password: .None, downloads: [.{ n: 2 }] },
+    ]
+    let changes = q.reset_all(packages.view_of())
+    assert changes.stop.len() == 1
+    assert changes.delete == ["x/a.bin.part", "y/b.bin.part"]
+}

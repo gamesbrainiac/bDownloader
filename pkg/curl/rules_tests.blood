@@ -1,0 +1,137 @@
+namespace bd.curl
+
+fn request_for(url: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url)
+    bd.engine.Transfer.Request.new(gate.permit(.UserLink { link: 1, url: url.clone() }, url)?)
+}
+
+fn header(name: str, value: str) -> bd.consent.Header {
+    bd.consent.Header { name: name.clone(), value: value.clone() }
+}
+
+fn proxy(kind: bd.engine.Transfer.ProxyKind, host: str) -> bd.engine.Transfer.Proxy {
+    bd.engine.Transfer.Proxy { kind, host: host.clone(), port: 1080 }
+}
+
+/// What an https request through `via` ends with.
+fn mapped(code: i32, tunnel_status: i32, via: Option<bd.engine.Transfer.ProxyKind>, text: str) -> bd.engine.Transfer.Error {
+    Failure { code, tunnel_status, verify: 0, proxy: 0, text: text.clone() }.error(Route { host: "files.test", tls: true, via })
+}
+
+fn is_proxy(error: bd.engine.Transfer.Error) -> bool { error is .Proxy { .. } }
+
+test "only a server without TLS 1.2 is not secure" {
+    let old = [
+        "OpenSSL/3.0.13: error:0A000102:SSL routines::unsupported protocol",
+        "OpenSSL/3.0.13: error:0A00042E:SSL routines::tlsv1 alert protocol version",
+        "AWS-LC: error:100000f0:SSL routines:OPENSSL_internal:UNSUPPORTED_PROTOCOL",
+        "AWS-LC: error:1000042e:SSL routines:OPENSSL_internal:TLSV1_ALERT_PROTOCOL_VERSION",
+    ]
+    for text in old {
+        assert mapped(35, 0, .None, text) == .NotSecure
+        assert mapped(35, 200, .Some(.Http), text) == .NotSecure
+    }
+    let others = [
+        "OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number",
+        "OpenSSL/3.0.13: error:0A000410:SSL routines::sslv3 alert handshake failure",
+    ]
+    for text in others { assert mapped(35, 0, .None, text) is .Tls { .. } }
+}
+
+test "every code 60 is a certificate failure" {
+    let routes: [Option<bd.engine.Transfer.ProxyKind>] = [.None, .Some(.Http), .Some(.Socks5)]
+    for via in routes {
+        for text in ["SSL certificate problem: certificate has expired", "unsupported protocol", ""] {
+            assert mapped(60, 0, via, text) is .Certificate { .. }
+        }
+    }
+}
+
+test "proxy failures are told from the server's" {
+    for via in [bd.engine.Transfer.ProxyKind.Http, .Socks5] {
+        for code in [5i32, 6, 7, 97] { assert is_proxy(mapped(code, 0, .Some(via), "")) }
+    }
+    for code in [52i32, 55, 56] {
+        assert is_proxy(mapped(code, 0, .Some(.Http), "Proxy CONNECT aborted"))
+        assert is_proxy(mapped(code, 407, .Some(.Http), "CONNECT tunnel failed, response 407"))
+        assert mapped(code, 200, .Some(.Http), "reset") is .Lost { .. }
+        assert mapped(code, 0, .Some(.Socks5), "reset") is .Lost { .. }
+        assert mapped(code, 0, .None, "reset") is .Lost { .. }
+    }
+    for code in [6i32, 7] { assert mapped(code, 0, .None, "") is .Connect { .. } }
+}
+
+test "other failures keep their meaning" {
+    assert mapped(18, 0, .None, "") == .Incomplete
+    assert mapped(28, 0, .None, "") == .TimedOut
+    assert mapped(28, 0, .Some(.Http), "") == .TimedOut
+    for code in [1i32, 8, 23] { assert mapped(code, 0, .None, "") is .BadResponse { .. } }
+    for code in [53i32, 58, 59, 77, 83, 91] { assert mapped(code, 0, .None, "") is .Tls { .. } }
+    assert mapped(3, 0, .None, "") is .Invalid { .. }
+    for text in ["Recv failure: Connection reset by peer", "OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to x:1"] {
+        assert mapped(35, 0, .None, text) is .Lost { .. }
+    }
+}
+
+test "a detail does not name the server" {
+    let .Connect { detail } = mapped(6, 0, .None, "Could not resolve host: files.test") else { fail std.Malformed { at: 0 } }
+    assert detail == "curl 6: Could not resolve host: (host)"
+    let .Certificate { detail: bad } = mapped(60, 0, .None, "no name matches 'FILES.test'") else { fail std.Malformed { at: 0 } }
+    assert !std.text.ascii_lower_str(bad).contains("files.test")
+}
+
+test "the proxy is given in full, and SOCKS5 looks names up itself" {
+    assert proxy_url(proxy(.Http, "proxy.test"))? == "http://proxy.test:1080"
+    assert proxy_url(proxy(.Socks5, "10.0.0.1"))? == "socks5h://10.0.0.1:1080"
+    assert proxy_url(proxy(.Socks5, "::1"))? == "socks5h://[::1]:1080"
+    for bad in ["", "a/b", "user@a", "a:80", "a b", "a\nb", "a#b", "%61"] {
+        let refused: Result<str, bd.engine.Transfer.Error> = try proxy_url(proxy(.Http, bad))
+        assert refused is .Err(.Invalid { .. })
+    }
+}
+
+test "only the request's headers are sent" {
+    let request = request_for("https://files.test/a")?
+    request.headers = [header("X-Empty", ""), header("Accept", "text/html")]
+    request.range = .Some(.{ start: 1, end: .Some(3) })
+    assert header_lines(request)? == "X-Empty;\nAccept: text/html\nRange: bytes=1-2\n"
+    // Without this, curl would add its own `Accept`.
+    request.headers = []
+    request.range = .None
+    assert header_lines(request)? == "Accept:\n"
+}
+
+test "a header cannot add another" {
+    let request = request_for("https://files.test/a")?
+    for bad in [header("A", "b\r\nX: y"), header("A", "b\nX: y"), header("A\n", "b"), header("A:", "b"), header("", "b"), header("A b", "c")] {
+        request.headers = [bad.clone()]
+        let refused: Result<str, bd.engine.Transfer.Error> = try header_lines(request)
+        assert refused is .Err(.Invalid { .. })
+    }
+}
+
+test "a user name in the address is not sent as a login" {
+    assert address("https://files.test/a@b?c=d@e")? == "https://files.test/a@b?c=d@e"
+    assert address("https://me:secret@files.test/a@b")? == "https://files.test/a@b"
+    assert address("http://me@files.test")? == "http://files.test/"
+}
+
+test "a head is read as the server wrote it" {
+    let bytes = std.bytes.of_str("HTTP/1.1 206 Partial Content\r\nETag:  \"v1\" \r\nX-A: b:c\r\nX-Long: one\r\n two\r\nX-None:\r\n\r\n")
+    let head = parse_head(bytes)?
+    assert head.status == 206
+    assert head.headers == [header("ETag", "\"v1\""), header("X-A", "b:c"), header("X-Long", "one two"), header("X-None", "")]
+    assert parse_head(std.bytes.of_str("HTTP/1.1 404\r\n\r\n"))?.status == 404
+    for bad in ["", "nonsense\r\n\r\n", "HTTP/1.1 2x6 No\r\n\r\n"] {
+        let refused: Result<bd.engine.Transfer.Head, bd.engine.Transfer.Error> = try parse_head(std.bytes.of_str(bad))
+        assert refused is .Err(.BadResponse { .. })
+    }
+}
+
+test "a header that is not UTF-8 is read as Latin-1" {
+    let bytes = std.bytes.of_str("HTTP/1.1 200 OK\r\nX-Name: caf")
+    bytes.push(0xE9)
+    for b in std.bytes.of_str("\r\nX-Utf8: café\r\n\r\n") { bytes.push(b) }
+    assert parse_head(bytes)?.headers == [header("X-Name", "café"), header("X-Utf8", "café")]
+}

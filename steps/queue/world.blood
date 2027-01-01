@@ -8,6 +8,11 @@ pub struct World {
     pub subject: Option<bd.model.DownloadId>
     /// How many downloads were added, which gives each its id.
     pub added: u64
+    pub speed: SpeedWorld
+    /// The downloads that ran when the user acted.
+    pub ran: Vec<bd.model.DownloadId>
+    /// The paths of the files on a pretend disk. The steps delete from it what the queue says.
+    pub files: Set<str>
 }
 
 pub fn World.new() -> World {
@@ -15,6 +20,9 @@ pub fn World.new() -> World {
         queue: bd.engine.Queue.new(bd.engine.Limits.at_once(10)),
         subject: .None,
         added: 0,
+        ran: [],
+        files: Set.new(),
+        speed: SpeedWorld.new(),
     }
 }
 

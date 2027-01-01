@@ -5,4 +5,9 @@ Workspace {
         "pkg/*"
         "apps/*"
     ]
+    // What `http`, which bd.net uses, passes on to its own packages.
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
 }

@@ -1,6 +1,244 @@
+/// The curl backend of [[bd.engine.Transfer]], for servers without TLS 1.3 and for proxies. It is the
+/// only package that touches libcurl, and C never calls into Blood.
+///
+/// Use [[Live]] as the service, or [[Download]] directly. Whoever provides the layers also provides
+/// [[Sys]], which links libcurl. The package itself has no host access: it waits with the caller's
+/// `std.sys.Poll`.
+///
+/// It sends only what the request says. A user name in the address is not sent as a login.
 namespace bd.curl
 
-/// Placeholder for the only package that touches libcurl. FFI arrives with its task.
-pub fn placeholder() -> bool {
-    true
+pub struct Options {
+    /// The only trusted certificates, as PEM. The device's own store is never read.
+    pub roots: Vec<u8>
+    /// The limit for the name lookup, the connection, the proxy and the handshake together.
+    pub connect_ms: u64 = 30_000
+    /// How long the server may send nothing while someone waits for it.
+    pub silence_ms: u64 = 60_000
+}
+
+/// An open transfer. It has its own connection.
+pub linear struct Download {
+    priv conn: Conn
+}
+
+struct Conn {
+    handle: Handle
+    poll: std.sys.Poller
+    watched: Vec<i32>
+    route: Route
+    silence_ns: u64
+}
+
+const MAX_PART: u64 = 262_144
+const NO_RESULT: RawOut = RawOut { written: 0, timeout_ms: 0, sent: 0 }
+
+/// Sends the request and waits for the head, as `Transfer.open` says.
+pub fn Download.open(request: bd.engine.Transfer.Request, options: Options) -> (bd.engine.Transfer.Head, Download)
+    needs { Sys, std.sys.Poll, std.sys.Clock } fails { bd.engine.Transfer.Error } {
+    if std.tasks.scope_cancelled() {
+        fail .Cancelled
+    }
+    let conn = Conn.start(request, options)?
+    let answer: Result<bd.engine.Transfer.Head, bd.engine.Transfer.Error> = try conn.head()
+    match move answer {
+        .Ok(head) => (head, Download { conn }),
+        .Err(error) => {
+            conn.stop()
+            fail error
+        },
+    }
+}
+
+/// Waits for the next part of the body, as `Transfer.read` says.
+pub fn Download.read(mut d: Download, max_bytes: u64) -> Option<Vec<u8>>
+    needs { Sys, std.sys.Poll, std.sys.Clock } fails { bd.engine.Transfer.Error } {
+    d.conn.read(max_bytes)?
+}
+
+/// Frees the connection and the buffers. It is safe at any point.
+pub fn Download.close(move d: Download) needs { Sys, std.sys.Poll } {
+    let Download { conn } = move d
+    conn.stop()
+}
+
+/// [[bd.engine.Transfer]] over curl.
+pub layer Live(move options: Options): bd.engine.Transfer needs { Sys, std.sys.Poll, std.sys.Clock } {
+    let open_conns: std.sync.Shared<std.sync.Mutex<Map<u64, Conn>>> = std.sync.Shared.new_mutex<Map<u64, Conn>>(Map.new())
+
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body) fails { bd.engine.Transfer.Error } {
+        let (head, download) = Download.open(request, options)?
+        let Download { conn } = move download
+        let body = bd.engine.Transfer.Body.new()
+        put(open_conns, body.id(), conn)
+        (head, move body)
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        // The lock is not held while waiting, so other transfers go on.
+        let .Some(conn) = take(open_conns, body.id()) else {
+            fail .Invalid { detail: "this body is not open here" }
+        }
+        let part: Result<Option<Vec<u8>>, bd.engine.Transfer.Error> = try conn.read(max_bytes)
+        put(open_conns, body.id(), conn)
+        part?
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) {
+        if take(open_conns, bd.engine.Transfer.Body.into_id(move body)) is .Some(conn) {
+            conn.stop()
+        }
+    }
+}
+
+fn put(conns: std.sync.Shared<std.sync.Mutex<Map<u64, Conn>>>, id: u64, move conn: Conn) {
+    std.sync.Shared.with_mutex(conns, |mut all: Map<u64, Conn>| { all.insert(id, move conn) })
+}
+
+fn take(conns: std.sync.Shared<std.sync.Mutex<Map<u64, Conn>>>, id: u64) -> Option<Conn> {
+    std.sync.Shared.with_mutex(conns, |mut all: Map<u64, Conn>| { all.remove(id) })
+}
+
+fn Conn.start(request: bd.engine.Transfer.Request, options: Options) -> Conn
+    needs { Sys, std.sys.Poll } fails { bd.engine.Transfer.Error } {
+    let url = address(request.permit.url())?
+    let headers = header_lines(request)?
+    let proxy = ""
+    let user = ""
+    let password = ""
+    let via: Option<bd.engine.Transfer.ProxyKind> = .None
+    if request.proxy is .Some(p) {
+        proxy = proxy_url(p)?
+        via = .Some(p.kind)
+        if p.login is .Some(login) {
+            user = login.user.clone()
+            password = login.password.expose().to_owned()
+        }
+    }
+    let route = Route { host: request.permit.host(), tls: url.starts_with("https:"), via }
+    let poll = std.sys.Poll.open() catch { e => fail .Connect { detail: "no poller: ${e.kind}" } }
+    let opened = Sys.open(
+        std.bytes.of_str(url), std.bytes.of_str(headers), std.bytes.of_str(proxy), std.bytes.of_str(user),
+        std.bytes.of_str(password), options.roots, options.connect_ms.to_i64(),
+    )
+    let .Some(handle) = opened else {
+        std.sys.Poll.close(mut poll) ?? ()
+        fail .Invalid { detail: "curl refused the request" }
+    }
+    Conn { handle, poll, watched: [], route, silence_ns: options.silence_ms * 1_000_000 }
+}
+
+fn Conn.stop(move conn: Conn) needs { Sys, std.sys.Poll } {
+    std.sys.Poll.close(mut conn.poll) ?? ()
+    Sys.close(conn.handle)
+}
+
+fn Conn.head(mut conn: Conn) -> bd.engine.Transfer.Head
+    needs { Sys, std.sys.Poll, std.sys.Clock } fails { bd.engine.Transfer.Error } {
+    let nothing: Vec<u8> = []
+    if conn.next(mut nothing)? is .Head {
+        let bytes: Vec<u8> = Vec.filled(65_536, 0)
+        bytes.truncate(Sys.head(conn.handle, mut bytes).to_u64())
+        let head = parse_head(bytes)?
+        // For an `http` address the proxy answers in the server's place.
+        if head.status == 407 && conn.route.via == .Some(.Http) && !conn.route.tls {
+            fail .Proxy { detail: "the proxy wants a login (407)" }
+        }
+        return head
+    }
+    fail .BadResponse { detail: "no head" }
+}
+
+fn Conn.read(mut conn: Conn, max_bytes: u64) -> Option<Vec<u8>>
+    needs { Sys, std.sys.Poll, std.sys.Clock } fails { bd.engine.Transfer.Error } {
+    let part: Vec<u8> = Vec.filled(std.num.min(max_bytes, MAX_PART), 0)
+    match conn.next(mut part)? {
+        .Data { len } => {
+            part.truncate(len)
+            .Some(part)
+        },
+        .Head => fail .BadResponse { detail: "a second head" },
+        .End => .None,
+    }
+}
+
+@derive(Copy)
+enum Event {
+    Head
+    /// This many bytes are in the caller's buffer.
+    Data { len: u64 }
+    End
+}
+
+/// Waits for the next event. curl reads no more from the server until the bytes it has are taken.
+fn Conn.next(mut conn: Conn, mut buf: [u8]) -> Event
+    needs { Sys, std.sys.Poll, std.sys.Clock } fails { bd.engine.Transfer.Error } {
+    let quiet_since = std.sys.Clock.now()
+    loop {
+        // A cancelled scope ends `Poll.wait` early but does not fail it, so ask on every turn.
+        if std.tasks.scope_cancelled() {
+            fail .Cancelled
+        }
+        let out = NO_RESULT
+        match Sys.step(conn.handle, mut buf, mut out) {
+            WAIT => {
+                let now = std.sys.Clock.now()
+                // Until the request is sent, curl's own limit for connecting counts.
+                if out.sent == 0 {
+                    quiet_since = now
+                }
+                if now - quiet_since >= conn.silence_ns {
+                    fail .TimedOut
+                }
+                conn.wait(out.timeout_ms, conn.silence_ns - (now - quiet_since))?
+            },
+            HEAD => return .Head,
+            DATA => return .Data { len: out.written },
+            DONE => return .End,
+            _ => fail conn.failure().error(conn.route),
+        }
+    }
+}
+
+/// Waits until curl has something to do: for its descriptors, its own timer, or at most a second.
+fn Conn.wait(mut conn: Conn, timeout_ms: i64, left_ns: u64) needs { Sys, std.sys.Poll } fails { bd.engine.Transfer.Error } {
+    let raw: Vec<RawFd> = Vec.filled(16, RawFd { fd: -1, events: 0 })
+    let n = Sys.fds(conn.handle, mut raw)
+    if n < 0 {
+        fail .Lost { detail: "too many descriptors" }
+    }
+    raw.truncate(n.to_u64())
+    let ms = if timeout_ms < 0 || timeout_ms > 1_000 { 1_000 } else { timeout_ms }
+    conn.poll_fds(raw, std.num.min(ms.to_u64() * 1_000_000, left_ns)) catch {
+        e => fail .Lost { detail: "cannot wait: ${e.kind}" },
+    }
+}
+
+/// curl may close a descriptor and get the same number back, so each wait registers them afresh.
+fn Conn.poll_fds(mut conn: Conn, fds: Vec<RawFd>, timeout_ns: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
+    for fd in conn.watched {
+        std.sys.Poll.deregister(mut conn.poll, fd)?
+    }
+    conn.watched.clear()
+    for i in 0..fds.len() {
+        let want = std.sys.Interest.empty()
+        if fds[i].events & 1 != 0 {
+            want = want.with(.Readable)
+        }
+        if fds[i].events & 2 != 0 {
+            want = want.with(.Writable)
+        }
+        std.sys.Poll.register(mut conn.poll, fds[i].fd, std.sys.Token { raw: i }, want)?
+        conn.watched.push(fds[i].fd)
+    }
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut conn.poll, mut events, .Some(timeout_ns))?
+}
+
+fn Conn.failure(conn: Conn) -> Failure needs { Sys } {
+    let text: Vec<u8> = Vec.filled(256, 0)
+    let raw = RawErr { code: 0, tunnel_status: 0, verify: 0, proxy: 0 }
+    let n = Sys.error(conn.handle, mut raw, mut text).to_u64()
+    text.truncate(n)
+    Failure { code: raw.code, tunnel_status: raw.tunnel_status, verify: raw.verify, proxy: raw.proxy, text: decode(text) }
 }

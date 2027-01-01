@@ -1,0 +1,45 @@
+namespace bd.store
+
+test "a new installation has the first values and no choice about any consent" {
+    provide { std.sys.MemFs } {
+        assert load_settings("/state")?.settings == bd.model.Settings.new()
+        assert load_consents("/state")?.saved.is_none()
+    }
+}
+
+test "a setting that an older file lacks gets its first value" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        std.sys.write_text("/state/settings.json", "{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"retries\":9}}")?
+        let loaded = load_settings("/state")?
+        assert loaded.settings.values() == bd.model.SettingValues { retries: 9 }
+        assert loaded.notices.is_empty()
+    }
+}
+
+test "a saved value that is not allowed is replaced, and the user is told" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        std.sys.write_text("/state/settings.json", "{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"downloads_at_once\":0}}")?
+        let loaded = load_settings("/state")?
+        assert loaded.settings == bd.model.Settings.new()
+        assert loaded.notices.len() == 1
+        assert loaded.notices[0].words().contains("from 1 to 20")
+    }
+}
+
+test "settings and consents are saved and read back" {
+    provide { std.sys.MemFs } {
+        let settings = bd.model.Settings.new()
+        let v = settings.values()
+        v.proxy = .Some(bd.model.Proxy { kind: .Socks5, host: "proxy.test", port: 1080, user: .Some("me") })
+        v.archive_passwords = ["a", "b"]
+        v.click_n_load = .Refused
+        v.name_taken = .Skip
+        settings.change(move v)?
+        save_settings("/state", settings)?
+        save_consents("/state", "[1]")?
+        assert load_settings("/state")?.settings == settings
+        assert (load_consents("/state")?.saved ?? "") == "[1]"
+    }
+}

@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# The container test of pkg/curl: the real libcurl against docker/fakehost and lab.mjs, under
+# AddressSanitizer with leak detection. Needs Docker, and Blood on PATH for docker/fakehost/up.
+#
+#   docker/curl/run
+#
+# IMAGE  the development image (default bdownloader-dev). If it is older than libcurl in
+#        docker/Dockerfile, run scripts/docker-build first.
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+fake=$root/docker/fakehost
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
+docker run --rm --network none "$image" test -f /usr/include/x86_64-linux-gnu/curl/curl.h -o -f /usr/include/aarch64-linux-gnu/curl/curl.h || {
+    echo "curl test: $image has no libcurl headers; run scripts/docker-build" >&2
+    exit 2
+}
+
+# A workspace of its own with only the packages that the program needs.
+mkdir "$work/pkg"
+cp -r "$root"/pkg/{model,consent,engine,curl} "$work/pkg"
+cp -r "$here" "$work/check"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"pkg/*\", \"check\"] }" >"$work/workspace.blood"
+# These settings would weaken TLS and go around the proxy, if the shim listened to them.
+cat >"$work/weak.cnf" <<'CNF'
+openssl_conf=a
+[a]
+ssl_conf=b
+[b]
+system_default=c
+[c]
+MinProtocol=TLSv1
+CipherString=ALL:@SECLEVEL=0
+CNF
+inside() { docker run --rm --init --user "$(id -u):$(id -g)" -v "$work:/work" "$@"; }
+if ! inside --network none "$image" blood build --asan --symbols curl_check.main -o /work/curl_check >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi
+
+# The fake host has fixed names and ports, so one run at a time.
+exec 9>/tmp/fakehost.lock
+flock 9
+trap '"$fake/down" >/dev/null 2>&1 9>&- || :; rm -rf "$work"' EXIT
+"$fake/up" 9>&- || exit 2
+cp "$fake/.run/certs/ca.pem" "$work/ca.pem"
+
+# The names `tls` and `fakehost` do not exist on the host network, so only a proxy can look them up.
+check() {
+    inside --network host \
+        -e ASAN_OPTIONS=detect_leaks=1 -e LSAN_OPTIONS=use_stacks=0:use_registers=0 -e OPENSSL_CONF=/work/weak.cnf \
+        -e http_proxy=http://127.0.0.1:1 -e https_proxy=http://127.0.0.1:1 -e all_proxy=http://127.0.0.1:1 \
+        -e no_proxy='*' \
+        "$image" node /work/check/lab.mjs /work/curl_check /work/ca.pem "$@"
+}
+# Stacks are not searched for pointers: one left behind on an old part of a stack would hide a leak. So
+# the report also has what Blood's own thread pool keeps, and only leaks of libcurl's memory count. A
+# transfer that is not closed always has some. The image has no symbolizer, so stacks show addresses.
+leaks() { grep -q 'LeakSanitizer: detected memory leaks' "$1" && grep -qE '^ +#[0-9]+ .*libcurl' "$1"; }
+status=0
+check >"$work/run.txt" 2>&1 || :
+grep -E '^(ok  |FAIL) ' "$work/run.txt" || :
+if ! grep -qx '0 failed' "$work/run.txt" || grep -q 'ERROR: AddressSanitizer' "$work/run.txt" || leaks "$work/run.txt"; then
+    grep -vE '^ok  ' "$work/run.txt" || :
+    status=1
+fi
+# The control: without it, leak detection could be off and nobody would notice.
+check leak >"$work/leak.txt" 2>&1 || :
+if leaks "$work/leak.txt"; then
+    echo "ok   control: a transfer left open is reported as a leak"
+else
+    echo "FAIL control: a transfer left open is not reported"
+    cat "$work/leak.txt"
+    status=1
+fi
+if [ "$status" = 0 ]; then echo "curl test: passed"; else echo "curl test: FAILED"; fi
+exit "$status"

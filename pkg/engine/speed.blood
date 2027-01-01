@@ -1,0 +1,226 @@
+/// The speed limit that all running transfers share.
+namespace bd.engine
+
+/// Saved-up bytes never amount to more than this much time at the limit.
+const BURST_NS: u64 = 100_000_000
+const SECOND_NS: u64 = 1_000_000_000
+/// The longest wait, so that a new limit applies soon.
+const MAX_WAIT_NS: u64 = 100_000_000
+const MIN_WAIT_NS: u64 = 1_000_000
+/// Higher limits count as this one, so that the arithmetic cannot overflow.
+const MAX_LIMIT: u64 = 68_719_476_736
+
+/// One transfer's place at the limiter.
+@derive(Copy, Eq, Show)
+pub struct SpeedLimiter.Ticket {
+    priv id: u64
+}
+
+/// The answer to a transfer that wants to read.
+@derive(Copy, Eq, Show)
+pub enum SpeedLimiter.Grant {
+    /// It may read this many bytes now.
+    Read { bytes: u64 }
+    /// It must ask again after this time.
+    Wait { time: std.time.Duration }
+}
+
+@derive(Copy)
+struct SpeedShare {
+    id: u64
+    /// Bytes that this transfer may read now.
+    credit: u64
+}
+
+/// Shares a total speed limit between transfers. Time comes from `std.sys.Clock`.
+///
+/// Bytes become free as time passes, and are divided equally between the transfers that have
+/// joined. What one does not use up to its share goes to the others. Nothing is saved up
+/// beyond a tenth of a second at the limit, so there is no burst after idle time.
+///
+/// Each transfer joins once, asks before it reads, and leaves when it ends:
+///
+///     let ticket = limiter.join()
+///     defer limiter.leave(ticket)
+///     match limiter.take(ticket, 65_536) { .. }
+///
+/// Transfers in several tasks share it as a `std.sync.Shared<std.sync.Mutex<SpeedLimiter>>`,
+/// and wait with [[SpeedLimiter.wait]].
+pub struct SpeedLimiter {
+    /// Bytes per second. 0 is no limit.
+    priv limit: u64
+    priv shares: Vec<SpeedShare>
+    priv last_id: u64
+    /// When bytes were last handed out.
+    priv at: u64
+    /// What is left of a byte from then, in bytes times nanoseconds.
+    priv part: u64
+    /// Who is first to get a byte that cannot be divided.
+    priv turn: u64
+}
+
+/// A limiter with this limit in bytes per second, where 0 is no limit.
+pub fn SpeedLimiter.new(limit: u64) -> SpeedLimiter {
+    SpeedLimiter {
+        limit: std.num.min(limit, MAX_LIMIT),
+        shares: [],
+        last_id: 0,
+        at: 0,
+        part: 0,
+        turn: 0,
+    }
+}
+
+/// The limit in bytes per second. 0 is no limit.
+pub fn SpeedLimiter.limit(s: SpeedLimiter) -> u64 {
+    s.limit
+}
+
+/// Changes the limit, for the transfers that run too. 0 takes it away.
+pub fn SpeedLimiter.set_limit(mut s: SpeedLimiter, limit: u64) needs { std.sys.Clock } {
+    // The time until now counts at the old limit.
+    s.refill()
+    if s.limit == 0 {
+        s.at = std.sys.Clock.now()
+    }
+    s.limit = std.num.min(limit, MAX_LIMIT)
+    s.part = 0
+    let cap = s.cap()
+    for i in 0..s.shares.len() {
+        s.shares[i].credit = std.num.min(s.shares[i].credit, cap)
+    }
+}
+
+/// Adds a transfer. It starts with nothing saved up.
+pub fn SpeedLimiter.join(mut s: SpeedLimiter) -> SpeedLimiter.Ticket needs { std.sys.Clock } {
+    // The time until now belongs to those that were here. With none, it belongs to nobody.
+    s.refill()
+    if s.shares.is_empty() {
+        s.at = std.sys.Clock.now()
+        s.part = 0
+    }
+    s.last_id += 1
+    s.shares.push(SpeedShare { id: s.last_id, credit: 0 })
+    let cap = s.cap()
+    for i in 0..s.shares.len() {
+        s.shares[i].credit = std.num.min(s.shares[i].credit, cap)
+    }
+    SpeedLimiter.Ticket { id: s.last_id }
+}
+
+/// Removes a transfer, whether it finished, failed or was cancelled. Its share goes to the
+/// others. Leaving twice does nothing.
+pub fn SpeedLimiter.leave(mut s: SpeedLimiter, ticket: SpeedLimiter.Ticket) needs { std.sys.Clock } {
+    s.refill()
+    let kept: Vec<SpeedShare> = []
+    for share in s.shares {
+        if share.id != ticket.id {
+            kept.push(share)
+        }
+    }
+    s.shares = move kept
+}
+
+/// How much of `want` bytes the transfer may read now, or how long it must wait. Without a
+/// limit it may read all, and the clock is not read. The ticket must not have left.
+pub fn SpeedLimiter.take(mut s: SpeedLimiter, ticket: SpeedLimiter.Ticket, want: u64) -> SpeedLimiter.Grant needs { std.sys.Clock } {
+    if s.limit == 0 || want == 0 {
+        return .Read { bytes: want }
+    }
+    s.refill()
+    let i = s.position(ticket)
+    // Half a share is enough, so that a late caller loses nothing to a full one.
+    let enough = std.num.min(want, std.num.max(s.cap() / 2, 1))
+    let credit = s.shares[i].credit
+    if credit >= enough {
+        let bytes = std.num.min(want, credit)
+        s.shares[i].credit = credit - bytes
+        return .Read { bytes }
+    }
+    // The soonest that it can be there: when no other transfer takes a part.
+    let ns = std.num.clamp((enough - credit) * SECOND_NS / s.limit, MIN_WAIT_NS, MAX_WAIT_NS)
+    .Wait { time: std.time.nanos(ns) }
+}
+
+/// Gives back bytes that were granted and not read, as when the server sent less.
+pub fn SpeedLimiter.give_back(mut s: SpeedLimiter, ticket: SpeedLimiter.Ticket, bytes: u64) {
+    if s.limit == 0 {
+        return
+    }
+    let i = s.position(ticket)
+    let room = s.cap() - s.shares[i].credit
+    s.shares[i].credit += std.num.min(bytes, room)
+}
+
+/// Waits until the transfer may read, and returns how many bytes of `want`. The limiter is
+/// not locked while it waits. Cancelling the task scope ends the wait; call
+/// [[SpeedLimiter.leave]] then too.
+pub fn SpeedLimiter.wait(shared: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>, ticket: SpeedLimiter.Ticket, want: u64) -> u64
+    needs { std.sys.Clock, std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    // A transfer that never has to wait must see a cancellation too.
+    std.tasks.sleep(std.time.nanos(0))?
+    loop {
+        let grant = std.sync.Shared.with_mutex(shared) { s => s.take(ticket, want) }
+        match grant {
+            .Read { bytes } => return bytes,
+            .Wait { time } => std.tasks.sleep(time)?,
+        }
+    }
+}
+
+/// The most that one transfer may save up.
+fn SpeedLimiter.cap(s: SpeedLimiter) -> u64 {
+    let burst = s.limit / (SECOND_NS / BURST_NS)
+    std.num.max(burst / std.num.max(s.shares.len(), 1), 1)
+}
+
+/// Hands out the bytes that became free since the last time.
+fn SpeedLimiter.refill(mut s: SpeedLimiter) needs { std.sys.Clock } {
+    if s.limit == 0 || s.shares.is_empty() {
+        return
+    }
+    let now = std.sys.Clock.now()
+    let passed = if now > s.at { std.num.min(now - s.at, BURST_NS) } else { 0 }
+    s.at = now
+    let total = s.part + s.limit * passed
+    s.part = total % SECOND_NS
+    s.share_out(total / SECOND_NS)
+}
+
+/// Divides the bytes equally between the transfers that have room, until none are left or all
+/// are full. What then remains is dropped.
+fn SpeedLimiter.share_out(mut s: SpeedLimiter, bytes: u64) {
+    let cap = s.cap()
+    let count = s.shares.len()
+    let left = bytes
+    while left > 0 {
+        let open: u64 = 0
+        for share in s.shares {
+            if share.credit < cap {
+                open += 1
+            }
+        }
+        if open == 0 {
+            return
+        }
+        let each = std.num.max(left / open, 1)
+        for k in 0..count {
+            let i = (s.turn + k) % count
+            let given = std.num.min(std.num.min(each, cap - s.shares[i].credit), left)
+            s.shares[i].credit += given
+            left -= given
+        }
+        s.turn = (s.turn + 1) % count
+    }
+}
+
+fn SpeedLimiter.position(s: SpeedLimiter, ticket: SpeedLimiter.Ticket) -> u64 {
+    for i in 0..s.shares.len() {
+        if s.shares[i].id == ticket.id {
+            return i
+        }
+    }
+    // The transfer has left, which is a mistake of the caller.
+    assert false
+    0
+}

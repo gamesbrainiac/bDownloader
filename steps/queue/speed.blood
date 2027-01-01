@@ -1,0 +1,124 @@
+namespace acceptance.steps.queue
+
+const MIB: u64 = 1_048_576
+/// How often the simulated downloads ask for more.
+const TICK_MS: u64 = 10
+const FILE: str = "https://files.test/big.bin"
+/// The user lowers the limit to this, in bytes per second, this many seconds after the start.
+const NEW_LIMIT: u64 = 262_144
+const CHANGED_AT_S: u64 = 3
+
+/// What the speed limit scenarios keep between their steps.
+pub struct SpeedWorld {
+    pub limiter: bd.engine.SpeedLimiter
+    /// One for each running download.
+    pub tickets: Vec<bd.engine.SpeedLimiter.Ticket>
+    /// Bytes received in all.
+    pub received: u64
+    /// Bytes received in each second of the download whose limit changes.
+    pub each_second: Vec<u64>
+    /// How many requests the server got.
+    pub requests: u64
+    /// How many downloads were given all that they asked for, without waiting.
+    pub unslowed: u64
+}
+
+pub fn SpeedWorld.new() -> SpeedWorld {
+    SpeedWorld { limiter: bd.engine.SpeedLimiter.new(0), tickets: [], received: 0, each_second: [], requests: 0, unslowed: 0 }
+}
+
+/// @given a limit of {int} MiB per second and {int} running downloads
+pub fn speed_limit_and_running(mut w: World, mib: u64, running: u64) fails { haemo.Mismatch } {
+    w.run_and_queue(running, 0)
+    haemo.equal("running", w.ids_in(.Running).len(), running)?
+    provide { std.sys.Clock.Test } {
+        w.speed.limiter.set_limit(mib * MIB)
+        for _ in 0..running {
+            w.speed.tickets.push(w.speed.limiter.join())
+        }
+    }
+}
+
+/// Every download takes all that it is given, and asks again every few milliseconds.
+///
+/// @when {int} seconds pass
+pub fn seconds_pass(mut w: World, seconds: u64) {
+    provide { std.sys.Clock.Test } {
+        for _ in 0..seconds * 1000 / TICK_MS {
+            std.sys.Clock.sleep(std.time.millis(10))
+            for ticket in w.speed.tickets {
+                while w.speed.limiter.take(ticket, 65_536) is .Read { bytes } {
+                    w.speed.received += bytes
+                }
+            }
+        }
+    }
+}
+
+/// @then no more than {int} MiB were received in total
+pub fn no_more_than(mut w: World, mib: u64) fails { haemo.Mismatch } {
+    haemo.is_true("received ${w.speed.received} bytes", w.speed.received <= mib * MIB)?
+}
+
+/// A download from a fake server at 1 MiB per second, which the user lowers to [[NEW_LIMIT]].
+///
+/// @when the user changes the limit during a download
+pub fn limit_changes(mut w: World) fails { bd.consent.Refused, bd.engine.Transfer.Error } {
+    provide { std.sys.Clock.Test, bd.engine.Transfer.Fake } {
+        bd.engine.Transfer.FakeControl.serve(FILE, bd.engine.Transfer.File { bytes: Vec.filled(8 * MIB, 0) })
+        let gate = bd.consent.Gate.new()
+        gate.add_link(1, FILE)
+        let permit = gate.permit(.UserLink { link: 1, url: FILE.clone() }, FILE)?
+        let limiter = bd.engine.SpeedLimiter.new(MIB)
+        let ticket = limiter.join()
+        let (_, body) = bd.engine.Transfer.open(bd.engine.Transfer.Request.new(move permit))?
+        defer bd.engine.Transfer.close(move body)
+        for second in 0..CHANGED_AT_S + 3 {
+            if second == CHANGED_AT_S {
+                limiter.set_limit(NEW_LIMIT)
+            }
+            let received: u64 = 0
+            for _ in 0..1000 / TICK_MS {
+                std.sys.Clock.sleep(std.time.millis(10))
+                while limiter.take(ticket, 65_536) is .Read { bytes } {
+                    let .Some(data) = bd.engine.Transfer.read(mut body, bytes)? else { break }
+                    received += data.len()
+                }
+            }
+            w.speed.each_second.push(received)
+        }
+        w.speed.requests = bd.engine.Transfer.FakeControl.seen().len()
+    }
+}
+
+/// In the second that begins 2 seconds after the change, the speed is the new limit, give or take a tenth.
+///
+/// @then it applies within 2 seconds, without a new connection
+pub fn applies_soon(mut w: World) fails { haemo.Mismatch } {
+    let got = w.speed.each_second[CHANGED_AT_S + 2]
+    let margin = NEW_LIMIT / 10
+    haemo.is_true("$got bytes per second is the new limit", got >= NEW_LIMIT - margin && got <= NEW_LIMIT + margin)?
+    haemo.equal("connections for the whole download", w.speed.requests, 1)?
+}
+
+/// Three running downloads each ask for 100 MiB while no time passes.
+///
+/// @when the limit is {int}
+pub fn limit_is(mut w: World, limit: u64) fails { haemo.Mismatch } {
+    w.run_and_queue(3, 0)
+    haemo.equal("running", w.ids_in(.Running).len(), 3)?
+    provide { std.sys.Clock.Test } {
+        w.speed.limiter.set_limit(limit)
+        for _ in 0..3 {
+            let ticket = w.speed.limiter.join()
+            if w.speed.limiter.take(ticket, 100 * MIB) == (bd.engine.SpeedLimiter.Grant.Read { bytes: 100 * MIB }) {
+                w.speed.unslowed += 1
+            }
+        }
+    }
+}
+
+/// @then downloads are not slowed
+pub fn not_slowed(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("downloads that got all they asked for", w.speed.unslowed, 3)?
+}

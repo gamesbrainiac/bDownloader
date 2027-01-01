@@ -1,0 +1,154 @@
+/// The layers of `bd.engine.Transfer` that connect to servers.
+namespace bd.net
+
+/// How long a server may do nothing. There is no limit for a whole transfer.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    /// For finding the host, connecting and the TLS handshake together.
+    pub connect_ms: u64 = 30_000
+    /// For the response's head, and then for each wait for more of the body. Time in which nobody reads
+    /// does not count.
+    pub silence_ms: u64 = 60_000
+}
+
+/// The settings that [[Native]] needs of `http.Client.Reactor`.
+///
+/// Connections are not reused: Blood sends a request again when a reused connection turns out to be
+/// closed, and a `Transfer` never sends a request twice. Addresses in private networks are refused,
+/// because a web page could suggest such a link.
+pub fn reactor_config() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default().with_allow_http(true).with_max_idle_per_host(0)
+}
+
+/// Transfers with Blood's own HTTP/1.1 client and TLS 1.3. Wire it like this:
+///
+///     provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup,
+///         http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(bd.net.Limits {}) } { .. }
+///
+/// It trusts the certificates of `std.sys.TlsRoots`, which is the system's store in `std.sys.Host`.
+/// It has no proxy support, so a request with a proxy fails with `Invalid`.
+pub layer Native(limits: Limits): bd.engine.Transfer needs { http.Client } {
+    let bodies: std.sync.Mutex<Bodies> = std.sync.Mutex.new<Bodies>(Bodies.new())
+    defer close_all(move bodies)
+
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let wire = wire_request(request, limits)?
+        let opened = http.Client.open(wire) catch { err => fail error_of(err) }
+        let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+        let body = bd.engine.Transfer.Body.new()
+        let id = body.id()
+        std.sync.Mutex.with(bodies, |mut b: Bodies| { b.put(id, move handle) })
+        (head_of(status, headers), move body)
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        if std.tasks.scope_cancelled() {
+            fail .Cancelled
+        }
+        // Out of the map while it waits, so that other transfers can go on. `mut body` keeps a second
+        // read of this one away.
+        let id = body.id()
+        let taken = std.sync.Mutex.with(bodies, |mut b: Bodies| { b.take(id) })
+        let .Some(handle) = move taken else { fail .Invalid { detail: "this body is not open here" } }
+        let part = read_part(mut handle, max_bytes)
+        std.sync.Mutex.with(bodies, |mut b: Bodies| { b.put(id, move handle) })
+        part?
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) {
+        let id = bd.engine.Transfer.Body.into_id(move body)
+        let taken = std.sync.Mutex.with(bodies, |mut b: Bodies| { b.take(id) })
+        if move taken is .Some(handle) {
+            http.Client.close_body_quiet(move handle)
+        }
+    }
+}
+
+/// The open bodies, by the id of their `Transfer.Body`.
+struct Bodies {
+    keys: Map<u64, std.SlotMap.Key<http.BodyHandle>>
+    handles: std.SlotMap<http.BodyHandle>
+}
+
+fn Bodies.new() -> Bodies {
+    Bodies { keys: Map.new(), handles: std.SlotMap.new<http.BodyHandle>() }
+}
+
+fn Bodies.put(mut b: Bodies, id: u64, move handle: http.BodyHandle) {
+    b.keys.insert(id, b.handles.insert(move handle))
+}
+
+fn Bodies.take(mut b: Bodies, id: u64) -> Option<http.BodyHandle> {
+    let .Some(key) = b.keys.remove(id) else { return .None }
+    b.handles.remove(key)
+}
+
+fn close_all(move bodies: std.sync.Mutex<Bodies>) needs { http.Client } {
+    let Bodies { keys: _, handles } = std.sync.Mutex.into_inner<Bodies>(move bodies)
+    for handle in move std.SlotMap.into_values(move handles) {
+        http.Client.close_body_quiet(move handle)
+    }
+}
+
+/// The next part, `.None` at the end.
+fn read_part(mut handle: http.BodyHandle, max_bytes: u64) -> Result<Option<Vec<u8>>, bd.engine.Transfer.Error>
+    needs { http.Client } {
+    loop {
+        let chunk = http.Client.read_body(mut handle, max_bytes) catch { err => return .Err(error_of(err)) }
+        if !chunk.data.is_empty() {
+            return .Ok(.Some(chunk.data))
+        }
+        if chunk.done {
+            return .Ok(.None)
+        }
+        if max_bytes == 0 {
+            return .Ok(.Some([]))
+        }
+    }
+}
+
+fn wire_request(request: bd.engine.Transfer.Request, limits: Limits) -> http.ClientRequest fails { bd.engine.Transfer.Error } {
+    if request.proxy is .Some(_) {
+        fail .Invalid { detail: "the native layer cannot use a proxy" }
+    }
+    let wire = http.ClientRequest.get(request.permit.url())
+    for header in request.all_headers() {
+        wire = wire.with_added_header(header.name, header.value) catch {
+            _ => fail .Invalid { detail: "a header is not valid" }
+        }
+    }
+    wire.with_timeout(http.ClientTimeout {
+        connect_ms: limits.connect_ms
+        headers_ms: limits.silence_ms
+        total_ms: 0
+        idle_ms: limits.silence_ms
+    })
+}
+
+fn head_of(status: u16, headers: http.ClientHeaders) -> bd.engine.Transfer.Head {
+    let all: Vec<bd.consent.Header> = []
+    for h in headers.entries() {
+        all.push(bd.consent.Header { name: h.name.clone(), value: header_text(h.value) })
+    }
+    bd.engine.Transfer.Head { status, headers: all }
+}
+
+/// Header values are bytes. Those that are not UTF-8 are read as Latin-1, as browsers do, so that a
+/// file name in an old encoding does not lose the whole header.
+fn header_text(value: [u8]) -> str {
+    try { std.text.from_utf8_slice(value)? } catch {
+        std.Malformed { .. } => {
+            let text = std.bytes.Bytes.with_capacity(value.len() * 2)
+            for byte in value {
+                if byte < 0x80 {
+                    text.push_byte(byte)
+                } else {
+                    text.push_byte(0xc0 | (byte >> 6))
+                    text.push_byte(0x80 | (byte & 0x3f))
+                }
+            }
+            text.to_str() ?? ""
+        }
+    }
+}

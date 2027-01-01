@@ -1,4 +1,24 @@
 Package {
     name: "bd.curl"
     caps: []
+    deps: [
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+    ]
+    // Building needs libcurl's headers and library. `blood check`, `blood lint` and the unit tests do not.
+    ffi: Ffi {
+        symbols: [
+            "bd_curl_open",
+            "bd_curl_step",
+            "bd_curl_fds",
+            "bd_curl_head",
+            "bd_curl_error",
+            "bd_curl_close",
+        ]
+        common: Link {
+            c_sources: ["shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["curl"]
+        }
+    }
 }

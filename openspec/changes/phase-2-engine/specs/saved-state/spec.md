@@ -20,7 +20,7 @@ The list, progress and settings SHALL be the same after the app closes and start
 #### Scenario: Settings after a restart
 - **GIVEN** a user who changed the number of downloads at once
 - **WHEN** the app restarts
-- **THEN** that setting has the user's value, and the others have their first values
+- **THEN** the number of downloads at once is the user's, and every other setting has its first value
 
 ### Requirement: Damaged state
 Damaged state SHALL NOT stop the app from starting or cause data to be lost silently.

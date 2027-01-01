@@ -1,0 +1,375 @@
+/// Runs `bd.curl` against real servers: docker/fakehost and lab.mjs. Started by docker/curl/run.
+/// Arguments: the CA file, and `leak` for the control that leaves a transfer open on purpose.
+namespace curl_check
+
+const TLS12: str = "https://localhost:18444"
+const TEN_MB: u64 = 10_000_000
+
+@derive(Copy)
+struct Report {
+    failed: u64
+}
+
+fn Report.check(mut r: Report, name: str, ok: bool, got: str) needs { std.sys.Stdio } {
+    let line = if ok { "ok   $name\n" } else { "FAIL $name: $got\n" }
+    if !ok { r.failed += 1 }
+    std.sys.Stdio.write_out(line) ?? ()
+}
+
+/// How a transfer ended.
+struct Got {
+    status: u16
+    headers: str
+    body: Vec<u8>
+    error: Option<bd.engine.Transfer.Error>
+}
+
+fn Got.text(got: Got) -> str {
+    let body = std.text.from_utf8_slice(got.body) ?? "(bytes)"
+    let error = if got.error is .Some(e) { std.text.show(e) } else { "no error" }
+    "status ${got.status}, ${got.body.len()} bytes, $error, ${body[0..body.floor_char_boundary(300)]}"
+}
+
+fn Got.kind(got: Got) -> str {
+    match got.error {
+        .None => "none",
+        .Some(e) => match e {
+            .Cancelled => "Cancelled",
+            .Invalid { .. } => "Invalid",
+            .Connect { .. } => "Connect",
+            .TimedOut => "TimedOut",
+            .Lost { .. } => "Lost",
+            .Incomplete => "Incomplete",
+            .BadResponse { .. } => "BadResponse",
+            .Proxy { .. } => "Proxy",
+            .Certificate { .. } => "Certificate",
+            .NoTls13 => "NoTls13",
+            .HandshakeRefused => "HandshakeRefused",
+            .NotSecure => "NotSecure",
+            .Tls { .. } => "Tls",
+        },
+    }
+}
+
+fn request(url: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url)
+    bd.engine.Transfer.Request.new(gate.permit(.UserLink { link: 1, url: url.clone() }, url)?)
+}
+
+fn through(kind: bd.engine.Transfer.ProxyKind, port: u16, url: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let r = request(url)?
+    r.proxy = .Some(.{ kind, host: "127.0.0.1", port })
+    r
+}
+
+/// Reads to the end. The server's answer stays, also when the body fails.
+fn fetch(r: bd.engine.Transfer.Request) -> Got needs { bd.engine.Transfer } {
+    let got = Got { status: 0, headers: "", body: [], error: .None }
+    try {
+        let (head, body) = bd.engine.Transfer.open(r)?
+        defer bd.engine.Transfer.close(move body)
+        got.status = head.status
+        for h in head.headers { got.headers.push("${h.name}: ${h.value}\n") }
+        while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) {
+            for b in part { got.body.push(b) }
+        }
+    } catch {
+        e => { got.error = .Some(e) }
+    }
+    got
+}
+
+fn get(url: str) -> Got needs { bd.engine.Transfer } fails { bd.consent.Refused } { fetch(request(url)?) }
+
+fn words(url: str) -> str needs { bd.engine.Transfer } fails { bd.consent.Refused } {
+    std.text.from_utf8(get(url)?.body) ?? ""
+}
+
+fn sha256(bytes: Vec<u8>) -> str {
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+const PLAIN: str = "http://127.0.0.1:18080"
+const PROXY_LOG: str = "http://127.0.0.1:18181/log"
+
+fn files(mut r: Report) needs { bd.engine.Transfer, std.sys.Stdio } fails { bd.consent.Refused } {
+    let want = words("$PLAIN/sha256/$TEN_MB/big.bin")?.trim()
+    for (name, port) in [("TLS 1.2", 18444u16), ("TLS 1.3, so there is no maximum", 18443), ("TLS 1.2, OpenSSL 1.0.2", 18449)] {
+        let got = get("https://localhost:$port/files/$TEN_MB/big.bin")?
+        r.check("$name: 10 MB are right", got.error is .None && got.status == 200 && sha256(got.body) == want, got.text())
+    }
+    let whole = get("$TLS12/files/1000/a.bin")?
+    let part = request("$TLS12/files/1000/a.bin")?
+    part.range = .Some(.{ start: 10, end: .Some(20) })
+    let got = fetch(part)
+    let right = got.status == 206 && got.body == whole.body.slice(10, 20) && got.headers.contains("bytes 10-19/1000")
+    r.check("a range", right, got.text())
+    let empty = get("$TLS12/files/0/empty.bin")?
+    r.check("an empty file", empty.status == 200 && empty.body.is_empty() && empty.error is .None, empty.text())
+    let missing = get("$TLS12/files/10/a.bin?status=404")?
+    r.check("404 is an answer", missing.status == 404 && missing.error is .None, missing.text())
+    let moved = get("$TLS12/redirect/1/files/10/a.bin")?
+    r.check("a redirect is not followed", moved.status == 302 && moved.headers.contains("ocation: "), moved.text())
+}
+
+fn errors(mut r: Report) needs { bd.engine.Transfer, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    let cases = [
+        ("TLS 1.1 only", "https://localhost:18445/files/10/a.bin", "NotSecure"),
+        ("TLS 1.3, expired", "https://localhost:18446/files/10/a.bin", "Certificate"),
+        ("TLS 1.3, unknown CA", "https://localhost:18447/files/10/a.bin", "Certificate"),
+        ("TLS 1.3, wrong host", "https://localhost:18448/files/10/a.bin", "Certificate"),
+        ("TLS 1.2, expired", "https://localhost:18450/files/10/a.bin", "Certificate"),
+        ("TLS 1.2, unknown CA", "https://localhost:18451/files/10/a.bin", "Certificate"),
+        ("TLS 1.2, wrong host", "https://localhost:18452/files/10/a.bin", "Certificate"),
+        ("no such host", "https://tls:8444/files/10/a.bin", "Connect"),
+        ("nothing listens", "https://localhost:1/files/10/a.bin", "Connect"),
+        ("closed after 300 bytes, TLS", "$TLS12/files/1000/a.bin?cut=300", "Incomplete"),
+        ("closed after 300 bytes, plain", "$PLAIN/files/1000/a.bin?cut=300", "Incomplete"),
+        ("less than promised", "$TLS12/files/1000/a.bin?promise=5", "Incomplete"),
+        ("reset in the handshake", "https://127.0.0.1:${lab("RESETS")}/", "Lost"),
+        ("reset before the head", "http://127.0.0.1:${lab("RESETS")}/", "Lost"),
+        ("TLS to a plain server", "https://127.0.0.1:${lab("NOISE")}/", "Tls"),
+        ("not HTTP", "http://127.0.0.1:${lab("NOISE")}/", "BadResponse"),
+        ("head too long", "http://127.0.0.1:${lab("PLAIN")}/long-head", "BadResponse"),
+    ]
+    for (name, url, kind) in cases {
+        let got = get(url)?
+        r.check("$name: $kind", got.kind() == kind, got.text())
+        if kind == "Certificate" || kind == "Connect" {
+            r.check("$name: the detail does not name the host", !got.text().contains("localhost"), got.text())
+        }
+    }
+    let cut = get("$TLS12/files/1000/a.bin?cut=300")?
+    r.check("the bytes before the cut are given", cut.body.len() == 300, cut.text())
+}
+
+fn proxies(mut r: Report) needs { bd.engine.Transfer, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    let want = words("$PLAIN/sha256/$TEN_MB/big.bin")?.trim()
+    for (name, kind, port, log) in [
+        ("HTTP proxy", bd.engine.Transfer.ProxyKind.Http, 18128u16, "\"proxy\":\"http\""),
+        ("SOCKS5", .Socks5, 18180, "\"proxy\":\"socks\""),
+    ] {
+        // `tls` and `fakehost` are names that only the proxy can look up.
+        for url in ["https://tls:8444", "http://fakehost:8080"] {
+            let _ = get("$PROXY_LOG/reset")?
+            let got = fetch(through(kind, port, "$url/files/$TEN_MB/big.bin")?)
+            r.check("$name, $url: 10 MB are right", got.error is .None && sha256(got.body) == want, got.text())
+            let seen = words(PROXY_LOG)?
+            let once = seen.split("\"host\"").len() == 2
+            r.check("$name, $url: the proxy looked the name up, once", once && seen.contains(log) && seen.contains("\"resolvedBy\":\"proxy\""), seen)
+        }
+        for (what, url, error) in [
+            ("expired", "https://tls:8450/files/10/a.bin", "Certificate"),
+            ("unknown CA", "https://tls:8451/files/10/a.bin", "Certificate"),
+            ("wrong host", "https://tls:8452/files/10/a.bin", "Certificate"),
+            ("TLS 1.1 only", "https://tls:8445/files/10/a.bin", "NotSecure"),
+            ("the proxy cannot connect", "https://tls:1/files/10/a.bin", "Proxy"),
+        ] {
+            let got = fetch(through(kind, port, url)?)
+            r.check("$name, $what: $error", got.kind() == error, got.text())
+        }
+        // This target can be reached without a proxy, so a direct try would show in the log.
+        let _ = get("$PLAIN/log/reset")?
+        for url in ["$TLS12/files/10/a.bin", "$PLAIN/files/10/a.bin"] {
+            let got = fetch(through(kind, 1, url)?)
+            r.check("$name is down, ${url.split(":")[0]}: Proxy", got.kind() == "Proxy", got.text())
+        }
+        let seen = words("$PLAIN/log")?
+        r.check("$name is down: no direct connection", seen.contains("\"requests\":[]"), seen)
+    }
+    login(mut r)?
+}
+
+fn login(mut r: Report) needs { bd.engine.Transfer, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    let port = lab_port("PROXY")
+    for url in ["$TLS12/files/10/a.bin", "http://127.0.0.1:${lab("PLAIN")}/echo"] {
+        let bare = through(.Http, port, url)?
+        bare.headers.push(bd.consent.Header { name: "Authorization", value: "for the server" })
+        let refused = fetch(bare)
+        r.check("proxy login missing, ${url.split(":")[0]}: Proxy", refused.kind() == "Proxy", refused.text())
+        bare.proxy = .Some(.{
+            kind: .Http,
+            host: "127.0.0.1",
+            port,
+            login: .Some(.{ user: "me", password: std.Redacted.new("p:w@/") }),
+        })
+        let got = fetch(bare)
+        r.check("proxy login given, ${url.split(":")[0]}", got.status == 200 && got.error is .None, got.text())
+    }
+    let seen = words("http://127.0.0.1:${lab("SAID")}/")?
+    r.check("the proxy does not see the server's headers", seen == "localhost:18444 host proxy-authorization proxy-connection", seen)
+}
+
+fn requests(mut r: Report) needs { bd.engine.Transfer, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    let host = "127.0.0.1:${lab("PLAIN")}"
+    let sent = words("http://me:secret@$host/a/../b?c=%20#d")?
+    let want = "GET /b?c=%20\nHost: $host\nUser-Agent: bDownloader\nAccept: */*\nAccept-Encoding: identity"
+    r.check("only the request's headers are sent, and no login", sent == want, sent)
+    let none = request("http://$host/")?
+    none.headers = []
+    let bare = std.text.from_utf8(fetch(none).body) ?? ""
+    r.check("curl adds only Host", bare == "GET /\nHost: $host", bare)
+}
+
+/// Cancels a transfer once `at` bytes have come, or after 200 ms. Answers how it ended and how long that took.
+fn cancelled(url: str, at: u64) -> (str, u64)
+    needs { bd.engine.Transfer, std.tasks.Tasks, std.sys.Clock } fails { bd.consent.Refused } {
+    let wanted = request(url)?
+    let seen: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let asked: u64 = 0
+    let ended = ""
+    scope {
+        let job = fork { drain(wanted, seen) }
+        let waited: u64 = 0
+        while seen.load(.Relaxed) < at && waited < 200 {
+            std.sys.Clock.sleep(std.time.millis(1))
+            waited += 1
+        }
+        asked = std.sys.Clock.now()
+        std.tasks.CancelToken.cancel(std.tasks.scope_token())
+        ended = std.tasks.Task.join_ok(move job)
+    }
+    (ended, (std.sys.Clock.now() - asked) / 1_000_000)
+}
+
+/// Reads and drops the body. The answer is the error's name.
+fn drain(r: bd.engine.Transfer.Request, seen: std.sync.Atomic<u64>) -> str needs { bd.engine.Transfer } {
+    try {
+        let (_, body) = bd.engine.Transfer.open(r)?
+        defer bd.engine.Transfer.close(move body)
+        while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) {
+            let _ = seen.fetch_add(part.len(), .Relaxed)
+        }
+        "none"
+    } catch {
+        e => if e == .Cancelled { "Cancelled" } else { std.text.show(e) }
+    }
+}
+
+fn descriptors() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.list("/proc/self/fd")?.len()
+}
+
+fn cancelling(mut r: Report)
+    needs { bd.engine.Transfer, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused, std.sys.IoError } {
+    let before = descriptors()?
+    for (name, url, at) in [
+        ("waiting for the handshake", "https://127.0.0.1:${lab("SILENT")}/", 1u64),
+        ("waiting for the head", "$TLS12/files/10/a.bin?delay=20000", 1),
+        ("waiting for the body", "$TLS12/files/100000/a.bin?rate=20000", 1),
+        ("in the middle of a file", "$TLS12/files/100000000/a.bin", 30_000_000),
+    ] {
+        for _ in 0..5 {
+            let (ended, ms) = cancelled(url, at)?
+            r.check("cancel while $name", ended == "Cancelled" && ms < 250, "$ended after $ms ms")
+        }
+    }
+    let after = descriptors()?
+    r.check("cancelling leaves no descriptor open", after == before, "$before, then $after")
+}
+
+/// Eight transfers wait for a server that says nothing, and another one still goes on.
+fn crowd(mut r: Report) needs { bd.engine.Transfer, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } fails { bd.consent.Refused } {
+    let seen: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let waiting = request("$TLS12/files/10/a.bin?delay=20000")?
+    let other = request("$TLS12/files/1000/a.bin")?
+    let took: u64 = 0
+    let ok = false
+    scope {
+        let jobs = Vec.new_linear<std.tasks.Task<str, std.tasks.NoError>>()
+        for _ in 0..8 {
+            jobs.push_linear(fork { drain(waiting, seen) })
+        }
+        std.sys.Clock.sleep(std.time.millis(200))
+        let start = std.sys.Clock.now()
+        ok = fetch(other).body.len() == 1000
+        took = (std.sys.Clock.now() - start) / 1_000_000
+        std.tasks.CancelToken.cancel(std.tasks.scope_token())
+        Vec.drain_with(move jobs) { move job => let _ = std.tasks.Task.join(move job) }
+    }
+    r.check("eight waiting transfers do not hold up another", ok && took < 2_000, "$ok after $took ms")
+}
+
+fn slow_reader(mut r: Report) needs { bd.engine.Transfer, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    let lab_plain = "http://127.0.0.1:${lab("PLAIN")}"
+    let total: u64 = 0
+    let right = true
+    let big = request("$lab_plain/big")?
+    let sent: u64 = 0
+    try {
+        let (_, body) = bd.engine.Transfer.open(big)?
+        defer bd.engine.Transfer.close(move body)
+        if bd.engine.Transfer.read(mut body, 1_000)? is .Some(part) { total += part.len() }
+        // Longer than the limit for silence, which counts only while someone waits.
+        std.sys.Clock.sleep(std.time.millis(2_500))
+        sent = std.num.parse_u64(words("$lab_plain/sent") ?? "") ?? 0
+        r.check("a slow reader holds the server back", total <= 1_000 && sent > 0 && sent < 16_777_216, "read $total, sent $sent")
+        while bd.engine.Transfer.read(mut body, 1_000_000)? is .Some(part) {
+            total += part.len()
+            for b in part { if b != 'x' { right = false } }
+        }
+    } catch {
+        e => r.check("a slow reader gets all", false, std.text.show(e))
+    }
+    r.check("then the rest arrives", right && total == 67_108_864, "$total bytes")
+}
+
+/// With limits of one second for connecting and two for silence.
+fn limits(mut r: Report) needs { bd.engine.Transfer, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
+    for (name, url, least, most) in [
+        ("connecting", "https://127.0.0.1:${lab("SILENT")}/", 900u64, 1_900u64),
+        ("the head", "$TLS12/files/10/a.bin?delay=20000", 1_900, 3_500),
+    ] {
+        let start = std.sys.Clock.now()
+        let got = get(url)?
+        let ms = (std.sys.Clock.now() - start) / 1_000_000
+        r.check("a limit for $name", got.kind() == "TimedOut" && ms >= least && ms <= most, "${got.text()} after $ms ms")
+    }
+    let slow = get("$TLS12/files/60000/a.bin?rate=20000")?
+    r.check("no limit for the whole transfer", slow.error is .None && slow.body.len() == 60_000, slow.text())
+}
+
+fn lab(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var("LAB_$name") ?? "0"
+}
+
+fn lab_port(name: str) -> u16 needs { std.sys.Env } {
+    (std.num.parse_u64(lab(name)) ?? 0).to_u16()
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, bd.consent.Refused, bd.engine.Transfer.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bd.curl.Sys } {
+        let args = std.os.args()
+        let roots = std.sys.Fs.read(args[0])?
+        let r = Report { failed: 0 }
+        if args.len() > 1 && args[1] == "leak" {
+            provide { bd.curl.Live(.{ roots }) } { leak(request("$TLS12/files/1000/a.bin")?)? }
+            return 0
+        }
+        provide { bd.curl.Live(.{ roots: roots.clone(), connect_ms: 1_000, silence_ms: 2_000 }) } {
+            slow_reader(mut r)?
+            limits(mut r)?
+        }
+        provide { bd.curl.Live(.{ roots }) } {
+            files(mut r)?
+            errors(mut r)?
+            proxies(mut r)?
+            requests(mut r)?
+            cancelling(mut r)?
+            crowd(mut r)?
+        }
+        provide { bd.curl.Live(.{ roots: [] }) } {
+            let got = get("$TLS12/files/10/a.bin")?
+            r.check("without roots nothing is trusted", got.kind() == "Certificate" || got.kind() == "Tls", got.text())
+        }
+        std.sys.Stdio.write_out("${r.failed} failed\n")?
+        return if r.failed == 0 { 0 } else { 1 }
+    }
+}
+
+/// Gives up the body without closing it, so the connection stays in memory.
+fn leak(r: bd.engine.Transfer.Request) needs { bd.engine.Transfer } fails { bd.engine.Transfer.Error } {
+    let (_, body) = bd.engine.Transfer.open(r)?
+    let _ = bd.engine.Transfer.Body.into_id(move body)
+}

@@ -30,12 +30,14 @@ pub fn a_mixed_list(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, s
     }
 }
 
-/// The app saves its list as it closes, and reads it as it starts.
+/// The app saves its list and settings as it closes, and reads them as it starts.
 ///
 /// @when the app restarts
 pub fn restart(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
     bd.store.save("/state", w.list)?
+    bd.store.save_settings("/state", w.settings)?
     w.loaded = .Some(bd.store.load("/state")?)
+    w.loaded_settings = .Some(bd.store.load_settings("/state")?.settings.clone())
 }
 
 /// Which package and which position in it each download has, in the order of the list.
@@ -197,4 +199,28 @@ pub fn only_data_on_disk(mut w: World) needs { std.sys.Fs } fails { haemo.Mismat
     let checked = check_saved(w.killed)?
     haemo.is_true("there is saved progress to check", checked.saved > 0)?
     haemo.equal("saved ranges without their data on the disk", std.text.join(checked.wrong, "\n"), "")?
+}
+
+/// The number of downloads at once that the user chooses. It is not the first value.
+const USERS_NUMBER: u64 = 5
+
+/// @given a user who changed the number of downloads at once
+pub fn changed_downloads_at_once(mut w: World) fails { haemo.Mismatch, bd.model.NotAllowed } {
+    let values = w.settings.values()
+    values.downloads_at_once = USERS_NUMBER
+    w.settings.change(move values)?
+    haemo.equal("the number of downloads at once", w.settings.values().downloads_at_once, USERS_NUMBER)?
+    haemo.is_true("it is not the first value", bd.model.Settings.new().values().downloads_at_once != USERS_NUMBER)?
+}
+
+/// @then the number of downloads at once is the user's, and every other setting has its first value
+pub fn users_value_and_first_values(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the app started again", w.loaded_settings.is_some())?
+    if w.loaded_settings is .Some(settings) {
+        let values = settings.values()
+        haemo.equal("the user's number of downloads at once", values.downloads_at_once, USERS_NUMBER)?
+        let first = bd.model.Settings.new().values()
+        values.downloads_at_once = first.downloads_at_once
+        haemo.equal("every other setting, and its first value", std.json.encode(values), std.json.encode(first))?
+    }
 }

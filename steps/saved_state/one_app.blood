@@ -1,0 +1,67 @@
+namespace acceptance.steps.saved_state
+
+/// Starts an app on the state folder and ends it at once. Says whether it got the folder.
+fn start_and_end() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match move bd.store.start("/state", .None)? {
+        .Some(app) => {
+            // What the system does for a process that dies: the lock is let go, the file stays.
+            app.close()
+            true
+        },
+        .None => false,
+    }
+}
+
+/// @given a lock whose process no longer exists
+pub fn a_lock_left_by_a_crash(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("an app had the state folder", start_and_end()?)?
+    haemo.is_true("its lock file is left", std.sys.Fs.exists("/state/handover/.app.lock")?)?
+    haemo.is_false("a process still holds the lock", is_held()?)?
+}
+
+/// @then it starts normally
+pub fn starts_normally(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the app got the state folder", w.claimed)?
+    haemo.is_true("the start was not refused", w.refusal.is_none())?
+    haemo.is_true("the app started", w.loaded.is_some())?
+    if w.loaded is .Some(loaded) {
+        haemo.equal("things to tell the user", loaded.notices.len(), 0)?
+    }
+}
+
+/// The link that the second start is given.
+const LINK: str = "https://files.test/a.zip"
+
+/// Whether some app holds the lock of the state folder.
+fn is_held() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match move std.sys.Fs.try_lock_path("/state/handover/app")? {
+        .Some(lock) => {
+            lock.release()
+            false
+        },
+        .None => true,
+    }
+}
+
+/// @given a running app
+pub fn a_running_app(mut w: World) needs { std.sys.Fs, Device } fails { haemo.Mismatch, std.sys.IoError } {
+    if move bd.store.start("/state", .None)? is .Some(app) {
+        Device.keep(move app)
+    }
+    haemo.is_true("an app is running on the state folder", is_held()?)?
+}
+
+/// @when it is started again with a link
+pub fn started_again(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match move bd.store.start("/state", .Some(LINK))? {
+        .Some(app) => app.close(),
+        // No claim on the folder: the second app has nothing to run with, and exits.
+        .None => w.second_exited = true,
+    }
+}
+
+/// @then the link goes to the running app, and the second one exits
+pub fn handed_over(mut w: World) needs { Device } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("links that reach the running app", std.text.join(Device.handed()?, " "), LINK)?
+    haemo.is_true("the second one exits", w.second_exited)?
+}

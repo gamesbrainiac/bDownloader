@@ -1,0 +1,317 @@
+/// Runs `bd.net.Native` against the fake host in docker/fakehost. `docker/net/check` starts both.
+/// The arguments are the fake host's CA file, and the port of its plain HTTP service.
+namespace bd.nettest
+
+
+/// The only CA that the fake host's certificates are checked against. Never used outside these tests.
+layer OnlyThisCa(pem: str): std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        .Pem { bytes: std.bytes.Bytes.from_vec(std.bytes.of_str(pem)) }
+    }
+}
+
+/// Prints the result of each check, and counts the failures.
+shareable service Report {
+    fn check(name: str, ok: bool, got: str)
+    fn failed() -> u64
+}
+
+layer Report.Live: Report needs { std.sys.Stdio } {
+    let failures: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+
+    fn check(name: str, ok: bool, got: str) {
+        if ok {
+            std.sys.Stdio.eprintln("ok   $name")
+        } else {
+            let _ = std.sync.Atomic.fetch_add(failures, 1, .SeqCst)
+            std.sys.Stdio.eprintln("FAIL $name: $got")
+        }
+    }
+
+    fn failed() -> u64 { std.sync.Atomic.load(failures, .SeqCst) }
+}
+
+/// A whole answer, or as much of it as came before the error.
+struct Got {
+    head: Option<bd.engine.Transfer.Head> = .None
+    bytes: Vec<u8> = []
+    error: Option<bd.engine.Transfer.Error> = .None
+}
+
+fn Got.status(got: Got) -> u16 {
+    match got.head {
+        .Some(head) => head.status,
+        .None => 0,
+    }
+}
+
+/// The result without the bytes.
+fn Got.summary(got: Got) -> str {
+    "HTTP ${got.status()}, ${got.bytes.len()} bytes, ${std.text.show(got.error)}"
+}
+
+fn request_for(url: str, range: Option<bd.engine.Transfer.Range>) -> bd.engine.Transfer.Request fails { bd.engine.Transfer.Error } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url)
+    let permit = gate.permit(.UserLink { link: 1, url: url.clone() }, url) catch {
+        _ => fail .Invalid { detail: "the test has no permit" }
+    }
+    let request = bd.engine.Transfer.Request.new(permit)
+    request.range = range
+    request
+}
+
+fn download(url: str, range: Option<bd.engine.Transfer.Range>, mut got: Got) needs { bd.engine.Transfer } fails { bd.engine.Transfer.Error } {
+    let (head, body) = bd.engine.Transfer.open(request_for(url, range)?)?
+    defer bd.engine.Transfer.close(move body)
+    got.head = .Some(head)
+    while bd.engine.Transfer.read(mut body, 65_536)? is .Some(data) {
+        got.bytes.push_bytes(data)
+    }
+}
+
+fn get(url: str, range: Option<bd.engine.Transfer.Range> = .None) -> Got needs { bd.engine.Transfer } {
+    let got = Got {}
+    download(url, range, mut got) catch { error => { got.error = .Some(error) } }
+    got
+}
+
+fn text(url: str) -> str needs { bd.engine.Transfer } {
+    std.text.from_utf8(get(url).bytes) ?? ""
+}
+
+fn sha256(bytes: [u8]) -> str {
+    let hash = std.crypto.Sha256.new()
+    hash.update(bytes)
+    std.enc.hex_str(hash.finish())
+}
+
+fn four_connections(http_base: str) needs { bd.engine.Transfer, std.tasks.Tasks, Report } {
+    let size: u64 = 40_000_000
+    let _ = get("$http_base/log/reset")
+    let url = "https://localhost:18443/files/$size/four.bin?rate=20000000"
+    let quarter = size / 4
+    let parts: Vec<Got> = scope {
+        let a = fork { get(url, .Some(.{ start: 0, end: .Some(quarter) })) }
+        let b = fork { get(url, .Some(.{ start: quarter, end: .Some(2 * quarter) })) }
+        let c = fork { get(url, .Some(.{ start: 2 * quarter, end: .Some(3 * quarter) })) }
+        let d = fork { get(url, .Some(.{ start: 3 * quarter })) }
+        [
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
+            std.tasks.Task.join_ok(move d)
+        ]
+    }
+    let log = text("$http_base/log")
+    let all: Vec<u8> = []
+    for part in parts {
+        Report.check("4 connections: part arrives with 206", part.status() == 206 && part.error is .None, part.summary())
+        all.push_bytes(part.bytes)
+    }
+    Report.check("4 connections: at once", log.contains("\"peak\":4"), log)
+    let want = text("$http_base/sha256/$size/four.bin").trim()
+    Report.check("4 connections: identical by SHA-256", want.len() == 64 && sha256(all) == want, "${all.len()} bytes")
+}
+
+fn ranges(http_base: str) needs { bd.engine.Transfer, Report } {
+    for base in ["https://localhost:18443", http_base.clone()] {
+        let url = "$base/files/1000/a.bin"
+        let whole = get(url)
+        Report.check("whole file from $base", whole.status() == 200 && whole.bytes.len() == 1000 && whole.error is .None, whole.summary())
+        let middle = get(url, .Some(.{ start: 10, end: .Some(20) }))
+        let head_fits = match middle.head {
+            .Some(head) => head.range() == .Some(bd.model.Range { start: 10, end: 20 }) && head.size() == .Some(1000)
+                && head.validator() is .Some(.ETag(_)),
+            .None => false,
+        }
+        Report.check("range from $base", head_fits && middle.bytes == whole.bytes.slice(10, 20), middle.summary())
+        let rest = get(url, .Some(.{ start: 990 }))
+        Report.check("open range from $base", rest.status() == 206 && rest.bytes == whole.bytes.slice(990, 1000), rest.summary())
+        let past = get(url, .Some(.{ start: 1000 }))
+        Report.check("range past the end from $base", past.status() == 416 && past.error is .None, past.summary())
+    }
+}
+
+fn answers(http_base: str) needs { bd.engine.Transfer, Report } {
+    let _ = get("$http_base/log/reset")
+    let moved = get("$http_base/redirect/2/files/1000/a.bin")
+    Report.check("a redirect is returned", moved.status() == 302 && moved.error is .None, moved.summary())
+    let log = text("$http_base/log")
+    Report.check("a redirect is not followed", log.split("\"method\"").len() == 2, log)
+    for status in [404u64, 429, 503] {
+        let got = get("$http_base/files/1000/a.bin?status=$status")
+        Report.check("$status is an answer", got.status().to_u64() == status && got.error is .None, got.summary())
+    }
+    let empty = get("$http_base/files/0/empty.bin")
+    Report.check("empty file", empty.status() == 200 && empty.bytes.is_empty() && empty.error is .None, empty.summary())
+    for base in ["https://localhost:18443", http_base.clone()] {
+        let unsized = get("$base/files/1000/a.bin?nolength")
+        Report.check("file without a length from $base", unsized.bytes.len() == 1000 && unsized.error is .None, unsized.summary())
+    }
+}
+
+fn cut_connections(http_base: str) needs { bd.engine.Transfer, Report } {
+    let plain = get("$http_base/files/1000000/a.bin?cut=300000")
+    Report.check("cut connection", plain.error is .Some(.Incomplete) && plain.bytes.len() == 300_000, plain.summary())
+    // The same end through TLS, where a missing goodbye makes it `Lost`.
+    let secure = get("https://localhost:18443/files/1000000/a.bin?cut=300000")
+    let ended = secure.error is .Some(.Incomplete) || secure.error is .Some(.Lost { .. })
+    Report.check("cut connection through TLS", ended && secure.bytes.len() == 300_000, secure.summary())
+    let short = get("$http_base/files/1000/a.bin?promise=5")
+    Report.check("promised too much", short.error is .Some(.Incomplete) && short.bytes.len() == 1000, short.summary())
+}
+
+fn refusals() needs { bd.engine.Transfer, Report } {
+    certificates()
+    for port in [18444u64, 18445, 18450, 18451, 18452] {
+        let got = get("https://localhost:$port/files/1000/a.bin")
+        Report.check("no TLS 1.3 on $port", got.error is .Some(.NoTls13), got.summary())
+    }
+    let refused = get("https://localhost:18449/files/1000/a.bin")
+    Report.check("alert 40", refused.error is .Some(.HandshakeRefused), refused.summary())
+    let nobody = get("https://localhost:1/files/1000/a.bin")
+    Report.check("nothing listens", nobody.error is .Some(.Connect { .. }), nobody.summary())
+    let unknown = get("https://no-such-host.invalid/a.bin")
+    Report.check("unknown host", unknown.error is .Some(.Connect { .. }), unknown.summary())
+}
+
+fn certificates() needs { bd.engine.Transfer, Report } {
+    for (port, why) in [(18446u64, "Expired"), (18447, "UnknownIssuer"), (18448, "NameMismatch")] {
+        let got = get("https://localhost:$port/files/1000/a.bin")
+        let fits = match got.error {
+            .Some(.Certificate { detail }) => detail.contains(why),
+            _ => false,
+        }
+        Report.check("certificate: $why", fits && got.head is .None, got.summary())
+    }
+}
+
+/// With limits of 2 s for connecting and 0.6 s for silence.
+fn silence(http_base: str) needs { bd.engine.Transfer, std.sys.Clock, Report } {
+    let start = std.sys.Clock.now()
+    let head = get("$http_base/files/1000/a.bin?delay=5000")
+    Report.check("silence before the head", head.error is .Some(.TimedOut) && head.head is .None, head.summary())
+    // One byte a second.
+    let body = get("https://localhost:18443/files/1000/a.bin?rate=1")
+    Report.check("silence in the body", body.error is .Some(.TimedOut) && body.status() == 200, body.summary())
+    let took = (std.sys.Clock.now() - start) / 1_000_000
+    Report.check("silence ends in time", took >= 1_200 && took < 5_000, "$took ms")
+    let slow_start = std.sys.Clock.now()
+    let slow = get("$http_base/files/300000/a.bin?rate=150000")
+    let slow_ms = (std.sys.Clock.now() - slow_start) / 1_000_000
+    Report.check("a slow transfer may take longer than every limit",
+        slow.error is .None && slow.bytes.len() == 300_000 && slow_ms > 1_500, "${slow.summary()}, $slow_ms ms")
+}
+
+/// Cancels a scope after 0.3 s, and gives what its `get` ended with and how long that took, in ms.
+fn cancelled_get(url: str) -> (Got, u64) needs { bd.engine.Transfer, std.tasks.Tasks, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let got = scope {
+        let token = std.tasks.scope_token()
+        let canceller = fork {
+            std.tasks.sleep(std.time.nanos(300_000_000)) ?? ()
+            token.cancel()
+        }
+        let result = get(url)
+        std.tasks.Task.join_ok(move canceller)
+        result
+    }
+    (got, (std.sys.Clock.now() - start) / 1_000_000)
+}
+
+fn cancelling(http_base: str) needs { bd.engine.Transfer, std.tasks.Tasks, std.sys.Clock, Report } {
+    let _ = get("$http_base/log/reset")
+    let (kept, in_open, in_read) = scope {
+        // Goes on while the others are cancelled.
+        let other = fork { get("https://localhost:18443/files/300000/b.bin?rate=150000") }
+        let first = fork { cancelled_get("https://localhost:18443/files/1000/a.bin?delay=5000") }
+        let second = fork { cancelled_get("$http_base/files/1000/a.bin?rate=1") }
+        (std.tasks.Task.join_ok(move other), std.tasks.Task.join_ok(move first), std.tasks.Task.join_ok(move second))
+    }
+    Report.check("cancel while waiting for the head", in_open.0.error is .Some(.Cancelled) && in_open.1 < 1_500,
+        "${in_open.0.summary()}, ${in_open.1} ms")
+    Report.check("cancel while waiting for data",
+        in_read.0.error is .Some(.Cancelled) && in_read.0.status() == 200 && in_read.1 < 1_500,
+        "${in_read.0.summary()}, ${in_read.1} ms")
+    Report.check("another transfer goes on", kept.error is .None && kept.bytes.len() == 300_000, kept.summary())
+}
+
+/// Memory of this process in KiB.
+fn memory() -> u64 needs { std.sys.Fs } {
+    let status = std.sys.Fs.read_text("/proc/self/status") ?? ""
+    for line in status.lines() {
+        if line.starts_with("VmRSS:") {
+            return std.num.parse_u64(line.replace("VmRSS:", "").replace("kB", "").trim()) ?? 0
+        }
+    }
+    0
+}
+
+/// Leaves a big body unread for longer than the silence limit, while another transfer runs, and then
+/// reads on.
+fn backpressure(http_base: str) -> bool needs { bd.engine.Transfer, std.sys.Fs, Report }
+    fails { bd.engine.Transfer.Error } {
+    let size: u64 = 400_000_000
+    let request = request_for("https://localhost:18443/files/$size/big.bin", .None)?
+    let (_, body) = bd.engine.Transfer.open(request)?
+    defer bd.engine.Transfer.close(move body)
+    let _ = bd.engine.Transfer.read(mut body, 65_536)?
+    let before = memory()
+    let other = get("$http_base/files/300000/c.bin?rate=150000")
+    let grown = std.u64.saturating_sub(memory(), before)
+    Report.check("unread data does not fill the memory", before > 0 && grown < 20_000 && other.error is .None,
+        "$grown KiB more, ${other.summary()}")
+    let more: u64 = 0
+    while more < 10_000_000 {
+        let .Some(data) = bd.engine.Transfer.read(mut body, 65_536)? else { return false }
+        more += data.len()
+    }
+    true
+}
+
+fn every_check(http_base: str) needs { bd.engine.Transfer, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, Report } {
+    four_connections(http_base)
+    ranges(http_base)
+    answers(http_base)
+    cut_connections(http_base)
+    refusals()
+    silence(http_base)
+    cancelling(http_base)
+    let read_on: Result<bool, str> = try { .Ok(backpressure(http_base)?) } catch {
+        error => .Err(std.text.show(error))
+    }
+    Report.check("reading goes on after a long pause", read_on is .Ok(true), match read_on {
+        .Ok(_) => "the body ended",
+        .Err(why) => why.clone(),
+    })
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Report.Live } {
+        let args = std.os.args()
+        let ca = std.sys.Fs.read_text(args[0])?
+        let http_base = "http://127.0.0.1:${args[1]}"
+        let limits = bd.net.Limits { connect_ms: 2_000, silence_ms: 600 }
+        let local = bd.net.reactor_config().with_allow_private_ips(true)
+        provide { OnlyThisCa(ca), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(local), bd.net.Native(limits) } {
+            every_check(http_base)
+            let open = http.ClientReactorCtrl.active_count()
+            Report.check("no connection is left", open == 0, "$open")
+            let dials = http.ClientReactorCtrl.reuses()
+            Report.check("no connection is used twice", dials == 0, "$dials")
+        }
+        // As the app is wired, with the system's certificates.
+        provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(local), bd.net.Native(limits) } {
+            let got = get("https://localhost:18443/files/1000/a.bin")
+            Report.check("the system's store does not trust the test CA", got.error is .Some(.Certificate { .. }), got.summary())
+        }
+        provide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(limits) } {
+            let got = get("$http_base/files/1000/a.bin")
+            Report.check("private addresses are refused by default", got.error is .Some(.Invalid { .. }), got.summary())
+        }
+        let failed = Report.failed()
+        std.sys.Stdio.write_out("$failed failed\n")?
+        if failed == 0 { 0 } else { 1 }
+    }
+}

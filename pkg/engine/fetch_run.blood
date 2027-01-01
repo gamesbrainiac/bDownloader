@@ -1,0 +1,193 @@
+/// Carries out the commands of a [[Fetch]] over [[Transfer]] and the file system.
+namespace bd.engine
+
+/// Where the file goes, and what to do if its name is taken.
+pub struct Fetch.Target {
+    pub folder: str
+    pub if_taken: IfTaken
+}
+
+/// Runs the download until it has ended or `go_on` says no.
+///
+/// `go_on` is asked before each request and each read, and before the `.part` file is emptied. That
+/// is the time to save the download, if its progress has changed. If it says no, or the task scope
+/// is cancelled, what was written is flushed and the download is still `Running` at the end.
+///
+/// Every request and every redirect gets its own permit from `gate`.
+pub fn Fetch.run(
+    mut f: Fetch,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    target: Fetch.Target,
+    go_on: |Fetch| -> bool fails E,
+) needs { Transfer, std.sys.Fs } fails E {
+    let command = f.start()
+    let last: Option<Transfer.Request> = .None
+    loop {
+        match command {
+            .Request { url, redirected, range } => {
+                if !go_on(f)? {
+                    command = f.on(.Halted)
+                    continue
+                }
+                let request = permitted(gate, f.download, last, url, redirected) catch { why => {
+                    command = f.on(.Refused { why })
+                    continue
+                } }
+                request.range = .Some(range)
+                command = f.exchange(request, target, go_on)?
+                last = .Some(request)
+            },
+            .Place => command = f.on(place_file(f.download, target)),
+            .Stop => return,
+            // Only asked for while there is a response.
+            .Prepare { .. } | .Receive { .. } | .Write { .. } | .Flush => {
+                assert false
+                return
+            },
+        }
+    }
+}
+
+/// A request with a permit of its own. A redirect's permit comes from that of the request before it.
+fn permitted(
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    download: bd.model.Download,
+    last: Option<Transfer.Request>,
+    url: str,
+    redirected: bool,
+) -> Transfer.Request fails { bd.consent.Refused } {
+    let answer: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
+        if redirected && last is .Some(before) {
+            try g.redirect(before.permit, url)
+        } else {
+            try g.permit(.UserLink { link: download.id.n, url: download.link.url.clone() }, url)
+        }
+    }
+    let permit = answer?
+    Transfer.Request.new(permit)
+}
+
+/// One request and its response. Returns the first command that is not about them.
+fn Fetch.exchange(
+    mut f: Fetch,
+    request: Transfer.Request,
+    target: Fetch.Target,
+    go_on: |Fetch| -> bool fails E,
+) -> Fetch.Command needs { Transfer, std.sys.Fs } fails E {
+    let (head, body) = Transfer.open(request) catch { error => return f.on(.Lost { error }) }
+    defer Transfer.close(move body)
+    let command = f.on(.Answered { head })
+    let .Prepare { wanted } = command else { return command }
+    if !go_on(f)? { return f.on(.Halted) }
+    let opened = open_part(f.download, target, wanted) catch { error => return f.on(.DiskFailed { full: is_full(error) }) }
+    let .Some((part, name)) = opened else { return f.on(.Skipped) }
+    defer std.sys.Fs.close_quiet(move part)
+    f.stream(mut body, part, name, go_on)?
+}
+
+/// Moves the body to the `.part` file, one bounded part at a time.
+fn Fetch.stream(
+    mut f: Fetch,
+    mut body: Transfer.Body,
+    part: std.os.Fd,
+    name: str,
+    go_on: |Fetch| -> bool fails E,
+) -> Fetch.Command needs { Transfer, std.sys.Fs } fails E {
+    let command = f.on(.Prepared { name: name.clone() })
+    let data: Vec<u8> = []
+    loop {
+        let event: Fetch.Event = match command {
+            .Receive { max_bytes } => if go_on(f)? { receive(mut body, max_bytes, mut data) } else { .Halted },
+            .Write { at } => write(part, at, data),
+            .Flush => flush(part),
+            .Request { .. } | .Prepare { .. } | .Place | .Stop => return command,
+        }
+        command = f.on(event)
+    }
+}
+
+fn receive(mut body: Transfer.Body, max_bytes: u64, mut data: Vec<u8>) -> Fetch.Event needs { Transfer } {
+    let next = Transfer.read(mut body, max_bytes) catch { error => return .Lost { error } }
+    match move next {
+        .Some(bytes) => {
+            data = bytes
+            .Received { bytes: data.len() }
+        },
+        .None => .Ended,
+    }
+}
+
+fn write(part: std.os.Fd, at: u64, data: Vec<u8>) -> Fetch.Event needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.write_at(part, at, data) catch { error => return .DiskFailed { full: is_full(error) } }
+    .Written { bytes }
+}
+
+fn flush(part: std.os.Fd) -> Fetch.Event needs { std.sys.Fs } {
+    std.sys.Fs.sync(part, .Stable) catch { error => return .FlushFailed { full: is_full(error) } }
+    .Flushed
+}
+
+fn is_full(error: std.sys.IoError) -> bool {
+    error.kind == std.sys.io_of(std.os.ENOSPC, "").kind
+}
+
+fn find_place(folder: str, wanted: str, choice: IfTaken) -> Placement needs { std.sys.Fs } fails { std.sys.IoError } {
+    place(folder, wanted, choice) { path => std.sys.Fs.exists(path)? }?
+}
+
+/// Where the file `name` is written until it is complete.
+fn part_of(folder: str, name: str) -> str {
+    "${path_in(folder, name)}.part"
+}
+
+/// Opens an empty `.part` file, and says for which name. A download that already has a name keeps it.
+/// `.None` if the user chose to skip files whose name is taken.
+fn open_part(download: bd.model.Download, target: Fetch.Target, wanted: str) -> Option<(std.os.Fd, str)>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(target.folder)?
+    if download.file_name is .Some(name) {
+        let part = std.sys.Fs.open(part_of(target.folder, name), .ReadWriteCreateNoFollow)?
+        errdefer std.sys.Fs.close_quiet(move part)
+        std.sys.Fs.truncate(part, 0)?
+        return .Some((move part, name.clone()))
+    }
+    loop {
+        match find_place(target.folder, wanted, target.if_taken)? {
+            .Skip => return .None,
+            .Save { name } => {
+                // Another download can take the name after `find_place` looked. Then it looks again.
+                let part = std.sys.Fs.open(part_of(target.folder, name), .ReadWriteCreateNew) catch { error => {
+                    if error.kind is .Exists { continue }
+                    fail error
+                } }
+                return .Some((move part, name.clone()))
+            },
+        }
+    }
+}
+
+/// Renames the `.part` file. If a file got the name in the meantime, it is not replaced unless the
+/// user chose that: the download gets a number.
+fn place_file(download: bd.model.Download, target: Fetch.Target) -> Fetch.Event needs { std.sys.Fs } {
+    try {
+        let chosen = download.file_name ?? FALLBACK_NAME.clone()
+        let name = chosen.clone()
+        if target.if_taken != .Replace && std.sys.Fs.exists(path_in(target.folder, chosen))? {
+            if find_place(target.folder, chosen, .Number)? is .Save { name: free } {
+                name = free.clone()
+            }
+        }
+        std.sys.Fs.rename(part_of(target.folder, chosen), path_in(target.folder, name))?
+        // The file is in place now, so a file system that cannot flush folders is no failure.
+        let _ = flush_folder(target.folder)
+        .Placed { name }
+    } catch {
+        error => .DiskFailed { full: is_full(error) },
+    }
+}
+
+/// Makes the new name last through a power cut. Says whether the file system can do that.
+fn flush_folder(folder: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder)) catch { std.sys.IoError { .. } => return false }
+    true
+}

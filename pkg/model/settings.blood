@@ -1,0 +1,203 @@
+// The settings of the app: what each one is at first, and which values it may have.
+namespace bd.model
+
+/// What happens when the folder already has a file of the name, unless the user is asked.
+@derive(Copy, Eq, std.Json)
+pub enum NameTaken {
+    /// Save next to it, with a number in the name.
+    Number
+    Replace
+    Skip
+}
+
+/// Whether web pages may send links through Click'n'Load.
+@derive(Copy, Eq, std.Json)
+pub enum WebLinks {
+    /// The app has still to ask. It does not listen.
+    NotAsked
+    Allowed
+    Refused
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ProxyKind {
+    Http
+    Socks5
+}
+
+/// A proxy for all connections. Its password is stored with the credentials, never here.
+@derive(Eq, std.Json)
+pub struct Proxy {
+    pub kind: ProxyKind
+    /// A host name or address alone. An IPv6 address is written in `[]`.
+    pub host: str
+    pub port: u64
+    pub user: Option<str> = .None
+}
+
+/// Every setting, each with its first value. A saved file that lacks one gets that value.
+///
+/// A copy of these can hold anything. [[Settings]] holds only what is allowed.
+@derive(Eq, std.Json)
+pub struct SettingValues {
+    /// `.None` is the user's own downloads folder.
+    pub download_folder: Option<str> = .None
+    pub downloads_at_once: u64 = 3
+    /// 0 is no limit.
+    pub downloads_per_host: u64 = 0
+    pub connections_per_file: u64 = 4
+    /// 0 is no limit.
+    pub connections_per_host: u64 = 0
+    pub retries: u64 = 5
+    /// In bytes per second. 0 is no limit.
+    pub speed_limit: u64 = 0
+    pub proxy: Option<Proxy> = .None
+    pub name_taken: NameTaken = .Number
+    /// Whether links leave the grabber without the user.
+    pub start_automatically: bool = false
+    pub unpack: bool = true
+    /// `.None` is the folder of the archive.
+    pub unpack_folder: Option<str> = .None
+    pub delete_archives: bool = false
+    /// Tried on protected archives, after the package's own password.
+    pub archive_passwords: Vec<str> = []
+    /// Unpacking stops here and asks the user.
+    pub max_unpacked_bytes: u64 = 53687091200
+    /// Unpacking stops here and asks the user.
+    pub max_unpacked_files: u64 = 10000
+    pub click_n_load: WebLinks = .NotAsked
+    pub watch_folder_on: bool = false
+    /// `.None` is a folder of the app's own.
+    pub watch_folder: Option<str> = .None
+    pub clipboard_watching: bool = false
+    /// Service names, the first to be tried first. Those not listed follow in the app's own order.
+    pub service_order: Vec<str> = []
+}
+
+/// A value that is not accepted, with what is allowed instead.
+@derive(Eq, std.Show)
+pub struct NotAllowed {
+    pub setting: str
+    pub range: str
+}
+
+/// The words that the user sees.
+pub fn NotAllowed.words(n: NotAllowed) -> str {
+    "${n.setting} must be ${n.range}"
+}
+
+/// The settings in use. Every value in them is allowed.
+@derive(Eq)
+pub struct Settings {
+    priv values: SettingValues
+}
+
+/// Every setting at its first value.
+pub fn Settings.new() -> Settings {
+    Settings { values: SettingValues {} }
+}
+
+/// A copy of the values, to read or to change and hand to [[Settings.change]].
+pub fn Settings.values(s: Settings) -> SettingValues {
+    s.values.clone()
+}
+
+/// Takes the new values. If one is not allowed, nothing changes.
+pub fn Settings.change(mut s: Settings, move values: SettingValues) fails { NotAllowed } {
+    for refused in not_allowed(values) {
+        fail refused.clone()
+    }
+    s.values = values
+}
+
+/// Settings read from disk, and the values that were not allowed.
+pub struct RestoredSettings {
+    pub settings: Settings
+    pub rejected: Vec<NotAllowed>
+}
+
+/// Takes saved values. Each one that is not allowed gets its first value instead.
+pub fn Settings.restore(move values: SettingValues) -> RestoredSettings {
+    let first = SettingValues {}
+    let rejected = not_allowed(values)
+    for refused in rejected {
+        match refused.setting {
+            "download folder" => values.download_folder = .None,
+            "downloads at once" => values.downloads_at_once = first.downloads_at_once,
+            "downloads per host" => values.downloads_per_host = first.downloads_per_host,
+            "connections per file" => values.connections_per_file = first.connections_per_file,
+            "connections per host" => values.connections_per_host = first.connections_per_host,
+            "retries" => values.retries = first.retries,
+            "speed limit" => values.speed_limit = first.speed_limit,
+            "proxy host" | "proxy port" | "proxy user name" => values.proxy = .None,
+            "unpack folder" => values.unpack_folder = .None,
+            "unpacked size" => values.max_unpacked_bytes = first.max_unpacked_bytes,
+            "unpacked files" => values.max_unpacked_files = first.max_unpacked_files,
+            "watch folder" => values.watch_folder = .None,
+            _ => {
+                assert false
+            },
+        }
+    }
+    RestoredSettings { settings: Settings { values }, rejected }
+}
+
+fn not_allowed(v: SettingValues) -> Vec<NotAllowed> {
+    let out: Vec<NotAllowed> = []
+    check_folder(mut out, "download folder", v.download_folder)
+    check_number(mut out, "downloads at once", v.downloads_at_once, 1, 20)
+    check_number(mut out, "downloads per host", v.downloads_per_host, 0, 20)
+    check_number(mut out, "connections per file", v.connections_per_file, 1, 16)
+    check_number(mut out, "connections per host", v.connections_per_host, 0, 100)
+    check_number(mut out, "retries", v.retries, 0, 100)
+    if v.speed_limit != 0 && (v.speed_limit < 1024 || v.speed_limit > 10737418240) {
+        out.push(NotAllowed { setting: "speed limit", range: "0 for no limit, or from 1024 to 10737418240 bytes per second" })
+    }
+    if v.proxy is .Some(proxy) {
+        if !is_host(proxy.host) {
+            out.push(NotAllowed { setting: "proxy host", range: "a host name or address alone, without user name, password or port" })
+        }
+        check_number(mut out, "proxy port", proxy.port, 1, 65535)
+        if proxy.user is .Some(user) {
+            if user.is_empty() || user.contains(":") {
+                out.push(NotAllowed { setting: "proxy user name", range: "a name without a colon, or none" })
+            }
+        }
+    }
+    check_folder(mut out, "unpack folder", v.unpack_folder)
+    check_number(mut out, "unpacked size", v.max_unpacked_bytes, 1048576, 17592186044416)
+    check_number(mut out, "unpacked files", v.max_unpacked_files, 1, 1000000)
+    check_folder(mut out, "watch folder", v.watch_folder)
+    out
+}
+
+fn check_number(mut out: Vec<NotAllowed>, setting: str, value: u64, low: u64, high: u64) {
+    if value < low || value > high {
+        out.push(NotAllowed { setting: setting.clone(), range: "from $low to $high" })
+    }
+}
+
+/// Whether the folder can be written to is for the app to find out.
+fn check_folder(mut out: Vec<NotAllowed>, setting: str, folder: Option<str>) {
+    if folder is .Some(path) {
+        if !is_full_path(path) {
+            out.push(NotAllowed { setting: setting.clone(), range: "a full path, or none" })
+        }
+    }
+}
+
+fn is_full_path(path: str) -> bool {
+    // The second and third are Windows: `C:\` or `C:/`, and `\\server\share`.
+    path.starts_with("/")
+        || path.starts_with("\\\\")
+        || (path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\'))
+}
+
+fn is_host(host: str) -> bool {
+    if host.is_empty() { return false }
+    for bad in ["@", "/", " ", "\t", "\r", "\n", "?", "#"] {
+        if host.contains(bad) { return false }
+    }
+    if host.starts_with("[") { return host.ends_with("]") }
+    !host.contains(":")
+}

@@ -1,0 +1,289 @@
+/// Decides how one file is downloaded. Nothing here acts: [[Fetch.run]] carries out the commands.
+namespace bd.engine
+
+/// The most bytes that one read asks for, and so the most that are in memory for a connection.
+pub const READ_BYTES: u64 = 65_536
+
+/// How much is written between two flushes. After a crash at most this much is requested again.
+pub const FLUSH_BYTES: u64 = 8_388_608
+
+/// How many redirects in a row are followed.
+pub const MAX_REDIRECTS: u64 = 10
+
+/// What to do next. Each command is answered with one event, which [[Fetch.on]] turns into the next.
+@derive(Eq, Show)
+pub enum Fetch.Command {
+    /// Ask for the file at `url`. Each request needs its own permit: from `Gate.redirect` if the
+    /// server sent us here, or else from `Gate.permit`.
+    Request { url: str, redirected: bool, range: Transfer.Range }
+    /// Make an empty `.part` file. `wanted` is the name to use if the download has none yet.
+    Prepare { wanted: str }
+    /// Read the next part of the body.
+    Receive { max_bytes: u64 }
+    /// Write what was just received to the `.part` file, from byte `at`.
+    Write { at: u64 }
+    /// Flush what was written to the disk.
+    Flush
+    /// Give the complete `.part` file its final name.
+    Place
+    /// There is nothing more to do. The state of the download says how it ended.
+    Stop
+}
+
+/// What came of a command.
+pub enum Fetch.Event {
+    /// The gate gave no permit.
+    Refused { why: bd.consent.Refused }
+    Answered { head: Transfer.Head }
+    /// The `.part` file for `name` is open and empty.
+    Prepared { name: str }
+    /// The name is taken, and the user chose not to download the file then.
+    Skipped
+    Received { bytes: u64 }
+    /// The whole promised body has been read.
+    Ended
+    /// The request or the body failed.
+    Lost { error: Transfer.Error }
+    Written { bytes: u64 }
+    Flushed
+    /// Nothing written since the last flush counts.
+    FlushFailed { full: bool }
+    Placed { name: str }
+    /// The file could not be made, written or renamed.
+    DiskFailed { full: bool }
+    /// The caller wants to stop, and did not carry out the last command, which was `Request`, `Prepare`
+    /// or `Receive`. The download stays `Running`, for the caller to change.
+    Halted
+}
+
+/// What to do once everything that was written is flushed.
+@derive(Copy)
+enum AfterFlush {
+    Receive
+    Place
+    Retry
+    Halt
+    End { event: bd.model.Event }
+}
+
+/// How far a download is, as the user sees it.
+@derive(Copy, Eq, Show)
+pub struct Shown {
+    pub bytes: u64
+    /// From 0 to 100. `.None` while nobody knows how long the file is.
+    pub percent: Option<u64>
+}
+
+/// One download on one connection, while it runs.
+pub struct Fetch {
+    priv download: bd.model.Download
+    priv retries_left: u64
+    priv redirects: u64
+    /// The address of the last request.
+    priv url: str
+    /// Where the next byte of the file goes.
+    priv at: u64
+    /// The bytes before this one are flushed, and in the progress.
+    priv flushed: u64
+    /// Where the promised body ends, once known.
+    priv end: Option<u64>
+    priv after_flush: AfterFlush
+}
+
+/// `retries` is how often a request that failed for a temporary reason is made again.
+///
+/// It always starts the file from nothing. Continuing from the saved progress is P2E-203.
+pub fn Fetch.new(move download: bd.model.Download, retries: u64) -> Fetch
+    requires download.state == .{ phase: .Running, disabled: false } {
+    let url = download.link.url.clone()
+    Fetch { download, retries_left: retries, redirects: 0, url, at: 0, flushed: 0, end: .None, after_flush: .Receive }
+}
+
+/// The download as it has to be saved. Its progress has only flushed bytes.
+pub fn Fetch.download(f: Fetch) -> view bd.model.Download {
+    f.download
+}
+
+/// The download, once the command is `Stop`.
+pub fn Fetch.into_download(move f: Fetch) -> bd.model.Download {
+    let Fetch { download, .. } = move f
+    download
+}
+
+/// The bytes received so far, with those that are not flushed yet.
+pub fn Fetch.shown(f: Fetch) -> Shown {
+    let percent: Option<u64> = match f.download.link.size {
+        .Some(0) => .Some(100),
+        .Some(size) => .Some(f.at * 100 / size),
+        .None => .None,
+    }
+    Shown { bytes: f.at, percent }
+}
+
+/// The first command.
+pub fn Fetch.start(mut f: Fetch) -> Fetch.Command {
+    f.redirects = 0
+    f.url = f.download.link.url.clone()
+    f.request(false)
+}
+
+fn Fetch.request(f: Fetch, redirected: bool) -> Fetch.Command {
+    // A server that supports ranges shows it by answering 206.
+    .Request { url: f.url.clone(), redirected, range: .{ start: 0 } }
+}
+
+/// The next command, now that the last one came to `event`.
+pub fn Fetch.on(mut f: Fetch, event: Fetch.Event) -> Fetch.Command {
+    match event {
+        .Refused { .. } => f.end_with(.Fail { reason: .Connection }),
+        .Answered { head } => f.answered(head),
+        .Prepared { name } => {
+            f.download.file_name = .Some(name.clone())
+            .Receive { max_bytes: READ_BYTES }
+        },
+        .Skipped => f.end_with(.Pause { reason: .Skipped }),
+        .Received { bytes } => {
+            if f.end is .Some(end) {
+                // More than was promised, so this is not the file that was announced.
+                if bytes > end - f.at {
+                    return f.end_with(.Fail { reason: .Connection })
+                }
+            }
+            .Write { at: f.at }
+        },
+        .Written { bytes } => {
+            f.at += bytes
+            if f.at - f.flushed >= FLUSH_BYTES { f.flush_then(.Receive) } else { .Receive { max_bytes: READ_BYTES } }
+        },
+        .Ended => {
+            if f.at < (f.end ?? f.at) {
+                f.failed(.Incomplete, true)
+            } else {
+                f.flush_then(.Place)
+            }
+        },
+        .Lost { error } => f.lost(error),
+        .Flushed => {
+            f.download.progress.add(f.flushed, f.at)
+            f.flushed = f.at
+            f.proceed()
+        },
+        .FlushFailed { full } => {
+            f.at = f.flushed
+            match f.after_flush {
+                .Halt | .End { .. } => f.proceed(),
+                .Receive | .Place | .Retry => f.disk_failed(full),
+            }
+        },
+        .Placed { name } => {
+            f.download.file_name = .Some(name.clone())
+            f.download.link.size = .Some(f.at)
+            f.end_with(.Finish { checked: false })
+        },
+        .DiskFailed { full } => f.disk_failed(full),
+        .Halted => f.flush_then(.Halt),
+    }
+}
+
+fn Fetch.answered(mut f: Fetch, head: Transfer.Head) -> Fetch.Command {
+    if head.redirect(f.url) is .Some(target) {
+        return f.redirected(target, head.status)
+    }
+    // A server answers any range of an empty file with 416.
+    let empty = head.status == 416 && head.size() == .Some(0)
+    let end: Option<u64> = match head.status {
+        200 => head.size(),
+        206 => {
+            let .Some(range) = head.range() else { return f.end_with(.Fail { reason: .Connection }) }
+            if range.start != 0 {
+                return f.end_with(.Fail { reason: .Connection })
+            }
+            .Some(head.size() ?? range.end)
+        },
+        416 if empty => .Some(0),
+        404 | 410 => return f.end_with(.Fail { reason: .NotFound }),
+        _ => return f.end_with(.Fail { reason: .Server { status: head.status.to_u64() } }),
+    }
+    // The `.part` file starts empty, so what was there before no longer counts.
+    f.at = 0
+    f.flushed = 0
+    f.end = end
+    f.download.progress = bd.model.Progress.new()
+    f.download.link.size = head.size()
+    f.download.validator = head.validator()
+    f.download.resumable = .Some(head.status == 206)
+    .Prepare { wanted: choose_name(head.header("Content-Disposition"), f.download.link.name, f.url) }
+}
+
+fn Fetch.redirected(mut f: Fetch, target: str, status: u16) -> Fetch.Command {
+    if f.redirects == MAX_REDIRECTS {
+        return f.end_with(.Fail { reason: .Server { status: status.to_u64() } })
+    }
+    // The user chose a secure address, so nobody on the way may read or change the file.
+    if is_secure(f.url) && !is_secure(target) {
+        return f.end_with(.Fail { reason: .NotSecure })
+    }
+    f.redirects += 1
+    f.url = target.clone()
+    f.request(true)
+}
+
+fn is_secure(url: str) -> bool {
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    parsed.scheme == "https"
+}
+
+fn Fetch.lost(mut f: Fetch, error: Transfer.Error) -> Fetch.Command {
+    match error {
+        .Cancelled => f.flush_then(.Halt),
+        .Connect { .. } | .TimedOut | .Lost { .. } => f.failed(.Connection, true),
+        .Incomplete => f.failed(.Incomplete, true),
+        .Invalid { .. } | .BadResponse { .. } | .HandshakeRefused | .Tls { .. } => f.failed(.Connection, false),
+        .Proxy { .. } => f.failed(.Proxy, false),
+        .Certificate { .. } => f.failed(.Certificate, false),
+        .NoTls13 | .NotSecure => f.failed(.NotSecure, false),
+    }
+}
+
+/// Tries again if the failure is temporary and there are retries left.
+///
+/// It does so at once and from nothing. Waiting, and continuing from the last saved byte, are P2E-204.
+fn Fetch.failed(mut f: Fetch, reason: bd.model.FailReason, temporary: bool) -> Fetch.Command {
+    if temporary && f.retries_left > 0 {
+        f.retries_left -= 1
+        return f.flush_then(.Retry)
+    }
+    f.end_with(.Fail { reason })
+}
+
+fn Fetch.disk_failed(mut f: Fetch, full: bool) -> Fetch.Command {
+    f.end_with(if full { .Pause { reason: .DiskFull } } else { .Fail { reason: .CannotWrite } })
+}
+
+/// Ends the download with `event`, after saving what was written.
+fn Fetch.end_with(mut f: Fetch, event: bd.model.Event) -> Fetch.Command {
+    f.flush_then(.End { event })
+}
+
+fn Fetch.flush_then(mut f: Fetch, next: AfterFlush) -> Fetch.Command {
+    f.after_flush = next
+    if f.at > f.flushed { .Flush } else { f.proceed() }
+}
+
+fn Fetch.proceed(mut f: Fetch) -> Fetch.Command {
+    match f.after_flush {
+        .Receive => .Receive { max_bytes: READ_BYTES },
+        .Place => .Place,
+        .Retry => f.start(),
+        .Halt => .Stop,
+        .End { event } => {
+            // `new` made sure that it is running, and only this changes that, once.
+            f.download.apply(event) catch {
+                bd.model.Refused { .. } => {
+                    assert false
+                },
+            }
+            .Stop
+        },
+    }
+}

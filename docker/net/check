@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Builds main.blood with bd.net's native layer, and runs it against the fake host in containers.
+# Needs Blood 0.0.30, Clang, curl and Docker. Takes about half a minute.
+#   FAKEHOST_BIN  a bd.fakehost binary to use instead of building one with `blood`
+# It holds /tmp/fakehost.lock while the fake host is up, so do not hold that yourself.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+started=
+clean() {
+    [ -z "$started" ] || "$root/docker/fakehost/down" >/dev/null 2>&1 9>&- || :
+    rm -rf "$work"
+}
+trap clean EXIT
+
+# Blood downloads AWS-LC from anoma.ly. Where that is blocked, its GitHub release has the same archive.
+# The SHA-256 values are those that Blood pins in `tls.awslc`.
+case "$(uname -sm)" in
+    "Linux x86_64") arch=linux-x64 sum=eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597 ;;
+    "Linux aarch64") arch=linux-arm64 sum=8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699 ;;
+    *) arch= sum= ;;
+esac
+slot=${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}/native/$sum
+if [ -n "$arch" ] && [ ! -e "$slot" ]; then
+    curl -fsSL --proto '=https' --retry 3 -o "$work/awslc.tgz" \
+        "https://github.com/anomalyco/awslc/releases/download/v5.19.0-1/awslc-5.19.0-1-$arch.tar.gz"
+    echo "$sum  $work/awslc.tgz" | sha256sum -c --quiet -
+    mkdir "$work/awslc"
+    tar -xzf "$work/awslc.tgz" -C "$work/awslc" --strip-components=1 --no-same-owner
+    echo "$sum" > "$work/awslc/.archive-sha256"
+    mkdir -p -m 700 "$(dirname "$slot")"
+    chmod 700 "$work/awslc"
+    mv -T "$work/awslc" "$slot" 2>/dev/null || [ -e "$slot" ] # or another run was faster
+fi
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/ws/pkg" "$work/ws/app"
+for name in consent engine model net; do cp -r "$root/pkg/$name" "$work/ws/pkg/"; done
+cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
+cp "$here/package.lock" "$work/ws/"
+cat > "$work/ws/workspace.blood" <<'BLOOD'
+Workspace {
+    toolchain: "0.0.30"
+    members: ["app", "pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+(cd "$work/ws" && blood pkg fetch && blood lint app && blood build --dev bd.nettest.main -o "$work/nettest")
+
+exec 9>/tmp/fakehost.lock
+if command -v flock >/dev/null; then flock -w 900 9; fi
+started=1
+"$root/docker/fakehost/up" 9>&-
+# More threads than transfers at once.
+BLOOD_THREADS=8 timeout 90 "$work/nettest" "$root/docker/fakehost/.run/certs/ca.pem" "${FAKEHOST_HTTP_PORT:-18080}" 9>&-

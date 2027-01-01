@@ -1,0 +1,207 @@
+namespace bd.curl
+
+/// What curl said about a transfer that failed.
+struct Failure {
+    /// curl's own number (`CURLcode`).
+    code: i32
+    /// The proxy's answer to CONNECT, or 0 if there was none.
+    tunnel_status: i32
+    /// The TLS library's reason to refuse the certificate.
+    verify: i64
+    /// curl's number for what a SOCKS proxy said.
+    proxy: i64
+    text: str
+}
+
+/// How a request goes out. An error means different things on different routes.
+struct Route {
+    host: str
+    /// Whether the URL is `https`.
+    tls: bool
+    via: Option<bd.engine.Transfer.ProxyKind>
+}
+
+fn Failure.error(f: Failure, route: Route) -> bd.engine.Transfer.Error {
+    let numbers = if f.verify != 0 { " (verify ${f.verify})" } else if f.proxy != 0 { " (proxy ${f.proxy})" } else { "" }
+    let detail = "curl ${f.code}$numbers: ${without_host(f.text, route.host)}"
+    match f.code {
+        60 => .Certificate { detail },
+        35 => handshake_error(f.text, detail),
+        53 | 54 | 58 | 59 | 64 | 66 | 77 | 80 | 82 | 83 | 90 | 91 | 98 => .Tls { detail },
+        5 | 97 => .Proxy { detail },
+        6 | 7 => if route.via.is_some() { .Proxy { detail } } else { .Connect { detail } },
+        28 => .TimedOut,
+        18 => .Incomplete,
+        3 => .Invalid { detail },
+        // 1 is an answer without a head, and 23 a head that is too long for the shim.
+        1 | 8 | 23 => .BadResponse { detail },
+        _ => {
+            let no_tunnel = route.via == .Some(.Http) && route.tls && f.tunnel_status / 100 != 2
+            if no_tunnel { .Proxy { detail } } else { .Lost { detail } }
+        },
+    }
+}
+
+/// curl has one number for every failed handshake, so only the TLS library's text tells them apart.
+/// OpenSSL writes `unsupported protocol`, and AWS-LC `UNSUPPORTED_PROTOCOL`.
+fn handshake_error(text: str, detail: str) -> bd.engine.Transfer.Error {
+    let said = std.text.ascii_lower_str(text).replace("_", " ")
+    if said.contains("unsupported protocol") || said.contains("alert protocol version") {
+        return .NotSecure
+    }
+    if said.contains("reset by peer") || said.contains("ssl error syscall") {
+        return .Lost { detail: detail.clone() }
+    }
+    .Tls { detail: detail.clone() }
+}
+
+/// curl's text can name the server, which a detail must not.
+fn without_host(text: str, host: str) -> str {
+    let name = std.text.ascii_lower_str(host.replace("[", "").replace("]", ""))
+    if name.is_empty() {
+        return text.clone()
+    }
+    let lower = std.text.ascii_lower_str(text)
+    let out = ""
+    let at: u64 = 0
+    while (try lower.find_from(name, at)) is .Ok(found) {
+        out.push(text[at..found])
+        out.push("(host)")
+        at = found + name.len()
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// The address to ask for. A user name in it is left out: a layer sends only the headers it is given.
+fn address(url: str) -> str fails { bd.engine.Transfer.Error } {
+    let parsed = std.url.parse(url) catch { _ => fail .Invalid { detail: "bad address" } }
+    if parsed.userinfo.is_empty() {
+        return parsed.text
+    }
+    let start = parsed.scheme.len() + "://".len()
+    let rest = start + parsed.userinfo.len() + "@".len()
+    "${parsed.text[0..start]}${parsed.text[rest..parsed.text.len()]}"
+}
+
+/// The proxy for curl. `socks5h` makes the proxy look up names; `socks5` would do it on this device.
+fn proxy_url(proxy: bd.engine.Transfer.Proxy) -> str fails { bd.engine.Transfer.Error } {
+    let scheme = match proxy.kind {
+        .Http => "http",
+        .Socks5 => "socks5h",
+    }
+    for b in std.bytes.of_str(proxy.host) {
+        if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' && b != '_' && b != ':' {
+            fail .Invalid { detail: "bad proxy host" }
+        }
+    }
+    let colons = proxy.host.split(":").len() - 1
+    if proxy.host.is_empty() || colons == 1 {
+        fail .Invalid { detail: "bad proxy host" }
+    }
+    let host = if colons > 1 { "[${proxy.host}]" } else { proxy.host.clone() }
+    "$scheme://$host:${proxy.port}"
+}
+
+/// The headers in the shim's form, one on each line. The details do not name a header or its value.
+fn header_lines(request: bd.engine.Transfer.Request) -> str fails { bd.engine.Transfer.Error } {
+    let lines = ""
+    let accepts = false
+    for header in request.all_headers() {
+        if !is_token(header.name) {
+            fail .Invalid { detail: "bad header name" }
+        }
+        for b in std.bytes.of_str(header.value) {
+            if b == 0 || b == '\r' || b == '\n' {
+                fail .Invalid { detail: "bad header value" }
+            }
+        }
+        if std.text.eq_ignore_ascii_case(header.name, "Accept") {
+            accepts = true
+        }
+        // For curl, `Name:` means to leave the header out, and `Name;` to send it empty.
+        if header.value.trim().is_empty() {
+            lines.push("${header.name};\n")
+        } else {
+            lines.push("${header.name}: ${header.value}\n")
+        }
+    }
+    if !accepts {
+        lines.push("Accept:\n")
+    }
+    lines
+}
+
+/// Whether HTTP allows this as the name of a header.
+fn is_token(name: str) -> bool {
+    for b in std.bytes.of_str(name) {
+        let mark = "!#$%&'*+-.^_`|~".contains(std.text.from_utf8([b]) ?? " ")
+        if !std.text.is_ascii_alnum(b) && !mark {
+            return false
+        }
+    }
+    !name.is_empty()
+}
+
+/// Reads the status line and headers of one response.
+fn parse_head(bytes: [u8]) -> bd.engine.Transfer.Head fails { bd.engine.Transfer.Error } {
+    let status: Option<u16> = .None
+    let headers: Vec<bd.consent.Header> = []
+    let start: u64 = 0
+    for end in 0..bytes.len() {
+        if bytes[end] != '\n' {
+            continue
+        }
+        let line = decode(bytes[start..end])
+        start = end + 1
+        if status is .None {
+            status = .Some(parse_status(line)?)
+            continue
+        }
+        if line.trim().is_empty() {
+            break
+        }
+        if line.starts_with(" ") || line.starts_with("\t") {
+            // An old way to write a long value: it goes on in the next line.
+            if headers.len() > 0 {
+                let last = headers.len() - 1
+                headers[last].value = "${headers[last].value} ${line.trim()}"
+            }
+            continue
+        }
+        let colon = line.find(":") catch { NotFound {} => continue }
+        headers.push(bd.consent.Header { name: line[0..colon].trim(), value: line[colon + 1..line.len()].trim() })
+    }
+    let .Some(code) = status else { fail .BadResponse { detail: "no status line" } }
+    bd.engine.Transfer.Head { status: code, headers }
+}
+
+/// The number in `HTTP/1.1 206 Partial Content`.
+fn parse_status(line: str) -> u16 fails { bd.engine.Transfer.Error } {
+    let words = line.trim().split(" ")
+    if words.len() >= 2 && words[0].starts_with("HTTP/") && words[1].len() == 3 {
+        let code: Option<u64> = try std.num.parse_u64(words[1])
+        if code is .Some(n) {
+            return n.to_u16()
+        }
+    }
+    fail .BadResponse { detail: "bad status line" }
+}
+
+/// Some servers write names in Latin-1, where each byte is the character with that number.
+fn decode(bytes: [u8]) -> str {
+    std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => {
+            let utf8: Vec<u8> = []
+            for b in bytes {
+                if b < 0x80 {
+                    utf8.push(b)
+                } else {
+                    utf8.push(0xC0 | (b >> 6))
+                    utf8.push(0x80 | (b & 0x3F))
+                }
+            }
+            std.text.from_utf8(utf8) ?? ""
+        },
+    }
+}

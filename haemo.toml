@@ -6,11 +6,11 @@ layers = ["std.sys.MemFs"]
 
 [suites.transfers]
 world = "acceptance.steps.transfers.World"
-layers = ["std.sys.MemFs"]
+layers = ["std.sys.MemFs", "acceptance.steps.transfers.DiskSpace.Memory", "acceptance.steps.transfers.LimitedDisk"]
 
 [suites.queue]
 world = "acceptance.steps.queue.World"
 
 [suites.saved_state]
 world = "acceptance.steps.saved_state.World"
-layers = ["std.sys.MemFs"]
+layers = ["std.sys.MemFs", "acceptance.steps.saved_state.Device.Test"]

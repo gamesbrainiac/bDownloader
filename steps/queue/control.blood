@@ -1,0 +1,94 @@
+namespace acceptance.steps.queue
+
+/// More downloads wait behind the running ones, as the scenario speaks of waiting ones.
+///
+/// @given {int} running downloads
+pub fn running_downloads(mut w: World, running: u64) fails { haemo.Mismatch } {
+    w.run_and_queue(running, 2)
+    haemo.equal("running", w.ids_in(.Running).len(), running)?
+}
+
+/// @when the user pauses the queue
+pub fn pause_the_queue(mut w: World) {
+    w.ran = w.ids_in(.Running)
+    let _ = w.queue.pause_all()
+}
+
+/// @then all {int} downloads are paused, and the waiting downloads still wait
+pub fn all_pause(mut w: World, count: u64) fails { haemo.Mismatch } {
+    let paused = w.ids_in(.Paused { reason: .User })
+    haemo.equal("paused", paused.len(), count)?
+    haemo.is_true("they are the ones that ran", paused == w.ran)?
+    let started = w.queue.fill()
+    haemo.equal("waiting ones that start in the free places", started.len(), 0)?
+    haemo.equal("still waiting", w.ids_in(.Waiting).len(), 2)?
+    haemo.equal("running", w.ids_in(.Running).len(), 0)?
+}
+
+/// @when the user disables a waiting download
+pub fn disable_a_waiting_one(mut w: World) fails { haemo.Mismatch, NotFound } {
+    w.run_and_queue(1, 2)
+    let id = w.ids_in(.Waiting).get(0)?
+    w.subject = .Some(id)
+    let _ = w.queue.control([id], .Disable)
+    haemo.is_true("it is disabled", w.queue.get(id)?.state.disabled)?
+}
+
+/// @then the queue passes over it until it is enabled again
+pub fn passed_over(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = haemo.some("the disabled download", w.subject)?
+    w.finish_one()?
+    haemo.equal("running after the first finished", w.ids_in(.Running).len(), 1)?
+    haemo.is_true("the disabled one still waits", w.queue.get(id)?.state.phase == .Waiting)?
+    let _ = w.queue.control([id], .Enable)
+    w.finish_one()?
+    haemo.is_true("it runs once enabled", w.ids_in(.Running) == [id])?
+}
+
+/// @given a half-finished download
+pub fn half_finished(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let id = bd.model.DownloadId { n: 1 }
+    let d = bd.model.Download.new(id, bd.model.Link { url: "https://files.test/file.bin", size: .Some(1000), source: .User })
+    d.file_name = .Some("file.bin")
+    d.progress.add(0, 500)
+    w.queue.add(move d)
+    w.queue.fill()
+    w.files.insert("downloads/file.bin.part")
+    w.subject = .Some(id)
+    haemo.equal("bytes written", w.queue.get(id)?.progress.total(), 500)?
+}
+
+/// @when the user resets it
+pub fn reset_it(mut w: World) fails { haemo.Mismatch } {
+    let id = haemo.some("the download", w.subject)?
+    let changes = w.queue.reset([id], "downloads")
+    for path in changes.delete {
+        let _ = w.files.remove(path)
+    }
+}
+
+/// @then its `.part` file is deleted and it waits from the start
+pub fn deleted_and_waiting(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let id = haemo.some("the download", w.subject)?
+    haemo.is_false("the .part file is there", w.files.contains("downloads/file.bin.part"))?
+    haemo.is_true("it waits", w.queue.get(id)?.state.phase == .Waiting)?
+    haemo.equal("bytes written", w.queue.get(id)?.progress.total(), 0)?
+}
+
+/// @when the user chooses to stop after the running downloads
+pub fn stop_after_the_running(mut w: World) {
+    w.run_and_queue(2, 2)
+    w.ran = w.ids_in(.Running)
+    w.queue.stop_after_running()
+}
+
+/// @then they finish and no others start
+pub fn they_finish(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    haemo.equal("downloads that ran", w.ran.len(), 2)?
+    for id in w.ran {
+        haemo.is_true("nothing new starts", w.queue.apply(id, .Finish { checked: false })?.is_empty())?
+        haemo.is_true("it has finished", w.queue.get(id)?.state.phase == (bd.model.Phase.Finished { checked: false }))?
+    }
+    haemo.equal("running", w.ids_in(.Running).len(), 0)?
+    haemo.equal("still waiting", w.ids_in(.Waiting).len(), 2)?
+}

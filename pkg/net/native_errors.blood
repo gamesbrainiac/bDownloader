@@ -1,0 +1,65 @@
+namespace bd.net
+
+/// What the reactor says when the connection was closed properly before the promised end. It has no
+/// type of its own. The container test notices if a new Blood version changes the text.
+const EARLY_END: str = "unexpected EOF before response body completed"
+
+/// The error of a failed call, as docs/findings/tls.md classifies them. The details never hold a URL or
+/// a header, because Blood's texts for those can contain a login.
+fn error_of(error: http.ClientError) -> bd.engine.Transfer.Error {
+    match error {
+        .Request { kind, .. } => request_error(kind),
+        .Response { kind, .. } => match kind {
+            .Malformed { detail } => if detail == EARLY_END { .Incomplete } else { .BadResponse { detail: detail.clone() } },
+            .BodyTooLarge { .. } => .BadResponse { detail: "the response's head is too long" },
+            .Status | .Decode { .. } => .BadResponse { detail: "unexpected answer" },
+        },
+    }
+}
+
+fn request_error(kind: http.RequestError) -> bd.engine.Transfer.Error {
+    match kind {
+        .Cancelled => .Cancelled,
+        .Timeout { .. } => .TimedOut,
+        .Tls { kind: group, detail } => tls_error(group, detail),
+        .Connect { detail } => .Connect { detail: detail.clone() },
+        .Dns { .. } => .Connect { detail: "the host was not found" },
+        .Transport { detail } | .BodyRead { detail } => .Lost { detail: detail.clone() },
+        .InvalidUrl { .. } => .Invalid { detail: "the URL is not valid" },
+        .InvalidHeader { .. } => .Invalid { detail: "a header is not valid" },
+        .Insecure => .Invalid { detail: "http is not allowed" },
+        .PrivateAddress { .. } => .Invalid { detail: "the host is in a private network" },
+        .Downgrade { .. } | .BadRedirect { .. } | .TooManyRedirects { .. } => .BadResponse { detail: "unexpected redirect" },
+    }
+}
+
+/// `detail` is the shown `tls.Error`. The texts to compare it with are made from typed values, so that a
+/// renamed variant does not compile. Only the three errors that come in place of the `ServerHello`, and
+/// so before any certificate, may lead to `NoTls13` or `HandshakeRefused`.
+fn tls_error(group: http.TlsErrorKind, detail: str) -> bd.engine.Transfer.Error {
+    let at: tls.Phase = .ServerHello
+    if detail == std.text.show(tls.Error.Alert { code: 70, at })
+        || detail == std.text.show(tls.Error.Protocol { rule: .VersionDowngrade, at }) {
+        return .NoTls13
+    }
+    if detail == std.text.show(tls.Error.Alert { code: 40, at }) {
+        return .HandshakeRefused
+    }
+    match group {
+        .Closed => .Lost { detail: detail.clone() },
+        // The server can also send alerts of these groups, about a certificate that it wants from us.
+        .Expired | .UnknownCa | .HostnameMismatch | .BadCert => if is_alert(detail) {
+            .Tls { detail: detail.clone() }
+        } else {
+            .Certificate { detail: detail.clone() }
+        },
+        .Disabled | .Handshake | .Protocol => .Tls { detail: detail.clone() },
+    }
+}
+
+/// Whether this is a shown `tls.Error.Alert` with any code.
+fn is_alert(detail: str) -> bool {
+    let sample = std.text.show(tls.Error.Alert { code: 0, at: .ServerHello })
+    let name = sample.split(" ")[0]
+    detail.starts_with("$name ")
+}
