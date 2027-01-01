@@ -1,10 +1,11 @@
 Package {
     name: "bd.preview"
-    caps: [.Env, .Scheduler, .Stdio]
+    caps: [.Env, .Fs, .Process, .Scheduler, .Stdio]
     entry: "bd.preview.main"
     deps: [
         Dep { name: "bd.window", caps: [] }
         Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.desktop", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
     ]
 }

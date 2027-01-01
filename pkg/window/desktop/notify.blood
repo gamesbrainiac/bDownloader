@@ -1,0 +1,107 @@
+/// Notifications of [[Event]]s, and the window's messages where the system has none.
+namespace bd.window.desktop
+
+const TITLE: str = "bDownloader"
+
+/// What the identifiers of our notifications start with. A later one of a kind takes the place of the last.
+const OURS: str = "bd-"
+
+/// Tells the user of these events, many as one notification. The notification may be seen on a locked
+/// screen, so it holds names only if `names`. Without notifications the window says it, with names.
+pub fn notify(events: [Event], names: bool) -> Vec<bd.window.Msg> needs { ui.desktop.Host } {
+    if events.is_empty() { return [] }
+    let note = ui.desktop.Notification {
+        title: TITLE.clone(),
+        body: words(events, names),
+        identifier: .Some("$OURS${kind(events)}"),
+    }
+    try {
+        ui.desktop.notify(note)?
+        []
+    } catch {
+        ui.desktop.Error.Unsupported
+            | ui.desktop.Error.InvalidUrl { .. }
+            | ui.desktop.Error.InvalidInput { .. }
+            | ui.desktop.Error.Failed { .. } => [.Say { text: words(events, true) }],
+    }
+}
+
+/// The messages for the notifications that the user has clicked since the last call.
+pub fn clicked() -> Vec<bd.window.Msg> needs { ui.desktop.Host } {
+    let ours = false
+    loop {
+        let next: Option<str> = try { ui.desktop.poll_notification_click()? } catch {
+            ui.desktop.Error.Unsupported
+                | ui.desktop.Error.InvalidUrl { .. }
+                | ui.desktop.Error.InvalidInput { .. }
+                | ui.desktop.Error.Failed { .. } => .None,
+        }
+        let .Some(identifier) = next else { break }
+        if identifier.starts_with(OURS) { ours = true }
+    }
+    // All that we tell of is seen in the downloads: the files, and the questions under every view.
+    if ours { [.Open { tab: .Downloads }] } else { [] }
+}
+
+fn group(e: Event) -> u64 {
+    match e {
+        .Finished { .. } => 0,
+        .PackageFinished { .. } => 1,
+        .AllFinished => 2,
+        .Failed { .. } => 3,
+        .Captcha { .. } => 4,
+        .Password { .. } => 5,
+    }
+}
+
+const KINDS: [str; 6] = ["finished", "finished", "finished", "failed", "question", "question"]
+
+fn kind(events: [Event]) -> str {
+    let first = KINDS[group(events[0])]
+    for e in events {
+        if KINDS[group(e)] != first { return "several" }
+    }
+    first.clone()
+}
+
+/// A sentence for each kind of event. One event of its kind is named, if `names`.
+fn words(events: [Event], names: bool) -> str {
+    let sentences: Vec<str> = []
+    for g in 0..KINDS.len() {
+        let count: u64 = 0
+        let first: u64 = 0
+        for i in 0..events.len() {
+            if group(events[i]) != g { continue }
+            if count == 0 { first = i }
+            count += 1
+        }
+        if count == 0 { continue }
+        let one: Option<str> = if names && events.len() == 1 { named(events[first]) } else { .None }
+        sentences.push(one ?? counted(events[first], count))
+    }
+    std.text.join(sentences, " ")
+}
+
+fn counted(e: Event, n: u64) -> str {
+    match e {
+        .Finished { .. } => if n == 1 { "A download is finished." } else { "$n downloads are finished." },
+        .PackageFinished { .. } => if n == 1 { "A package is finished." } else { "$n packages are finished." },
+        .AllFinished => "All downloads are finished.",
+        .Failed { .. } => if n == 1 { "A download failed." } else { "$n downloads failed." },
+        .Captcha { .. } => "A captcha waits for your answer.",
+        .Password { .. } => if n == 1 { "An archive needs a password." } else { "$n archives need a password." },
+    }
+}
+
+/// The sentence with the name, unless there is none to say.
+fn named(e: Event) -> Option<str> {
+    let (empty, words) = match e {
+        .Finished { name } => (name.is_empty(), "$name is finished."),
+        .PackageFinished { name } => (name.is_empty(), "The package $name is finished."),
+        .AllFinished => return .None,
+        .Failed { name } => (name.is_empty(), "$name failed."),
+        .Captcha { host } => (host.is_empty(), "A captcha from $host waits for your answer."),
+        .Password { archive } => (archive.is_empty(), "$archive needs a password."),
+    }
+    if empty { .None } else { .Some(move words) }
+}

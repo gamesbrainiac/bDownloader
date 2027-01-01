@@ -145,6 +145,45 @@ test "the same holds where a view has nothing to show" {
     none(check_places(empty_places(), false, ""))
 }
 
+/// The places and dialogs that have a button for a file window, where the system has them.
+fn choosing_places() -> Vec<str> {
+    let all: Vec<str> = []
+    for place in [
+        "Settings, button;Folders, button",
+        "Settings, button;Unpacking, button",
+        "Settings, button;Links, button",
+        "Import, button",
+        "Link grabber, button;Add links, button",
+        "Plugins, button;Add a plugin, button",
+    ] {
+        all.push(place.clone())
+    }
+    all
+}
+
+test "the same holds with the buttons for file windows" {
+    let found: Vec<str> = []
+    for place in choosing_places() {
+        let w = try go(full(), place.split(";").view_of())
+        let .Ok(w) = move w else {
+            found.push("$place: not reached")
+            continue
+        }
+        let w = w
+        w.state.dialogs = true
+        w.refresh()
+        if !w.says("Choose") { found.push("$place: no button") }
+        for p in problems(mut w) { found.push("$place: $p") }
+    }
+    none(found)
+}
+
+test "a message takes no control's place" {
+    let w = go(full(), ["Downloads, button"])?
+    w.send(.Say { text: "A download is finished." })
+    none(problems(mut w))
+}
+
 test "the same holds with our own title bar" {
     let w = bd.window.TestWindow.open_framed(full(), ui.WaylandFrame { app_draws: true })
     none(problems(mut w))

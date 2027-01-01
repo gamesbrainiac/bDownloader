@@ -37,6 +37,8 @@ pub struct Look {
     pub colours: Colours
     /// The size of the view, which is the window without its bars.
     pub room: ui.Size
+    /// Whether the system has file windows.
+    pub dialogs: bool = false
 }
 
 pub fn Look.new(theme: ui.tokens.Theme, room: ui.Size) -> Look {

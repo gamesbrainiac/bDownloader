@@ -1,0 +1,85 @@
+/// What the part needs of the computer beyond `ui.desktop`: whether there are file windows, and `xdg-open`,
+/// which is Linux's way to open a page or a folder.
+namespace bd.window.desktop
+
+pub service System {
+    /// Whether the system has file windows, which Linux has not.
+    fn has_dialogs() -> bool
+    /// Whether this path is a folder that exists, or a link to one.
+    fn is_folder(path: str) -> bool
+    /// Starts `xdg-open` with this page or folder and does not wait for it. False if it did not start.
+    fn start(target: str) -> bool
+    /// The targets whose `xdg-open` has ended in an error since the last call.
+    fn failed() -> Vec<str>
+}
+
+/// An `xdg-open` that has not ended yet.
+struct Opening {
+    target: str
+    child: std.sys.IoChild
+}
+
+pub layer System.Live: System needs { std.sys.Process, std.sys.Fs } {
+    let openings: Shared<Mutex<Vec<Opening>>> = Shared.new_mutex([])
+    defer let_go(move openings)
+
+    fn has_dialogs() -> bool {
+        !(std.os.target() is .Linux)
+    }
+
+    fn is_folder(path: str) -> bool {
+        // `stat` does not follow a link, but the folder's own entry `.` is behind it.
+        (try std.sys.Fs.stat("$path/.")) is .Ok(stat) && stat.kind == .Dir
+    }
+
+    fn start(target: str) -> bool {
+        let command = std.sys.command("xdg-open")
+        std.sys.arg(mut command, target)
+        // Detached and without pipes, so that a browser that it starts is on its own.
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+        let child = std.sys.spawn_io(command, options) catch { std.sys.IoError { .. } => return false }
+        openings.with_mutex { mut all => all.push(Opening { target: target.clone(), child }) }
+        true
+    }
+
+    fn failed() -> Vec<str> {
+        openings.with_mutex { mut all =>
+            let bad: Vec<str> = []
+            let i: u64 = 0
+            while i < all.len() {
+                let ended: Option<std.sys.Exit> = all[i].child.try_wait() catch { std.sys.IoError { .. } => .Some(.Unknown) }
+                let .Some(exit) = ended else {
+                    i += 1
+                    continue
+                }
+                let Opening { target, child } = all.swap_remove(i) catch { std.NotFound {} => break }
+                if exit != .Code(0) { bad.push(move target) }
+                leave(move child)
+            }
+            bad
+        }
+    }
+}
+
+/// Gives up a child without ending it.
+fn leave(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match child.detach() {
+        .Ok(_) => {},
+        // Only on Windows, for a child that was started otherwise.
+        .Err(e) => {
+            let std.sys.IoDetachError { child: same, .. } = move e
+            // It cannot be told to go on, so it is waited for. How it ended does not matter.
+            let _ = same.wait() catch { std.sys.IoError { .. } => std.sys.Exit.Unknown }
+        },
+    }
+}
+
+/// When the app ends: what still runs goes on, such as a browser that the app started.
+fn let_go(move openings: Shared<Mutex<Vec<Opening>>>) needs { std.sys.Process } {
+    Shared.release_mutex_with(move openings) { move all =>
+        for opening in move all {
+            let Opening { child, .. } = move opening
+            leave(move child)
+        }
+    }
+}
