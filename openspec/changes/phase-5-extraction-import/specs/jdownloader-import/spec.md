@@ -5,7 +5,7 @@ The app SHALL read a JDownloader folder without changing it.
 
 #### Scenario: Usual place
 - **GIVEN** JDownloader in its usual folder
-- **WHEN** the user opens the import
+- **WHEN** the import looks for a JDownloader folder
 - **THEN** that folder is suggested
 
 #### Scenario: Folder is not changed
@@ -39,15 +39,21 @@ The import SHALL take over the lists and the settings that bDownloader has too.
 - **WHEN** it is imported
 - **THEN** it starts again from the beginning, and the app says so before the import
 
+#### Scenario: Nothing starts by itself
+- **GIVEN** automatic start is on, and JDownloader has an unfinished download and a link in its link grabber
+- **WHEN** they are imported
+- **THEN** both wait in the list until the user starts them
+
 #### Scenario: Settings
 - **GIVEN** a download folder, a speed limit and a limit of 5 downloads at once
 - **WHEN** they are imported
 - **THEN** bDownloader has the same values
 
 #### Scenario: Accounts
-- **GIVEN** JDownloader has two accounts
+- **GIVEN** a JDownloader folder with an account file
 - **WHEN** the import is shown
 - **THEN** it says that accounts are not imported and have to be added again
+- **AND** the account file was not opened
 
 ### Requirement: The user decides
 Nothing SHALL be imported before the user has seen what would change and agreed.

@@ -1,0 +1,105 @@
+namespace acceptance.steps.jdownloader_import
+
+/// A folder with a download list, a link grabber list and settings.
+pub fn full_cfg_files() -> Vec<(str, Vec<u8>)> fails { zip.Error } {
+    let grabbed = list_zip([
+        ("00", package_json("Made Up Grabber", "/data/dl/Made Up Grabber")),
+        ("00_00", "{\"uid\":31,\"enabled\":true,\"downloadLink\":${link_json("grab.zip", 4096, 0)}}"),
+        ("extraInfo", EXTRA_JSON),
+    ])?
+    let files = cfg_files()?
+    files.push(("linkcollector3.zip", grabbed))
+    files
+}
+
+/// @when a folder was read
+pub fn a_folder_was_read(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    put_folder(JD, full_cfg_files()?)?
+    w.open(JD)?
+}
+
+/// @then the app shows the number of packages and links, the settings, and everything it cannot import
+pub fn the_app_shows_the_numbers_settings_and_the_rest(mut w: World) fails { haemo.Mismatch } {
+    let .Some(preview) = w.preview else { fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" } }
+    haemo.equal("packages", preview.packages, 3)?
+    haemo.equal("links", preview.links, 6)?
+    let settings = [change.words() for change in preview.settings]
+    haemo.equal("the settings", settings, [
+        "download folder: the usual folder -> /data/dl",
+        "downloads at once: 3 -> 5",
+        "speed limit: no limit -> 2048000 bytes per second",
+    ])?
+    haemo.equal("what it cannot import", w.said, [
+        "1 half-finished download starts again from the beginning.",
+        "Unfinished downloads that wait until you start them: 2.",
+        "Accounts are not imported. Add them again.",
+        "Archive passwords are not imported.",
+        "Settings for unpacking and the watch folder are not imported.",
+        "The proxy is not imported. bDownloader connects directly, showing your own address, until you set a proxy.",
+    ])?
+}
+
+/// @when the user cancels at the preview
+pub fn the_user_cancels_at_the_preview(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder(JD, full_cfg_files()?)?
+    w.open(JD)?
+    let .Some(preview) = w.preview.take() else { fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" } }
+    preview.cancel()
+}
+
+/// @then bDownloader is as it was
+pub fn bdownloader_is_as_it_was(mut w: World) fails { haemo.Mismatch } {
+    let before = World.new()
+    haemo.equal("packages", w.packages.len(), before.packages.len())?
+    haemo.equal("downloads", w.downloads.len(), before.downloads.len())?
+    haemo.is_true("the settings are the same", w.settings == before.settings)?
+    haemo.equal("links in the grabber", w.grabber.len(), before.grabber.len())?
+}
+
+/// The newest list is cut in half, as a crash leaves it.
+///
+/// @given the newest list is damaged and an older one is not
+pub fn the_newest_list_is_damaged(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    let older = download_list()?
+    let newest = older.slice(0, older.len() / 2)
+    put_folder(JD, [("downloadList2.zip", older), ("downloadList3.zip", newest)])?
+    let cut = std.sys.Fs.read("$JD/cfg/downloadList3.zip")?
+    let opened = try zip.Archive.from_bytes(cut.view_of())
+    haemo.is_true("the newest list does not open", opened.is_err())?
+    haemo.equal("entries that the older one has", zip.Archive.from_bytes(std.sys.Fs.read("$JD/cfg/downloadList2.zip")?.view_of())?.entries().len(), 8)?
+}
+
+/// @when the folder is read
+pub fn the_folder_is_read(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.open(JD)?
+}
+
+/// @then the older one is used, and the preview says so
+pub fn the_older_one_is_used(mut w: World) fails { haemo.Mismatch } {
+    let .Some(preview) = w.preview else { fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" } }
+    haemo.equal("links from the older list", preview.links, 5)?
+    haemo.is_true("the preview says which was used", w.said.contains("downloadList3.zip is damaged or too large, so downloadList2.zip is used."))?
+}
+
+/// @given a list that was imported before
+pub fn a_list_that_was_imported_before(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder(JD, cfg_files()?)?
+    w.open(JD)?
+    w.agree()?
+    haemo.equal("downloads after the first import", w.downloads.len(), 5)?
+}
+
+/// @when it is imported again
+pub fn it_is_imported_again(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    w.open(JD)?
+    w.agree()?
+}
+
+/// @then links that are already there are not added again
+pub fn links_are_not_added_again(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("links in the list after both imports", w.downloads.len(), 5)?
+    for d in w.downloads {
+        let copies = w.downloads.filter { other => other.link.url == d.link.url }
+        haemo.equal("times that ${d.link.url} is in the list", copies.len(), 1)?
+    }
+}

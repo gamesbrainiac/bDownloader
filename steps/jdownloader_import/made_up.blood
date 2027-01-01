@@ -1,0 +1,61 @@
+// A made-up JDownloader folder, with the files and fields that
+// docs/protocols/jdownloader-files.md lists. Nothing in it is from a real person.
+namespace acceptance.steps.jdownloader_import
+
+/// A zip of JSON entries, written as JDownloader writes its lists.
+pub fn list_zip(entries: Vec<(str, str)>) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    for (name, json) in entries {
+        archive.put(name, std.bytes.of_str(json).view_of(), .Deflated)?
+    }
+    archive.to_bytes()
+}
+
+pub fn package_json(name: str, folder: str) -> str {
+    "{\"uid\":1,\"name\":\"$name\",\"downloadFolder\":\"$folder\",\"properties\":{},\"links\":[]}"
+}
+
+/// A finished link unless `current` is less than `size`.
+pub fn link_json(name: str, size: u64, current: u64) -> str {
+    let state = if current == size { "\"FINISHED\"" } else { "null" }
+    "{\"uid\":11,\"name\":\"$name\",\"url\":\"http://files.test/$name\",\"host\":\"files.test\",\"size\":$size,\"current\":$current,\"enabled\":true,\"finalLinkState\":$state,\"properties\":{}}"
+}
+
+pub const EXTRA_JSON: str = "{\"rootPath\":\"/home/user/jd2\",\"timeStamp\":1700000000000}"
+
+/// Two packages and five links: three finished, one half-finished and one not started.
+pub fn download_list() -> Vec<u8> fails { zip.Error } {
+    list_zip([
+        ("00", package_json("Made Up One", "/data/dl/Made Up One")),
+        ("00_00", link_json("ok.zip", 4096, 4096)),
+        ("00_01", link_json("slow.zip", 3000000, 1500000)),
+        ("00_02", link_json("done.zip", 4096, 4096)),
+        ("01", package_json("Made Up Two", "/data/other/Made Up Two")),
+        ("01_00", link_json("later.zip", 4096, 0)),
+        ("01_01", link_json("off.zip", 4096, 4096)),
+        ("extraInfo", EXTRA_JSON),
+    ])?
+}
+
+pub const GENERAL_SETTINGS: str = "org.jdownloader.settings.GeneralSettings.json"
+
+pub const ACCOUNT_FILE: str = "org.jdownloader.settings.AccountSettings.accounts.ejs"
+
+pub const GENERAL_JSON: str = "{\"defaultdownloadfolder\":\"/data/dl\",\"maxsimultanedownloads\":5,\"downloadspeedlimit\":2048000,\"downloadspeedlimitenabled\":true}"
+
+/// The files of the made-up folder's `cfg`, each with its bytes.
+pub fn cfg_files() -> Vec<(str, Vec<u8>)> fails { zip.Error } {
+    [
+        (ACCOUNT_FILE, Vec.filled(16, 165)),
+        ("downloadList2.zip", download_list()?),
+        (GENERAL_SETTINGS, std.bytes.of_str(GENERAL_JSON)),
+    ]
+}
+
+/// Puts these files into `folder/cfg`.
+pub fn put_folder(folder: str, files: Vec<(str, Vec<u8>)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$folder/cfg")?
+    for (name, bytes) in files {
+        std.sys.Fs.write("$folder/cfg/$name", bytes)?
+    }
+}

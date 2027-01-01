@@ -1,10 +1,66 @@
 namespace acceptance.steps.jdownloader_import
 
-/// The state shared by the steps of the jdownloader_import suite.
+/// The user's home folder in every scenario.
+pub const HOME: str = "/home/user"
+
+/// Where the made-up JDownloader is.
+pub const JD: str = "/home/user/jd2"
+
+/// Where the app puts downloads when no folder is set.
+pub const USUAL_FOLDER: str = "/home/user/Downloads"
+
+/// The state shared by the steps of the jdownloader_import suite: what bDownloader has, and what
+/// the import has shown.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub packages: Vec<bd.model.Package>
+    pub downloads: Vec<bd.model.Download>
+    pub settings: bd.model.Settings
+    pub grabber: bd.grabber.Grabber
+    /// The folder that the import suggests.
+    pub suggested: Option<str>
+    pub preview: Option<bd.importer.Preview>
+    /// What the preview says in words about what is not taken over.
+    pub said: Vec<str>
+    /// What the user was told when the folder was not read.
+    pub refusal: str
+}
 
 pub fn World.new() -> World {
-    World {}
+    World {
+        packages: [],
+        downloads: [],
+        settings: bd.model.Settings.new(),
+        grabber: bd.grabber.Grabber.new(),
+        suggested: .None,
+        preview: .None,
+        said: [],
+        refusal: "",
+    }
+}
+
+/// Reads the folder, as when the user starts an import. What is shown or said is kept.
+pub fn World.open(mut w: World, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = try { bd.importer.read_folder(folder)? } catch {
+        bd.importer.CloseFirst { .. } => {
+            w.refusal = bd.importer.CloseFirst {}.words()
+            return
+        },
+        bd.importer.NotJDownloader { folder: other, looked_for } => {
+            w.refusal = bd.importer.NotJDownloader { folder: other.clone(), looked_for: looked_for.clone() }.words()
+            return
+        },
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    let preview = bd.importer.preview(found, w.downloads, w.settings, w.grabber)
+    w.said = [note.words() for note in preview.notes]
+    w.preview = .Some(preview)
+}
+
+/// The user agrees to what the preview shows.
+pub fn World.agree(mut w: World) fails { haemo.Mismatch } {
+    let .Some(preview) = w.preview.take() else {
+        fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" }
+    }
+    preview.agree(mut w.packages, mut w.downloads, mut w.settings, mut w.grabber, USUAL_FOLDER)
 }

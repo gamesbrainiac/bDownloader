@@ -1,2 +1,12 @@
-// Reads JDownloader's settings and lists. Changes nothing itself.
+// Takes over from a JDownloader folder. It changes nothing there, and nothing in bDownloader before
+// the user agrees:
+//
+//   1. [[read_folder]] reads the files that the import knows, and gives a [[Found]].
+//   2. [[preview]] says what would change, for a view to draw.
+//   3. [[Preview.agree]] makes the changes, or [[Preview.cancel]] drops them.
+//
+// Nothing that is imported starts until the user starts it, and no password is taken over.
+//
+// What JDownloader writes is described in docs/protocols/jdownloader-files.md. Its names are all in
+// mapping.blood.
 namespace bd.importer
