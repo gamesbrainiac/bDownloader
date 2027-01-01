@@ -33,6 +33,12 @@ only; macOS and Linux arm64 were not tried. Each page says how to run it again a
   check runs before anything that builds or runs Blood code.
 - Nothing inside one process stops an endless loop or survives a trap. Plugins run in a worker process.
 
+## Plugins as WebAssembly files ([full](findings/wasm.md))
+- A `bd.plugin` plugin builds to one file without imports. WAMR's classic interpreter runs it from Blood, and
+  stops loops, memory use and bad files. A page of 100 KB takes 15 ms. Tried on Linux x86-64 only.
+- Plugin files must be built without SIMD. WAMR's memory limit does not cover what a module declares, so check that.
+- `blood check` refuses `bd.plugin` as a package from Git, because it also holds the app's half. Split it.
+
 ## Windows ([full](findings/windows.md))
 - Seen in one run on a GitHub runner: windows, TLS 1.3, files, locks and worker processes work, and so do the
   unit tests of every package that had code, except `bd.curl`.

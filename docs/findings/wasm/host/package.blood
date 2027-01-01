@@ -1,0 +1,10 @@
+Package {
+    name: "trial_host"
+    entry: "trial_host.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "trial_engine", caps: [], allow_ffi: true }
+    ]
+}
