@@ -1,2 +1,229 @@
-// Scripted file host for tests. Never shipped.
+/// The plugin for the scripted file host of apps/fakehost, for tests only: no release has it. It reads the
+/// host's pages, waits, limits, captchas and accounts. docker/fakehost/README.md lists them.
 namespace bd.plugins.fakehost
+
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "fakehost"
+    name: "Fake host"
+    links: ["fakehost.test"]
+    hosts: ["fakehost.test"]
+    sign_in: [.Form {
+        fields: [
+            bd.plugin.SignInField { secret: "username", label: "User name", hidden: false },
+            bd.plugin.SignInField { secret: "password", label: "Password" },
+        ]
+    }]
+    plain_http: true
+}
+
+/// Where signing in and checking an account go. A download uses the host of its link.
+const SITE: str = "https://fakehost.test"
+
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.task {
+        .Download { url } => download(call, url),
+        .SignIn => sign_in(call),
+        .CheckAccount => check(call),
+        .ListHosts => .Failed { reason: .NotSupported { message: "the fake host is not a service" } },
+    }
+}
+
+/// What a free download remembers between steps.
+@derive(std.Json)
+struct Free {
+    /// Where the answer is sent.
+    action: str
+    ticket: str
+    /// `text`, `point`, `none`, or a kind that the app cannot show.
+    captcha: str
+    picture: str
+    /// The captcha ran out and the host is asked for a new one, which is not a wrong answer.
+    renewing: bool = false
+}
+
+fn ask(url: str, then: str) -> bd.plugin.Step {
+    .Ask { request: bd.plugin.Request { url: url.clone() }, then: then.clone() }
+}
+
+fn download(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
+    match call.event {
+        // With an account, the host says first whether the session still works: without one, its pages look
+        // as they do to anyone.
+        .Start => if call.has("password") { ask(resolve(url, "/api/account"), "account") } else { ask(url, "page") },
+        .Answered { answer } => match call.then {
+            "account" => if answer.status == 401 { .Failed { reason: .SessionEnded } } else { ask(url, "page") },
+            "page" => page(answer),
+            before => ticket(answer, before),
+        },
+        .Waited => {
+            let .Some(free) = recall(call.then) else { return lost() }
+            challenge(free, false)
+        },
+        .Typed { text } => send(call.then, [bd.plugin.text("answer", text)], false),
+        .Clicked { x, y } => send(call.then, [bd.plugin.text("x", "$x"), bd.plugin.text("y", "$y")], false),
+        // Without an answer the host gives a new captcha.
+        .CaptchaExpired => send(call.then, [], true),
+    }
+}
+
+/// The file's own page.
+fn page(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status == 404 { return .Failed { reason: .Gone } }
+    if answer.body.contains("class=\"signed-out\"") { return .Failed { reason: .SessionEnded } }
+    if answer.body.contains("class=\"expired\"") { return .Failed { reason: .AccountExpired } }
+    if answer.body.contains("class=\"traffic\"") { return .Failed { reason: .TrafficUsedUp { seconds: .None } } }
+    if attribute(answer.body, "<a class=\"download\" href=\"") is .Some(href) { return ready(resolve(answer.url, href), .None) }
+    let .Some(href) = attribute(answer.body, "<a class=\"free\" href=\"") else { return out_of_date("the download link") }
+    ask(resolve(answer.url, href), "free")
+}
+
+/// What follows `Free download`, and what follows the ticket sent with or without a captcha's answer. `before`
+/// is the `then` that the request was made with.
+fn ticket(answer: bd.plugin.Answer, before: str) -> bd.plugin.Step {
+    if attribute(answer.body, "<a class=\"download\" href=\"") is .Some(href) { return ready(resolve(answer.url, href), .Some(1)) }
+    if between(answer.body, "<span class=\"limit-seconds\">", "<") is .Some(left) {
+        return .Failed { reason: .Limit { seconds: number(left) } }
+    }
+    if answer.body.contains("class=\"no-ticket\"") { return .Failed { reason: .TryLater { message: "the download has to start again" } } }
+    let .Some(wait) = number(between(answer.body, "<span class=\"wait\">", "<") ?? "") else { return out_of_date("the waiting time") }
+    let .Some(action) = attribute(answer.body, "<form action=\"") else { return out_of_date("the form") }
+    let .Some(name) = attribute(answer.body, "name=\"ticket\" value=\"") else { return out_of_date("the ticket") }
+    let free = Free {
+        action: resolve(answer.url, action),
+        ticket: name,
+        captcha: attribute(answer.body, "data-kind=\"") ?? "none",
+        picture: resolve(answer.url, attribute(answer.body, "<img src=\"") ?? ""),
+    }
+    if wait > 0 { return .Wait { seconds: wait, then: std.json.encode(free) } }
+    let renewed = if recall(before) is .Some(old) { old.renewing } else { false }
+    challenge(free, answer.body.contains("class=\"captcha-wrong\"") && !renewed)
+}
+
+/// Once the wait is over: the captcha, if there is one.
+fn challenge(free: Free, wrong: bool) -> bd.plugin.Step {
+    let kind: bd.plugin.CaptchaKind = match free.captcha {
+        "none" => return send(std.json.encode(free), [], false),
+        "text" => .Text,
+        "point" => .Click,
+        _ => return .Failed { reason: .CaptchaNotSupported },
+    }
+    .Captcha {
+        picture: bd.plugin.Request { url: free.picture.clone() },
+        kind,
+        wrong,
+        seconds: .None,
+        then: std.json.encode(free),
+    }
+}
+
+/// Sends the ticket with the user's answer.
+fn send(then: str, answer: Vec<bd.plugin.Field>, renewing: bool) -> bd.plugin.Step {
+    let .Some(free) = recall(then) else { return lost() }
+    let fields: Vec<bd.plugin.Field> = [bd.plugin.text("ticket", free.ticket)]
+    for field in answer { fields.push(field.clone()) }
+    let url = free.action.clone()
+    free.renewing = renewing
+    .Ask { request: bd.plugin.Request { url, body: .Form { fields } }, then: std.json.encode(free) }
+}
+
+fn recall(then: str) -> Option<Free> {
+    let found: Option<Free> = try std.json.decode<Free>(then)
+    found
+}
+
+fn lost() -> bd.plugin.Step { out_of_date("what the last step remembered") }
+
+/// A direct link has the file's size and name at its end: `/dl/<token>/<size>/<name>`.
+fn ready(url: str, connections: Option<u64>) -> bd.plugin.Step {
+    let path = url.split("?")[0].split("/")
+    if path.len() < 3 { return out_of_date("the direct link") }
+    .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url: url.clone() },
+            name: .Some(path[path.len() - 1].clone()),
+            size: number(path[path.len() - 2]),
+            connections,
+        }
+    }
+}
+
+fn sign_in(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        return .Ask {
+            request: bd.plugin.Request {
+                url: "$SITE/api/login",
+                body: .Form { fields: [bd.plugin.secret("user", "username"), bd.plugin.secret("password", "password")] },
+            },
+            then: "login",
+        }
+    }
+    if call.then != "login" { return account(answer) }
+    match answer.status {
+        200 => ask("$SITE/api/account", "account"),
+        401 => .Failed { reason: .WrongLogin { message: error_of(answer) } },
+        503 => .Failed { reason: .TryLater { message: error_of(answer) } },
+        _ => .Failed { reason: .Refused { message: error_of(answer) } },
+    }
+}
+
+fn check(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else { return ask("$SITE/api/account", "account") }
+    account(answer)
+}
+
+/// What `/api/account` answers, in the parts that are used.
+@derive(std.Json)
+struct Account {
+    r#type: str
+    expires: str
+    traffic_left: u64
+}
+
+fn account(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status == 401 { return .Failed { reason: .SessionEnded } }
+    let found: Option<Account> = try std.json.decode<Account>(answer.body)
+    let .Some(it) = found else { return out_of_date("the account") }
+    let premium = it.r#type == "premium"
+    let ends: Option<std.time.Timestamp> = try std.time.parse_rfc3339("${it.expires}T00:00:00Z")
+    let until: Option<i64> = if ends is .Some(time) { .Some(time.ns / 1_000_000_000) } else { .None }
+    .Account {
+        account: bd.plugin.AccountInfo {
+            premium,
+            kind: if premium { "Premium" } else { "Free" },
+            until,
+            traffic_left: if premium { .Some(it.traffic_left) } else { .None },
+        }
+    }
+}
+
+/// The text of the host's `{"error": ..}`.
+fn error_of(answer: bd.plugin.Answer) -> str {
+    between(answer.body, "\"error\":\"", "\"") ?? "status ${answer.status}"
+}
+
+fn out_of_date(missing: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: missing.clone() } }
+}
+
+fn resolve(base: str, to: str) -> str {
+    let found: Option<std.url.Url> = try std.url.resolve(base, to)
+    if found is .Some(url) { url.text.clone() } else { to.clone() }
+}
+
+/// What stands between `before` and the next `after`.
+fn between(body: str, before: str, after: str) -> Option<str> {
+    let start = body.find(before) catch { NotFound {} => return .None }
+    let from = start + before.len()
+    let end = body.find_from(after, from) catch { NotFound {} => return .None }
+    .Some(body[from..end].clone())
+}
+
+/// The value of an attribute, which `before` ends with its opening quote.
+fn attribute(body: str, before: str) -> Option<str> {
+    between(body, before, "\"")
+}
+
+fn number(text: str) -> Option<u64> {
+    let found: Option<u64> = try std.num.parse_u64(text)
+    found
+}

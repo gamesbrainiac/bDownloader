@@ -1,0 +1,88 @@
+/// A stand-in for the fake host of apps/fakehost, which cannot be a dependency here: its pages as the host
+/// writes them, behind `Transfer.Fake`. apps/fakehost tests the plugin against the host itself. The plugin,
+/// run in this process, the session and the engine are the real ones.
+namespace acceptance.steps.site_plugins
+
+/// The file's page.
+const SITE_FILE: str = "https://fakehost.test/f/1"
+const SIZE: u64 = 1_000_000
+
+/// What the host serves: pages and files, by their address. Anything else is not there.
+pub struct StandIn {
+    pub pages: Vec<(str, str)>
+    pub files: Vec<(str, Vec<u8>)>
+}
+
+/// The text of the page at this address.
+fn StandIn.page(host: StandIn, url: str) -> str {
+    for (at, text) in host.pages {
+        if at == url { return text.clone() }
+    }
+    ""
+}
+
+/// The bytes of the one file.
+fn content() -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for i in 0..SIZE { bytes.push((i % 251).to_u8()) }
+    bytes
+}
+
+/// The file's page, which offers a free download, and the page that this leads to.
+fn pages(free: str) -> Vec<(str, str)> {
+    [
+        (SITE_FILE.clone(), "<h1 class=\"name\">file-1.bin</h1>\n<a class=\"free\" href=\"/f/1/free\">Free download</a>"),
+        ("$SITE_FILE/free", free.clone()),
+    ]
+}
+
+/// A host whose free download waits this long, has no captcha, and gives a direct link with this token.
+fn free_host(seconds: u64, token: str) -> StandIn {
+    let all = pages(
+        "<span class=\"wait\">$seconds</span>\n<form action=\"/f/1/get\" method=\"post\">\n<input type=\"hidden\" name=\"ticket\" value=\"1\">\n</form>",
+    )
+    let link = "/dl/$token/$SIZE/file-1.bin"
+    all.push(("$SITE_FILE/get", "<a class=\"download\" href=\"$link\">Download</a>"))
+    StandIn { pages: all, files: [("https://fakehost.test$link", content())] }
+}
+
+/// A host that says that the user's limit is reached.
+fn limit_host(seconds: u64) -> StandIn {
+    let page = "<p class=\"limit\">Download limit reached. Wait <span class=\"limit-seconds\">$seconds</span> seconds.</p>"
+    StandIn { pages: pages(page), files: [] }
+}
+
+fn serve(host: StandIn) needs { bd.engine.Transfer.FakeControl } {
+    for (url, text) in host.pages {
+        bd.engine.Transfer.FakeControl.serve(url, .{ bytes: std.bytes.of_str(text) })
+    }
+    for (url, bytes) in host.files {
+        bd.engine.Transfer.FakeControl.serve(url, .{ bytes: bytes.clone(), validator: .Some(.ETag("\"file-1\"")) })
+    }
+}
+
+/// The status of the host's answer to a request for this direct link.
+fn status_of(host: StandIn, url: str) -> u16 fails { haemo.Mismatch } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url)
+    let permit = gate.permit(.UserLink { link: 1, url: url.clone() }, url) catch {
+        refused => fail haemo.Mismatch { what: "the request", want: "allowed", got: "$refused" }
+    }
+    let status: u16 = 0
+    provide { bd.engine.Transfer.Fake } {
+        serve(host)
+        let (head, body) = bd.engine.Transfer.open(bd.engine.Transfer.Request.new(permit)) catch {
+            error => fail haemo.Mismatch { what: "the request", want: "an answer", got: "$error" }
+        }
+        bd.engine.Transfer.close(move body)
+        status = head.status
+    }
+    status
+}
+
+/// The code of the fake host's plugin, run here and not in a worker process.
+pub layer FakehostCode: bd.plugin.Steps {
+    fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+        .Ok(bd.plugins.fakehost.step(call))
+    }
+}

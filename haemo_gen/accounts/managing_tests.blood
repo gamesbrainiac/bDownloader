@@ -23,7 +23,7 @@ priv fn case_5() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.
 
 @tag("accounts")
 test "Managing accounts > Valid account" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/accounts/managing.feature:5")) }
     }
 }
@@ -48,7 +48,7 @@ priv fn case_9() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.
 
 @tag("accounts")
 test "Managing accounts > Wrong password" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/accounts/managing.feature:9")) }
     }
 }
@@ -73,7 +73,7 @@ priv fn case_13() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std
 
 @tag("accounts")
 test "Managing accounts > Service not reachable" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/accounts/managing.feature:13")) }
     }
 }
@@ -103,7 +103,7 @@ priv fn case_17() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std
 
 @tag("accounts")
 test "Managing accounts > Removed account" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_17()? } catch { e => std.test.fail_msg(e.report("features/accounts/managing.feature:17")) }
     }
 }

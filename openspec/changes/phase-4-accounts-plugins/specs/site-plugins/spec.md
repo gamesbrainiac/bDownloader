@@ -70,11 +70,13 @@ A plugin SHALL end in a download or in a reason that the user can act on.
 
 #### Scenario: Daily limit reached
 - **WHEN** a host says that the limit is reached for 2 hours
-- **THEN** downloads from it wait for 2 hours, and others go on
+- **THEN** downloads from it wait for 2 hours
+- **AND** a download from another host goes on
 
 #### Scenario: Site has changed
 - **WHEN** a page does not have what the plugin expects
-- **THEN** the link fails with `plugin out of date` and names the plugin
+- **THEN** the link fails with `plugin out of date`
+- **AND** the message names the plugin `Fake host`
 
 #### Scenario: Link expires during a pause
 - **GIVEN** a paused download whose direct link is no longer valid

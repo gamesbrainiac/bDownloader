@@ -23,7 +23,7 @@ priv fn case_5() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("site-plugins")
 test "Limited plugins > Request to an undeclared host" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:5")) }
     }
 }
@@ -51,7 +51,7 @@ priv fn case_10() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("site-plugins")
 test "Limited plugins > Credentials stay with their host" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:10")) }
     }
 }
@@ -75,7 +75,7 @@ priv fn case_16() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("site-plugins")
 test "Limited plugins > Redirect to another host" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         try { case_16()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:16")) }
     }
 }
@@ -95,7 +95,7 @@ priv fn case_21() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("site-plugins")
 test "Limited plugins > Endless plugin" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         try { case_21()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:21")) }
     }
 }
@@ -121,7 +121,7 @@ priv fn case_25() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("site-plugins")
 test "Limited plugins > Plugin that never answers" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         try { case_25()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:25")) }
     }
 }
@@ -141,7 +141,7 @@ priv fn case_31() needs { std.sys.Clock } fails { haemo.StepFailure } {
 
 @tag("site-plugins")
 test "Limited plugins > Plugin crashes" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
         try { case_31()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:31")) }
     }
 }

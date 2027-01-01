@@ -1,0 +1,43 @@
+namespace bd.pluginhost
+
+fn found_file() -> bd.plugin.Download {
+    bd.plugin.Download {
+        url: std.Redacted.new("https://cdn.test/dl"),
+        headers: std.Redacted.new([]),
+        private: false,
+        name: .Some("film.bin"),
+        size: .Some(4),
+        connections: .Some(2),
+    }
+}
+
+test "the file's name, size and connection limit go to the download" {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: FOUND, source: .User })
+    take_file(mut download, found_file())
+    assert download.link.name == .Some("film.bin") && download.link.size == .Some(4)
+    assert file_limits(.{ connections: 8, retries: 3 }, found_file()).connections == 2
+    assert file_limits(.{ connections: 1, retries: 3 }, found_file()).connections == 1
+}
+
+test "the file's layer asks for the file in place of the link, follows redirects and keeps the range" {
+    provide { std.sys.Clock.Test, bd.engine.Transfer.Fake } {
+        let moved: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: "/other" }]
+        bd.engine.Transfer.FakeControl.plan("https://cdn.test/dl", .Answer { head: .{ status: 302, headers: moved } })
+        bd.engine.Transfer.FakeControl.serve("https://cdn.test/other", .{ bytes: std.bytes.of_str("abcd") })
+        let gate = shop_gate()
+        defer std.sync.Shared.release_mutex(move gate)
+        let cookies = no_cookies()
+        defer std.sync.Shared.release_mutex(move cookies)
+        let permit = std.sync.Shared.with_mutex(gate) { mut g => try g.permit(.UserLink { link: 1, url: FOUND }, FOUND) } ?
+        provide { FetchFile(buyer(), found_file(), gate, cookies) } {
+            let asked = bd.engine.Transfer.Request.new(permit)
+            asked.range = .Some(.{ start: 1 })
+            let (head, body) = bd.engine.Transfer.open(asked)?
+            assert head.status == 206
+            bd.engine.Transfer.close(move body)
+        }
+        let seen = bd.engine.Transfer.FakeControl.seen()
+        assert seen.len() == 2 && seen[0].url == "https://cdn.test/dl" && seen[1].url == "https://cdn.test/other"
+        assert seen[1].range == .Some(.{ start: 1 }) && bd.engine.Transfer.FakeControl.open_bodies() == 0
+    }
+}

@@ -4,6 +4,7 @@ namespace bd.plugin
 
 /// What the plugin meets. Everything must happen in this order, and all of it.
 pub struct Script {
+    /// The requests that the plugin must make, in order, each with its answer.
     pub replies: Vec<Scripted> = []
     /// What the user does with each captcha.
     pub user: Vec<UserDoes> = []
@@ -18,6 +19,7 @@ pub struct Script {
 pub struct Scripted {
     /// As it is sent, with the secrets in it: `GET https://api.test/file?id=1`.
     pub request: str
+    /// What the request gets.
     pub response: Response
 }
 
@@ -32,9 +34,12 @@ pub fn reply_redirect(request: str, to: str) -> Scripted {
     Scripted { request: request.clone(), response: Response { status: 302, headers } }
 }
 
+/// What the user of a [[Script]] does with one captcha.
 @derive(std.Eq, std.Show)
 pub enum UserDoes {
+    /// Types this answer, to a captcha of [[CaptchaKind.Text]].
     Types { text: str }
+    /// Clicks here, on a captcha of [[CaptchaKind.Click]].
     Clicks { x: u64, y: u64 }
     /// Nothing, until the captcha is no longer valid.
     TooLate
@@ -42,7 +47,9 @@ pub enum UserDoes {
 
 /// What happened, for the test to check.
 pub struct Played {
+    /// How the run ended.
     pub outcome: Outcome
+    /// The requests that the plugin made, in order.
     pub sent: Vec<Sent>
     /// What the user saw while nothing else happened, in order: `wait 30`, `not ready 40% 10`,
     /// `code AB-12 https://example.test/device 5`, `captcha text`, `captcha click`.
@@ -53,11 +60,14 @@ pub struct Played {
     pub cookies: Cookies
 }
 
+/// One request that the plugin made, as it was sent.
 @derive(std.Eq, std.Show)
 pub struct Sent {
     /// As in [[Scripted]].
     pub request: str
+    /// All its headers, with secrets and cookies filled in.
     pub headers: Vec<bd.consent.Header>
+    /// The body, with secrets filled in. Empty for a GET.
     pub body: str
 }
 
@@ -77,6 +87,7 @@ pub fn Played.secret(played: Played, name: str) -> Option<str> {
     .None
 }
 
+/// Why [[play]] failed: the plugin did not do what the [[Script]] says.
 @derive(std.Eq, std.Show)
 pub enum ScriptError {
     /// The plugin made another request than the script says, or one more.

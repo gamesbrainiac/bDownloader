@@ -1,0 +1,22 @@
+/// Goes on through the waits of a site.
+namespace bd.pluginhost
+
+/// Like [[Session.go]] from the start, but waits out every wait itself. `shown` hears once a second how many
+/// seconds are left, and says whether to go on. The `Halt` is never `Wait`.
+pub fn Session.find(
+    mut s: Session,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+    shown: |u64, bd.plugin.Why| -> bool,
+) -> Halt needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let halt = s.go(.Started, gate, cookies)
+    while true {
+        let .Wait { seconds, why } = halt else { break }
+        for passed in 0..seconds {
+            if std.tasks.scope_cancelled() || !shown(seconds - passed, why) { return .Cancelled }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
+        halt = s.go(.TimeOver, gate, cookies)
+    }
+    halt
+}

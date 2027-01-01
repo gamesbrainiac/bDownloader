@@ -48,6 +48,8 @@ pub enum FailReason {
     WrongCaptcha
     /// The site's plugin crashed, hung, or asked for something that it may not do.
     PluginError
+    /// The site no longer is what its plugin expects.
+    PluginOutOfDate
 }
 
 /// The words that the user sees.
@@ -65,6 +67,7 @@ pub fn FailReason.words(r: FailReason) -> str {
         .CaptchaNotSupported => "captcha not supported",
         .WrongCaptcha => "wrong captcha",
         .PluginError => "plugin error",
+        .PluginOutOfDate => "plugin out of date",
     }
 }
 

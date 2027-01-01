@@ -42,9 +42,11 @@ function agent(step) {
   return run.status === 0;
 }
 
-function start() {
+// A network only while a part of the program is installed, with no link in it.
+function start(network = 'none') {
   docker('rm', '-f', HELPER, JD);
-  execFileSync(join(root, 'docker/jdownloader/run.sh'), [jd, JD, '--add-host', 'files.test:127.0.0.1', '-v', `${data}:/data`]);
+  execFileSync(join(root, 'docker/jdownloader/run.sh'), [jd, JD, '--add-host', 'files.test:127.0.0.1', '-v', `${data}:/data`],
+    { env: { ...process.env, JD_NETWORK: network } });
   execFileSync('docker', ['run', '-d', '--init', '--name', HELPER, '--network', `container:${JD}`,
     '--user', `${process.getuid()}:${process.getgid()}`, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '-v', `${here}:/agent:ro`, '-v', `${jd}:/jd`, NODE_IMAGE, 'node', '/agent/agent.mjs', 'serve']);
@@ -123,16 +125,10 @@ function lists(title) {
     try {
       const entries = unzip(readFileSync(newest));
       out(`      entries: ${entries.map((e) => `${safeName(e.name)}(method ${e.method}${e.encrypted ? ', encrypted' : ''})`).join(' ')}`);
-      const groups = new Map();
       for (const e of entries) {
-        const group = safeName(e.name).replace(/\d+/g, 'N');
         const value = e.data && json(e.data);
-        if (!groups.has(group)) groups.set(group, []);
-        groups.get(group).push(value === undefined ? '<not JSON>' : value);
-      }
-      for (const [group, values] of groups) {
-        out(`      entry ${group}, ${values.length} of them:`);
-        for (const line of shape(values, 'list')) out(`        ${line}`);
+        out(`      entry ${safeName(e.name)}:`);
+        for (const line of shape(value === undefined ? '<not JSON>' : value, 'list')) out(`        ${line}`);
       }
     } catch (error) {
       say('no', `The newest ${kind} can be read, ${title}`, error.message);
@@ -140,28 +136,17 @@ function lists(title) {
   }
 }
 
-function versions() {
-  for (const name of ['JDownloader.jar', 'Core.jar']) {
+// What a running program can be told by: its lock file, and whether it holds a lock on it.
+function locked(title) {
+  for (const name of ['JD2.lock', 'JDownloader.pid']) {
     const path = join(jd, name);
-    // Printed as it is: the checksum of a public program, not an identifier.
-    if (existsSync(path)) console.log(`note  SHA-256 of ${name}: ${createHash('sha256').update(readFileSync(path)).digest('hex')}`);
-    say(existsSync(path) ? 'yes' : 'no', `${name} is installed`);
-  }
-  for (const path of files(join(jd, 'update', 'versioninfo'))) {
-    const value = json(readFileSync(path));
-    out(`--- ${shown(path)}`);
-    if (value === undefined) continue;
-    for (const line of shape(value, 'list').slice(0, 12)) out(`      ${line}`);
-  }
-}
-
-function settingsFiles() {
-  const wanted = /GeneralSettings|xtraction|LinkgrabberSettings|GraphicalUserInterface|[Cc]lipboard|[Ff]older[Ww]atch|RemoteAPI|InternetConnection|downloadpath|passwordlist/;
-  for (const [path, bytes] of snapshot()) {
-    if (!wanted.test(path)) continue;
-    const value = json(bytes);
-    out(`--- ${shown(path)}`);
-    for (const line of shape(value ?? null, 'settings', settingName(path)).slice(0, 80)) out(`      ${line}`);
+    if (!existsSync(path)) {
+      say('note', `${name} ${title}`, 'not there');
+      continue;
+    }
+    const inode = statSync(path).ino;
+    const held = readFileSync('/proc/locks', 'utf8').split('\n').some((line) => line.includes(`:${inode} `));
+    say('note', `${name} ${title}`, `there, ${statSync(path).size} bytes, ${held ? 'locked' : 'not locked'}`);
   }
 }
 
@@ -178,43 +163,25 @@ function part(title, work) {
   console.log('::endgroup::');
 }
 
-let first = new Map();
-
-part('Versions', versions);
-part('First start', () => {
-  if (start()) agent('about');
+part('Extensions', () => {
+  if (start('bridge')) agent('extensions');
   stop();
-  first = snapshot();
-  listing('after the first start');
 });
-part('Settings', () => {
-  if (start()) agent('settings');
+part('Settings of the extensions', () => {
+  const before = snapshot();
+  if (start()) {
+    locked('while it runs');
+    agent('extensionSettings');
+    agent('folderwatch');
+  }
   stop();
-  changes(first, snapshot());
+  locked('after a clean exit');
+  changes(before, snapshot());
 });
-part('Lists', () => {
-  if (start()) agent('add');
+part('States', () => {
+  if (start()) agent('states');
   stop();
-  listing('after links were added and the program exited');
-  lists('after a clean exit');
-  settingsFiles();
-  say(files(join(jd, 'cfg')).some((p) => /account/i.test(p)) ? 'yes' : 'no', 'There are account files', files(join(jd, 'cfg')).filter((p) => /account/i.test(p)).map(shown).join(', '));
-});
-part('Restart and pause', () => {
-  if (start()) agent('again');
-  stop();
-  lists('after a restart, paused, and a clean exit');
-});
-part('Killed', () => {
-  if (start()) agent('late');
-  listing('while running, before the kill');
-  docker('kill', '--signal', 'KILL', JD);
-  docker('rm', '-f', HELPER, JD);
-  listing('after the kill');
-  lists('after the kill');
-  say(existsSync(join(jd, 'JD2.lock')) ? 'yes' : 'no', 'JD2.lock stays after a kill');
-  if (start()) agent('after');
-  stop();
+  lists('after the states');
 });
 
 console.log('\n=== Summary ===');
