@@ -1,7 +1,7 @@
 // Checks of site/ that need no browser. The website's scenarios run in tools/website/browser.test.mjs.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -50,14 +50,36 @@ test('the page has a title, a description, an icon and a social picture', () => 
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
 });
 
-test('the font comes with its licence, and the site stays light', () => {
+test('the font comes with its licence', () => {
   assert.match(readFileSync(join(site, 'fonts', 'OFL.txt'), 'utf8'), /SIL OPEN FONT LICENSE Version 1\.1/);
-  const files = readdirSync(site, { recursive: true }).map((name) => statSync(join(site, name))).filter((s) => s.isFile());
-  const total = files.reduce((sum, s) => sum + s.size, 0);
-  assert.ok(total <= 150_000, `${total} bytes`);
 });
 
-for (const name of ['tutorial', 'guide']) {
+/** The page, and every file that it or its styles load. A social picture is not loaded, but counted all the same. */
+function loads(page) {
+  const files = new Set([page]);
+  for (const file of files) {
+    if (!/\.(html|css)$/.test(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    const found = [
+      ...[...text.matchAll(/<(?:link|img|source|video|audio|object|embed)\b[^>]*?\b(?:href|src|data)="([^"]*)"/g)].map((m) => m[1]),
+      ...[...text.matchAll(/url\(["']?([^"')]+)/g)].map((m) => m[1]),
+      ...[...text.matchAll(/property="og:image" content="https:\/\/gamesbrainiac\.github\.io\/bDownloader\/([^"]+)"/g)].map((m) => m[1]),
+    ];
+    for (const address of found) files.add(join(dirname(file), address));
+  }
+  return [...files];
+}
+
+for (const name of readdirSync(site, { recursive: true }).filter((file) => file.endsWith('.html'))) {
+  test(`${name} stays light with all that it loads`, () => {
+    const files = loads(join(site, name));
+    if (name !== '404.html') assert.ok(files.some((file) => file.endsWith('.woff2')), 'the font is counted');
+    const total = files.reduce((sum, file) => sum + statSync(file).size, 0);
+    assert.ok(total <= 150_000, `${total} bytes`);
+  });
+}
+
+for (const name of ['tutorial', 'guide', 'reference']) {
   test(`the links of the plugin ${name} lead somewhere, and its policy is the one of the home page`, () => {
     const text = readFileSync(join(site, 'plugins', `${name}.html`), 'utf8');
     assert.equal(policy(text), policy(html));

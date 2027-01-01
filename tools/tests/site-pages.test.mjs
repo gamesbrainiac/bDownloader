@@ -16,6 +16,11 @@ test('each kind of Markdown that the plugin pages use becomes HTML', () => {
   assert.deepEqual(sections, [{ id: 'part-1', title: 'Part 1' }]);
 });
 
+test('indented code is code, and a second heading with the same words gets a name of its own, as on GitHub', () => {
+  const { html } = body('## Secret\n\nText:\n\n    @a("b")\n    c\n\n### Secret\n');
+  assert.equal(html, '<h2 id="secret">Secret</h2>\n<p>Text:</p>\n<pre><code>@a("b")\nc</code></pre>\n<h3 id="secret-1">Secret</h3>');
+});
+
 test('Markdown that is not known, and a link that leads nowhere, are refused', () => {
   for (const text of ['#### Four', '> quote', '- a\n\n    - b', '```\nx\n```', '```sh\nx', 'a <b>c</b>', '| a |\n| b |', '[a](other.md)', '[a](javascript:x)', 'a ` b']) {
     assert.throws(() => body(text), undefined, text);
