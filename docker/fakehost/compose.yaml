@@ -1,0 +1,54 @@
+# The fake file host for container tests. Start with ./up, stop with ./down. See README.md.
+name: bd-fakehost
+
+x-node: &node
+  image: node:8.17.0-slim@sha256:6f47d69e8deac79b425d3f5d49ee0f804dbfb07bfc0f8ee8688c1bff0fb50448
+  user: "${FAKEHOST_USER:-1000:1000}"
+
+services:
+  certs:
+    <<: *node
+    command: ["sh", "/src/certs.sh", "/certs"]
+    volumes: ["./certs.sh:/src/certs.sh:ro", "./.run/certs:/certs"]
+
+  fakehost:
+    image: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+    user: "${FAKEHOST_USER:-1000:1000}"
+    command: ["/opt/fakehost"]
+    volumes: ["./.run/bin:/opt:ro"]
+    ports: ["127.0.0.1:${FAKEHOST_HTTP_PORT:-18080}:8080"]
+    init: true
+
+  tls:
+    image: haproxy:3.2-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
+    depends_on: { certs: { condition: service_completed_successfully }, fakehost: { condition: service_started } }
+    volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro", "./.run/certs:/certs:ro"]
+    ports:
+      - "127.0.0.1:18443:8443" # TLS 1.3
+      - "127.0.0.1:18444:8444" # TLS 1.2 only
+      - "127.0.0.1:18445:8445" # TLS 1.1 only
+      - "127.0.0.1:18446:8446" # TLS 1.3, expired
+      - "127.0.0.1:18447:8447" # TLS 1.3, unknown CA
+      - "127.0.0.1:18448:8448" # TLS 1.3, wrong host
+      - "127.0.0.1:18450:8450" # TLS 1.2 only, expired
+      - "127.0.0.1:18451:8451" # TLS 1.2 only, unknown CA
+      - "127.0.0.1:18452:8452" # TLS 1.2 only, wrong host
+
+  # OpenSSL 1.0.2 (inside Node 8): TLS 1.2, and alert 40 to a client that offers only TLS 1.3.
+  alert40:
+    <<: *node
+    depends_on: { certs: { condition: service_completed_successfully } }
+    command: ["node", "/src/front.js"]
+    volumes: ["./front.js:/src/front.js:ro", "./.run/certs:/certs:ro"]
+    ports: ["127.0.0.1:18449:8449"]
+    init: true
+
+  proxy:
+    <<: *node
+    command: ["node", "/src/proxy.js"]
+    volumes: ["./proxy.js:/src/proxy.js:ro"]
+    ports:
+      - "127.0.0.1:18128:3128" # HTTP
+      - "127.0.0.1:18180:1080" # SOCKS5
+      - "127.0.0.1:18181:8081" # log
+    init: true

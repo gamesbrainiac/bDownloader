@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Removes the containers and network made by ./up, and the files it made.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+docker compose -f "$here/compose.yaml" down --volumes --timeout 2
+rm -rf "$here/.run"

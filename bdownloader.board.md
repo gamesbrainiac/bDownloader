@@ -346,12 +346,11 @@ Log:
 - 2027-01-01T13:46:04Z haiku-1: done
 
 ### P2E-103 Build the fake host: deterministic files, ranges, validators, and each fault…
-status: doing
+status: done
 agent: sonnet-2
-lease: 2027-01-01T14:31:38Z
 depends: P2E-102
 group: phase-2-engine
-updated: 2027-01-01T13:46:38Z
+updated: 2027-01-01T13:52:18Z
 x-model: sonnet
 x-openspec: phase-2-engine#1.3
 
@@ -361,17 +360,24 @@ verify: a curl script gets the expected answer for each fault
 
 Log:
 - 2027-01-01T13:46:38Z sonnet-2: claimed
+- 2027-01-01T13:52:18Z sonnet-2: done
 
 ### P2E-104 Define the `Transfer` service, its errors, and a scripted fake layer for…
-status: ready
+status: doing
+agent: opus-1
+lease: 2027-01-01T14:37:00Z
 depends: P2E-101, P2E-102
 group: phase-2-engine
+updated: 2027-01-01T13:52:00Z
 x-model: opus
 x-openspec: phase-2-engine#1.4
 
 Define the `Transfer` service, its errors, and a scripted fake layer for tests, including the request reason from `bd.consent`
 
 verify: a test streams, cancels and fails through the fake
+
+Log:
+- 2027-01-01T13:52:00Z opus-1: claimed
 
 ### P2E-201 Write the download state machine for one connection
 status: ready
@@ -418,15 +424,21 @@ Add retries and waits. Cover "Retries"
 verify: those scenarios pass with a fixed clock
 
 ### P2E-205 Choose file names in their own module
-status: ready
+status: doing
+agent: sonnet-3
+lease: 2027-01-01T14:36:58Z
 depends: P2E-101
 group: phase-2-engine
+updated: 2027-01-01T13:51:58Z
 x-model: sonnet
 x-openspec: phase-2-engine#2.5
 
 Choose file names in their own module. Cover "Safe names and places"
 
 verify: those scenarios pass, and a property test shows that no name leaves the folder
+
+Log:
+- 2027-01-01T13:51:58Z sonnet-3: claimed
 
 ### P2E-206 Check checksums
 status: ready
@@ -473,15 +485,21 @@ Route between the backends. Cover "Backend choice"
 verify: those scenarios pass, and a container test confirms each against real servers
 
 ### P2E-401 Choose what runs next
-status: ready
+status: doing
+agent: sonnet-4
+lease: 2027-01-01T14:37:02Z
 depends: P2E-101, P2E-102
 group: phase-2-engine
+updated: 2027-01-01T13:52:02Z
 x-model: sonnet
 x-openspec: phase-2-engine#4.1
 
 Choose what runs next. Cover "Limits" and "Order"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T13:52:02Z sonnet-4: claimed
 
 ### P2E-402 Add control of downloads, packages and the queue
 status: ready
@@ -506,15 +524,21 @@ Write the shared speed limiter. Cover "Speed limit"
 verify: those scenarios pass with a fixed clock
 
 ### P2E-501 Write versioned files with a previous copy
-status: ready
+status: doing
+agent: sonnet-5
+lease: 2027-01-01T14:36:57Z
 depends: P2E-101, P2E-102
 group: phase-2-engine
+updated: 2027-01-01T13:51:57Z
 x-model: sonnet
 x-openspec: phase-2-engine#5.1
 
 Write versioned files with a previous copy. Cover "State survives a restart" and "Damaged state"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T13:51:57Z sonnet-5: claimed
 
 ### P2E-502 Add the lock and hand-over to a running app
 status: ready
@@ -1267,13 +1291,19 @@ Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` r
 verify: a release build without that record has no TorBox plugin, and a test build has it
 
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
-status: ready
+status: doing
+agent: opus-3
+lease: 2027-01-01T14:37:01Z
 depends: P1F-203
 group: phase-6-desktop-app
+updated: 2027-01-01T13:52:01Z
 x-model: opus
 x-openspec: phase-6-desktop-app#3.3
 
 Patch a pinned copy of Blood's `ui` so that the window has a title bar on Wayland desktops that draw none. Cover "Title bar"
 
 verify: those scenarios pass in a container on Weston, and the patch applies cleanly to the official source
+
+Log:
+- 2027-01-01T13:52:01Z opus-3: claimed
 

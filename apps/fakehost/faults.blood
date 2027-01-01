@@ -1,0 +1,86 @@
+namespace bd.fakehost
+
+/// The misbehaviour a request asks for in its query. The README lists each one.
+pub struct Faults {
+    norange: bool = false
+    wholefile: bool = false
+    noetag: bool = false
+    nolength: bool = false
+    html: bool = false
+    /// Requests after this many for the same target get version 2 of the file.
+    etag_after: Option<u64> = .None
+    version: u64 = 1
+    cut: Option<u64> = .None
+    cut_times: u64 = std.u64.MAX
+    promise: u64 = 0
+    delay_ms: u64 = 0
+    rate: u64 = 0
+    /// Answer 429 when this many requests for the target, this one included, are open at once.
+    busy_at: Option<u64> = .None
+    /// Answer 503 to this many first requests for the target.
+    unavailable: u64 = 0
+    retry_after: u64 = 1
+    status: Option<u64> = .None
+    disposition: Option<str> = .None
+}
+
+/// Percent-decodes a query value, dropping control characters so it can go into a header.
+priv fn decoded(value: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, value)
+    std.text.join(std.text.join(out.split("\r"), "").split("\n"), "")
+}
+
+/// Reads the faults from `a=1&b` text. Unknown keys and unreadable numbers are refused.
+pub fn parse_faults(query: str) -> Faults fails { std.Malformed } {
+    let f = Faults {}
+    for pair in query.split("&") {
+        if pair.is_empty() { continue }
+        let eq = pair.find("=") catch { NotFound {} => pair.len() }
+        let key = pair[0..eq]
+        let value = if eq == pair.len() { "" } else { pair[eq + 1..pair.len()].clone() }
+        let n: u64 = 0
+        match key {
+            "norange" => f.norange = true
+            "wholefile" => f.wholefile = true
+            "noetag" => f.noetag = true
+            "nolength" => f.nolength = true
+            "html" => f.html = true
+            "name" => f.disposition = .Some("attachment; filename=\"${decoded(value)}\"")
+            "token" => f.disposition = .Some("attachment; filename=${decoded(value)}")
+            // The value stays percent-encoded, which is what `filename*` carries.
+            "namestar" => f.disposition = .Some("attachment; filename*=UTF-8''$value")
+            "cd" => f.disposition = .Some(decoded(value))
+            _ => {
+                n = std.num.parse_u64(value) catch {
+                    std.Malformed {} => fail std.Malformed { at: 0 }
+                    std.Overflow {} => fail std.Malformed { at: 0 }
+                }
+                match key {
+                    "etag-after" => f.etag_after = .Some(n)
+                    "v" => f.version = n
+                    "cut" => f.cut = .Some(n)
+                    "cut-times" => f.cut_times = n
+                    "promise" => f.promise = n
+                    "delay" => f.delay_ms = n
+                    "rate" => f.rate = n
+                    "429" => f.busy_at = .Some(n)
+                    "503" => f.unavailable = n
+                    "retry" => f.retry_after = n
+                    "status" => f.status = .Some(n)
+                    "longname" => f.disposition = .Some("attachment; filename=\"${long_name(n)}\"")
+                    _ => fail std.Malformed { at: 0 }
+                }
+            }
+        }
+    }
+    move f
+}
+
+/// A `.zip` name of exactly `len` characters, or just `.zip` if `len` is shorter than that.
+priv fn long_name(len: u64) -> str {
+    let s = ""
+    while s.len() + 4 < std.num.min(len, 4_000) { s.push("a") }
+    s.push(".zip")
+    move s
+}

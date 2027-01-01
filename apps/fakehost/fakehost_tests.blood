@@ -1,0 +1,92 @@
+namespace bd.fakehost
+
+test "one range, in all its forms" {
+    assert parse_range("bytes=100-199", 1000) == .Part { start: 100, end: 199 }
+    assert parse_range("bytes=900-", 1000) == .Part { start: 900, end: 999 }
+    assert parse_range("bytes=900-5000", 1000) == .Part { start: 900, end: 999 }
+    assert parse_range("bytes=-100", 1000) == .Part { start: 900, end: 999 }
+    assert parse_range("bytes=-5000", 1000) == .Part { start: 0, end: 999 }
+}
+
+test "ranges that cannot be met or read" {
+    assert parse_range("bytes=1000-", 1000) == .Unsatisfiable
+    assert parse_range("bytes=0-", 0) == .Unsatisfiable
+    assert parse_range("bytes=-0", 1000) == .Unsatisfiable
+    for bad in ["items=0-1", "bytes=5-2", "bytes=a-", "bytes=1-2,4-5", "bytes="] {
+        assert parse_range(bad, 1000) == .Whole
+    }
+}
+
+priv fn bytes_of(key: u64, at: u64, len: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    fill(key, at, len, mut out)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "any slice of a generated file matches the whole" {
+    let key = content_key("a.bin", 100, 1)
+    let whole = bytes_of(key, 0, 100)
+    for at in [0u64, 1, 7, 8, 13, 99] {
+        let part = bytes_of(key, at, 100 - at)
+        assert part.len() == 100 - at
+        for i in 0..part.len() { assert part[i] == whole[at + i] }
+    }
+}
+
+test "name, size and version each change the bytes" {
+    let key = content_key("a.bin", 100, 1)
+    assert key == content_key("a.bin", 100, 1)
+    assert key != content_key("b.bin", 100, 1)
+    assert key != content_key("a.bin", 101, 1)
+    assert key != content_key("a.bin", 100, 2)
+}
+
+priv fn ask_for(query: str, range: str, seen: u64, open: u64) -> Reply fails { std.Malformed } {
+    let ask = Ask { method: "GET", target: "/files/1000/a.bin", range: .Some(range.clone()), if_range: .None }
+    file_reply(ask, parse_faults(query)?, 1000, "a.bin", seen, open)
+}
+
+test "a plain range request is answered with 206" {
+    let r = ask_for("", "bytes=10-19", 1, 1)?
+    assert r.status == 206 && r.start == 10 && r.len == 10
+    assert r.headers.contains("Content-Range: bytes 10-19/1000\r\n")
+}
+
+test "range faults send the whole file" {
+    for q in ["norange", "wholefile", "nolength"] {
+        let r = ask_for(q, "bytes=10-19", 1, 1)?
+        assert r.status == 200 && r.len == 1000
+    }
+    assert !ask_for("nolength", "bytes=0-", 1, 1)?.headers.contains("Content-Length")
+}
+
+test "counted faults start and stop at the asked request" {
+    assert ask_for("503=2&retry=30", "", 2, 1)?.status == 503
+    assert ask_for("503=2", "", 3, 1)?.status == 200
+    assert ask_for("429=3", "", 1, 2)?.status == 200
+    assert ask_for("429=3", "", 1, 3)?.status == 429
+    assert ask_for("etag-after=1", "", 1, 1)?.key != ask_for("etag-after=1", "", 2, 1)?.key
+    assert ask_for("cut=5&cut-times=1", "", 1, 1)?.stop_after == 5
+    assert ask_for("cut=5&cut-times=1", "", 2, 1)?.stop_after == std.u64.MAX
+}
+
+test "a stale If-Range gets the whole file" {
+    let ask = Ask { method: "GET", target: "/x", range: .Some("bytes=10-"), if_range: .Some("\"old\"") }
+    assert file_reply(ask, Faults {}, 1000, "a.bin", 1, 1).status == 200
+}
+
+test "names and unknown faults" {
+    assert parse_faults("name=..%2F..%2F.ssh%2Fconfig")?.disposition == .Some("attachment; filename=\"../../.ssh/config\"")
+    assert parse_faults("namestar=caf%C3%A9.zip")?.disposition == .Some("attachment; filename*=UTF-8''caf%C3%A9.zip")
+    assert parse_faults("cd=inline%0D%0AX%3A1")?.disposition == .Some("inlineX:1")
+    assert long_name(400).len() == 400
+    let bad = try parse_faults("cutt=1")
+    assert bad is .Err(_)
+}
+
+test "redirects count down and keep the query" {
+    let .Some(r) = redirect_reply("/redirect/2/files/1/a", "norange") else { assert false; return }
+    assert r.headers.contains("Location: /redirect/1/files/1/a?norange\r\n")
+    let .Some(last) = redirect_reply("/redirect/1/files/1/a", "") else { assert false; return }
+    assert last.headers.contains("Location: /files/1/a\r\n")
+}

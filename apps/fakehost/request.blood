@@ -1,0 +1,68 @@
+namespace bd.fakehost
+
+/// What the host reads from a request head.
+pub struct Ask {
+    method: str
+    target: str
+    range: Option<str>
+    if_range: Option<str>
+}
+
+/// Reads the request line and the two headers the host cares about.
+pub fn parse_head(head: str) -> Option<Ask> {
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 { return .None }
+    let ask = Ask { method: first[0].clone(), target: first[1].clone(), range: .None, if_range: .None }
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") catch { NotFound {} => continue }
+        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
+        let value = lines[i][colon + 1..lines[i].len()].trim().clone()
+        match name {
+            "range" => ask.range = .Some(move value)
+            "if-range" => ask.if_range = .Some(move value)
+            _ => ()
+        }
+    }
+    .Some(move ask)
+}
+
+/// What a `Range` header asks of a file of `size` bytes. `end` is the last byte, as in the header.
+@derive(Copy, Eq, Show)
+pub enum ByteRange {
+    Whole
+    Part { start: u64, end: u64 }
+    Unsatisfiable
+}
+
+priv fn number(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return .None }
+    }
+    .Some(std.num.parse_u64(s) ?? std.u64.MAX)
+}
+
+/// One range only: anything else, and anything badly formed, is answered with the whole file.
+pub fn parse_range(header: str, size: u64) -> ByteRange {
+    if !header.starts_with("bytes=") { return .Whole }
+    let spec = header[6..header.len()].trim()
+    let dash = spec.find("-") catch { NotFound {} => return .Whole }
+    let left = spec[0..dash]
+    let right = spec[dash + 1..spec.len()]
+    if left.is_empty() {
+        let .Some(last) = number(right) else { return .Whole }
+        if last == 0 || size == 0 { return .Unsatisfiable }
+        let start = if last >= size { 0 } else { size - last }
+        return .Part { start, end: size - 1 }
+    }
+    let .Some(start) = number(left) else { return .Whole }
+    let end: u64 = std.u64.MAX
+    if !right.is_empty() {
+        let .Some(e) = number(right) else { return .Whole }
+        if e < start { return .Whole }
+        end = e
+    }
+    if start >= size { return .Unsatisfiable }
+    .Part { start, end: std.num.min(end, size - 1) }
+}

@@ -4,7 +4,7 @@
 
 - [x] 1.1 [model:sonnet] [after:phase-1-foundation#1.1] Define links, packages, download states and their allowed changes in `pkg/model`; verify: unit tests cover each allowed change and refuse the others
 - [x] 1.2 [model:haiku] [after:phase-1-foundation#1.1] Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost` with their `caps`, and the suites `transfers`, `queue` and `saved-state` with an empty World each; verify: `scripts/verify` exits 0
-- [ ] 1.3 [model:sonnet] [after:1.2] Build the fake host: deterministic files, ranges, validators, and each fault from the design, with TLS 1.3, 1.2 and 1.1 ports and a compose file; verify: a curl script gets the expected answer for each fault
+- [x] 1.3 [model:sonnet] [after:1.2] Build the fake host: deterministic files, ranges, validators, and each fault from the design, with TLS 1.3, 1.2 and 1.1 ports and a compose file; verify: a curl script gets the expected answer for each fault
 - [ ] 1.4 [model:opus] [after:1.1,1.2] Define the `Transfer` service, its errors, and a scripted fake layer for tests, including the request reason from `bd.consent`; verify: a test streams, cancels and fails through the fake
 
 ## 2. One download

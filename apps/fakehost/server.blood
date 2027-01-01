@@ -1,0 +1,211 @@
+namespace bd.fakehost
+
+const PORT: u16 = 8080
+const CHUNK: u64 = 65_536
+const HEAD_LIMIT: u64 = 16_384
+const LOG_LIMIT: u64 = 10_000
+
+/// One request as `/log` reports it.
+@derive(std.Json)
+pub struct Entry {
+    method: str
+    target: str
+    range: str
+    if_range: str
+    status: u64
+}
+
+/// The body of `/log`. `peak` is the most file requests that were open at once.
+@derive(std.Json)
+pub struct Log {
+    peak: u64
+    open: u64
+    requests: Vec<Entry>
+}
+
+priv struct Book {
+    log: Vec<Entry> = []
+    peak: u64 = 0
+    open: u64 = 0
+    seen: Map<str, u64> = Map.new()
+    busy: Map<str, u64> = Map.new()
+}
+
+priv enum Phase {
+    /// Waiting for the end of the request head.
+    Reading
+    /// Hashing a file for `/sha256`, a piece at a time.
+    Hashing { key: u64, size: u64, done: u64, hash: std.crypto.Sha256 }
+    Sending
+}
+
+priv struct Conn {
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+    phase: Phase = .Reading
+    reply: Reply = Reply {}
+    /// Body bytes put into `tx` so far.
+    made: u64 = 0
+    head_only: bool = false
+    /// The target of an open file request, to release when it ends.
+    counted: Option<str> = .None
+    wake_ns: u64 = 0
+    started_ns: u64 = 0
+    writing: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum Step {
+    /// Nothing can move until the socket or the clock does.
+    Idle
+    Moved
+    Finished
+}
+
+priv fn start_reply(mut c: Conn, move reply: Reply, now: u64) {
+    c.tx.clear()
+    c.tx.push_str(head_text(reply))
+    c.sent = 0
+    c.made = 0
+    c.wake_ns = now + reply.delay_ms * 1_000_000
+    c.started_ns = c.wake_ns
+    c.reply = move reply
+    c.phase = .Sending
+}
+
+/// Decides the answer once the head is complete, and records the request.
+priv fn route(mut c: Conn, mut book: Book, head: str, now: u64) {
+    let .Some(ask) = parse_head(head) else {
+        start_reply(mut c, text_reply(400, "", "bad request\n"), now)
+        return
+    }
+    c.head_only = ask.method == "HEAD"
+    let q = ask.target.find("?") catch { NotFound {} => ask.target.len() }
+    let path = ask.target[0..q].clone()
+    let query = if q == ask.target.len() { "" } else { ask.target[q + 1..ask.target.len()].clone() }
+
+    if path == "/health" {
+        start_reply(mut c, text_reply(200, "", "ok\n"), now)
+        return
+    }
+    if path == "/log/reset" {
+        book.log.clear()
+        book.seen = Map.new()
+        book.peak = book.open
+        start_reply(mut c, text_reply(200, "", "ok\n"), now)
+        return
+    }
+    if path == "/log" {
+        let log = Log { peak: book.peak, open: book.open, requests: book.log.clone() }
+        start_reply(mut c, text_reply(200, "Content-Type: application/json\r\n", std.json.encode(log)), now)
+        return
+    }
+
+    let seen = (book.seen.lookup(ask.target) ?? 0) + 1
+    book.seen.insert(ask.target.clone(), seen)
+    let faults = parse_faults(query) catch {
+        std.Malformed {} => {
+            answer(mut c, mut book, ask, text_reply(400, "", "unknown fault\n"), now)
+            return
+        }
+    }
+    if redirect_reply(path, query) is .Some(r) {
+        answer(mut c, mut book, ask, r.clone(), now)
+        return
+    }
+    if file_path(path, "sha256") is .Some((size, name)) {
+        let key = content_key(name, size, faults.version)
+        c.phase = .Hashing { key, size, done: 0, hash: std.crypto.Sha256.new() }
+        return
+    }
+    let .Some((size, name)) = file_path(path, "files") else {
+        answer(mut c, mut book, ask, text_reply(404, "", "not found\n"), now)
+        return
+    }
+    let open = (book.busy.lookup(ask.target) ?? 0) + 1
+    book.busy.insert(ask.target.clone(), open)
+    book.open += 1
+    book.peak = std.num.max(book.peak, book.open)
+    c.counted = .Some(ask.target.clone())
+    let reply = file_reply(ask, faults, size, name, seen, open)
+    answer(mut c, mut book, ask, move reply, now)
+}
+
+priv fn answer(mut c: Conn, mut book: Book, ask: Ask, move reply: Reply, now: u64) {
+    if book.log.len() < LOG_LIMIT {
+        book.log.push(Entry {
+            method: ask.method.clone(),
+            target: ask.target.clone(),
+            range: ask.range.clone() ?? "",
+            if_range: ask.if_range.clone() ?? "",
+            status: reply.status,
+        })
+    }
+    start_reply(mut c, move reply, now)
+}
+
+/// How many body bytes this answer sends before it closes.
+priv fn body_total(c: Conn) -> u64 {
+    if c.head_only { 0 } else { std.num.min(c.reply.len, c.reply.stop_after) }
+}
+
+/// Fills `tx` with the next piece of the body. False when there is no more to send.
+priv fn refill(mut c: Conn) -> bool {
+    let total = body_total(c)
+    if c.made >= total { return false }
+    let n = std.num.min(total - c.made, CHUNK)
+    // A limited speed sends a twentieth of a second's worth at a time.
+    if c.reply.rate > 0 { n = std.num.min(n, std.num.max(c.reply.rate / 20, 1)) }
+    c.tx.clear()
+    c.sent = 0
+    if c.reply.text.is_empty() {
+        fill(c.reply.key, c.reply.start + c.made, n, mut c.tx)
+    } else {
+        c.tx.push_bytes(std.bytes.of_str(c.reply.text[c.made..c.made + n].clone()).view_of())
+    }
+    c.made += n
+    true
+}
+
+priv fn step(fd: std.os.Fd, mut c: Conn, mut book: Book, now: u64) -> Step needs { std.sys.Net } {
+    match c.phase {
+        .Reading => {
+            let n = std.sys.Net.recv_upto(fd, mut c.rx, 4_096) catch {
+                std.sys.IoError { kind, .. } => return if kind is .WouldBlock { .Idle } else { .Finished }
+            }
+            if n == 0 || c.rx.len() > HEAD_LIMIT { return .Finished }
+            let text = std.text.from_utf8_slice(c.rx.view_of()) catch {
+                std.Malformed {} => return .Finished
+            }
+            let end = text.find("\r\n\r\n") catch { NotFound {} => return .Moved }
+            route(mut c, mut book, text[0..end].clone(), now)
+            .Moved
+        }
+        .Hashing { .. } => {
+            hash_some(mut c, now)
+            .Moved
+        }
+        .Sending => {
+            if now < c.wake_ns { return .Idle }
+            if c.sent >= c.tx.len() {
+                // Ends at once, so a finished request no longer counts as open while it is paced.
+                if c.made >= body_total(c) { return .Finished }
+                // The head is `tx` until the first refill; pacing starts with the body.
+                if c.reply.rate > 0 {
+                    let due = c.started_ns + c.made * 1_000_000_000 / c.reply.rate
+                    if now < due {
+                        c.wake_ns = due
+                        return .Idle
+                    }
+                }
+                if !refill(mut c) { return .Finished }
+            }
+            let wrote = std.sys.Net.send_from(fd, c.tx, c.sent) catch {
+                std.sys.IoError { kind, .. } => return if kind is .WouldBlock { .Idle } else { .Finished }
+            }
+            c.sent += wrote
+            if wrote == 0 { .Idle } else { .Moved }
+        }
+    }
+}

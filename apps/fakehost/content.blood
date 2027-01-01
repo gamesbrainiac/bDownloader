@@ -1,0 +1,38 @@
+namespace bd.fakehost
+
+/// The key a file's bytes come from: the same name, size and version always give the same bytes.
+@overflow(wrap)
+pub fn content_key(name: str, size: u64, version: u64) -> u64 {
+    // FNV-1a over the name, then the numbers.
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..name.len() {
+        h = (h ^ name.byte(i).to_u64()) * 0x100000001b3
+    }
+    mix(h ^ mix(size) ^ (version << 56))
+}
+
+/// The SplitMix64 finaliser.
+@overflow(wrap)
+priv fn mix(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+    let b = (a ^ (a >> 27)) * 0x94d049bb133111eb
+    b ^ (b >> 31)
+}
+
+/// Appends the file's bytes `at .. at + len`. Any offset costs the same, so ranges need no memory.
+@overflow(wrap)
+pub fn fill(key: u64, at: u64, len: u64, mut out: std.bytes.Bytes) {
+    let end = at + len
+    let pos = at
+    while pos < end {
+        let word = mix(key + (pos / 8) * 0x9e3779b97f4a7c15)
+        let first = pos % 8
+        if first == 0 && end - pos >= 8 {
+            out.push_u64_le(word)
+            pos += 8
+            continue
+        }
+        out.push_byte(((word >> (first * 8)) & 0xff).to_u8())
+        pos += 1
+    }
+}
