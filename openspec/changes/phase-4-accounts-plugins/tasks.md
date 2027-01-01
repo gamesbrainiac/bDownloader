@@ -12,7 +12,7 @@
 - [x] 2.2 [model:opus] [after:2.1,2.5] Run plugins in the worker and within their limits. Cover "Limited plugins", apart from the manifest; verify: those scenarios pass, and a container test kills the worker during a download
 - [x] 2.5 [model:sonnet] [after:1.1] Add the manifest rules for plugins to `tools/access.mjs`. Cover "Plugin that widens its own access"; verify: a test breaks each rule once, with the cases from `docs/findings/plugins/run.sh`
 - [x] 2.3 [model:sonnet] [after:1.1] Extend `apps/fakehost` with pages, waits, limits, accounts and captchas; verify: a script walks through each
-- [ ] 2.4 [model:sonnet] [after:2.2,2.3] Write the fake host's plugin. Cover "Clear results"; verify: those scenarios pass
+- [x] 2.4 [model:sonnet] [after:2.2,2.3] Write the fake host's plugin. Cover "Clear results"; verify: those scenarios pass
 
 ## 3. Accounts
 
@@ -27,9 +27,9 @@
 ## 5. Services
 
 - [ ] 5.1 [model:sonnet] [after:1.2,3.3] Choose between services, show the notice and keep to limits. Cover "The user's order", "Agreement to share links" and "Service limits" with a scripted service; verify: those scenarios pass
-- [ ] 5.2 [model:sonnet] [after:5.1] Write the Real-Debrid plugin. Cover "Link through Real-Debrid"; verify: it passes with recorded answers
-- [ ] 5.3 [model:sonnet] [after:5.1] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
-- [ ] 5.4 [model:sonnet] [after:5.1] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
+- [ ] 5.2 [model:sonnet] [after:1.2,1.3] Write the Real-Debrid plugin. Cover "Link through Real-Debrid"; verify: it passes with recorded answers
+- [ ] 5.3 [model:sonnet] [after:1.2,1.3] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
+- [ ] 5.4 [model:sonnet] [after:1.2,1.3] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
 - [ ] 5.5 [model:sonnet] [after:5.3] Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission; verify: a release build without that record has no TorBox plugin, and a test build has it
 
 ## 6. Gate

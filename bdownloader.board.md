@@ -33,7 +33,14 @@ agents:
   sonnet-16: { model: sonnet, role: features }
   sonnet-17: { model: sonnet, role: features }
   opus-9: { model: opus, role: engine }
-x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
+  sonnet-18: { model: sonnet, role: features }
+  opus-10: { model: opus, role: features }
+  opus-11: { model: opus, role: features }
+  sonnet-19: { model: sonnet, role: features }
+  sonnet-20: { model: sonnet, role: features }
+  sonnet-21: { model: sonnet, role: features }
+  sonnet-22: { model: sonnet, role: features }
+x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R, phase-8-plugin-sdk: P8PS }
 ---
 
 # bDownloader
@@ -662,10 +669,10 @@ Log:
 ### P2E-601 Run engine, queue, backends and state together in a headless program for tests
 status: doing
 agent: opus-9
-lease: 2027-01-01T16:05:41Z
+lease: 2027-01-01T16:26:51Z
 depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501, P2E-503
 group: phase-2-engine
-updated: 2027-01-01T15:20:41Z
+updated: 2027-01-01T15:41:51Z
 x-model: opus
 x-openspec: phase-2-engine#6.1
 
@@ -676,6 +683,8 @@ verify: in the container, 50 downloads survive 20 random kills and every file is
 Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:20:41Z opus-9: claimed
+- 2027-01-01T15:33:00Z opus-9: heartbeat
+- 2027-01-01T15:41:51Z opus-9: heartbeat
 
 ### P2E-602 Close the phase
 status: ready
@@ -1023,15 +1032,21 @@ Log:
 - 2027-01-01T14:29:41Z sonnet-9: done
 
 ### P4AP-204 Write the fake host's plugin
-status: ready
+status: done
+agent: sonnet-18
 depends: P4AP-202, P4AP-203
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:38:56Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#2.4
 
 Write the fake host's plugin. Cover "Clear results"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T15:29:34Z sonnet-18: claimed
+- 2027-01-01T15:38:56Z sonnet-18: done
 
 ### P4AP-301 Write `bd.secrets` for Keychain and file, with the passphrase
 status: done
@@ -1071,15 +1086,21 @@ Log:
 - 2027-01-01T15:19:47Z sonnet-13: done
 
 ### P4AP-303 Use accounts for downloads
-status: ready
+status: done
+agent: sonnet-18
 depends: P4AP-204, P4AP-302
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:42:43Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#3.3
 
 Use accounts for downloads. Cover "Using accounts"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T15:38:56Z sonnet-18: claimed
+- 2027-01-01T15:42:43Z sonnet-18: done
 
 ### P4AP-401 Write the captcha queue
 status: done
@@ -1113,8 +1134,9 @@ verify: those scenarios pass
 
 ### P4AP-502 Write the Real-Debrid plugin
 status: ready
-depends: P4AP-501
+depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:42:06Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.2
 
@@ -1122,10 +1144,16 @@ Write the Real-Debrid plugin. Cover "Link through Real-Debrid"
 
 verify: it passes with recorded answers
 
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+
 ### P4AP-503 Write the TorBox plugin
-status: ready
-depends: P4AP-501
+status: doing
+agent: sonnet-21
+lease: 2027-01-01T16:27:55Z
+depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:42:55Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.3
 
@@ -1133,16 +1161,24 @@ Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"
 
 verify: they pass with recorded answers
 
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:42:55Z sonnet-21: claimed
+
 ### P4AP-504 Write the Premiumize plugin
 status: ready
-depends: P4AP-501
+depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:42:06Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.4
 
 Write the Premiumize plugin. Cover "Link through Premiumize"
 
 verify: it passes with recorded answers
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
 status: ready
@@ -1181,10 +1217,10 @@ Log:
 ### P5EI-102 Describe JDownloader's settings and list files in…
 status: doing
 agent: sonnet-8
-lease: 2027-01-01T16:04:44Z
+lease: 2027-01-01T16:24:34Z
 depends: P1F-501
 group: phase-5-extraction-import
-updated: 2027-01-01T15:19:44Z
+updated: 2027-01-01T15:39:34Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#1.2
 
@@ -1205,6 +1241,9 @@ Log:
 - 2027-01-01T15:12:11Z sonnet-8: Blocked: forwarder (HTTP to HTTPS, certificates checked) got files from cdn10 only; cdn1,4,7,8,9,11,12 serve a certificate for another name or fail, cdn6 resets. The updater self-test asks cdn4 in 11 of 11 tries, so the install never completes. No doc, fixtures or script.
 - 2027-01-01T15:12:11Z sonnet-8: released
 - 2027-01-01T15:19:44Z sonnet-8: claimed
+- 2027-01-01T15:31:38Z sonnet-8: heartbeat
+- 2027-01-01T15:31:38Z sonnet-8: Prepared the runner run: .github/workflows/jdownloader-formats.yml, docker/jdownloader/{common,install,run}.sh, docs/findings/jdownloader/{shape,agent,formats}.mjs, tests. Waiting for the orchestrator to push and start it.
+- 2027-01-01T15:39:34Z sonnet-8: claimed
 
 ### P5EI-201 Unpack zip and tar formats through a staging folder
 status: done
@@ -1312,15 +1351,22 @@ Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
-status: ready
-depends: P4AP-601, P5EI-401
+status: doing
+agent: opus-11
+lease: 2027-01-01T16:27:55Z
+depends: P6DA-303
 group: phase-6-desktop-app
+updated: 2027-01-01T15:42:55Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.1
 
 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine, all real layers in `main`, and three suites that draw into `ui.FakeShell`
 
 verify: the app downloads one file in the container, and a test reads it from the view
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:42:55Z opus-11: claimed
 
 ### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
 status: ready
@@ -1412,8 +1458,9 @@ verify: tests go from folder to preview to result
 
 ### P6DA-301 Use dialogs, notifications and the clipboard on macOS, with replacements on…
 status: ready
-depends: P6DA-101
+depends: P6DA-103
 group: phase-6-desktop-app
+updated: 2027-01-01T15:42:06Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#3.1
 
@@ -1421,16 +1468,23 @@ Use dialogs, notifications and the clipboard on macOS, with replacements on Linu
 
 verify: tests pass with `Host.Memory` and with `Unsupported`
 
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+
 ### P6DA-302 Write the command line
 status: ready
-depends: P6DA-101
+depends: P6DA-103
 group: phase-6-desktop-app
+updated: 2027-01-01T15:42:06Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#3.2
 
 Write the command line. Cover "Commands" and "Only the same user"
 
 verify: those scenarios pass, and a container test uses two users
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P6DA-401 Check keyboard use and names in every view
 status: ready
@@ -1445,9 +1499,9 @@ verify: those scenarios pass
 
 ### P6DA-402 Run the whole app in the container, replace the stand-in in the privacy test…
 status: ready
-depends: P6DA-301, P6DA-302, P6DA-303, P6DA-401
+depends: P6DA-103, P6DA-301, P6DA-302, P6DA-303, P6DA-401
 group: phase-6-desktop-app
-updated: 2027-01-01T13:50:50Z
+updated: 2027-01-01T15:42:06Z
 x-model: opus
 x-openspec: phase-6-desktop-app#4.2
 
@@ -1457,6 +1511,7 @@ verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 wit
 
 Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P7R-101 Build libcurl from a pinned source with the smallest set of features, and…
 status: done
@@ -1519,14 +1574,18 @@ verify: those scenarios pass
 
 ### P7R-105 Write the user guide: install, first download, accounts, privacy, and moving…
 status: ready
-depends: P6DA-402
+depends: P6DA-402, P8PS-401
 group: phase-7-release
+updated: 2027-01-01T15:42:06Z
 x-model: haiku
 x-openspec: phase-7-release#1.5
 
 Write the user guide: install, first download, accounts, privacy, and moving from JDownloader with what is missing
 
 verify: every command in it runs in the container
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P7R-106 Write `scripts/prepare-release`
 status: ready
@@ -1545,14 +1604,18 @@ Log:
 
 ### P7R-107 Review the whole app against the privacy and security specs, and list what the…
 status: ready
-depends: P7R-104, P7R-105, P7R-106
+depends: P7R-104, P7R-105, P7R-106, P8PS-501
 group: phase-7-release
+updated: 2027-01-01T15:42:06Z
 x-model: opus
 x-openspec: phase-7-release#1.7
 
 Review the whole app against the privacy and security specs, and list what the owner must check by hand, real service accounts included
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P4AP-205 Add the manifest rules for plugins to `tools/access.mjs`
 status: done
@@ -1573,8 +1636,9 @@ Log:
 
 ### P7R-108 Build the benchmark in `bench/`: the fake host with set delay, bandwidth and…
 status: ready
-depends: P7R-107
+depends: P2E-602, P5EI-102
 group: phase-7-release
+updated: 2027-01-01T15:42:06Z
 x-model: sonnet
 x-openspec: phase-7-release#1.8
 
@@ -1582,16 +1646,23 @@ Build the benchmark in `bench/`: the fake host with set delay, bandwidth and los
 
 verify: a short run of every case finishes for both apps, and every file is identical to the server's
 
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+
 ### P7R-109 Run the benchmark in full, check the numbers for unfair setups, and write…
 status: ready
-depends: P7R-108
+depends: P7R-107, P7R-108
 group: phase-7-release
+updated: 2027-01-01T15:42:06Z
 x-model: opus
 x-openspec: phase-7-release#1.9
 
 Run the benchmark in full, check the numbers for unfair setups, and write `docs/benchmarks.md` with a chart for each case
 
 verify: a second full run gives medians within 10%, or the report says which do not
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P2E-503 Define the settings in `bd.model` with first values and allowed ranges, and…
 status: done
@@ -1716,4 +1787,175 @@ x-openspec: phase-7-release#1.13
 Write the Windows versions of the parts that need one, and build the experimental installer. Cover "Experimental platform"
 
 verify: that scenario passes, and the installed app downloads a file on the runner
+
+### P8PS-101 Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare…
+status: doing
+agent: opus-10
+lease: 2027-01-01T16:27:56Z
+depends: P4AP-202
+group: phase-8-plugin-sdk
+updated: 2027-01-01T15:42:56Z
+x-model: opus
+x-openspec: phase-8-plugin-sdk#1.1
+
+Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare engines by licence, upkeep, known problems, limits and platforms, and run the plugin in the best one from Blood. Record it in `docs/findings/wasm.md`
+
+verify: a module that loops, one that fills memory and one that imports file access are each stopped, and start, call and size are measured
+
+Log:
+- 2027-01-01T15:42:56Z opus-10: claimed
+
+### P8PS-102 Settle the SDK: what belongs to it and what stays private, its version, the…
+status: ready
+depends: P8PS-101, P4AP-303
+group: phase-8-plugin-sdk
+x-model: opus
+x-openspec: phase-8-plugin-sdk#1.2
+
+Settle the SDK: what belongs to it and what stays private, its version, the exports of a plugin file, and how authors get it. Add doc comments to every public item
+
+verify: the sample plugin builds as a file outside this repository, and a unit test refuses an unknown version
+
+### P8PS-201 Write `pkg/wasm` with the engine from pinned source, and run plugin files in…
+status: ready
+depends: P8PS-102
+group: phase-8-plugin-sdk
+x-model: opus
+x-openspec: phase-8-plugin-sdk#2.1
+
+Write `pkg/wasm` with the engine from pinned source, and run plugin files in the worker. Cover "Same limits as built-in plugins", apart from the changed file
+
+verify: those scenarios pass, and a container test runs hostile files
+
+### P8PS-202 Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files
+status: ready
+depends: P8PS-102
+group: phase-8-plugin-sdk
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#2.2
+
+Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. Cover "Adding a plugin", "Plugin file was changed" and "Managing plugins", apart from the two about choosing and requests
+
+verify: those scenarios pass
+
+### P8PS-203 Choose between built-in and installed plugins
+status: ready
+depends: P8PS-201, P8PS-202
+group: phase-8-plugin-sdk
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#2.3
+
+Choose between built-in and installed plugins. Cover "Same host as a built-in plugin" and "No plugin is fetched"
+
+verify: those scenarios pass
+
+### P8PS-301 Write the template and the test kit
+status: ready
+depends: P8PS-102
+group: phase-8-plugin-sdk
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#3.1
+
+Write the template and the test kit. Cover "Test with written answers"
+
+verify: that scenario passes, and the template builds and passes its test outside this repository
+
+### P8PS-302 Add `bdownloader plugin new` and `plugin check`
+status: ready
+depends: P8PS-202, P8PS-301, P6DA-302
+group: phase-8-plugin-sdk
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#3.2
+
+Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a plugin"
+
+verify: those scenarios pass
+
+### P8PS-303 Make the reference from the doc comments, and check that it is complete
+status: doing
+agent: sonnet-19
+lease: 2027-01-01T16:27:52Z
+depends: P4AP-103
+group: phase-8-plugin-sdk
+updated: 2027-01-01T15:42:52Z
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#3.3
+
+Make the reference from the doc comments, and check that it is complete. Cover "Every public item is described" and "Undescribed item"
+
+verify: those scenarios pass
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:42:52Z sonnet-19: claimed
+
+### P8PS-304 Write the tutorial and the guide in `docs/plugins/`, with code from tested…
+status: ready
+depends: P8PS-301, P8PS-203
+group: phase-8-plugin-sdk
+x-model: opus
+x-openspec: phase-8-plugin-sdk#3.4
+
+Write the tutorial and the guide in `docs/plugins/`, with code from tested packages. Cover "Examples work"
+
+verify: that scenario passes, and an agent that sees only the SDK and these pages writes a working plugin for a made-up host
+
+### P8PS-305 Run the tutorial in a container, and put the pages on the website
+status: ready
+depends: P8PS-302, P8PS-303, P8PS-304
+group: phase-8-plugin-sdk
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#3.5
+
+Run the tutorial in a container, and put the pages on the website. Cover "Tutorial from start to end"
+
+verify: that scenario passes, and the website's own scenarios still do
+
+### P8PS-306 Keep a built plugin of the first SDK as a test file
+status: ready
+depends: P8PS-301, P8PS-203
+group: phase-8-plugin-sdk
+x-model: haiku
+x-openspec: phase-8-plugin-sdk#3.6
+
+Keep a built plugin of the first SDK as a test file. Cover "Plugin of an earlier SDK"
+
+verify: that scenario passes, and a check fails if the file changes
+
+### P8PS-401 Write the plugins view: add, agree, update, turn off, remove
+status: ready
+depends: P8PS-203, P6DA-102
+group: phase-8-plugin-sdk
+x-model: sonnet
+x-openspec: phase-8-plugin-sdk#4.1
+
+Write the plugins view: add, agree, update, turn off, remove
+
+verify: tests go through each with `ui.FakeShell`, and every part has a name for a screen reader
+
+### P8PS-501 Attack the sandbox and the checks of plugin files, fix what is found, and run…
+status: ready
+depends: P8PS-102, P8PS-305, P8PS-306, P8PS-401, P6DA-402
+group: phase-8-plugin-sdk
+updated: 2027-01-01T15:42:06Z
+x-model: opus
+x-openspec: phase-8-plugin-sdk#5.1
+
+Attack the sandbox and the checks of plugin files, fix what is found, and run a plugin file on macOS and Windows on a runner
+
+verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+
+### P6DA-103 Write `apps/bdownloader`: all real layers in `main`, and the engine behind the…
+status: ready
+depends: P6DA-101, P2E-602, P4AP-601, P5EI-401
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#1.3
+
+Write `apps/bdownloader`: all real layers in `main`, and the engine behind the window's snapshots
+
+verify: the app downloads one file in the container, and a closed window leaves no process
 

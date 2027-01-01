@@ -1,0 +1,29 @@
+# Tasks
+
+## 1. Base
+
+- [ ] 1.1 [model:opus] [after:phase-4-accounts-plugins#2.2] Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare engines by licence, upkeep, known problems, limits and platforms, and run the plugin in the best one from Blood. Record it in `docs/findings/wasm.md`; verify: a module that loops, one that fills memory and one that imports file access are each stopped, and start, call and size are measured
+- [ ] 1.2 [model:opus] [after:1.1,phase-4-accounts-plugins#3.3] Settle the SDK: what belongs to it and what stays private, its version, the exports of a plugin file, and how authors get it. Add doc comments to every public item; verify: the sample plugin builds as a file outside this repository, and a unit test refuses an unknown version
+
+## 2. Running installed plugins
+
+- [ ] 2.1 [model:opus] [after:1.2] Write `pkg/wasm` with the engine from pinned source, and run plugin files in the worker. Cover "Same limits as built-in plugins", apart from the changed file; verify: those scenarios pass, and a container test runs hostile files
+- [ ] 2.2 [model:sonnet] [after:1.2] Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. Cover "Adding a plugin", "Plugin file was changed" and "Managing plugins", apart from the two about choosing and requests; verify: those scenarios pass
+- [ ] 2.3 [model:sonnet] [after:2.1,2.2] Choose between built-in and installed plugins. Cover "Same host as a built-in plugin" and "No plugin is fetched"; verify: those scenarios pass
+
+## 3. For authors
+
+- [ ] 3.1 [model:sonnet] [after:1.2] Write the template and the test kit. Cover "Test with written answers"; verify: that scenario passes, and the template builds and passes its test outside this repository
+- [ ] 3.2 [model:sonnet] [after:2.2,3.1,phase-6-desktop-app#3.2] Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a plugin"; verify: those scenarios pass
+- [ ] 3.3 [model:sonnet] [after:phase-4-accounts-plugins#1.3] Make the reference from the doc comments, and check that it is complete. Cover "Every public item is described" and "Undescribed item"; verify: those scenarios pass
+- [ ] 3.4 [model:opus] [after:3.1,2.3] Write the tutorial and the guide in `docs/plugins/`, with code from tested packages. Cover "Examples work"; verify: that scenario passes, and an agent that sees only the SDK and these pages writes a working plugin for a made-up host
+- [ ] 3.5 [model:sonnet] [after:3.2,3.3,3.4] Run the tutorial in a container, and put the pages on the website. Cover "Tutorial from start to end"; verify: that scenario passes, and the website's own scenarios still do
+- [ ] 3.6 [model:haiku] [after:3.1,2.3] Keep a built plugin of the first SDK as a test file. Cover "Plugin of an earlier SDK"; verify: that scenario passes, and a check fails if the file changes
+
+## 4. In the app
+
+- [ ] 4.1 [model:sonnet] [after:2.3,phase-6-desktop-app#1.2] Write the plugins view: add, agree, update, turn off, remove; verify: tests go through each with `ui.FakeShell`, and every part has a name for a screen reader
+
+## 5. Gate
+
+- [ ] 5.1 [model:opus] [after:1.2,3.5,3.6,4.1,phase-6-desktop-app#4.2] Attack the sandbox and the checks of plugin files, fix what is found, and run a plugin file on macOS and Windows on a runner; verify: `scripts/verify --docker` exits 0 with trace strict for this change

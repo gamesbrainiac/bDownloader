@@ -14,7 +14,8 @@ context: |
   - Networking is pure Blood over TLS 1.3. libcurl is used ONLY for servers that do not support
     TLS 1.3 or that refuse its handshake before showing a certificate, and for connections through
     a proxy.
-  - Site plugins are compiled Blood packages.
+  - Built-in site plugins are compiled Blood packages. Others can write plugins too, in Blood with a documented SDK. Users
+    install those as WebAssembly files, which run in a sandbox without access to files or the network (1 January 2027).
   - First services: a fake host for tests, Real-Debrid, TorBox and Premiumize.
   - bDownloader collects no user information unless the user explicitly agrees to it.
   - Every Gherkin step and its code must score above 0.5 with Jev (first 0.7; the owner lowered it on 1 January 2027).
@@ -40,6 +41,7 @@ context: |
   - pkg/secrets      bd.secrets      [Fs, Random]    Keychain and protected file
   - pkg/extract      bd.extract      [Fs, Process]   unpacking
   - pkg/consent      bd.consent      []              consent records and the outbound request gate
+  - pkg/window       bd.window       []              the views, and the snapshot that they draw
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
   - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
   - acceptance       root package with features/, steps/ and haemo_gen/, one suite per capability.

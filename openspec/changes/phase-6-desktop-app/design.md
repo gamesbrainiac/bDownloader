@@ -1,7 +1,7 @@
 # Design
 
 ## Structure
-The app is a state, a `draw` function and an `on` function, as Blood's `ui` expects. `draw` reads a snapshot from the engine and never waits. The engine runs in its own tasks and sends changes at most 10 times a second, as snapshots through a `Channel`. A task cannot call the window, so `Shell.every` or a pipe wakes it.
+The app is a state, a `draw` function and an `on` function, as Blood's `ui` expects. `draw` reads a snapshot from the engine and never waits. The views, the state and the snapshot are in `pkg/window`, which has no host access and is tested with a stand-in engine. Only `apps/bdownloader` joins them to the real one. The engine runs in its own tasks and sends changes at most 10 times a second, as snapshots through a `Channel`. A task cannot call the window, so `Shell.every` or a pipe wakes it.
 
 Long lists draw only the visible rows.
 
