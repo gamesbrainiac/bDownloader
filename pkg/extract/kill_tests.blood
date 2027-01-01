@@ -1,0 +1,212 @@
+/// Kills the app at every change that unpacking makes to the disk.
+namespace bd.extract
+
+/// How much of the disk's work is still done before the kill.
+shareable service Killer {
+    fn arm(changes: u64)
+    /// Counts one more change. False if the app is dead, so that the change does not happen.
+    fn step() -> bool
+    fn is_dead() -> bool
+}
+
+layer Killer.Live: Killer {
+    let left: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let dead: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn arm(changes: u64) {
+        std.sync.Mutex.with(left, |mut l: u64| { l = changes })
+        dead.store(false, .SeqCst)
+    }
+    fn step() -> bool {
+        let alive = std.sync.Mutex.with(left, |mut l: u64| {
+            let some = l > 0
+            if some { l -= 1 }
+            some
+        })
+        if !alive { dead.store(true, .SeqCst) }
+        alive
+    }
+    fn is_dead() -> bool { dead.load(.SeqCst) }
+}
+
+fn live() needs { Killer } fails { std.sys.IoError } {
+    if !Killer.step() { fail std.sys.io(.Denied, "killed") }
+}
+
+/// Removes a tree one by one, because a kill can come between two of its files.
+fn remove_slowly(path: str) needs { std.sys.Fs, Killer } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return }
+    if std.sys.Fs.stat(path)?.kind == .Dir {
+        for entry in std.sys.Fs.list(path)? { remove_slowly("$path/${entry.name}")? }
+    }
+    live()?
+    std.sys.Fs.remove_tree(path)?
+}
+
+/// A disk on which nothing changes any more once the app is dead. `links` is whether it has hard links.
+layer DiskUntilKill(links: bool): std.sys.Fs needs { std.sys.Fs, Killer } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .CreateNew { live()? }
+        std.sys.Fs.open(path, how)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.create_dir_mode(path, mode)?
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.make_dir_all(path)?
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if !links { fail std.sys.io(.Invalid, "no hard links") }
+        live()?
+        std.sys.Fs.link_os(from, to)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.remove(path)?
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.remove_os(path)?
+    }
+    fn remove_tree(path: str) fails { std.sys.IoError } { remove_slowly(path)? }
+    ..
+}
+
+/// What the app has saved.
+struct Saved {
+    unpacking: Vec<bd.model.Unpacking>
+    unpacked: bool
+}
+
+/// As `bd.runner.record_unpacking`. A save happens as a whole or not at all.
+fn Saved.take(mut s: Saved, step: bd.model.UnpackStep) -> bool needs { Killer } {
+    if !Killer.step() { return false }
+    match step {
+        .Moving(plan) => s.unpacking = [plan.clone()],
+        .Unpacked(_) => {
+            s.unpacking = []
+            s.unpacked = true
+        },
+        .NotMoved(_) => s.unpacking = [],
+    }
+    true
+}
+
+const FILES: [(str, str); 3] = [("a.txt", "first"), ("dir/b.txt", "second"), ("dir/deep/c.txt", "third")]
+
+/// One start of the app, which is killed or unpacks the archive. Returns what the user is told.
+fn start_app(mut s: Saved, settings: bd.model.SettingValues) -> Vec<Report>
+    needs { std.sys.Fs, Killer, std.test.Asserts } fails { bd.model.Refused } {
+    let d = download(1, "a.tar", DONE)?
+    let package = package_of(1)
+    let plans = s.unpacking.clone()
+    let _ = recover(plans, [package.clone()], settings, "/p/dl") { step => s.take(step) }
+    d.unpacked = s.unpacked
+    let u = Unpacker.new()
+    provide { SevenZip.Absent } {
+        u.finished(package, [], [d], settings, "/p/dl", { _ => true }, { step => s.take(step) }) catch {
+            std.sys.IoError { .. } => {
+                assert Killer.is_dead()
+                []
+            },
+        }
+    }
+}
+
+/// Every file in the folder is whole, and nothing of anyone else is gone.
+fn check_folder(all: bool) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    for (name, content) in FILES {
+        let path = "/p/dl/$name"
+        assert std.sys.Fs.exists(path)? || !all
+        if std.sys.Fs.exists(path)? { assert std.sys.Fs.read(path)? == std.bytes.of_str(content) }
+    }
+    assert std.sys.Fs.read("/p/dl/mine.txt")? == std.bytes.of_str("mine")
+}
+
+test "after a kill at any step of unpacking, the next start has every file once and whole" {
+    // With and without hard links, and with the archive kept or deleted.
+    for (links, delete_archives) in [(true, false), (false, false), (true, true), (false, true)] {
+        let settings = bd.model.SettingValues { delete_archives }
+        let at: u64 = 0
+        loop {
+            let finished = false
+            provide { std.sys.MemFs, Killer.Live } {
+                std.sys.Fs.make_dir_all("/p/dl")?
+                std.sys.Fs.write("/p/dl/a.tar", tar_of([file(name, content) for (name, content) in FILES])?)?
+                std.sys.write_text("/p/dl/mine.txt", "mine")?
+                let s = Saved { unpacking: [], unpacked: false }
+                provide { DiskUntilKill(links) } {
+                    Killer.arm(at)
+                    let _ = start_app(mut s, settings)?
+                    finished = !Killer.is_dead()
+                    // Nothing of the archive shows before all of it is there.
+                    check_folder(s.unpacked)?
+                    if s.unpacking.is_empty() && !s.unpacked { assert !std.sys.Fs.exists("/p/dl/a.txt")? }
+                    // And again during the restart, each time a little later.
+                    Killer.arm(at % 11)
+                    let _ = start_app(mut s, settings)?
+                    check_folder(s.unpacked)?
+                    Killer.arm(std.u64.MAX)
+                    for report in start_app(mut s, settings)? { assert report.happened is .Tried(.Unpacked { .. }) }
+                }
+                assert s.unpacked && s.unpacking.is_empty()
+                check_folder(true)?
+                assert std.sys.Fs.exists("/p/dl/a.tar")? == !delete_archives
+                assert [entry.name.clone() for entry in std.sys.Fs.list("/p")?] == ["dl"]
+                // What the user deletes does not come back.
+                std.sys.Fs.remove("/p/dl/a.txt")?
+                Killer.arm(std.u64.MAX)
+                assert start_app(mut s, settings)?.is_empty() && !std.sys.Fs.exists("/p/dl/a.txt")?
+            }
+            if finished { break }
+            at += 1
+        }
+        assert at > 20
+    }
+}
+
+test "a file that took a name during the kill stays, and the user is told" {
+    provide { std.sys.MemFs, Killer.Live } {
+        Killer.arm(std.u64.MAX)
+        let staging = staging_folder("/p", "1-0")
+        std.sys.Fs.make_dir_all("$staging/new/dir")?
+        mark(staging)?
+        std.sys.Fs.make_dir_all("/p/dl")?
+        std.sys.write_text("$staging/new/a.txt", "first")?
+        std.sys.write_text("/p/dl/a.txt", "the user's")?
+        std.sys.Fs.write("/p/dl/a.tar", two_files()?)?
+        let s = Saved { unpacking: [.{ parts: [.{ n: 1 }], staging, into: "/p/dl" }], unpacked: false }
+        let reports = start_app(mut s, .{})?
+        assert reports.len() == 1 && reports[0].happened == .Tried(.Exists { names: ["a.txt"] })
+        assert !s.unpacked && std.sys.Fs.read_text("/p/dl/a.txt")? == "the user's"
+    }
+}
+
+test "what cannot be saved does not move, and what is on a missing drive waits" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/dl")?
+        std.sys.Fs.write("/p/dl/a.tar", two_files()?)?
+        let u = Unpacker.new()
+        provide { SevenZip.Absent } {
+            let reports = u.finished(package_of(1), [], [download(1, "a.tar", DONE)?], .{}, "/p/dl", { _ => true }, { _ => false })?
+            assert reports[0].happened == .Tried(.Cancelled) && reports[0].unpacked.is_empty()
+        }
+        assert !std.sys.Fs.exists("/p/dl/a.txt")?
+        let plan = bd.model.Unpacking { parts: [.{ n: 1 }], staging: "/away/.bdownloader-unpack-1", into: "/away/dl" }
+        let asked: u64 = 0
+        let cleaned = recover([plan.clone()], [], .{}, "/p/dl") { _ =>
+            asked += 1
+            true
+        }
+        assert asked == 0 && cleaned.kept == [plan.staging]
+    }
+}

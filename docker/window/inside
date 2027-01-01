@@ -4,7 +4,8 @@ set -eu
 export DISPLAY=:7 XDG_RUNTIME_DIR=/tmp/run
 mkdir -p -m 700 $XDG_RUNTIME_DIR
 Xvfb :7 -screen 0 1100x800x24 >/tmp/xvfb.log 2>&1 &
-for _ in $(seq 50); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
+# A busy machine can take a while.
+for _ in $(seq 300); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
 
 # Starts the window and waits until it has drawn: open ARGS... Sets app and win.
 open() {

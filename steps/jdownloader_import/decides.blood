@@ -27,7 +27,7 @@ pub fn the_app_shows_the_numbers_settings_and_the_rest(mut w: World) fails { hae
     haemo.equal("the settings", settings, [
         "download folder: the usual folder -> /data/dl",
         "downloads at once: 3 -> 5",
-        "speed limit: no limit -> 2048000 bytes per second",
+        "speed limit: no limit -> 2000 KiB/s",
     ])?
     haemo.equal("what it cannot import", w.said, [
         "1 half-finished download starts again from the beginning.",

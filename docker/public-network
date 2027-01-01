@@ -1,0 +1,21 @@
+#!/bin/sh
+# Makes a Docker network without a way out, whose addresses are from a public range, because a page's link and a
+# plugin's file may not lead to a private one. Several tests can run at the same time: each gets a range that is free.
+#
+#   docker/public-network NAME
+#
+# Exit: 0 made, 1 not, with what Docker said.
+set -eu
+name=$1
+tries=0
+while :; do
+    # 44.128.0.0/16 is never reached from here: the network has no way out.
+    number=$(od -An -N1 -tu1 /dev/urandom | tr -d ' ')
+    if said=$(docker network create --internal --subnet "44.128.$number.0/24" "$name" 2>&1); then exit 0; fi
+    tries=$((tries + 1))
+    case $said in
+        *overlaps*) [ "$tries" -lt 20 ] && continue ;;
+    esac
+    echo "$said" >&2
+    exit 1
+done

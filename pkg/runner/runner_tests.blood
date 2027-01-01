@@ -61,15 +61,28 @@ test "one download that fails does not stop the others, and the list is saved" {
     }
 }
 
+test "the saved list knows that nothing confirmed the length of a file" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(2)
+        bd.engine.Transfer.FakeControl.serve(url(2), .{ bytes: std.bytes.of_str(BYTES), sized: false })
+        bd.store.save("/state", list)?
+        assert phases(run_list()?) == [DONE, DONE]
+        let told = [bd.engine.length_not_confirmed(d).is_some() for d in bd.store.load("/state")?.list.downloads]
+        assert told == [false, true]
+    }
+}
+
 test "a file that got its name just before a kill is not downloaded again" {
     provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         let list = listed(1)
         list.downloads[0].file_name = .Some("1.bin")
         list.downloads[0].link.size = .Some(10)
+        list.downloads[0].length_unconfirmed = true
         bd.store.save("/state", list)?
         std.sys.Fs.make_dir_all("/dl")?
         std.sys.write_text("/dl/1.bin", BYTES)?
         assert phases(run_list()?) == [DONE]
+        assert bd.engine.length_not_confirmed(bd.store.load("/state")?.list.downloads[0]).is_some()
         assert files()? == "1.bin"
         assert bd.engine.Transfer.FakeControl.seen().is_empty()
     }
@@ -118,6 +131,21 @@ test "a claimed name does not delete the .part file of another download" {
     }
 }
 
+test "a .part file claimed by one download does not make another that just finished start again" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(2)
+        list.downloads[0].file_name = .Some("x.bin")
+        list.downloads[0].link.size = .Some(10)
+        list.downloads[1].claimed = .Some("x.bin")
+        bd.store.save("/state", list)?
+        std.sys.Fs.make_dir_all("/dl")?
+        std.sys.write_text("/dl/x.bin", BYTES)?
+        std.sys.write_text("/dl/x.bin.part", "")?
+        assert phases(run_list()?) == [DONE, DONE]
+        assert files()? == "2.bin, x.bin"
+    }
+}
+
 test "a link from a page stays one after a restart" {
     provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         let near = "http://192.168.1.2/a.bin"
@@ -157,6 +185,83 @@ test "a download that is started over while it runs leaves only its own file" {
             }
             assert phases(Runner.snapshot()) == [DONE]
             assert files()? == "1.bin"
+        }
+    }
+}
+
+test "a finished download that is started over keeps its file, and the new one follows the setting" {
+    let cases: Vec<(bd.model.NameTaken, str, str, bd.model.Phase)> = [
+        (.Number, "1 (2).bin, 1.bin", "old", DONE),
+        (.Replace, "1.bin", BYTES, DONE),
+        (.Skip, "1.bin", "old", .Paused { reason: .Skipped }),
+    ]
+    for (name_taken, wanted, first, phase) in cases {
+        provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+            let list = listed(1)
+            list.downloads[0].file_name = .Some("1.bin")
+            list.downloads[0].state.phase = DONE
+            std.sys.Fs.make_dir_all("/dl")?
+            std.sys.write_text("/dl/1.bin", "old")?
+            let settings = bd.model.Settings.restore(.{ name_taken }).settings.clone()
+            provide { Runner.Live("/state", settings, bd.consent.Gate.new(), list) } {
+                scope {
+                    let work = fork { run() }
+                    reset([.{ n: 1 }])
+                    pause(std.time.seconds(3))
+                    Runner.close()
+                    work.join_ok()
+                }
+                assert phases(Runner.snapshot()) == [phase]
+            }
+            assert files()? == wanted
+            assert std.sys.Fs.read_text("/dl/1.bin")? == first
+        }
+    }
+}
+
+test "what is unpacked is saved at once, and forgotten when the download starts over" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(2)
+        for i in 0..2 { list.downloads[i].state.phase = DONE }
+        let plan = bd.model.Unpacking { parts: [.{ n: 1 }, .{ n: 9 }], staging: "/s", into: "/dl", delete: ["/dl/1.bin"] }
+        provide { Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+            assert record_unpacking(.Moving(plan.clone()))
+            assert read("/state")?.list.unpacking == [plan.clone()]
+            assert !read("/state")?.list.downloads[0].unpacked
+            assert record_unpacking(.NotMoved(plan.clone()))
+            assert read("/state")?.list.unpacking.is_empty() && !read("/state")?.list.downloads[0].unpacked
+            assert record_unpacking(.Moving(plan.clone())) && record_unpacking(.Unpacked(plan.clone()))
+            let saved = read("/state")?.list
+            assert saved.unpacking.is_empty()
+            assert [d.unpacked for d in saved.downloads] == [true, false]
+            reset([.{ n: 1 }])
+            // It is late for the download that starts over.
+            assert record_unpacking(.Unpacked(plan))
+            assert !read("/state")?.list.downloads[0].unpacked
+        }
+    }
+}
+
+layer Scripted(go: Go): Before {
+    fn find(_download: bd.model.Download) -> Go { go.clone() }
+}
+
+test "a download ends before its transfer as the app says, and can change the queue" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        provide { Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), listed(1)) } {
+            provide { Scripted(.End { event: .Some(.Fail { reason: .NotFound }) }) } {
+                scope {
+                    let work = fork { run_finding() }
+                    pause(std.time.millis(500))
+                    Runner.close()
+                    work.join_ok()
+                }
+            }
+            assert Runner.snapshot().rows[0].download.state.phase == .Failed { reason: .NotFound }
+            assert !goes_on(.{ n: 1 })
+            let found: u64 = 0
+            with_queue { mut q => found = q.downloads().len() }
+            assert found == 1
         }
     }
 }

@@ -90,8 +90,24 @@ test "downloads are marked as unpacked, and starting over clears it" {
     let q = Queue.new(Limits.at_once(1))
     q.add(one(1))
     q.add(one(2))
-    q.mark_unpacked([.{ n: 2 }])
+    q.force(.{ n: 2 })?
+    let _ = q.apply(.{ n: 2 }, .Finish { checked: false })?
+    // One that is not finished has been started over since.
+    q.mark_unpacked([.{ n: 1 }, .{ n: 2 }, .{ n: 3 }])
     assert !q.downloads()[0].unpacked && q.downloads()[1].unpacked
     let _ = q.reset([.{ n: 2 }], "/dl")
     assert !q.downloads()[1].unpacked
+}
+
+test "a removed download is gone, and the place it had is free" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(one(1))
+    q.add(one(2))
+    let _ = q.fill()
+    let _ = q.pause_all()
+    assert q.remove(.{ n: 1 })?.id.n == 1
+    assert (try q.remove(.{ n: 1 })).is_err()
+    let _ = q.start_all()
+    assert [d.id.n for d in q.downloads()] == [2]
+    assert q.downloads()[0].state.phase == .Running
 }

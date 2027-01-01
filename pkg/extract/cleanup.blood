@@ -29,8 +29,8 @@ fn mark(staging: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 
 /// Removes the staging folders that stopped runs left in `parent`. Call it at start, before anything
 /// is unpacked. A folder is ours only if it has our name and holds our mark, or has our name and is
-/// empty. Links are not followed. Everything else stays.
-pub fn clean_up_staging(parent: str) -> Cleaned needs { std.sys.Fs } fails { std.sys.IoError } {
+/// empty but for the beginning of our mark. Links are not followed. Everything else stays, and so do the folders in `except`.
+pub fn clean_up_staging(parent: str, except: Vec<str> = []) -> Cleaned needs { std.sys.Fs } fails { std.sys.IoError } {
     let cleaned = Cleaned { removed: [], kept: [] }
     if !std.sys.Fs.exists(parent)? {
         return cleaned
@@ -40,14 +40,15 @@ pub fn clean_up_staging(parent: str) -> Cleaned needs { std.sys.Fs } fails { std
             continue
         }
         let path = "$parent/${entry.name}"
+        if except.contains(path) { continue }
         if std.sys.Fs.list(path)?.is_empty() {
             std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
-        } else if has_mark(path)? {
+        } else if has_mark(path)? || is_begun(path)? {
             if holds_old_files(path)? {
                 cleaned.kept.push(path.clone())
                 continue
             }
-            std.sys.Fs.remove_tree(path)?
+            remove_staging(path)?
         } else {
             continue
         }
@@ -64,7 +65,98 @@ fn has_mark(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.stat(marker)?.len == MAGIC.len() && std.sys.Fs.read(marker)? == std.bytes.of_str(MAGIC)
 }
 
+/// Whether a kill came while the mark was written, which is before anything else is in the folder.
+fn is_begun(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let inside = std.sys.Fs.list(path)?
+    inside.len() == 1 && inside[0].name == MARKER && inside[0].kind == .File &&
+        std.sys.Fs.stat("$path/$MARKER")?.len < MAGIC.len()
+}
+
 fn holds_old_files(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let old = "$path/old"
     std.sys.Fs.exists(old)? && !std.sys.Fs.list(old)?.is_empty()
+}
+
+/// Removes a staging folder, its mark last, so that after a kill it is still known as ours.
+fn remove_staging(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove_tree("$path/new")?
+    std.sys.Fs.remove_tree("$path/old")?
+    std.sys.Fs.remove_tree(path)?
+}
+
+/// Ends what a kill interrupted. The app calls it once at each start, before [[Unpacker.finished]], with the
+/// `unpacking` of `bd.runner.Snapshot`, and with the same `record`, settings and folder as there. Afterwards it
+/// calls [[Unpacker.finished]] for every package, which begins again the archives whose files had not moved yet.
+///
+/// A folder that cannot be read now, such as on a drive that is not there, waits for the next start.
+pub fn recover(
+    unpacking: Vec<bd.model.Unpacking>,
+    packages: Vec<bd.model.Package>,
+    settings: bd.model.SettingValues,
+    download_folder: str,
+    record: |bd.model.UnpackStep| -> bool,
+) -> Cleaned needs { std.sys.Fs } {
+    let waiting: Vec<str> = []
+    for plan in unpacking {
+        let settled = try {
+            if std.sys.Fs.exists(plan.staging)? {
+                let whole = move_on(plan)?
+                if whole { for path in plan.delete { delete_if_there(path)? } }
+                record(if whole { .Unpacked(plan.clone()) } else { .NotMoved(plan.clone()) })
+            } else {
+                // Somebody deleted it. If its drive is not there, nobody knows.
+                std.sys.Fs.exists(std.path.parent(plan.staging) ?? "/")? && record(.NotMoved(plan.clone()))
+            }
+        } catch { std.sys.IoError { .. } => false }
+        if !settled { waiting.push(plan.staging.clone()) }
+    }
+    let cleaned = Cleaned { removed: [], kept: waiting.clone() }
+    for parent in staging_parents(unpacking, packages, settings, download_folder) {
+        let found = clean_up_staging(parent, waiting) catch { std.sys.IoError { .. } => continue }
+        for path in found.removed { cleaned.removed.push(path.clone()) }
+        for path in found.kept { cleaned.kept.push(path.clone()) }
+    }
+    cleaned
+}
+
+/// Where staging folders can be: see [[staging_parent]].
+fn staging_parents(
+    unpacking: Vec<bd.model.Unpacking>,
+    packages: Vec<bd.model.Package>,
+    settings: bd.model.SettingValues,
+    download_folder: str,
+) -> Vec<str> {
+    let folders = [plan.into.clone() for plan in unpacking]
+    if settings.unpack_folder is .Some(chosen) { folders.push(chosen.clone()) }
+    for package in packages { folders.push(folder_of(package, download_folder)) }
+    let parents: Vec<str> = []
+    for folder in folders {
+        for place in [folder.clone(), std.path.parent(folder) ?? ""] {
+            if place != "" && !parents.contains(place) { parents.push(place.clone()) }
+        }
+    }
+    parents
+}
+
+/// Moves the files that are not in the user's folder yet. Nothing is replaced. False if another file has taken
+/// a name: then that archive is tried again, which tells the user.
+fn move_on(plan: bd.model.Unpacking) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = "${plan.staging}/new"
+    let found: Vec<Staged> = []
+    staged(root, "", mut found)?
+    for item in found {
+        let to = "${plan.into}/${item.path}"
+        if kind_at(to)? is .Some(kind) {
+            if item.is_folder && kind == .Dir { continue }
+            // A file that had moved has both names, where the file system has hard links.
+            if !item.is_folder && is_same("$root/${item.path}", to)? { continue }
+            return false
+        }
+        if item.is_folder { std.sys.Fs.make_dir_all(to)? } else { put_new("$root/${item.path}", to)? }
+    }
+    true
+}
+
+fn is_same(a: str, b: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat(a)?.file_id() == std.sys.Fs.stat(b)?.file_id()
 }

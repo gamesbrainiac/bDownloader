@@ -207,3 +207,18 @@ test "nothing that is imported starts by itself, also with automatic start on" {
         assert state.said.contains("Links of the link grabber that go into the download list, stopped, so that they do not start by themselves: 1.")
     }
 }
+
+test "a login in an imported link is taken out, and that is said without showing it" {
+    provide { std.sys.MemFs } {
+        let list = zip_of([
+            ("00", "{\"name\":\"p\"}"),
+            ("00_00", link("ftp://me:hunter2@files.test/a.zip", "a.zip")),
+            ("00_01", link("https://me:hunter2@files.test/b.zip", "b.zip")),
+        ])?
+        put("downloadList1.zip", list)?
+        let state = imported()?
+        assert [d.link.url.clone() for d in state.downloads] == ["ftp://files.test/a.zip", "https://files.test/b.zip"]
+        let said = std.text.join(state.said, "\n")
+        assert said.contains("user name and password") && said.contains("2") && !said.contains("hunter2")
+    }
+}

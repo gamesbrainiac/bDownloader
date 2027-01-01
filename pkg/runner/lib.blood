@@ -2,7 +2,8 @@
 /// app draws its [[Runner.snapshot]], and passes on what the user does.
 namespace bd.runner
 
-/// The list is saved at most this often, except when a `.part` file is about to be made or emptied.
+/// The list is saved at most this often, except when a `.part` file is about to be made, emptied or
+/// deleted.
 pub const SAVE_EVERY_MS: u64 = 1_000
 
 /// All that runs, and the list it comes from. Several tasks may use it at the same time:
@@ -19,8 +20,7 @@ pub const SAVE_EVERY_MS: u64 = 1_000
 ///
 /// The caller holds the claim of `bd.store.start` on the state folder for all of that time.
 ///
-/// Nothing here waits for a disk or a server, so a window can call it. What does is a function of this package:
-/// [[run]], [[reset]] and [[use_settings]].
+/// Nothing here waits for a disk or a server, so a window can call it. What does is [[run]].
 pub shareable service Runner {
     /// Makes [[run]] stop every transfer, save and return. The downloads go on at the next start.
     fn close()
@@ -37,6 +37,11 @@ pub shareable service Runner {
     /// Starts a waiting download whatever the limits say. Says whether it could.
     fn force(id: bd.model.DownloadId) -> bool
     fn move_to_top(id: bd.model.DownloadId)
+    /// Takes these downloads out of the list, and their package too if it has no others. What runs ends, and
+    /// then [[run]] deletes the `.part` file. A finished file stays. What comes later about such an id is ignored.
+    fn remove(ids: Vec<bd.model.DownloadId>)
+    /// The same for every finished download.
+    fn remove_finished()
     /// For this package: what its tasks share.
     fn parts() -> Parts
     /// For this package: says that the list has changed and has to be saved, and wakes [[run]].
@@ -71,6 +76,12 @@ struct Desk {
     settings: bd.model.Settings
     /// The downloads that have a task, by id.
     runs: Map<u64, Run>
+    /// What was removed or started over, and may still have a `.part` file.
+    leaving: Vec<Leaving>
+    unpacking: Vec<bd.model.Unpacking>
+    /// See [[bd.store.List.last_download]].
+    last_download: u64
+    last_package: u64
     /// Counts the changes that have to be saved.
     version: u64
     closing: bool
@@ -84,6 +95,13 @@ struct Run {
     forget: bool
     shown: bd.engine.Shown
     waiting: Option<bd.engine.Waiting>
+}
+
+struct Leaving {
+    left: bd.store.Removed
+    /// The first [[Desk.version]] that says so. Nothing is deleted before that is on disk, or a kill could
+    /// bring the download back as it was, without its file.
+    since: u64
 }
 
 /// Why the list could not be saved the last time.
@@ -110,6 +128,11 @@ pub struct Snapshot {
     /// How many downloads have a task. A paused one still has its own until its connections are closed.
     pub running: u64
     pub problem: Option<Problem>
+    /// What a kill interrupted, for `bd.extract.recover` at the start of the app.
+    pub unpacking: Vec<bd.model.Unpacking>
+    /// The first ids that are free for [[Runner.add]]. They are higher than all that were ever used.
+    pub next_download: u64
+    pub next_package: u64
 }
 
 fn limits_of(values: bd.model.SettingValues) -> bd.engine.Limits {
@@ -121,7 +144,7 @@ fn limits_of(values: bd.model.SettingValues) -> bd.engine.Limits {
 fn register(mut gate: bd.consent.Gate, d: bd.model.Download) {
     match d.link.source {
         .User => gate.add_link(d.id.n, d.link.url),
-        .Page { .. } => gate.add_page_link(d.id.n, d.link.url),
+        .Page { .. } | .WatchFolder | .Clipboard => gate.add_page_link(d.id.n, d.link.url),
     }
 }
 
@@ -129,6 +152,7 @@ fn register(mut gate: bd.consent.Gate, d: bd.model.Download) {
 pub fn read(folder: str) -> bd.store.Loaded needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
     let loaded = bd.store.load(folder)?
     drop_claims(mut loaded.list)?
+    finish_removals(mut loaded.list)
     loaded
 }
 
@@ -174,7 +198,11 @@ pub layer Runner.Live(
         std.sync.Shared.with_mutex(gates, |mut g: bd.consent.Gate| { for it in downloads { register(mut g, it) } })
         std.sync.Shared.with_mutex(desk, |mut d: Desk| {
             d.packages.push(package.clone())
-            for it in downloads { d.queue.add(it.clone()) }
+            d.last_package = std.num.max(d.last_package, package.id.n)
+            for it in downloads {
+                d.last_download = std.num.max(d.last_download, it.id.n)
+                d.queue.add(it.clone())
+            }
             let _ = d.queue.fill()
         })
         touch(desk, bell)
@@ -218,17 +246,49 @@ pub layer Runner.Live(
         std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.queue.move_to_top(id) catch { NotFound {} => return } })
         touch(desk, bell)
     }
+
+    fn remove(ids: Vec<bd.model.DownloadId>) {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.remove(ids) })
+        touch(desk, bell)
+    }
+
+    fn remove_finished() {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| {
+            d.remove([it.id for it in d.queue.downloads() if it.state.phase is .Finished])
+        })
+        touch(desk, bell)
+    }
 }
 
-/// Starts these downloads over, and deletes their `.part` files. A file that cannot be deleted stays.
-pub fn reset(ids: Vec<bd.model.DownloadId>) needs { Runner, std.sys.Fs } {
+/// Starts these downloads over. What runs ends, then [[run]] deletes their `.part` files, and only then they
+/// begin again. A finished file stays, and the new one follows [[bd.model.SettingValues.name_taken]].
+pub fn reset(ids: Vec<bd.model.DownloadId>) needs { Runner } {
     let parts = Runner.parts()
     defer Parts.release(move parts)
-    let delete = std.sync.Shared.with_mutex(parts.desk) { mut d => d.reset(ids) }
-    for path in delete { let _ = remove(path) }
-    // Only now, so that nothing begins on a file that is about to go.
-    std.sync.Shared.with_mutex(parts.desk) { mut d => let _ = d.queue.fill() }
+    std.sync.Shared.with_mutex(parts.desk) { mut d => d.reset(ids) }
     Runner.changed()
+}
+
+/// Records what happens to an archive, and saves the list before it returns. False if that failed: then the
+/// unpacking must not go on, see `bd.extract.Unpacker.finished`. It waits for the disk, so no window calls it.
+pub fn record_unpacking(step: bd.model.UnpackStep) -> bool needs { Runner, std.sys.Fs } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.desk) { mut d => d.take_step(step) }
+    Runner.changed()
+    save(parts.desk, parts.saved).is_none()
+}
+
+fn Desk.take_step(mut desk: Desk, step: bd.model.UnpackStep) {
+    let now = match step {
+        .Moving(now) | .Unpacked(now) | .NotMoved(now) => now.clone(),
+    }
+    desk.unpacking = [other.clone() for other in desk.unpacking if other.staging != now.staging]
+    match step {
+        .Moving(_) => desk.unpacking.push(now),
+        .Unpacked(_) => desk.queue.mark_unpacked(now.parts),
+        .NotMoved(_) => {},
+    }
 }
 
 /// Uses new settings at once. For the downloads that run, that is only the speed limit.
@@ -276,13 +336,23 @@ fn touch(desk: std.sync.Shared<std.sync.Mutex<Desk>>, bell: std.sync.Channel<()>
 
 fn Desk.new(state_folder: str, settings: bd.model.Settings, list: bd.store.List) -> Desk {
     let queue = bd.engine.Queue.new(limits_of(settings.values()))
-    for d in list.downloads { queue.add(d.clone()) }
+    let last_download = list.last_download
+    for d in list.downloads {
+        last_download = std.num.max(last_download, d.id.n)
+        queue.add(d.clone())
+    }
+    let last_package = list.last_package
+    for p in list.packages { last_package = std.num.max(last_package, p.id.n) }
     Desk {
         state_folder: state_folder.clone(),
         queue,
         packages: list.packages.clone(),
         settings: settings.clone(),
         runs: Map.new(),
+        leaving: [Leaving { left: left.clone(), since: 1 } for left in list.leaving],
+        unpacking: list.unpacking.clone(),
+        last_download,
+        last_package,
         // What was loaded can differ from the file: a `.part` file can be lost, for example. That has to be on
         // disk before a new one is written.
         version: 1,
@@ -305,23 +375,58 @@ fn Desk.snapshot(desk: Desk) -> Snapshot {
         hold: desk.queue.held_as(),
         running: desk.runs.len(),
         problem: desk.problem.clone(),
+        unpacking: desk.unpacking.clone(),
+        next_download: desk.last_download + 1,
+        next_package: desk.last_package + 1,
     }
 }
 
-/// Starts downloads over, without filling the queue. Returns the files to delete now. Those of a download that
-/// has a task are deleted by that task, once it has closed them.
-fn Desk.reset(mut desk: Desk, ids: Vec<bd.model.DownloadId>) -> Vec<str> {
-    let paths: Vec<str> = []
+/// Takes downloads out of the list. Their tasks see that and end.
+fn Desk.remove(mut desk: Desk, ids: Vec<bd.model.DownloadId>) {
+    for id in ids {
+        let folder = desk.folder_of(id)
+        let d = desk.queue.remove(id) catch { NotFound {} => continue }
+        let left: Vec<bd.model.Package> = []
+        for package in desk.packages {
+            let rest = package.clone()
+            rest.downloads = [other for other in package.downloads if other != id]
+            if !rest.downloads.is_empty() || package.downloads.is_empty() { left.push(rest) }
+        }
+        desk.packages = left
+        if folder is .Some(path) { desk.leave(d, path) }
+    }
+    let _ = desk.queue.fill()
+}
+
+/// Remembers what may have to be deleted for a download that was removed or started over. If it has a task, that says it once more at
+/// its end, because it can know a newer name.
+fn Desk.leave(mut desk: Desk, d: bd.model.Download, folder: str) {
+    // It was started over just now, and knows nothing new.
+    if desk.leaves(d.id) { return }
+    let file_name = if d.state.phase is .Finished { Option<str>.None } else { d.file_name.clone() }
+    if file_name.is_none() && d.claimed.is_none() && !desk.runs.contains(d.id.n) { return }
+    desk.leaving.push(Leaving {
+        left: .{ id: d.id, folder: folder.clone(), file_name, claimed: d.claimed.clone() },
+        since: desk.version + 1,
+    })
+}
+
+/// Starts downloads over. None of them gets a task before its `.part` file is gone, see [[Desk.take_starts]].
+fn Desk.reset(mut desk: Desk, ids: Vec<bd.model.DownloadId>) {
     for id in ids {
         let .Some(folder) = desk.folder_of(id) else { continue }
-        let changes = desk.queue.reset([id], folder)
+        let d = (desk.queue.get(id) catch { NotFound {} => continue }).to_owned()
+        let _ = desk.queue.reset([id], folder)
         if desk.runs.lookup(id.n) is .Some(run) {
             desk.runs.insert(id.n, Run { forget: true, shown: run.shown, waiting: run.waiting })
-        } else {
-            for path in changes.delete { paths.push(path.clone()) }
         }
+        desk.leave(d, folder)
     }
-    paths
+    let _ = desk.queue.fill()
+}
+
+fn Desk.leaves(desk: Desk, id: bd.model.DownloadId) -> bool {
+    desk.leaving.view_of().any({ it => it.left.id == id })
 }
 
 fn Desk.folder_of(desk: Desk, id: bd.model.DownloadId) -> Option<str> {

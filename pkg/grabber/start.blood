@@ -5,35 +5,60 @@ namespace bd.grabber
 pub struct Started {
     /// Its `downloads` are the ids in the download list, in the order that they had.
     pub package: bd.model.Package
+    /// The source wanted them in the list but not started.
+    pub stop: bool = false
+    /// What left the grabber, as [[Grabber.saved_package]] has it.
+    pub left: SavedGrabber
 }
 
 /// Moves the package's links to the end of the download list, in their order, as downloads numbered
-/// from `first_id`. The queue then starts what its limits allow. The links leave the grabber.
+/// from `first_id`. The queue then starts what its limits allow. The links leave the grabber. It fails also
+/// for a package that waits for its folder, see [[Grabber.agree_folder]].
+///
+/// This is the user's own act: links from job files and the clipboard are the user's from now on, so that they
+/// may lead into the user's own network. A page's link stays the page's.
 pub fn Grabber.start_package(mut g: Grabber, id: bd.model.PackageId, mut queue: bd.engine.Queue, first_id: u64)
     -> Started fails { NotFound } {
-    let package: Option<bd.model.Package> = .None
-    for known in g.packages() {
-        if known.id == id { package = .Some(known.clone()) }
+    g.take_by_hand(id)
+    let started = g.move_package(id, mut queue, first_id)?
+    let _ = queue.fill()
+    started
+}
+
+fn Grabber.take_by_hand(mut g: Grabber, id: bd.model.PackageId) {
+    if id.n == 0 || id.n > g.packs.len() || g.asks_folder(id).is_some() { return }
+    for member in g.packs[id.n - 1].package.downloads.clone() {
+        if g.entries[member.n - 1].link.source is .WatchFolder | .Clipboard { g.entries[member.n - 1].link.source = .User }
     }
-    let moved = package ?? fail NotFound {}
+}
+
+/// [[Grabber.start_package]] without filling the queue, which goes through the whole list.
+fn Grabber.move_package(mut g: Grabber, id: bd.model.PackageId, mut queue: bd.engine.Queue, first_id: u64)
+    -> Started fails { NotFound } {
+    // The package with id `n` is at `n - 1`, and one without links has left the grabber.
+    if id.n == 0 || id.n > g.packs.len() || g.packs[id.n - 1].package.downloads.is_empty() { fail NotFound {} }
+    if g.asks_folder(id).is_some() { fail NotFound {} }
+    let moved = g.packs[id.n - 1].package.clone()
     let ids: Vec<bd.model.DownloadId> = []
     for member in moved.downloads {
         let entry = g.link(member) ?? fail NotFound {}
         let new_id = bd.model.DownloadId { n: first_id + ids.len() }
         queue.add(bd.model.Download.new(new_id, entry.link.clone()))
         ids.push(new_id)
-        g.remove(member)?
     }
+    let left = g.saved_package(id)
+    g.take_out(id)
     moved.downloads = ids
-    let _ = queue.fill()
-    Started { package: moved }
+    Started { package: moved, left }
 }
 
-/// To be called when results of a check have been recorded. With automatic start on, moves each
-/// package whose links are all online to the download list, numbering from `first_id` on.
+/// To be called when results of a check have been recorded. Moves to the download list, numbering from
+/// `first_id` on, each package that may go without the user: with automatic start on, one whose links are all
+/// online; and one whose links all came from jobs that asked for it, once they are checked.
 ///
-/// A package waits for the user if one of its links is already downloaded, or came from a web page:
-/// any page can send links, so those never start by themselves.
+/// A package waits for the user if one of its links is already downloaded, came from a web page (any page
+/// can send links, so those never start by themselves), leads to a page and not a file, is in the user's own
+/// network without the user having added it, or asks for a folder that the user has not agreed to.
 pub fn Checks.start_automatically(
     c: Checks,
     mut g: Grabber,
@@ -42,20 +67,32 @@ pub fn Checks.start_automatically(
     first_id: u64,
 ) -> Vec<Started> {
     let started: Vec<Started> = []
-    if !settings.start_automatically { return started }
     let next = first_id
     for package in g.packages() {
-        let all_ready = true
+        if g.asks_folder(package.id).is_some() { continue }
+        let all_online = true
+        let all_wished = true
+        let only_confirm = true
         for member in package.downloads {
             let .Some(entry) = g.link(member) else { continue }
-            if c.state(member) != .Some(.Online) || entry.already_downloaded || !(entry.link.source is .User) {
-                all_ready = false
+            let state = c.state(member)
+            let home = !(entry.link.source is .User) && leads_home(entry.link.url)
+            if entry.already_downloaded || entry.link.source is .Page { .. } || home {
+                all_online = false
+                all_wished = false
             }
+            if state != .Some(.Online) { all_online = false }
+            if entry.wish == .Wait || state.is_none() || state == .Some(.Page) { all_wished = false }
+            if entry.wish != .Confirm { only_confirm = false }
         }
-        if !all_ready { continue }
-        let moved = g.start_package(package.id, mut queue, next) catch { NotFound {} => continue }
+        let by_setting = settings.start_automatically && all_online
+        if !by_setting && !all_wished { continue }
+        let moved = g.move_package(package.id, mut queue, next) catch { NotFound {} => continue }
         next += moved.package.downloads.len()
+        moved.stop = !by_setting && only_confirm
         started.push(move moved)
     }
+    // Once for all of them.
+    let _ = queue.fill()
     started
 }

@@ -20,7 +20,9 @@ fn drop_claims(mut list: bd.store.List) needs { std.sys.Fs } fails { std.sys.IoE
         list.downloads[i].claimed = .None
         let .Some(folder) = folder_in(list, list.downloads[i].id) else { continue }
         // A damaged list must not lead out of the folder.
-        if bd.engine.safe_name(name) != name || has_name(list, folder, name) { continue }
+        if bd.engine.safe_name(name) != name { continue }
+        // If that other one has its file, it finished just before the kill, and the `.part` file is not its own.
+        if has_name(list, folder, name) && !std.sys.Fs.exists(bd.engine.path_in(folder, name))? { continue }
         let path = bd.store.part_path(folder, name)
         if !std.sys.Fs.exists(path)? { continue }
         let found = std.sys.Fs.lstat(path)?
@@ -33,6 +35,42 @@ fn folder_in(list: bd.store.List, id: bd.model.DownloadId) -> Option<str> {
         if package.downloads.contains(id) { return .Some(package.folder.clone()) }
     }
     .None
+}
+
+/// Deletes the `.part` file of a download that was removed or started over, if it is surely its own. It is not if `taken` says that a
+/// download in the list uses the name. A file that cannot be deleted stays.
+fn delete_left(left: bd.store.Removed, taken: |str| -> bool) needs { std.sys.Fs } {
+    for (name, only_empty) in [(left.file_name.clone(), false), (left.claimed.clone(), true)] {
+        let .Some(name) = name else { continue }
+        // A damaged list must not lead out of the folder.
+        if bd.engine.safe_name(name) != name || taken(name) { continue }
+        let path = bd.store.part_path(left.folder, name)
+        let found = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
+        if found.kind is .File && (found.len == 0 || !only_empty) { let _ = remove(path) }
+    }
+}
+
+/// Whether the `.part` file of this name belongs to a download in the list: to one that is not finished, or
+/// to a finished one whose own name ends in `.part`.
+fn is_taken(packages: Vec<bd.model.Package>, downloads: [bd.model.Download], folder: str, name: str) -> bool {
+    for d in downloads {
+        if !packages.view_of().any({ p => p.folder == folder && p.downloads.contains(d.id) }) { continue }
+        if d.state.phase is .Finished {
+            if d.file_name is .Some(own) { if same_name(own, "$name.part") { return true } }
+            continue
+        }
+        if d.file_name is .Some(own) { if same_name(own, name) { return true } }
+        if d.claimed is .Some(own) { if same_name(own, name) { return true } }
+    }
+    false
+}
+
+/// Ends the removals and new starts that a kill interrupted.
+fn finish_removals(mut list: bd.store.List) needs { std.sys.Fs } {
+    for left in list.leaving {
+        delete_left(left) { name => is_taken(list.packages, list.downloads.view_of(), left.folder, name) }
+    }
+    list.leaving = []
 }
 
 /// Whether an unfinished download in the list has a `.part` file of this name.

@@ -18,31 +18,11 @@ trap 'rm -rf "$work"' EXIT
 docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
 
 "$here/workspace" "$work" || exit 2
-mkdir "$work/files"
-cat >"$work/build" <<'SH'
-set -eu
-BLOOD_CPU=-mno-simd128 blood build sample_file --target wasm32-unknown-unknown --emit cdylib --opt s -o files/sample.wasm
-hostile() { # NAME [OPTION..]
-    name=$1
-    shift
-    clang --target=wasm32 -nostdlib -O1 -Wall -Werror "-DNAME=\"$name\"" "-D$name=1" -Wl,--no-entry \
-        -Wl,--export=__wasm_call_ctors "$@" check/hostile.c -o "files/$name.wasm"
-}
-for name in control loop loop_at_start memory recursion read_outside write_outside bad_call bad_length negative_length \
-    bad_buffer no_json no_step imports; do hostile "$name"; done
-hostile simd -msimd128
-hostile huge_memory -Wl,--initial-memory=4294967296
-head -c 50000 files/sample.wasm >files/cut.wasm
-echo hello >files/text.wasm
-: >files/empty.wasm
-blood lint check
-blood build files_check.main --release -o files_check
-SH
 inside() {
     docker run --rm --init --network none --user "$(id -u):$(id -g)" -v "$work:/work" \
         -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs "$image" "$@"
 }
-if ! { (cd "$work" && blood pkg fetch) && inside bash build; } >"$work/build.log" 2>&1; then
+if ! { (cd "$work" && blood pkg fetch) && inside check/build files && inside check/build program; } >"$work/build.log" 2>&1; then
     cat "$work/build.log" >&2
     exit 2
 fi

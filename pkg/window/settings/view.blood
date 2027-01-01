@@ -218,7 +218,6 @@ fn limits(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
     number_row(mut v, .AtOnce, .AtOnce, "Downloads at once", "", shown, s, look)
     number_row(mut v, .PerHost, .PerHost, "Downloads per host", "0 or empty is no limit", shown, s, look)
     number_row(mut v, .PerFile, .PerFile, "Connections per file", "", shown, s, look)
-    number_row(mut v, .ConnectionsPerHost, .ConnectionsPerHost, "Connections per host", "0 or empty is no limit", shown, s, look)
     number_row(mut v, .Retries, .Retries, "Retries", "How often a failed download is tried again", shown, s, look)
 }
 
@@ -415,7 +414,6 @@ fn Field.resets_with(f: Field, setting: Setting) -> bool {
         .AtOnce => setting == .AtOnce,
         .PerHost => setting == .PerHost,
         .PerFile => setting == .PerFile,
-        .ConnectionsPerHost => setting == .ConnectionsPerHost,
         .Retries => setting == .Retries,
         .Speed => setting == .Speed,
         .UnpackedSize => setting == .UnpackedSize,

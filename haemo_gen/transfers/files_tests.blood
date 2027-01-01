@@ -134,26 +134,57 @@ test "Correct files > Unknown size" {
     }
 }
 
+// acceptance.steps.transfers.downloads_every_byte needs std.sys.Clock.
+// acceptance.steps.transfers.downloads_every_byte needs std.sys.Fs.
+// acceptance.steps.transfers.downloads_every_byte needs std.tasks.Tasks.
+priv fn case_30() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
+    let w = acceptance.steps.transfers.World.new()
+    // 31: Given a server that never says how long the file is
+    try { acceptance.steps.transfers.server_never_says_length(mut w)? } catch {
+        e => fail haemo.step_failure("features/transfers/files.feature:31", 0, "$e")
+    }
+    // 32: When the app downloads the file, and every byte arrives
+    try { acceptance.steps.transfers.downloads_every_byte(mut w)? } catch {
+        e => fail haemo.step_failure("features/transfers/files.feature:32", 1, "$e")
+    }
+    // 33: Then it is finished
+    try { acceptance.steps.transfers.is_finished(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/transfers/files.feature:33", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/transfers/files.feature:33", 2, "$e")
+    }
+    // 34: And the app says that its length was not confirmed
+    try { acceptance.steps.transfers.says_length_not_confirmed(mut w)? } catch {
+        e => fail haemo.step_failure("features/transfers/files.feature:34", 3, "$e")
+    }
+}
+
+@tag("transfers")
+test "Correct files > Length not confirmed" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+        try { case_30()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:30")) }
+    }
+}
+
 // acceptance.steps.transfers.disk_is_full needs acceptance.steps.transfers.DiskSpace.
 // acceptance.steps.transfers.disk_is_full needs std.sys.Clock.
 // acceptance.steps.transfers.disk_is_full needs std.sys.Fs.
 // acceptance.steps.transfers.disk_is_full needs std.tasks.Tasks.
-priv fn case_30() needs { acceptance.steps.transfers.DiskSpace, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
+priv fn case_36() needs { acceptance.steps.transfers.DiskSpace, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.transfers.World.new()
-    // 31: When a write fails because the disk is full
+    // 37: When a write fails because the disk is full
     try { acceptance.steps.transfers.disk_is_full(mut w)? } catch {
-        e => fail haemo.step_failure("features/transfers/files.feature:31", 0, "$e")
+        e => fail haemo.step_failure("features/transfers/files.feature:37", 0, "$e")
     }
-    // 32: Then the download pauses with `disk full`, and the data so far is kept
+    // 38: Then the download pauses with `disk full`, and the data so far is kept
     try { acceptance.steps.transfers.pauses_and_keeps_data(mut w, "disk full")? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/transfers/files.feature:32", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/transfers/files.feature:32", 1, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/transfers/files.feature:38", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/transfers/files.feature:38", 1, "$e")
     }
 }
 
 @tag("transfers")
 test "Correct files > Disk is full" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
-        try { case_30()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:30")) }
+        try { case_36()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:36")) }
     }
 }

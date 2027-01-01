@@ -13,8 +13,8 @@ An archive SHALL be unpacked when all its parts are finished, if the user has no
 - **THEN** the archive is unpacked once
 
 #### Scenario: A part is missing
-- **GIVEN** a part that failed
-- **WHEN** the others are finished
+- **GIVEN** an archive in three parts whose second part failed
+- **WHEN** the first and the third part are finished
 - **THEN** nothing is unpacked, and the package names the missing part
 
 #### Scenario: Archives are kept

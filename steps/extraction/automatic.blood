@@ -35,7 +35,7 @@ fn download_ended(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip } fails 
         downloads: ids,
     }
     let settings = w.settings.clone()
-    let reports = w.unpacker.finished(package, [], w.downloads.view_of(), settings, FOLDER) { _ => true }?
+    let reports = w.unpacker.finished(package, [], w.downloads.view_of(), settings, FOLDER, { _ => true }, { _ => true })?
     for report in reports {
         w.reports.push(report.clone())
     }
@@ -106,7 +106,7 @@ pub fn unpacked_once(mut w: World) needs { std.sys.Fs, Runs } fails { std.sys.Io
     haemo.is_true("the film is there", std.sys.Fs.exists("$FOLDER/film.mkv")?)?
 }
 
-/// @given a part that failed
+/// @given an archive in three parts whose second part failed
 pub fn part_failed(mut w: World) needs { std.sys.Fs }
     fails { std.sys.IoError, bd.model.Refused, haemo.Mismatch } {
     write_rar_parts(1)?
@@ -116,8 +116,8 @@ pub fn part_failed(mut w: World) needs { std.sys.Fs }
     haemo.is_true("the second part failed", w.downloads[1].state.phase is .Failed { .. })?
 }
 
-/// @when the others are finished
-pub fn others_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+/// @when the first and the third part are finished
+pub fn first_and_third_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
     fails { std.sys.IoError, bd.model.Refused } {
     for i in [0u64, 2] {
         std.sys.Fs.write("$FOLDER/${FILM_PARTS[i]}", std.bytes.of_str("\nfilm.mkv=the film"))?

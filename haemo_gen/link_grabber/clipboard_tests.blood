@@ -23,7 +23,7 @@ priv fn case_5() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Clipboard watching > Off by default" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/clipboard.feature:5")) }
     }
 }
@@ -48,7 +48,34 @@ priv fn case_10() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Clipboard watching > Text without a link is forgotten" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/clipboard.feature:10")) }
+    }
+}
+
+// acceptance.steps.link_grabber.copies_local_link needs bd.engine.Transfer.
+// acceptance.steps.link_grabber.copies_local_link needs bd.engine.Transfer.FakeControl.
+// acceptance.steps.link_grabber.copies_local_link needs std.sys.Fs.
+// acceptance.steps.link_grabber.copies_local_link needs std.tasks.Tasks.
+priv fn case_15() needs { bd.engine.Transfer, bd.engine.Transfer.FakeControl, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
+    let w = acceptance.steps.link_grabber.World.new()
+    // 16: Given clipboard watching is on
+    try { acceptance.steps.link_grabber.watching_on(mut w)? } catch {
+        e => fail haemo.step_failure("features/link_grabber/clipboard.feature:16", 0, "$e")
+    }
+    // 17: When the user copies a link to a private address
+    try { acceptance.steps.link_grabber.copies_local_link(mut w)? } catch {
+        _ => fail haemo.step_failure("features/link_grabber/clipboard.feature:17", 1, "failed with std.sys.IoError or bd.store.Newer")
+    }
+    // 18: Then nothing is sent to that address, and the link says why it was not checked
+    try { acceptance.steps.link_grabber.nothing_sent_and_says_why(mut w)? } catch {
+        e => fail haemo.step_failure("features/link_grabber/clipboard.feature:18", 2, "$e")
+    }
+}
+
+@tag("link-grabber")
+test "Clipboard watching > Local address from the clipboard" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
+        try { case_15()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/clipboard.feature:15")) }
     }
 }

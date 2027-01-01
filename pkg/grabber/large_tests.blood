@@ -1,0 +1,94 @@
+/// A grabber with 10,000 links. Work is counted, not timed: a budget of steps that a single pass over them fits
+/// in many times over, and that going through all of them once for each would not.
+namespace bd.grabber
+
+const MANY: u64 = 10000
+
+/// Packages of one link each.
+fn many_packages(mut g: Grabber) {
+    for n in 0..MANY {
+        let _ = g.add(Batch { text: "https://files.test/$n", source: .User, package_name: .Some("p$n") }, [])
+    }
+}
+
+fn one_package(mut g: Grabber) -> bd.model.PackageId {
+    let links = ["https://files.test/big/$n" for n in 0..MANY]
+    let _ = g.add(Batch { text: std.text.join(links, "\n"), source: .User, package_name: .Some("big") }, [])
+    .{ n: 1 }
+}
+
+/// A few of the packages, one by one, as a user does.
+@budget(max_steps: 60_000_000)
+fn start_some(mut g: Grabber, mut queue: bd.engine.Queue) {
+    for n in 1..=100 {
+        let _ = g.start_package(.{ n }, mut queue, n) catch { NotFound {} => { assert false; return } }
+    }
+}
+
+@budget(max_steps: 60_000_000)
+fn start_all_by_itself(mut g: Grabber, checks: Checks, mut queue: bd.engine.Queue) {
+    let _ = checks.start_automatically(mut g, .{ start_automatically: true }, mut queue, 1)
+}
+
+@budget(max_steps: 60_000_000)
+fn start_big(mut g: Grabber, id: bd.model.PackageId, mut queue: bd.engine.Queue) {
+    let _ = g.start_package(id, mut queue, 1) catch { NotFound {} => { assert false; return } }
+}
+
+@budget(max_steps: 60_000_000)
+fn remove_big(mut g: Grabber, id: bd.model.PackageId) {
+    g.remove_package(id) catch { NotFound {} => assert false }
+}
+
+test "one of 10,000 packages is started without going through the others" {
+    let g = Grabber.new()
+    many_packages(mut g)
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(0))
+    start_some(mut g, mut queue)
+    assert g.len() == MANY - 100 && queue.downloads().len() == 100
+}
+
+test "10,000 packages that may start by themselves do so in one go" {
+    let g = Grabber.new()
+    many_packages(mut g)
+    let checks = Checks.new()
+    for n in 1..=MANY { checks.record(mut g, Checked { id: .{ n }, state: .Online }) }
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(1))
+    start_all_by_itself(mut g, checks, mut queue)
+    assert g.len() == 0 && queue.downloads().len() == MANY && queue.downloads()[0].state.phase == .Running
+}
+
+test "a package of 10,000 links is started in one pass" {
+    let g = Grabber.new()
+    let big = one_package(mut g)
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(0))
+    start_big(mut g, big, mut queue)
+    assert g.len() == 0 && g.packages().is_empty() && queue.downloads().len() == MANY
+}
+
+test "a package of 10,000 links is removed in one pass" {
+    let g = Grabber.new()
+    let big = one_package(mut g)
+    remove_big(mut g, big)
+    assert g.len() == 0 && g.packages().is_empty()
+    // The same address can be added again.
+    assert g.add(Batch { text: "https://files.test/big/1", source: .User }, []).added.len() == 1
+}
+
+@budget(max_steps: 100_000_000)
+fn save_and_restore(g: Grabber, mut again: Grabber) {
+    again.restore(g.saved(), [], Set.new())
+}
+
+test "10,000 packages are saved and brought back quickly" {
+    let g = Grabber.new()
+    many_packages(mut g)
+    let again = Grabber.new()
+    save_and_restore(g, mut again)
+    assert again.len() == MANY && again.packages().len() == MANY
+    // And as text, which takes steps for every byte, so it has no budget of its own.
+    let read = std.json.decode<SavedGrabber>(std.json.encode(g.saved())) catch {
+        std.json.Bad { .. } => { assert false; return }
+    }
+    assert read.links.len() == MANY
+}

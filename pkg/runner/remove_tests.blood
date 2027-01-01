@@ -1,0 +1,132 @@
+/// Removing downloads from the list, while they run and around a kill.
+namespace bd.runner
+
+/// Slow enough that [[LARGE]] takes four seconds.
+fn slow() -> bd.model.Settings {
+    bd.model.Settings.restore(.{ speed_limit: 50_000 }).settings.clone()
+}
+
+const LARGE: u64 = 200_000
+
+/// Every test starts with this list: a large file in a package of its own, and a small one in another.
+fn two_packages() -> bd.store.List needs { bd.engine.Transfer.FakeControl } {
+    let list = listed(2)
+    bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: Vec.filled(LARGE, 7), validator: .Some(.ETag("\"v1\"")) })
+    list.packages[0].downloads = [.{ n: 1 }]
+    list.packages.push(.{ id: .{ n: 2 }, name: "q", folder: "/dl", downloads: [.{ n: 2 }] })
+    list
+}
+
+fn ids(list: bd.store.List) -> Vec<u64> { [d.id.n for d in list.downloads] }
+
+/// [[files]] and the saved list, for where a test cannot fail because a task runs.
+fn files_now() -> str needs { std.sys.Fs } { files() catch { std.sys.IoError { .. } => "no folder" } }
+
+fn saved_now() -> bd.store.List needs { std.sys.Fs } {
+    let loaded = bd.store.load("/state") catch {
+        std.sys.IoError { .. } | bd.store.Newer { .. } => return bd.store.List.new(),
+    }
+    loaded.list.clone()
+}
+
+test "a running download is removed with its .part file, and its late end is ignored" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = two_packages()
+        provide { Runner.Live("/state", slow(), bd.consent.Gate.new(), list) } {
+            scope {
+                let work = fork { run() }
+                pause(std.time.seconds(2))
+                assert files_now() == "1.bin.part, 2.bin"
+                Runner.remove([.{ n: 1 }, .{ n: 77 }])
+                let now = Runner.snapshot()
+                assert [row.download.id.n for row in now.rows] == [2] && [p.id.n for p in now.packages] == [2]
+                pause(std.time.seconds(2))
+                assert files_now() == "2.bin"
+                assert Runner.snapshot().running == 0
+                // Nothing of the removal is left to do at the next start, and the id is not free.
+                let saved = saved_now()
+                assert ids(saved) == [2] && saved.leaving.is_empty() && saved.last_download == 2 && saved.last_package == 2
+                // What the app does with an id that is gone has no effect.
+                Runner.control([.{ n: 1 }], .Start)
+                Runner.move_to_top(.{ n: 1 })
+                assert !Runner.force(.{ n: 1 })
+                reset([.{ n: 1 }])
+                assert Runner.snapshot().rows.len() == 1
+                Runner.close()
+                work.join_ok()
+            }
+        }
+    }
+}
+
+test "an id is not used again after a restart" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        bd.store.save("/state", two_packages())?
+        for _ in 0..2 {
+            provide { Runner.Live("/state", slow(), bd.consent.Gate.new(), read("/state")?.list) } {
+                scope {
+                    let work = fork { run() }
+                    Runner.remove([.{ n: 2 }])
+                    assert Runner.snapshot().next_download == 3 && Runner.snapshot().next_package == 3
+                    Runner.close()
+                    work.join_ok()
+                }
+            }
+        }
+        assert ids(read("/state")?.list) == [1]
+    }
+}
+
+test "only finished downloads are cleared, and their files stay" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(3)
+        bd.engine.Transfer.FakeControl.plan(url(2), .Answer { head: .{ status: 404, headers: [] } })
+        provide { Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+            scope {
+                let work = fork { run() }
+                pause(std.time.seconds(2))
+                Runner.remove_finished()
+                pause(std.time.seconds(2))
+                Runner.close()
+                work.join_ok()
+            }
+            assert phases(Runner.snapshot()) == [.Failed { reason: .NotFound }]
+            assert files()? == "1.bin, 3.bin"
+        }
+    }
+}
+
+/// A removed download that had `x.bin.part` or had claimed it.
+fn removed(file_name: Option<str>, claimed: Option<str>) -> bd.store.Removed {
+    .{ id: .{ n: 9 }, folder: "/dl", file_name: file_name.clone(), claimed: claimed.clone() }
+}
+
+test "a removal that a kill interrupted deletes only the download's own .part file" {
+    let x: Option<str> = .Some("x.bin")
+    // What was removed, the name of download 1 and whether it is finished, what is in the `.part` file, and
+    // whether that file stays.
+    let cases: Vec<(bd.store.Removed, str, bool, str, bool)> = [
+        (removed(x, .None), "a.bin", false, "data", false),
+        (removed(x, .None), "X.bin", false, "data", true),
+        (removed(x, .None), "x.bin", true, "data", false),
+        (removed(x, .None), "x.bin.part", true, "data", true),
+        (removed(.None, x), "a.bin", false, "", false),
+        (removed(.None, x), "a.bin", false, "data", true),
+        (removed(.None, .None), "a.bin", false, "", true),
+        (removed(.Some("../dl/x.bin"), .None), "a.bin", false, "data", true),
+    ]
+    for (left, name, finished, data, stays) in cases {
+        provide { bd.engine.Transfer.Fake, std.sys.MemFs } {
+            let list = listed(1)
+            list.downloads[0].file_name = .Some(name.clone())
+            if finished { list.downloads[0].state.phase = DONE }
+            list.leaving = [left.clone()]
+            bd.store.save("/state", list)?
+            std.sys.Fs.make_dir_all("/dl")?
+            std.sys.write_text("/dl/x.bin", "whole")?
+            std.sys.write_text("/dl/x.bin.part", data)?
+            assert read("/state")?.list.leaving.is_empty()
+            assert files()? == (if stays { "x.bin, x.bin.part" } else { "x.bin" })
+        }
+    }
+}

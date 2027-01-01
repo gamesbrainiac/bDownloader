@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Builds the program of this test. Needs Blood and Clang.
+#
+#   docker/erase/build PROGRAM
+#
+# ERASE_WORKSPACE names a folder whose pkg/ is tested instead.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/ws/pkg" "$work/ws/app"
+for name in erase model secrets store; do cp -r "${ERASE_WORKSPACE:-$root}/pkg/$name" "$work/ws/pkg/"; done
+cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
+cp "$here/package.lock" "$work/ws/"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"app\", \"pkg/*\"] }" >"$work/ws/workspace.blood"
+(cd "$work/ws" && blood pkg fetch && blood lint app && blood build --dev bd.erasetest.main -o "$work/erase")
+mv "$work/erase" "$1"

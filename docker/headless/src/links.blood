@@ -1,0 +1,80 @@
+/// The three ways links come in, through the grabber into the runner, wired as the app has to wire them.
+namespace headless
+
+/// Takes links for `seconds`, then lets the user start what still waits, unless `keep` says that the user
+/// does nothing, and runs until all is done.
+fn take_links(watch: str, downloads: str, pasted: str, seconds: u64, keep: bool) needs {
+    bd.runner.Runner, bd.engine.Transfer, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+} fails { std.sys.IoError } {
+    let received: Option<()> = .None
+    scope {
+        let work = fork { bd.runner.run() }
+        received = try receive_links(watch, downloads, pasted, seconds, keep)
+        if received.is_some() {
+            while !is_over(bd.runner.Runner.snapshot()) {
+                std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled {} => break }
+            }
+        }
+        bd.runner.Runner.close()
+        work.join_ok()
+    }
+    if received.is_none() { std.sys.Stdio.write_out("the links could not be taken\n")? }
+    print_links()?
+}
+
+fn receive_links(watch: str, downloads: str, pasted: str, seconds: u64, keep: bool) needs {
+    bd.runner.Runner, bd.engine.Transfer, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+} fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
+    let state = std.os.args()[1]
+    let intake = bd.intake.Intake.open(state, downloads, .Some(watch.clone()), .None)?
+    let settings = bd.model.Settings.new()
+    let values = settings.values()
+    values.start_automatically = true
+    // The checks have a gate of their own. The runner's holds what is in the list.
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+    defer std.sync.Shared.release_mutex(move gate)
+    let server = bd.grabber.CnlServer.new()
+    defer server.close()
+    server.follow(.Allowed) catch { off => std.sys.Stdio.write_out("${off.words()}\n")? }
+    if std.sys.Fs.exists(pasted)? { intake.paste(std.sys.Fs.read_text(pasted)?) }
+    std.sys.Stdio.write_out("listening\n")?
+    let timer = std.time.Timer.start()
+    while timer.elapsed_ms() < seconds * 1_000 {
+        for event in server.turn(100_000_000)? { intake.page(event.clone()) }
+        if !server.is_on() { std.time.sleep(std.time.millis(100)) }
+        intake.look(timer.elapsed_ms())?
+        intake.check(gate)
+        intake.move_ready(values)?
+        for message in intake.take_messages() { std.sys.Stdio.write_out("$message\n")? }
+    }
+    // What the user does now: start every package that still waits.
+    let waiting: Vec<bd.model.Package> = if keep { [] } else { intake.packages() }
+    for package in waiting {
+        let started = intake.start(package.id)?
+        std.sys.Stdio.write_out("the user starts ${package.name}: ${if started { "started" } else { "held" }}\n")?
+    }
+    for entry in intake.links() { std.sys.Stdio.write_out("waiting\t${entry.link.url}\n")? }
+    intake.save()?
+}
+
+/// Each download with its address and how it ended.
+fn print_links() needs { bd.runner.Runner, std.sys.Stdio } fails { std.sys.IoError } {
+    for row in bd.runner.Runner.snapshot().rows {
+        let from = match row.download.link.source {
+            .User => "user",
+            .Page { .. } => "page",
+            .WatchFolder => "folder",
+            .Clipboard => "clipboard",
+        }
+        std.sys.Stdio.write_out("row\t${words(row.download.state.phase)}\t$from\t${row.download.link.url}\n")?
+    }
+}
+
+/// Starts the failed downloads again, as the user does, and runs until all is done.
+fn retry() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError } {
+    let failed = [row.download.id for row in bd.runner.Runner.snapshot().rows if row.download.state.phase is .Failed { .. }]
+    bd.runner.Runner.control(failed, .Start)
+    download_all()?
+    print_links()?
+}

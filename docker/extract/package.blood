@@ -4,5 +4,9 @@ Package {
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "bd.extract", caps: [.Clock, .Process] }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.runner", caps: [] }
+        Dep { name: "bd.store", caps: [] }
     ]
 }

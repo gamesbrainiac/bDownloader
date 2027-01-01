@@ -43,7 +43,7 @@ fn kept_url(url: str) -> Option<str> {
     if url.len() > bd.grabber.MAX_URL_BYTES { return .None }
     let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
     if parsed.scheme != "ftp" || parsed.host.is_empty() { return .None }
-    .Some(parsed.text.clone())
+    .Some(bd.grabber.without_login(parsed.text))
 }
 
 /// Whether the grabber finds exactly this link in it.
@@ -66,6 +66,7 @@ fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabbe
     let refused: u64 = 0
     let ftp_kept: u64 = 0
     let ftp_left: u64 = 0
+    let logins: u64 = 0
     let listed: Set<str> = Set.new()
     for package in found.downloads {
         let links: Vec<FoundLink> = []
@@ -79,6 +80,7 @@ fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabbe
                 continue
             }
             if url.starts_with("ftp:") { ftp_kept += 1 }
+            if bd.grabber.has_login(link.url) { logins += 1 }
             let _ = listed.insert(url.clone())
             let copy = link.clone()
             copy.url = url.clone()
@@ -106,6 +108,7 @@ fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabbe
                 continue
             }
             let _ = listed.insert(url.clone())
+            if bd.grabber.has_login(link.url) { logins += 1 }
             let copy = link.clone()
             copy.url = url.clone()
             links.push(move copy)
@@ -113,6 +116,7 @@ fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabbe
         if !links.is_empty() { new.grabbed.push(with_links(package, move links)) }
     }
     if refused > 0 { new.notes.push(.LinksLeftOut { count: refused }) }
+    if logins > 0 { new.notes.push(.LoginsRemoved { count: logins }) }
     if ftp_left > 0 { new.notes.push(.FtpLeftOut { count: ftp_left }) }
     if ftp_kept > 0 { new.notes.push(.FtpKept { count: ftp_kept }) }
     new
@@ -201,7 +205,7 @@ fn shown(setting: Setting, values: bd.model.SettingValues) -> (str, str) {
         .DownloadsPerHost(_) => ("downloads per host", limit_words(values.downloads_per_host, "")),
         .ConnectionsPerFile(_) => ("connections per file", "${values.connections_per_file}"),
         .Retries(_) => ("retries", "${values.retries}"),
-        .SpeedLimit(_) => ("speed limit", limit_words(values.speed_limit, " bytes per second")),
+        .SpeedLimit(_) => ("speed limit", speed_words(values.speed_limit)),
         .NameTaken(_) => ("a file that exists already", match values.name_taken {
             .Number => "saved next to it",
             .Replace => "replaced",
@@ -222,6 +226,15 @@ fn folder_words(folder: Option<str>) -> str {
         .Some(path) => path.clone(),
         .None => "the usual folder",
     }
+}
+
+/// A speed limit in MiB or KiB, whichever says it exactly.
+fn speed_words(limit: u64) -> str {
+    let kib: u64 = 1024
+    let mib: u64 = 1024 * 1024
+    if limit != 0 && limit % mib == 0 { return "${limit / mib} MiB/s" }
+    if limit != 0 && limit % kib == 0 { return "${limit / kib} KiB/s" }
+    limit_words(limit, " bytes/s")
 }
 
 fn limit_words(n: u64, unit: str) -> str {

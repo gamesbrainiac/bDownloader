@@ -27,6 +27,12 @@ Feature: Correct files
     When the file is downloaded
     Then one connection is used, and progress shows the bytes so far without a percentage
 
+  Scenario: Length not confirmed
+    Given a server that never says how long the file is
+    When the app downloads the file, and every byte arrives
+    Then it is finished
+    And the app says that its length was not confirmed
+
   Scenario: Disk is full
     When a write fails because the disk is full
     Then the download pauses with `disk full`, and the data so far is kept

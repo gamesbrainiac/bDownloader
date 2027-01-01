@@ -17,6 +17,19 @@ test "a setting that an older file lacks gets its first value" {
     }
 }
 
+test "an older file with a setting that is gone keeps its other values" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        std.sys.write_text(
+            "/state/settings.json",
+            "{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"downloads_per_host\":3,\"connections_per_host\":8,\"retries\":9}}",
+        )?
+        let loaded = load_settings("/state")?
+        assert loaded.settings.values() == bd.model.SettingValues { downloads_per_host: 3, retries: 9 }
+        assert loaded.notices.is_empty()
+    }
+}
+
 test "a saved value that is not allowed is replaced, and the user is told" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/state")?

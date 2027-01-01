@@ -350,13 +350,14 @@ export function checkPages(file, text) {
   return failures;
 }
 
-// windows-trial.yml: a trial that a person starts. It reads the repository, publishes nothing, has
+// windows-trial.yml and macos-trial.yml: a trial that a person starts. It reads the repository, publishes nothing, has
 // no secrets, and ends within the hour.
-const TRIAL_FILE = 'windows-trial.yml';
+const TRIALS = { 'windows-trial.yml': 'windows-2025', 'macos-trial.yml': 'macos-15' };
 const TRIAL_MINUTES = 60;
 const TRIAL_DAYS = 5;
 
-export function checkWindowsTrial(file, text) {
+export function checkTrial(file, text) {
+  const runner = TRIALS[file];
   const sections = topLevel(text);
   const failures = [...checkTriggers(file, sections, ['workflow_dispatch']), ...checkJobs(file, sections)];
   if (!permissionsAre(sections, { contents: 'read' })) {
@@ -371,8 +372,8 @@ export function checkWindowsTrial(file, text) {
     if (!/^[1-9]\d*$/.test(minutes) || Number(minutes) > TRIAL_MINUTES) {
       failures.push(`${file}: job ${name} needs a time limit of at most ${TRIAL_MINUTES} minutes`);
     }
-    if (job['runs-on']?.inline !== 'windows-2025') {
-      failures.push(`${file}: job ${name} must run on windows-2025`);
+    if (job['runs-on']?.inline !== runner) {
+      failures.push(`${file}: job ${name} must run on ${runner}`);
     }
     if ('strategy' in job) {
       failures.push(`${file}: job ${name} has a matrix, so it could start more than one run`);
@@ -450,7 +451,7 @@ export function checkKnownActions(file, text, others) {
 }
 
 const REQUIRED = ['verify.yml', 'macos.yml', 'installers.yml', WEBSITE_FILE];
-const ALLOWED = [...REQUIRED, TRIAL_FILE, FORMATS_FILE];
+const ALLOWED = [...REQUIRED, ...Object.keys(TRIALS), FORMATS_FILE];
 
 export function checkWorkflowFile(name, text) {
   const failures = [
@@ -470,8 +471,8 @@ export function checkWorkflowFile(name, text) {
   if (name === WEBSITE_FILE) {
     failures.push(...checkPages(name, text));
   }
-  if (name === TRIAL_FILE) {
-    failures.push(...checkWindowsTrial(name, text));
+  if (name in TRIALS) {
+    failures.push(...checkTrial(name, text));
   }
   if (name === FORMATS_FILE) {
     failures.push(...checkJdownloaderFormats(name, text));
@@ -492,9 +493,9 @@ export function checkWorkflows(root) {
   for (const [file, text] of texts) {
     failures.push(...checkWorkflowFile(file, text));
   }
-  if (texts.has(TRIAL_FILE)) {
-    const others = files.filter((file) => file !== TRIAL_FILE).map((file) => texts.get(file));
-    failures.push(...checkKnownActions(TRIAL_FILE, texts.get(TRIAL_FILE), others));
+  for (const trial of Object.keys(TRIALS).filter((file) => texts.has(file))) {
+    const others = files.filter((file) => !(file in TRIALS)).map((file) => texts.get(file));
+    failures.push(...checkKnownActions(trial, texts.get(trial), others));
   }
   for (const required of REQUIRED) {
     if (!files.includes(required)) {

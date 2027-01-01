@@ -253,8 +253,10 @@ pub fn place(
 ) -> Placement fails E {
     let name = safe_name(wanted)
     let path = path_in(folder, name)
-    let finished = exists(path)?
+    // The `.part` file first, here and below: another download can rename its own in between, and then only
+    // the second look finds it.
     let started = exists("$path.part")?
+    let finished = exists(path)?
     match choice {
         .Replace => {
             if !started { return .Save { name } }
@@ -268,7 +270,7 @@ pub fn place(
     loop (n: u64 = 2) {
         let next = numbered(name, n)
         let candidate = path_in(folder, next)
-        if !exists(candidate)? && !exists("$candidate.part")? { break .Save { name: next.clone() } }
+        if !exists("$candidate.part")? && !exists(candidate)? { break .Save { name: next.clone() } }
         continue(n + 1)
     }
 }

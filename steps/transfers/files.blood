@@ -150,6 +150,23 @@ pub fn server_without_length(mut w: World) fails { haemo.Mismatch } {
     haemo.is_false("the server says the length", w.files.server.sized)?
 }
 
+/// Neither with a length, nor by sending the file in chunks.
+///
+/// @given a server that never says how long the file is
+pub fn server_never_says_length(mut w: World) fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: content(MIB), sized: false }
+    haemo.is_false("the server says the length", w.files.server.sized || w.files.server.chunked)?
+}
+
+/// The server then closes the connection. Nothing else tells the app that it was the last byte.
+///
+/// @when the app downloads the file, and every byte arrives
+pub fn downloads_every_byte(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    download_while(mut w.files) { _ => true }?
+    haemo.equal("requests", w.files.requests, 1)?
+    haemo.equal("bytes that came", downloaded(w.files)?.progress.total(), w.files.server.bytes.len())?
+}
+
 /// It has finished once all bytes are there and it runs no more. What becomes of the file then, such as
 /// that it fails its checksum, is for the next step.
 ///
@@ -259,6 +276,18 @@ pub fn one_connection_and_bytes_only(mut w: World) fails { haemo.Mismatch } {
         so_far = now.bytes
     }
     haemo.equal("bytes shown before the end", so_far, size)?
+}
+
+/// @then it is finished
+pub fn is_finished(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the download is finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+}
+
+/// @then the app says that its length was not confirmed
+pub fn says_length_not_confirmed(mut w: World) fails { haemo.Mismatch } {
+    let said = haemo.some("what the app says", bd.engine.length_not_confirmed(downloaded(w.files)?))?
+    haemo.is_true("\"$said\" says so", said.contains("length of this file was not confirmed"))?
 }
 
 /// @then the download pauses with `{}`, and the data so far is kept

@@ -34,4 +34,4 @@
 
 ## 6. Gate
 
-- [ ] 6.1 [model:opus] [after:4.1,5.2,5.3,5.4,5.5,phase-3-link-grabber#5.1] Review secrets, plugin limits and redirects for security, and fix what is found; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [x] 6.1 [model:opus] [after:4.1,5.2,5.3,5.4,5.5,phase-3-link-grabber#5.1] Review secrets, plugin limits and redirects for security, and fix what is found; verify: `scripts/verify --docker` exits 0 with trace strict for this change

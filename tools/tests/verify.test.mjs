@@ -143,7 +143,7 @@ printf '%s\\n' "$*" >>'${log}'`,
   );
   const r = verify([], { bin: dir });
   assert.equal(r.status, 0, r.err);
-  assert.match(readFileSync(log, 'utf8'), /^tools\/trace\.mjs --strict phase-1-foundation$/m);
+  assert.match(readFileSync(log, 'utf8'), /^tools\/trace\.mjs --strict phase-1-foundation --strict phase-2-engine --strict phase-3-link-grabber --strict phase-4-accounts-plugins --strict phase-5-extraction-import$/m);
 });
 
 test('[dev-workflow] Image inputs are pinned', (t) => {

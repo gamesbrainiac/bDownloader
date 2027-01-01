@@ -1,6 +1,9 @@
 #!/bin/sh
-# Runs /erase on real files below /home.
+# Runs the program ERASE (default /erase) on real files below the empty folder ERASE_HOME (default /home), which has no link
+# in its path. In ERASE_HOME/ann/disk/bdownloader, `films` is another disk.
 set -eu
+base=${ERASE_HOME:-/home}
+erase=${ERASE:-/erase}
 bad=0
 check() {
     if [ "$2" = "$3" ]; then
@@ -11,15 +14,17 @@ check() {
     fi
 }
 # What is below a folder, on one line.
-below() { (cd "$1" && find . -mindepth 1 | sort | tr '\n' ' '); }
+below() { (cd "$1" && all | tail -n +2 | tr '\n' ' '); }
+# Everything below this folder that can be seen. macOS keeps .fseventsd on each disk by itself.
+all() { find . -name .fseventsd -prune -o -print 2>/dev/null | LC_ALL=C sort; }
 n=0
 # A new home folder with an app that has run.
 new_home() {
     n=$((n + 1))
-    home=/home/user$n
+    home=$base/user$n
     data=$home/.local/share/bdownloader
     mkdir -p "$home/Downloads" "$home/.local/share"
-    /erase start "$data"
+    "$erase" start "$data"
     mkdir -p "$data/credentials" "$data/plugins" "$data/logs/saved" "$data/later"
     for file in settings.json downloads.json downloads.previous.json plugins.json plugins/ab.wasm credentials/accounts \
         logs/app.log logs/saved/mine.zip later/x; do echo x >"$data/$file"; done
@@ -31,12 +36,12 @@ MINE="./.local ./.local/share ./.local/share/bdownloader ./.local/share/bdownloa
 ./.local/share/bdownloader/logs/saved/mine.zip ./Downloads ./Downloads/mine.zip ./letter.txt "
 
 new_home
-check "it ends" "$(/erase delete "$home" "$data" "$home/Downloads" "$data/logs/saved")" done
+check "it ends" "$("$erase" delete "$home" "$data" "$home/Downloads" "$data/logs/saved")" done
 check "only the user's files are left" "$(below "$home")" "$MINE"
-check "the next start has nothing to do" "$(/erase next "$home" "$data")" "nothing to do"
+check "the next start has nothing to do" "$("$erase" next "$home" "$data")" "nothing to do"
 
 new_home
-check "without the user's files in it" "$(/erase delete "$home" "$data" "$home/Downloads")" done
+check "without the user's files in it" "$("$erase" delete "$home" "$data" "$home/Downloads")" done
 check "the whole data folder goes" "$(ls -A "$home/.local/share")" ""
 
 # The same folder by another name.
@@ -44,9 +49,34 @@ for name in link link/ far/saved .local/share/bdownloader/logs/../logs/saved/ .l
     new_home
     ln -s "$data/logs/saved" "$home/link"
     ln -s .local/share/bdownloader/logs "$home/far"
-    check "a download folder that is named $name" "$(/erase delete "$home" "$data" "$home/$name")" done
+    check "a download folder that is named $name" "$("$erase" delete "$home" "$data" "$home/$name")" done
     check "it is kept" "$(below "$data")" "$LEFT"
 done
+
+# Disks as on most Macs take these for the same name. Each is tried only there.
+same_name() { # NAME A B
+    mkdir "$base/$2"
+    if [ -d "$base/$3" ]; then same=yes; else same=no; fi
+    rmdir "$base/$2"
+    [ "$same" = yes ] || echo "note names that differ in $1 are two names on this disk"
+    [ "$same" = yes ]
+}
+if same_name "their letter case" case CASE; then
+    new_home
+    check "a download folder in another letter case" "$("$erase" delete "$home" "$data" "$home/.LOCAL/Share/BDownloader/LOGS/Saved")" done
+    check "it is kept" "$(below "$data")" "$LEFT"
+    new_home
+    check "the data folder in another letter case" "$("$erase" delete "$home" "$home/.local/share/BDOWNLOADER" "$data/logs/saved")" done
+    check "the download folder is kept" "$(below "$data")" "$LEFT"
+fi
+one=$(printf 'caf\303\251') two=$(printf 'cafe\314\201')
+if same_name "how an accent is written" "$one" "$two"; then
+    new_home
+    mkdir "$data/$one"
+    echo x >"$data/$one/mine.zip"
+    check "a download folder with the accent written otherwise" "$("$erase" delete "$home" "$data" "$data/$two")" done
+    check "its file is kept" "$(cat "$data/$one/mine.zip")" x
+fi
 
 # Links that lead out.
 new_home
@@ -55,7 +85,7 @@ ln -s "$home/letter.txt" "$data/plugins/file"
 ln -s / "$data/later/root"
 ln -s /nowhere "$data/nowhere"
 ln "$home/letter.txt" "$data/same file"
-check "links in the data folder" "$(/erase delete "$home" "$data" "$data/logs/saved")" done
+check "links in the data folder" "$("$erase" delete "$home" "$data" "$data/logs/saved")" done
 check "only the links went" "$(below "$home")" "$MINE"
 check "a file with two names is whole" "$(cat "$home/letter.txt")" x
 
@@ -64,21 +94,21 @@ new_home
 mkdir "$home/big"
 mv "$data" "$home/big/bdownloader"
 ln -s "$home/big/bdownloader" "$data"
-check "a data folder behind a link" "$(/erase delete "$home" "$data/" "$home/Downloads")" done
-check "it is empty and can be used again" "$(ls -A "$data"; /erase next "$home" "$data")" "nothing to do"
+check "a data folder behind a link" "$("$erase" delete "$home" "$data/" "$home/Downloads")" done
+check "it is empty and can be used again" "$(ls -A "$data"; "$erase" next "$home" "$data")" "nothing to do"
 
 # Wrong and doubtful ones: not one file may go.
 refuse() { # NAME WORDS HOME DATA [DOWNLOADS..]
     name=$1 words=$2
     shift 2
-    before=$(find /home 2>/dev/null | sort)
-    said=$(/erase delete "$@")
+    before=$(cd "$base" && all)
+    said=$("$erase" delete "$@")
     case $said in "Nothing was deleted. "*"$words"*) ok=yes ;; *) ok="$said" ;; esac
     check "$name is refused" "$ok" yes
-    check "nothing went" "$(find /home 2>/dev/null | sort)" "$before"
+    check "nothing went" "$(cd "$base" && all)" "$before"
 }
 new_home
-/erase start "$home"
+"$erase" start "$home"
 ln -s "$home" "$home/Downloads/bdownloader"
 mkdir "$home/shut"
 mkdir "$home/shut/films"
@@ -86,7 +116,7 @@ chmod 0 "$home/shut"
 ln -s /media/disk "$home/disk"
 refuse "the home folder" "not a folder of bDownloader alone" "$home" "$home"
 refuse "a link to the home folder" "not a folder of bDownloader alone" "$home" "$home/Downloads/bdownloader"
-refuse "a folder above it" "not a folder of bDownloader alone" "$home" /home
+refuse "a folder above it" "not a folder of bDownloader alone" "$home" "$base"
 refuse "the root" "not a folder of bDownloader alone" "$home" /
 refuse "a disk that is not there" "your download folder /media/disk/films" "$home" "$data" /media/disk/films
 refuse "a link to it" "your download folder $home/disk/films" "$home" "$data" "$home/disk/films"
@@ -98,25 +128,29 @@ chmod 0 "$data/later/shut"
 refuse "a folder of ours that cannot be read" "cannot read $data/later/shut" "$home" "$data" "$data/logs/saved"
 chmod 700 "$data/later/shut" "$home/shut"
 name=$(printf 'bad\377name')
-echo x >"$data/later/$name"
-refuse "a file whose name is not text" "a name that bDownloader cannot read" "$home" "$data" "$data/logs/saved"
+# macOS does not make such a file.
+if (echo x >"$data/later/$name") 2>/dev/null; then
+    refuse "a file whose name is not text" "a name that bDownloader cannot read" "$home" "$data" "$data/logs/saved"
+else
+    check "only macOS refuses a name that is not text" "$(uname)" Darwin
+fi
 
 # Another disk inside the data folder.
-data=/home/ann/disk/bdownloader
-/erase start "$data"
+data=$base/ann/disk/bdownloader
+"$erase" start "$data"
 echo x >"$data/films/mine.zip"
 refuse "another disk in the data folder" "$data/films is on another disk" "$home" "$data"
-check "unless the user's files are on it" "$(/erase delete "$home" "$data" "$data/films")" done
+check "unless the user's files are on it" "$("$erase" delete "$home" "$data" "$data/films")" done
 check "then they stay" "$(below "$data")" "./films ./films/mine.zip "
 
 # One that cannot go on says so, and can be finished.
 new_home
 chmod 500 "$data/later"
-said=$(/erase delete "$home" "$data" "$home/Downloads" "$data/logs/saved")
+said=$("$erase" delete "$home" "$data" "$home/Downloads" "$data/logs/saved")
 check "a file that cannot be deleted" "$said" "Not everything was deleted. bDownloader cannot delete $data/later/x. Start bDownloader again to go on."
-check "the next start says so too" "$(/erase next "$home" "$data")" "$said"
+check "the next start says so too" "$("$erase" next "$home" "$data")" "$said"
 chmod 700 "$data/later"
-check "and finishes when it can" "$(/erase next "$home" "$data")" done
+check "and finishes when it can" "$("$erase" next "$home" "$data")" done
 check "only the user's files are left" "$(below "$home")" "$MINE"
 
 # Killed while it works.
@@ -125,19 +159,19 @@ for i in $(seq 1 30); do
     new_home
     mkdir "$data/many"
     (cd "$data/many" && seq 1 20000 | xargs touch)
-    /erase delete "$home" "$data" "$home/Downloads" "$data/logs/saved" >/dev/null &
+    "$erase" delete "$home" "$data" "$home/Downloads" "$data/logs/saved" >/dev/null &
     # Most kills wait for the note, so that they hit the deletion on a slow machine too. Each third is at any time.
     if [ $((i % 3)) != 0 ]; then
         while [ ! -e "$data/deleting.json" ] && kill -0 $! 2>/dev/null; do :; done
     fi
     sleep "0.0$((i % 9))"
     kill -KILL $! 2>/dev/null || :
-    wait $! || :
+    wait $! 2>/dev/null || :
     if [ -e "$data/deleting.json" ]; then
         killed=$((killed + 1))
-        [ "$(/erase next "$home" "$data")" = done ] || check "start $i after a kill" failed done
+        [ "$("$erase" next "$home" "$data")" = done ] || check "start $i after a kill" failed done
     elif [ -e "$data/settings.json" ]; then
-        [ "$(/erase next "$home" "$data")" = "nothing to do" ] || check "start $i, killed before it began" failed "nothing to do"
+        [ "$("$erase" next "$home" "$data")" = "nothing to do" ] || check "start $i, killed before it began" failed "nothing to do"
         [ -e "$data/credentials/accounts" ] || check "the old app is whole" no yes
         continue
     fi

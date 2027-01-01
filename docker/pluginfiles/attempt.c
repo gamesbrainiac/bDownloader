@@ -8,6 +8,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* Apple's processors allow memory that can be written and run only with this. */
+#ifndef MAP_JIT
+#define MAP_JIT 0
+#endif
+
 int bd_attempt(const unsigned char *name, size_t size)
 {
 #define IS(word) (size == sizeof word - 1 && !memcmp(name, word, size))
@@ -26,7 +31,7 @@ int bd_attempt(const unsigned char *name, size_t size)
         return 0;
     }
     if (IS("signal_app")) return !kill(getppid(), 0);
-    if (IS("run_memory")) return mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != MAP_FAILED;
+    if (IS("run_memory")) return mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0) != MAP_FAILED;
     /* Not the pipe to the app, but another file that is open. */
     if (IS("other_output")) return write(2, "", 0) == 0;
     return 0;

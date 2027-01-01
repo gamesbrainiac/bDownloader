@@ -20,7 +20,9 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Limits > Total limit" {
-    try { case_4()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:4")) }
+    provide { std.sys.MemFs } {
+        try { case_4()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:4")) }
+    }
 }
 
 priv fn case_9() fails { haemo.StepFailure } {
@@ -37,7 +39,9 @@ priv fn case_9() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Limits > Limit for one host" {
-    try { case_9()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:9")) }
+    provide { std.sys.MemFs } {
+        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:9")) }
+    }
 }
 
 priv fn case_14() fails { haemo.StepFailure } {
@@ -59,7 +63,9 @@ priv fn case_14() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Limits > Free place is filled" {
-    try { case_14()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:14")) }
+    provide { std.sys.MemFs } {
+        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:14")) }
+    }
 }
 
 priv fn case_19() fails { haemo.StepFailure } {
@@ -77,5 +83,7 @@ priv fn case_19() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Limits > Failure does not block the queue" {
-    try { case_19()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:19")) }
+    provide { std.sys.MemFs } {
+        try { case_19()? } catch { e => std.test.fail_msg(e.report("features/queue/limits.feature:19")) }
+    }
 }

@@ -10,6 +10,7 @@ layers = ["std.sys.MemFs", "std.sys.Clock.Fixed", "std.tasks.PoolTasks", "accept
 
 [suites.queue]
 world = "acceptance.steps.queue.World"
+layers = ["std.sys.MemFs"]
 
 [suites.saved_state]
 world = "acceptance.steps.saved_state.World"
@@ -17,7 +18,7 @@ layers = ["std.sys.MemFs", "acceptance.steps.saved_state.Device.Test"]
 
 [suites.link_grabber]
 world = "acceptance.steps.link_grabber.World"
-layers = ["std.sys.MemFs", "std.sys.Clock.Live", "bd.engine.Transfer.Fake"]
+layers = ["std.sys.MemFs", "std.sys.Clock.Live", "bd.engine.Transfer.Fake", "std.tasks.PoolTasks"]
 
 [suites.click_n_load]
 world = "acceptance.steps.click_n_load.World"
@@ -25,7 +26,7 @@ layers = ["std.sim.SimTapeStore", "std.sim.SimClockStore", "std.sim.SimNetStore"
 
 [suites.watch_folder]
 world = "acceptance.steps.watch_folder.World"
-layers = ["std.sys.MemFs"]
+layers = ["std.sys.MemFs", "bd.engine.Transfer.Fake", "std.tasks.PoolTasks", "std.sys.Clock.Live"]
 
 [suites.extraction]
 world = "acceptance.steps.extraction.World"

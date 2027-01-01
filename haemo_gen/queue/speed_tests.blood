@@ -20,7 +20,9 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Speed limit > Speed stays within the limit" {
-    try { case_4()? } catch { e => std.test.fail_msg(e.report("features/queue/speed.feature:4")) }
+    provide { std.sys.MemFs } {
+        try { case_4()? } catch { e => std.test.fail_msg(e.report("features/queue/speed.feature:4")) }
+    }
 }
 
 priv fn case_9() fails { haemo.StepFailure } {
@@ -37,7 +39,9 @@ priv fn case_9() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Speed limit > Limit changes while running" {
-    try { case_9()? } catch { e => std.test.fail_msg(e.report("features/queue/speed.feature:9")) }
+    provide { std.sys.MemFs } {
+        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/queue/speed.feature:9")) }
+    }
 }
 
 priv fn case_13() fails { haemo.StepFailure } {
@@ -54,5 +58,7 @@ priv fn case_13() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Speed limit > No limit" {
-    try { case_13()? } catch { e => std.test.fail_msg(e.report("features/queue/speed.feature:13")) }
+    provide { std.sys.MemFs } {
+        try { case_13()? } catch { e => std.test.fail_msg(e.report("features/queue/speed.feature:13")) }
+    }
 }

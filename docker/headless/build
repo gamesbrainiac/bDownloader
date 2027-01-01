@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Builds docker/headless in a workspace of its own, WORK/ws: the program as WORK/ws/program, and the fake host
+# as WORK/ws/fakehost. Used by ./run and ./links.
+#
+#   docker/headless/build WORK
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+work=$1
+arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null) || {
+    echo "headless test: there is no image $image; run scripts/docker-build" >&2
+    exit 2
+}
+case $arch in
+    amd64) awslc=linux-x64 ;;
+    arm64) awslc=linux-arm64 ;;
+    *) echo "headless test: no AWS-LC for $arch" >&2; exit 2 ;;
+esac
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/ws/pkg"
+cp -r "$root"/pkg/{model,consent,engine,store,runner,grabber,intake,net,curl} "$work/ws/pkg/"
+cp -r "$here" "$work/ws/headless"
+cp "$root/docker/net/package.lock" "$work/ws/"
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+cat >"$work/ws/workspace.blood" <<BLOOD
+Workspace {
+    toolchain: "$toolchain"
+    members: ["headless", "pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+
+inside() { docker run --rm --init --user "$(id -u):$(id -g)" -v "$work/ws:/work" "$@"; }
+# The build has no network, so the packages come from here.
+blood_inside() {
+    inside --network none -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs "$image" blood "$@"
+}
+build() {
+    # Each step by name: `set -e` does not stop a function that an `if` asks about.
+    "$root/docker/net/awslc" "$awslc" || return
+    (cd "$work/ws" && blood pkg fetch) || return
+    blood_inside lint headless || return
+    blood_inside build headless.main -o /work/program || return
+    if [ -n "${FAKEHOST_BIN:-}" ]; then
+        cp "$FAKEHOST_BIN" "$work/ws/fakehost"
+    else
+        (cd "$root" && blood build -o "$work/ws/fakehost" apps/fakehost/loop.blood)
+    fi
+}
+if ! build >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi
+

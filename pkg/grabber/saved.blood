@@ -1,0 +1,111 @@
+/// The grabber as it is kept across a restart. Check results are not in it: links are checked again.
+namespace bd.grabber
+
+/// A link that waits.
+@derive(std.Json)
+pub struct SavedLink {
+    pub link: bd.model.Link
+    wish: Wish
+    placed: bool
+    origin: str
+}
+
+/// A package with its links.
+@derive(std.Json)
+struct SavedPack {
+    /// Without its links: `members` says which they are.
+    package: bd.model.Package
+    /// Where the links are in [[SavedGrabber.links]], in the package's order.
+    members: Vec<u64>
+    origin: str
+    mixed: bool
+    asks: Option<str>
+    key: Option<str>
+}
+
+/// What [[Grabber.saved]] gives and [[Grabber.restore]] takes back. Passwords are in it, so whoever writes
+/// it keeps it from others.
+@derive(std.Json)
+pub struct SavedGrabber {
+    serial: u64 = 0
+    /// In the order in which they arrived.
+    pub links: Vec<SavedLink> = []
+    packs: Vec<SavedPack> = []
+}
+
+/// Everything that waits: packages, their names, folders, order and passwords, and the links with their sources.
+pub fn Grabber.saved(g: Grabber) -> SavedGrabber {
+    let saved = SavedGrabber { serial: g.serial }
+    // Where each entry is in the saved links, by its place in `entries`.
+    let at: Map<u64, u64> = Map.new()
+    for e in g.entries {
+        if e.removed { continue }
+        at.insert(e.id.n, saved.links.len())
+        saved.links.push(e.saved())
+    }
+    for p in g.packs {
+        if p.package.downloads.is_empty() { continue }
+        saved.packs.push(p.saved([at.lookup(id.n) ?? 0 for id in p.package.downloads]))
+    }
+    saved
+}
+
+/// One package with its links, as [[Grabber.saved]] would have it. Nothing if it has none.
+pub fn Grabber.saved_package(g: Grabber, id: bd.model.PackageId) -> SavedGrabber {
+    let saved = SavedGrabber { serial: g.serial }
+    if id.n == 0 || id.n > g.packs.len() { return saved }
+    let members = g.packs[id.n - 1].package.downloads.clone()
+    if members.is_empty() { return saved }
+    for member in members { saved.links.push(g.entries[member.n - 1].saved()) }
+    saved.packs.push(g.packs[id.n - 1].saved([n for n in 0..members.len()]))
+    saved
+}
+
+/// Puts saved packages after those that are there. A link that the grabber has already is left out.
+/// `downloads` is the download list, to mark what is already downloaded. The addresses in `skip` are left out.
+pub fn Grabber.restore(mut g: Grabber, saved: SavedGrabber, downloads: [bd.model.Download], skip: Set<str>) {
+    let finished = finished_addresses(downloads)
+    g.serial = std.num.max(g.serial, saved.serial)
+    // The entry of each saved link, if it was taken.
+    let taken: Map<u64, u64> = Map.new()
+    for n in 0..saved.links.len() {
+        let old = saved.links[n].clone()
+        if g.count == MAX_GRABBER_LINKS || g.by_url.contains(old.link.url.clone()) || skip.contains(old.link.url) { continue }
+        let id = bd.model.DownloadId { n: g.entries.len() + 1 }
+        taken.insert(n, id.n)
+        g.by_url.insert(old.link.url.clone(), id.n)
+        g.entries.push(Entry {
+            id,
+            link: old.link.clone(),
+            package: .{ n: 0 },
+            already_downloaded: finished.contains(old.link.url.clone()),
+            wish: old.wish,
+            placed: old.placed,
+            origin: old.origin.clone(),
+            removed: false,
+        })
+        g.count += 1
+    }
+    for old in saved.packs {
+        let package = old.package.clone()
+        package.id = .{ n: g.packs.len() + 1 }
+        package.downloads = []
+        for m in old.members {
+            if taken.lookup(m) is .Some(n) { package.downloads.push(.{ n }) }
+        }
+        if package.downloads.is_empty() { continue }
+        for member in package.downloads { g.entries[member.n - 1].package = package.id }
+        if old.key is .Some(key) { g.by_name.insert(key.clone(), package.id.n) }
+        g.packs.push(Pack { package, origin: old.origin.clone(), mixed: old.mixed, asks: old.asks.clone(), key: old.key.clone() })
+    }
+}
+
+fn Entry.saved(e: Entry) -> SavedLink {
+    SavedLink { link: e.link.clone(), wish: e.wish, placed: e.placed, origin: e.origin.clone() }
+}
+
+fn Pack.saved(p: Pack, move members: Vec<u64>) -> SavedPack {
+    let package = p.package.clone()
+    package.downloads = []
+    SavedPack { package, members, origin: p.origin.clone(), mixed: p.mixed, asks: p.asks.clone(), key: p.key.clone() }
+}

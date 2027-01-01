@@ -11,8 +11,8 @@ Feature: Automatic unpacking
     Then the archive is unpacked once
 
   Scenario: A part is missing
-    Given a part that failed
-    When the others are finished
+    Given an archive in three parts whose second part failed
+    When the first and the third part are finished
     Then nothing is unpacked, and the package names the missing part
 
   Scenario: Archives are kept

@@ -25,7 +25,9 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Order > Higher priority first" {
-    try { case_4()? } catch { e => std.test.fail_msg(e.report("features/queue/order.feature:4")) }
+    provide { std.sys.MemFs } {
+        try { case_4()? } catch { e => std.test.fail_msg(e.report("features/queue/order.feature:4")) }
+    }
 }
 
 priv fn case_9() fails { haemo.StepFailure } {
@@ -44,7 +46,9 @@ priv fn case_9() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Order > User moves an item" {
-    try { case_9()? } catch { e => std.test.fail_msg(e.report("features/queue/order.feature:9")) }
+    provide { std.sys.MemFs } {
+        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/queue/order.feature:9")) }
+    }
 }
 
 priv fn case_13() fails { haemo.StepFailure } {
@@ -66,5 +70,7 @@ priv fn case_13() fails { haemo.StepFailure } {
 
 @tag("queue")
 test "Order > Force start" {
-    try { case_13()? } catch { e => std.test.fail_msg(e.report("features/queue/order.feature:13")) }
+    provide { std.sys.MemFs } {
+        try { case_13()? } catch { e => std.test.fail_msg(e.report("features/queue/order.feature:13")) }
+    }
 }

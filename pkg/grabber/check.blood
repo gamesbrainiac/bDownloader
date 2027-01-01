@@ -32,6 +32,8 @@ pub struct Checked {
     pub state: LinkState
     pub name: Option<str> = .None
     pub size: Option<u64> = .None
+    /// It is in the user's own network and the user did not add it, so nothing was sent to it.
+    pub local: bool = false
 }
 
 /// How many links are checked at once. A limit of 0 counts as 1.
@@ -135,6 +137,7 @@ fn CheckPlan.finished(mut p: CheckPlan, host: str) -> (Option<CheckJob>, bool) {
 fn check_one(gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, job: CheckJob) -> Option<Checked>
     needs { bd.engine.Transfer } {
     let unknown = Checked { id: job.id, state: .Unknown }
+    if !job.by_hand && leads_home(job.url) { return .Some(Checked { id: job.id, state: .Unknown, local: true }) }
     let first: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
         // The gate lets only a link that the user added by hand lead to a private network.
         if job.by_hand { g.add_link(job.id.n, job.url) } else { g.add_page_link(job.id.n, job.url) }
@@ -191,9 +194,11 @@ fn is_page(head: bd.engine.Transfer.Head) -> bool {
 /// The state of each checked link.
 pub struct Checks {
     priv states: std.BTreeMap<u64, LinkState>
+    /// The links that were not asked about because they are in the user's own network.
+    priv local: std.BTreeSet<u64>
 }
 
-pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new() } }
+pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new(), local: std.BTreeSet.new() } }
 
 /// The state of the link, if it was checked.
 pub fn Checks.state(c: Checks, id: bd.model.DownloadId) -> Option<LinkState> {
@@ -209,6 +214,13 @@ pub fn Checks.record(mut c: Checks, mut g: Grabber, found: Checked) {
     let name: Option<str> = if found.name == .Some(own) { .None } else { found.name.clone() }
     g.learn(found.id, name, found.size) catch { NotFound {} => return }
     c.states.insert(found.id.n, found.state)
+    if found.local { let _ = c.local.insert(found.id.n) }
+}
+
+/// Forgets what was found out about a link, so that it is checked again.
+pub fn Checks.forget(mut c: Checks, id: bd.model.DownloadId) {
+    let _ = c.states.remove(id.n)
+    let _ = c.local.remove(id.n)
 }
 
 /// A link as the grabber shows it.
@@ -231,6 +243,8 @@ pub fn Checks.shown(c: Checks, g: Grabber, id: bd.model.DownloadId) -> Option<Sh
         .Some(state) => state.words(),
         .None => "",
     }
+    // Starting it by hand makes it the user's own, and then this no longer holds.
+    if c.local.contains(id.n) && !(entry.link.source is .User) { state = "not checked: an address of your own network" }
     .Some(Shown { name: bd.engine.choose_name(.None, entry.link.name, entry.link.url), size, state })
 }
 
@@ -246,4 +260,12 @@ pub fn size_words(bytes: u64) -> str {
     }
     let tenths = (bytes % unit) * 10 / unit
     if tenths == 0 { "${bytes / unit} ${units[i]}" } else { "${bytes / unit}.$tenths ${units[i]}" }
+}
+
+/// Whether the address is in the user's own network, as far as it shows that itself. A name that only leads
+/// there is refused when it is connected to.
+pub fn leads_home(url: str) -> bool {
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    let .Some(found) = parsed else { return false }
+    bd.consent.is_private_host(found.host)
 }

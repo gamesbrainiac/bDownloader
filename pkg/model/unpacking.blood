@@ -1,0 +1,24 @@
+namespace bd.model
+
+/// An archive whose files move into the user's folder. It is saved before the first one moves, so that the
+/// next start can finish what a kill interrupted. Until then, no kill leaves anything in that folder.
+@derive(Eq, std.Json)
+pub struct Unpacking {
+    /// The downloads that are the parts of the archive.
+    pub parts: Vec<DownloadId>
+    /// Where the unpacked files are. All of them are there, whole.
+    pub staging: str
+    pub into: str
+    /// Files that the user wants deleted after it: the archive.
+    pub delete: Vec<str> = []
+}
+
+/// What happens to an archive that is being unpacked. Each has to be on disk before the next thing is done.
+pub enum UnpackStep {
+    /// Its files are about to move.
+    Moving(Unpacking)
+    /// All are in place.
+    Unpacked(Unpacking)
+    /// They did not move, or were taken back.
+    NotMoved(Unpacking)
+}
