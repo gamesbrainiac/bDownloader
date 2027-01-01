@@ -36,16 +36,22 @@
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_##name, 0, 4), ARGUMENT(n), \
     BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, bits, 1, 0), GIVE(SECCOMP_RET_ALLOW), GIVE(SECCOMP_RET_KILL_PROCESS)
 
+/* mmap for memory that cannot be run, and with no file: the number of the file must be -1. */
+#define ALLOW_NEW_MEMORY \
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap, 0, 6), ARGUMENT(2), \
+    BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, PROT_EXEC, 3, 0), ARGUMENT(4), \
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xffffffff, 0, 1), GIVE(SECCOMP_RET_ALLOW), GIVE(SECCOMP_RET_KILL_PROCESS)
+
 const char *bd_wasm_give_up_rights(void)
 {
     struct sock_filter list[] = {
         DATA(arch), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ARCH, 1, 0), GIVE(SECCOMP_RET_KILL_PROCESS),
         DATA(nr),
-        /* The pipes to the app. No other open file can be read or written. */
+        /* The pipes to the app. No other open file can be read, written or mapped. */
         ALLOW_IF(read, 0, STDIN_FILENO), ALLOW_IF(write, 0, STDOUT_FILENO),
         /* Memory, but none that can be run. */
         ALLOW(brk), ALLOW(munmap), ALLOW(mremap), ALLOW(madvise),
-        ALLOW_WITHOUT(mmap, 2, PROT_EXEC), ALLOW_WITHOUT(mprotect, 2, PROT_EXEC),
+        ALLOW_NEW_MEMORY, ALLOW_WITHOUT(mprotect, 2, PROT_EXEC),
         ALLOW(futex), ALLOW(clock_gettime), ALLOW(getrandom), ALLOW(restart_syscall), ALLOW(rt_sigreturn),
         ALLOW(exit), ALLOW(exit_group),
         /* Everything else ends the process, so the link of this plugin fails as with any crash. */
@@ -61,7 +67,8 @@ const char *bd_wasm_give_up_rights(void)
 
 #elif defined(__APPLE__)
 
-/* NOT tried yet. Apple marks this function as deprecated, and has no other for a process outside an app sandbox. */
+/* Apple marks this function as deprecated, and has no other for a process outside an app sandbox. It takes back no file
+ * that is open: bd.worker starts a worker with its two pipes and /dev/null. */
 int sandbox_init(const char *profile, unsigned long long flags, char **error);
 
 const char *bd_wasm_give_up_rights(void)

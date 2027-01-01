@@ -3,7 +3,7 @@ Package {
     entry: "files_check.main"
     src: "src"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
-    ffi: Ffi { symbols: ["bd_attempt"], common: Link { c_sources: ["attempt.c"] } }
+    ffi: Ffi { symbols: ["bd_attempt", "bd_prepare", "bd_leak", "bd_open_files"], common: Link { c_sources: ["attempt.c"] } }
     deps: [
         Dep { name: "bd.accounts", caps: [] }
         Dep { name: "bd.consent", caps: [] }

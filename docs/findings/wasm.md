@@ -5,7 +5,7 @@ and WAMR 2.4.6's classic interpreter runs it from Blood. Every hostile file that
 things had to change for it: the SDK became a package without the app's half of `bd.plugin`, and
 plugin files must be built without SIMD.
 
-Checked on Linux x86-64 only. To run it again:
+Checked on Linux x86-64, and on macOS 15 on arm64 as described below. To run it again:
 
 ```sh
 export PATH=$HOME/.blood/toolchains/v0.0.30:$PATH
@@ -142,7 +142,7 @@ A memory error in the engine could run code of a plugin file in the worker, with
 | | What takes them | State |
 |---|---|---|
 | Linux | `no_new_privs` and a seccomp filter | done, tried on x86-64 |
-| macOS | `sandbox_init` with `(version 1)(deny default)` | written, **not tried**; for task 5.1 on a runner |
+| macOS | `sandbox_init` with `(version 1)(deny default)` | works on macOS 15.8 on arm64, in a [run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53190765527) on GitHub |
 | Windows | nothing from inside: the app must start the worker with a restricted token or in an AppContainer, in a job object | not written. Workers do not start there yet, because `bd.worker` uses `/bin/sh` |
 
 Where there is no way, or it fails, the worker refuses every file.
@@ -151,30 +151,60 @@ Where there is no way, or it fails, the worker refuses every file.
 and not start a worker for a file. The built-in plugins need workers too, so `bd.worker` still has to start them without
 `/bin/sh`.
 
-**macOS is tried in one run**, which a person starts: `.github/workflows/macos-trial.yml`, on arm64. `docs/findings/macos/trial`
-says what each part asks. What we expect to learn there:
-- **Our profile may refuse the memory of every plugin file.** On Apple's processors WAMR takes it with `MAP_JIT`, although it is
-  never run, and a sandbox can refuse that flag. So the trial also builds the engine without the flag (`plain_memory`) and with a
-  profile that allows it (`allow_dynamic_code`). If ours fails and `plain_memory` works, `packaging/wamr/add` should take the
-  flag away: the other way also allows memory that can be run.
-- **`other_output` probably gets through.** As we understand it, `sandbox_init` does not take back files that are open. Then the
-  worker has to close them first.
-- **A plugin file that fills the memory** should stop at the module's 64 MB. Nothing limits a built-in plugin's memory,
-  since macOS does not hold a process to `ulimit -v`. The probe shows whether `setrlimit` does.
-- **Deletion** on APFS, where `A` and `a`, and two ways to write `é`, are one name.
-- **The hardened runtime**, with a signature that is not Apple's. Notarisation is not tried.
+### macOS
+
+`.github/workflows/macos-trial.yml` tries it, only when a person starts it. `docs/findings/macos/trial` says what each part asks.
+The first run, on macOS 15.8.3 on arm64, said:
+
+- **Our profile works as it is,** in an unsigned program and in one signed with the hardened runtime. Every hostile file is refused or stopped
+  as on Linux. WAMR takes its memory with the flag `MAP_JIT`, and the profile lets it.
+- Everything builds, and the tests of all packages, deletion on APFS, the SDK from Git and the template pass.
+
+| After `(deny default)` | |
+|---|---|
+| Write and read the pipes, memory, clock, random numbers, threads | work |
+| Read, write or look for a file | refused |
+| Start a process, become another program, signal the app | refused |
+| The services of the clipboard, the Keychain, the window server and the settings | not found |
+| Make a socket | **works**, but reaches nobody by itself. Connecting was not tried |
+| Memory that can be written and run (`MAP_JIT`) | **works**, also in the signed program |
+| Read and write a file that was open before | **works** |
+| `RLIMIT_AS` and `RLIMIT_DATA` | `Invalid argument`: there is no such limit |
+
+Apple's own profile `pure-computation` gave the same answers.
+
+**What we did about it:**
+- **Open files.** The sandbox takes back nothing that is open, so a worker must not get anything. Its standard error is `/dev/null`.
+  Blood marks its own files so that new processes do not get them, but a library may not. So on macOS the shell that starts a worker first closes
+  all but the two pipes and `/dev/null`. If it cannot, it starts nothing. `docker/pluginfiles/attempts` leaves two files open in the app and checks what the worker has.
+- **Memory of built-in plugins.** The process looks at the most memory that it ever used, every 50 ms while a step runs, and ends above
+  512 MB. It does so on every system. Without a limit of the system, a plugin that fills the memory ended after 0.16 s here. Before, macOS ended it
+  only after the 5 seconds. Plugin files have their 64 MB in the engine.
+- **Memory that can be run** is a known difference. It gives an attacker nothing new to reach: it only makes it easier to use a hole in
+  the engine, after which the sandbox still holds.
+
+**For the next run:**
+- whether connecting to a server and to a local socket, sending a packet, being a server and a name lookup are refused. The attempts now really do these;
+- `no_new_code`: the engine without `MAP_JIT`, which it does not need, and a profile with `(deny dynamic-code-generation)`. If its plugin files
+  work and the table says that new code cannot run, `packaging/wamr/add` should take the flag away and `rights.c` should have the second rule;
+- whether the worker has only its two pipes and `/dev/null`, and whether the built-in plugin that fills the memory ends as `Crashed`.
+
+Notarisation is not tried.
+
+### Linux
 
 **What is left on Linux:** reading the standard input, writing the standard output, memory that cannot be run, `futex`,
 the clock, random numbers, and ending. Every other system call ends the process with SIGSYS, and the app sees a plugin
-error, as after any crash.
+error, as after any crash. New memory must not be of a file: until this was checked, a file that something in the app had left
+open could be read and changed by mapping it.
 
 `strace` showed what the worker needs. After the start it only reads, writes and takes memory. One thing was in the way:
 WAMR looks up the end of the stack, and glibc opens `/proc/self/maps` for it. WAMR remembers the answer, so the shim asks
 once before it gives up the rights.
 
-`docker/pluginfiles/attempts` tries nine things from C code inside the worker: read and write a file, open a network
-and a local socket, start a process, become another program, signal the app, make memory that can be run, and write to another open
-file. Each works before a plugin file is opened, and ends the process afterwards.
+`docker/pluginfiles/attempts` tries 13 things from C code inside the worker: read and write a file, connect to a server and
+to a local socket, send a packet, be a server, look up a name, start a process, become another program, signal the app, make memory that can be run, write to another open
+file, and map one. Each works before a plugin file is opened, and ends the process afterwards.
 
 - **Landlock is not used.** It limits which paths can be opened, and the filter lets nothing open a path.
 - **Built-in plugins' workers keep their rights.** They run no code that we have not compiled.
@@ -194,8 +224,8 @@ needs access. An author gets both packages, and `play` runs a plugin with the ap
 
 ## Not checked
 
-- macOS arm64, Windows x86-64 and Linux arm64. WAMR has code for each, and its own CI builds it on macOS 15 and Windows.
-  Our list of `c_sources` has only Linux.
+- Windows x86-64 and Linux arm64. WAMR has code for each, and its own CI builds it on Windows.
+  Our list of `c_sources` has Linux and macOS.
 - The filter on arm64: it has the same names there, and only compiles here.
 - WAMR's own tests, and a real fuzzing run.
 - The hostile files in the other engines.

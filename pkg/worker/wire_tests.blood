@@ -16,7 +16,7 @@ fn registry() -> Vec<bd.plugin.Plugin> {
 test "the worker answers each line with one line" {
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.feed_text("${question(1, "echo", "a\nb")}${question(2, "echo", "c")}")
-        serve(registry())?
+        serve_with { question => ask(registry(), question) }?
         let lines = std.sys.Stdio.Capture.stdout_text()?.lines()
         assert lines.len() == 2
         let second = std.json.decode<Reply>(lines[1])?
@@ -27,7 +27,7 @@ test "the worker answers each line with one line" {
 test "the worker ends at a plugin that it does not have" {
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.feed_text("${question(1, "other", "")}${question(2, "echo", "")}")
-        serve(registry())?
+        serve_with { question => ask(registry(), question) }?
         assert std.sys.Stdio.Capture.stdout_text()? == ""
     }
 }

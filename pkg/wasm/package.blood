@@ -80,7 +80,7 @@ Package {
             include_dirs: ["wamr/core/shared/platform/linux"]
             c_flags: ["-DBH_PLATFORM_LINUX", "-DWASM_HAVE_MREMAP=1", "-D_GNU_SOURCE"]
         }
-        // From WAMR's own build files. NOT tried yet.
+        // From WAMR's own build files. Tried by .github/workflows/macos-trial.yml.
         macos: Link {
             c_sources: [
                 "wamr/core/shared/platform/darwin/platform_init.c"
