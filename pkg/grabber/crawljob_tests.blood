@@ -61,3 +61,10 @@ test "a file name is used only for one link and without folders" {
     let bad = jobs_of("text=https://files.test/a\nfilename=../b.zip")
     assert bad.jobs[0].file_name.is_none() && bad.problems.len() == 1
 }
+
+test "the text of a job does not have its passwords" {
+    let batch = read_jobs(std.bytes.of_str("text=https://files.test/a.zip\nextractPasswords=[\"hunter2\"]\n"), "/dl")?
+    assert batch.jobs[0].passwords == ["hunter2"]
+    assert !"$batch".contains("hunter2")
+    assert "$batch".contains("1 hidden")
+}

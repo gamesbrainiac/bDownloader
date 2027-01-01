@@ -86,6 +86,17 @@ Checked: both were decrypted with `openssl enc -d` and compared byte for byte wi
 - Requests from a loopback page are not checked [L]. A container test whose page is on
   `127.0.0.1` therefore does not test what public sites meet.
 
+Seen in Chromium 161, the one in `scripts/website-test`. `--ip-address-space-overrides` made it treat the
+test page as one on the internet:
+- It sends no private network header in a preflight, or any preflight for a plain form `fetch`. Once the
+  user allows it, the request just comes. We still answer the old header, for older browsers.
+- `fetch` names the page in `Origin`. A form that an `https` page posts has `Origin: null` and no `Referer`, so the
+  page cannot be named: the user sees "unknown page", and the links of each such request get packages of their own.
+- Without the user's permission `fetch`, scripts and forms in a frame are blocked. A form that opens a
+  page or a window is not.
+
+`docker/click_n_load/check` repeats the second. The others were seen once, with a server that printed the requests.
+
 ## Host check
 [P] accepts only `Host` `localhost:9666`, `127.0.0.1:9666` or `[::1]:9666`, plus a loopback client.
 

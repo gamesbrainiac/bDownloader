@@ -85,8 +85,8 @@ pub struct Package {
     pub id: PackageId
     pub name: str
     pub folder: str
-    /// For unpacking its archives.
-    pub password: Option<str>
+    /// For unpacking its archives, tried in this order.
+    pub passwords: Vec<str> = []
     /// The members, in the order of the list.
     pub downloads: Vec<DownloadId>
 }

@@ -15,6 +15,9 @@ pub struct Download {
     pub validator: Option<Validator>
     /// Whether the server can continue a partial download, once it is known.
     pub resumable: Option<bool>
+    /// The archive that this file is a part of has been unpacked, so it is not unpacked again,
+    /// also when the user deleted or kept the archive.
+    pub unpacked: bool = false
 }
 
 /// A waiting download with nothing written.
@@ -28,12 +31,13 @@ pub fn Download.new(id: DownloadId, move link: Link) -> Download {
         file_name: .None,
         validator: .None,
         resumable: .None,
+        unpacked: false,
     }
 }
 
 /// Changes the state by [[next]], with what that means for the saved data. It refuses to
 /// finish a file of known size with bytes missing, and then changes nothing.
-/// `Reset` forgets the file name, so read it first to delete the partial file.
+/// `Reset` forgets that it was unpacked, and the file name, so read it first to delete the partial file.
 pub fn Download.apply(mut d: Download, event: Event) fails { Refused } {
     let before = d.state
     let after = next(before, event)?
@@ -50,6 +54,7 @@ pub fn Download.apply(mut d: Download, event: Event) fails { Refused } {
             d.file_name = .None
             d.validator = .None
             d.resumable = .None
+            d.unpacked = false
         },
         .Start => {
             if before.phase == (Phase.Failed { reason: .ChecksumFailed }) {

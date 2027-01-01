@@ -1,0 +1,108 @@
+// Which files of a package make up one archive.
+namespace bd.extract
+
+/// How the parts of an archive are named.
+@derive(Eq, Show, Copy)
+enum Naming {
+    /// `name.part1.rar`, `name.part2.rar`
+    Parts
+    /// `name.rar`, then `name.r00`, `name.r01`
+    OldRar
+    /// `name.zip`, or `name.z01`, `name.z02` before it
+    SplitZip
+    /// `name.7z.001`, `name.zip.001`
+    Numbered
+    /// One file.
+    Single
+}
+
+/// What a file name says: the archive it belongs to, and which part of it this is.
+struct PartName {
+    /// The name without what numbers the part, in lower case. Files of one archive share it.
+    archive: str
+    naming: Naming
+    /// `0` is the `.rar` or `.zip` that comes with numbered parts.
+    index: u64
+    /// How many digits number the part, and how they start, to name one that is not there.
+    width: u64
+}
+
+fn number(digits: str) -> Option<u64> {
+    if digits == "" || digits.len() > 6 {
+        return .None
+    }
+    try { .Some(std.num.parse_u64(digits)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+/// The part after the last `.`, and what stands before it.
+fn split_ending(name: str) -> Option<(str, str)> {
+    let parts = name.split(".")
+    if parts.len() < 2 {
+        return .None
+    }
+    let ending = parts.get(parts.len() - 1) catch { std.NotFound { .. } => return .None }
+    .Some((name[0..name.len() - ending.len() - 1].clone(), ending.clone()))
+}
+
+/// What the name says, or `.None` if it is no archive.
+fn part_name(file: str) -> Option<PartName> {
+    let name = std.text.ascii_lower_str(file)
+    let .Some((stem, ending)) = split_ending(name) else { return .None }
+    if ending == "rar" {
+        if split_ending(stem) is .Some((base, part)) {
+            if part.starts_with("part") {
+                if number(part[4..part.len()].clone()) is .Some(index) {
+                    return .Some(PartName { archive: base.clone(), naming: .Parts, index, width: part.len() - 4 })
+                }
+            }
+        }
+        return .Some(PartName { archive: stem.clone(), naming: .OldRar, index: 0, width: 2 })
+    }
+    if ending == "zip" {
+        return .Some(PartName { archive: stem.clone(), naming: .SplitZip, index: 0, width: 2 })
+    }
+    if ending.len() >= 3 && (ending.starts_with("r") || ending.starts_with("z")) {
+        if number(ending[1..ending.len()].clone()) is .Some(n) {
+            // `.r00` follows `.rar`, and `.z01` comes before `.zip`.
+            let rar = ending.starts_with("r")
+            return .Some(PartName {
+                archive: stem.clone(),
+                naming: if rar { .OldRar } else { .SplitZip },
+                index: if rar { n + 1 } else { n },
+                width: ending.len() - 1,
+            })
+        }
+    }
+    if ending.len() == 3 && (stem.ends_with(".7z") || stem.ends_with(".zip")) {
+        if number(ending) is .Some(index) {
+            return .Some(PartName { archive: stem.clone(), naming: .Numbered, index, width: 3 })
+        }
+    }
+    if format_of(file).is_some() {
+        return .Some(PartName { archive: name.clone(), naming: .Single, index: 0, width: 0 })
+    }
+    .None
+}
+
+fn digits(n: u64, width: u64) -> str {
+    let text = "$n"
+    while text.len() < width {
+        text = "0$text"
+    }
+    text
+}
+
+/// The name of part `index` of the archive that `known` is a part of.
+fn name_of_part(known: str, p: PartName, index: u64) -> str {
+    let base = known[0..p.archive.len()].clone()
+    match p.naming {
+        .Parts => "$base.part${digits(index, p.width)}.rar",
+        .OldRar => if index == 0 { "$base.rar" } else { "$base.r${digits(index - 1, p.width)}" },
+        .SplitZip => if index == 0 { "$base.zip" } else { "$base.z${digits(index, p.width)}" },
+        .Numbered => "$base.${digits(index, 3)}",
+        .Single => known.clone(),
+    }
+}

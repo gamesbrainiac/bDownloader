@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] 1.1 [model:sonnet] [after:phase-2-engine#3.2] Build libcurl from a pinned source with the smallest set of features, and check it for known problems; verify: "Known security problem in libcurl" passes
+- [x] 1.1 [model:sonnet] [after:phase-2-engine#3.2] Build libcurl from a pinned source with the smallest set of features, and check it for known problems; verify: "Known security problem in libcurl" passes
 - [ ] 1.2 [model:sonnet] [after:1.1] Build the Linux archives in Docker with licences. Cover the rest of "Archives"; verify: those scenarios pass in empty containers on both architectures
 - [ ] 1.3 [model:sonnet] [after:1.1] Write the release job for macOS, with optional signing; verify: a run by hand builds an archive that starts
 - [ ] 1.4 [model:sonnet] [after:phase-6-desktop-app#4.2] Add the update check. Cover "Update check by choice"; verify: those scenarios pass

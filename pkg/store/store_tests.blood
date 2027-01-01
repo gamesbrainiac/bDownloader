@@ -5,7 +5,7 @@ fn listing(url: str, move source: bd.model.Source) -> List {
     d.file_name = .Some("a")
     List {
         packages: [
-            bd.model.Package { id: .{ n: 1 }, name: "p", folder: "/dl", password: .None, downloads: [d.id] },
+            bd.model.Package { id: .{ n: 1 }, name: "p", folder: "/dl", passwords: [], downloads: [d.id] },
         ],
         downloads: [d],
     }
@@ -120,5 +120,31 @@ test "progress without a partial file is forgotten, but not that of a finished d
         for d in load("/state")?.list.downloads {
             assert d.progress.total() == 10
         }
+    }
+}
+
+test "a list saved with one password per package still loads" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        let packages = "{\"id\":{\"n\":1},\"name\":\"p\",\"folder\":\"\",\"password\":\"pw\",\"downloads\":[]},{\"id\":{\"n\":2},\"name\":\"q\",\"folder\":\"\",\"password\":null,\"downloads\":[]}"
+        std.sys.write_text("/state/downloads.json", "{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"packages\":[$packages],\"downloads\":[]}}")?
+        let loaded = load("/state")?
+        assert loaded.notices.is_empty()
+        assert loaded.list.packages[0].passwords == ["pw"]
+        assert loaded.list.packages[1].passwords.is_empty()
+        save("/state", loaded.list)?
+        assert load("/state")?.list.packages[0].passwords == ["pw"]
+    }
+}
+
+test "all passwords and what is unpacked are there after a restart" {
+    provide { std.sys.MemFs } {
+        let list = listing("u", .User)
+        list.packages[0].passwords = ["one", "two"]
+        list.downloads[0].unpacked = true
+        save("/state", list)?
+        let loaded = load("/state")?
+        assert loaded.list.packages[0].passwords == ["one", "two"]
+        assert loaded.list.downloads[0].unpacked
     }
 }

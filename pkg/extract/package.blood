@@ -5,6 +5,7 @@ Package {
     // A test stands in for the file system to make a move fail.
     test_caps: [.Fs]
     deps: [
+        Dep { name: "bd.model", caps: [] }
         Dep { name: "tar", source: .Blood }
         Dep { name: "xz", source: .Blood }
         Dep { name: "zip", source: .Blood }

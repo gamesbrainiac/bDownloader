@@ -5,8 +5,6 @@ namespace bd.grabber
 pub struct Started {
     /// Its `downloads` are the ids in the download list, in the order that they had.
     pub package: bd.model.Package
-    /// All archive passwords that arrived for it.
-    pub passwords: Vec<str>
 }
 
 /// Moves the package's links to the end of the download list, in their order, as downloads numbered
@@ -26,10 +24,9 @@ pub fn Grabber.start_package(mut g: Grabber, id: bd.model.PackageId, mut queue: 
         ids.push(new_id)
         g.remove(member)?
     }
-    let passwords = g.passwords(id)
     moved.downloads = ids
     let _ = queue.fill()
-    Started { package: moved, passwords }
+    Started { package: moved }
 }
 
 /// To be called when results of a check have been recorded. With automatic start on, moves each

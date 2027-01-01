@@ -52,7 +52,10 @@ fn Listed.attributes(mut e: Listed, value: str) {
             if kind == 'l' {
                 e.refused = .Some(.Link { name: e.path.clone() })
             }
-            if kind == 'c' || kind == 'b' || kind == 'p' || kind == 's' {
+            // A tool that zips what comes through a pipe marks the entry as one, though it holds an
+            // ordinary file.
+            let piped = kind == 'p' && (e.size ?? 0) > 0
+            if (kind == 'c' || kind == 'b' || kind == 'p' || kind == 's') && !piped {
                 e.refused = .Some(.Device { name: e.path.clone() })
             }
             if kind == 'd' {

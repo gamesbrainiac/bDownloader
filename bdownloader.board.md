@@ -978,10 +978,10 @@ Log:
 ### P4AP-202 Run plugins within their limits
 status: doing
 agent: opus-7
-lease: 2027-01-01T15:47:59Z
+lease: 2027-01-01T15:56:11Z
 depends: P4AP-201, P4AP-205
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:02:59Z
+updated: 2027-01-01T15:11:11Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#2.2
 
@@ -993,6 +993,8 @@ Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 - 2027-01-01T14:56:05Z opus-7: claimed
 - 2027-01-01T15:02:59Z opus-7: heartbeat
+- 2027-01-01T15:09:57Z opus-7: heartbeat
+- 2027-01-01T15:11:11Z opus-7: heartbeat
 
 ### P4AP-203 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
 status: done
@@ -1442,12 +1444,11 @@ Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 
 ### P7R-101 Build libcurl from a pinned source with the smallest set of features, and…
-status: doing
+status: done
 agent: sonnet-15
-lease: 2027-01-01T15:39:05Z
 depends: P2E-302
 group: phase-7-release
-updated: 2027-01-01T14:54:05Z
+updated: 2027-01-01T15:11:25Z
 x-model: sonnet
 x-openspec: phase-7-release#1.1
 
@@ -1458,6 +1459,7 @@ verify: "Known security problem in libcurl" passes
 Log:
 - 2027-01-01T14:53:32Z architect: dependencies changed to match tasks.md
 - 2027-01-01T14:54:05Z sonnet-15: claimed
+- 2027-01-01T15:11:25Z sonnet-15: done
 
 ### P7R-102 Build the Linux archives in Docker with licences
 status: ready

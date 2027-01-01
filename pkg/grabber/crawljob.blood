@@ -26,8 +26,9 @@ pub enum JobFolder {
     Agreed(str)
 }
 
-/// One job: links for the grabber, with what the file says about them.
-@derive(Eq, Show)
+/// One job: links for the grabber, with what the file says about them. Its text has the number of the
+/// passwords, never the passwords.
+@derive(Eq)
 pub struct Job {
     pub links: Vec<str>
     /// The name of the package that the links go into.
@@ -41,6 +42,12 @@ pub struct Job {
     pub auto_start: bool
     /// Move to the download list without the user.
     pub auto_confirm: bool
+}
+
+impl std.Show for Job {
+    fn show(j: Job, mut s: str) {
+        s.push("Job { package: ${j.package_name}, links: ${j.links}, folder: ${j.folder}, file: ${j.file_name}, passwords: ${j.passwords.len()} hidden }")
+    }
 }
 
 /// The jobs of one file, and what has to be said about it.

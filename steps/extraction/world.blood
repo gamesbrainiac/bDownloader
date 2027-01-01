@@ -17,6 +17,12 @@ pub struct World {
     pub passwords: Vec<str>
     /// What came of the other package's archive.
     pub other_outcome: Option<bd.extract.Outcome>
+    /// The downloads of the one package.
+    pub downloads: Vec<bd.model.Download>
+    pub settings: bd.model.SettingValues
+    pub unpacker: bd.extract.Unpacker
+    /// What the package was told.
+    pub reports: Vec<bd.extract.Report>
 }
 
 pub fn World.new() -> World {
@@ -27,6 +33,10 @@ pub fn World.new() -> World {
         outcome: .None,
         passwords: [],
         other_outcome: .None,
+        downloads: [],
+        settings: bd.model.SettingValues {},
+        unpacker: bd.extract.Unpacker.new(),
+        reports: [],
     }
 }
 

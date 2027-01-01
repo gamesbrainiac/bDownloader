@@ -48,7 +48,7 @@ test "a package name from outside is made safe" {
     assert names_of(g) == ["etc"]
     let id = g.packages()[0].id
     assert g.passwords(id) == ["one", "two"]
-    assert g.packages()[0].password == .Some("one")
+    assert g.packages()[0].passwords == ["one", "two"]
 }
 
 test "a removed link can be added again, and a check regroups only what nobody placed" {
@@ -135,4 +135,24 @@ test "a check does not move a page's link into a package of the user's" {
     g.learn(id, .Some("song.flac"), .None) catch { NotFound {} => assert false }
     assert g.packages().len() == 2
     assert package_of(g, id) != 1
+}
+
+test "links of pages that nobody can name share a package only if they arrived together" {
+    let g = Grabber.new()
+    let page: bd.model.Source = .Page { address: CNL_UNKNOWN_PAGE }
+    let send = ["https://files.test/a.part1.rar https://files.test/a.part2.rar https://files.test/x1", "https://files.test/a.part3.rar https://files.test/x2"]
+    for text in send { let _ = g.add(Batch { text: text.clone(), source: page.clone() }, []) }
+    let links = g.links()
+    assert links[0].package == links[1].package
+    assert links[3].package != links[0].package
+    // The names that a check finds do not bring them together either, but keep a request together.
+    g.learn(links[2].id, .Some("a.part4.rar"), .None)?
+    g.learn(links[4].id, .Some("a.part5.rar"), .None)?
+    assert package_of(g, links[2].id) == links[0].package.n
+    assert package_of(g, links[4].id) == links[3].package.n
+    // Nor does a name that both ask for.
+    for text in ["https://files.test/n1", "https://files.test/n2"] {
+        let _ = g.add(Batch { text: text.clone(), source: page.clone(), package_name: .Some("Same") }, [])
+    }
+    assert package_of(g, .{ n: 6 }) != package_of(g, .{ n: 7 })
 }

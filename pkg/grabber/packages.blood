@@ -4,17 +4,18 @@ namespace bd.grabber
 /// A package of the grabber, with what the model's package does not hold.
 struct Pack {
     package: bd.model.Package
-    passwords: Vec<str>
-    /// Where the links came from that it was made for, as [[origin_of]] writes it.
+    /// Where the links came from that it was made for, as in [[Entry]].
     origin: str
     /// The user moved in a link from somewhere else, so no page's link joins it any more.
     mixed: bool
 }
 
-/// Tells sources apart: the user, and each page by its address.
-fn origin_of(source: bd.model.Source) -> str {
+/// Tells sources apart: the user, and each page by its address. Requests whose page is not known may
+/// come from different pages, so `request`, which is different for each, tells them apart.
+fn origin_of(source: bd.model.Source, request: u64) -> str {
     match source {
         .User => "user",
+        .Page { address } if address == CNL_UNKNOWN_PAGE => "request $request",
         .Page { address } => "page $address",
     }
 }
@@ -22,11 +23,8 @@ fn origin_of(source: bd.model.Source) -> str {
 fn Pack.take(mut p: Pack, id: bd.model.DownloadId, passwords: [str]) {
     p.package.downloads.push(id)
     for password in passwords {
-        if p.passwords.len() == MAX_PACKAGE_PASSWORDS { break }
-        if !p.passwords.contains(password.clone()) { p.passwords.push(password.clone()) }
-    }
-    if p.package.password.is_none() && !p.passwords.is_empty() {
-        p.package.password = .Some(p.passwords[0].clone())
+        if p.package.passwords.len() == MAX_PACKAGE_PASSWORDS { break }
+        if !p.package.passwords.contains(password.clone()) { p.package.passwords.push(password.clone()) }
     }
 }
 
@@ -50,7 +48,7 @@ pub fn Grabber.packages(g: Grabber) -> Vec<bd.model.Package> {
 /// All archive passwords that arrived for the package.
 pub fn Grabber.passwords(g: Grabber, id: bd.model.PackageId) -> Vec<str> {
     if id.n == 0 || id.n > g.packs.len() { return [] }
-    g.packs[id.n - 1].passwords.clone()
+    g.packs[id.n - 1].package.passwords.clone()
 }
 
 /// The user moves a link to another package. It stays there.
@@ -59,7 +57,7 @@ pub fn Grabber.move_link(mut g: Grabber, id: bd.model.DownloadId, to: bd.model.P
     if to.n == 0 || to.n > g.packs.len() { fail NotFound {} }
     g.entries[id.n - 1].placed = true
     if to == e.package { return }
-    if origin_of(e.link.source) != g.packs[to.n - 1].origin { g.packs[to.n - 1].mixed = true }
+    if e.origin != g.packs[to.n - 1].origin { g.packs[to.n - 1].mixed = true }
     g.packs[e.package.n - 1].drop_member(id)
     g.packs[to.n - 1].take(id, [])
     g.entries[id.n - 1].package = to
@@ -78,9 +76,9 @@ pub fn Grabber.learn(mut g: Grabber, id: bd.model.DownloadId, name: Option<str>,
     if !renamed || e.placed { return }
     let link = g.entries[id.n - 1].link.clone()
     let old = g.packs[e.package.n - 1].package.clone()
-    let to = g.package_for(link, .None, old.folder)
+    let to = g.package_for(link, e.origin, .None, old.folder)
     if to == e.package { return }
-    let passwords = g.packs[e.package.n - 1].passwords.clone()
+    let passwords = g.packs[e.package.n - 1].package.passwords.clone()
     g.packs[e.package.n - 1].drop_member(id)
     g.packs[to.n - 1].take(id, passwords)
     g.entries[id.n - 1].package = to
@@ -226,7 +224,7 @@ fn auto_name(file: str) -> Auto {
 
 /// The package that the link belongs in, which is made if it is not there. Links of different
 /// sources never share one this way, so that a page's links do not start with the user's.
-fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, given: Option<str>, folder: str) -> bd.model.PackageId {
+fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, origin: str, given: Option<str>, folder: str) -> bd.model.PackageId {
     let wanted = if given is .Some(name) {
         Auto { name: name.clone(), shared: true }
     } else {
@@ -234,7 +232,6 @@ fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, given: Option<str>, 
     }
     // A package name can become a folder, so it is made safe like a file name.
     let name = bd.engine.safe_name(wanted.name)
-    let origin = origin_of(link.source)
     // A safe name has no line break, and the length says where the folder ends.
     let key = "$name\n${folder.len()}\n$folder$origin"
     if wanted.shared {
@@ -243,8 +240,8 @@ fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, given: Option<str>, 
         }
     }
     let id = bd.model.PackageId { n: g.packs.len() + 1 }
-    let package = bd.model.Package { id, name, folder: folder.clone(), password: .None, downloads: [] }
-    g.packs.push(Pack { package, passwords: [], origin, mixed: false })
+    let package = bd.model.Package { id, name, folder: folder.clone(), downloads: [] }
+    g.packs.push(Pack { package, origin: origin.clone(), mixed: false })
     if wanted.shared { g.by_name.insert(key, id.n) }
     id
 }

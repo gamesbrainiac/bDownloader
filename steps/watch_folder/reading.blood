@@ -49,15 +49,23 @@ pub fn a_job_was_read(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch,
     haemo.equal("jobs taken", w.jobs.len(), 1)?
 }
 
-/// The app starts again with what it saved, and looks for longer than a file takes to be ready.
+/// The app starts with what it saved, so `saved` stays as it is.
 ///
-/// @then its file is in the `added` folder and is not read again after a restart
-pub fn the_file_is_in_added_and_not_read_again(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+/// @when the app starts again and looks at the folder for {int} seconds
+pub fn app_starts_again_and_looks(mut w: World, seconds: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.watch = bd.grabber.FolderWatch.new("/watch", "/downloads")
+    w.run_for(seconds)?
+}
+
+/// @then the job file is in the `added` folder
+pub fn job_file_is_in_added(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
     haemo.is_true("the file is in the added folder", std.sys.Fs.exists("/watch/added/once.crawljob")?)?
     haemo.is_false("the file is still in the watch folder", std.sys.Fs.exists("/watch/once.crawljob")?)?
-    w.watch = bd.grabber.FolderWatch.new("/watch", "/downloads")
-    w.run_for(10)?
-    haemo.equal("jobs taken, before and after the restart", w.jobs.len(), 1)?
+}
+
+/// @then the job was read once
+pub fn job_was_read_once(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("jobs that were read", w.jobs.len(), 1)?
 }
 
 /// The first lines are a job of their own, so reading them early would give less than the file has.

@@ -24,7 +24,7 @@ fn package(id: u64, folder: str, downloads: Vec<u64>) -> bd.model.Package {
     for n in downloads {
         ids.push(bd.model.DownloadId { n })
     }
-    bd.model.Package { id: .{ n: id }, name: "package $id", folder: folder.clone(), password: .None, downloads: ids }
+    bd.model.Package { id: .{ n: id }, name: "package $id", folder: folder.clone(), passwords: [], downloads: ids }
 }
 
 /// Writes the server's bytes from `start` to `end` into `path`, as a connection does.

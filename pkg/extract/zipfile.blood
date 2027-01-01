@@ -56,7 +56,7 @@ fn unpack_zip(archive: str, mut s: Staging, keep_going: |u64| -> bool)
 fn needs_seven_zip(e: zip.Error) -> bool {
     match e {
         .Unsupported { feature } => match feature {
-            .Encrypted | .CompressionMethod { .. } | .EnhancedDeflate => true,
+            .Encrypted | .CompressionMethod { .. } | .EnhancedDeflate | .SplitArchive => true,
             _ => false,
         },
         _ => false,
@@ -73,8 +73,10 @@ fn refuse_special(entry: zip.Entry) fails { Stop } {
     if kind == 10 {
         fail Stop.Refused(.Link { name: entry.path.clone() })
     }
-    // 8 is a regular file, 4 a folder, and 0 says nothing.
-    if kind != 0 && kind != 4 && kind != 8 {
+    // 8 is a regular file, 4 a folder, and 0 says nothing. A tool that zips what comes through a pipe
+    // marks the entry as one (1), though it holds an ordinary file.
+    let piped = kind == 1 && entry.uncompressed_size > 0
+    if kind != 0 && kind != 4 && kind != 8 && !piped {
         fail Stop.Refused(.Device { name: entry.path.clone() })
     }
 }

@@ -161,6 +161,14 @@ test "the grabber gets a page's package name and passwords" {
     let packages = g.packages()
     assert packages.len() == 1
     assert packages[0].name == "Holiday"
-    assert packages[0].password == .Some("one")
+    assert packages[0].passwords == ["one", "two"]
     assert g.passwords(packages[0].id) == ["one", "two"]
+}
+
+test "no text made of a request with a password shows the password" {
+    let action = cnl_read("POST", "/flash/add", std.bytes.of_str("urls=https%3A%2F%2Ffiles.test%2Fa&package=Holiday&passwords=geheim"))?
+    assert action is .Add(batch) && batch.details.passwords == ["geheim"]
+    assert "$action".contains("Holiday")
+    assert !"$action".contains("geheim")
+    if action is .Add(batch) { assert !"$batch ${batch.details}".contains("geheim") }
 }

@@ -12,10 +12,16 @@ pub struct Run {
 pub shareable service Runs {
     fn note(args: Vec<str>, input: str)
     fn all() -> Vec<Run>
+    /// After this the computer has no 7-Zip.
+    fn remove_seven_zip()
+    fn removed() -> bool
 }
 
 pub layer Runs.Memory: Runs {
     let runs: std.sync.Shared<std.sync.Mutex<Vec<Run>>> = std.sync.Shared.new_mutex<Vec<Run>>([])
+    let gone: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(false)
+    fn remove_seven_zip() { std.sync.Shared.with_mutex(gone, |mut g: bool| { g = true }) }
+    fn removed() -> bool { std.sync.Shared.with_mutex(gone, |mut g: bool| { g }) }
     fn note(args: Vec<str>, input: str) {
         std.sync.Shared.with_mutex(runs, |mut all: Vec<Run>| {
             all.push(Run { args: args.clone(), input: input.clone() })
@@ -32,14 +38,18 @@ pub layer Runs.Memory: Runs {
     }
 }
 
-/// Lists every file as encrypted, and gives the content only for the right password.
+/// Lists the files of an archive with a password as encrypted, and gives the content only for the
+/// right password.
 pub layer PretendSevenZip: bd.extract.SevenZip needs { std.sys.Fs, Runs } {
     fn installed() -> bool {
-        true
+        !Runs.removed()
     }
 
     fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool)
         -> bd.extract.Ran fails { std.sys.IoError } {
+        if Runs.removed() {
+            return .Missing
+        }
         Runs.note(args, input)
         let bytes = std.sys.Fs.read(args[args.len() - 1])?
         let text = std.text.from_utf8_slice(bytes.view_of()) ?? ""
@@ -53,7 +63,8 @@ pub layer PretendSevenZip: bd.extract.SevenZip needs { std.sys.Fs, Runs } {
         for i in 1..lines.len() {
             let pair = lines[i].split("=")
             if args[0] == "l" {
-                output.push("Path = ${pair[0]}\nSize = ${pair[1].len()}\nEncrypted = +\n\n")
+                let encrypted = if lines[0] == "" { "-" } else { "+" }
+                output.push("Path = ${pair[0]}\nSize = ${pair[1].len()}\nEncrypted = $encrypted\n\n")
             } else {
                 output.push(pair[1])
             }

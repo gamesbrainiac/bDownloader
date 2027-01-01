@@ -1,0 +1,268 @@
+// Unpacks a package's archives when all their parts are finished.
+namespace bd.extract
+
+/// What became of one archive of a package, for the package to show.
+@derive(Eq, Show)
+pub enum Happened {
+    /// Not unpacked, because these parts of it are missing.
+    PartsMissing { names: Vec<str> }
+    Tried(Outcome)
+}
+
+@derive(Eq)
+pub struct Report {
+    pub package: bd.model.PackageId
+    /// The first file of the archive.
+    pub archive: str
+    pub happened: Happened
+    /// The files of an archive that was unpacked now, for the caller to mark and save, see
+    /// [[bd.model.Download.unpacked]].
+    pub unpacked: Vec<bd.model.DownloadId> = []
+}
+
+/// What the user reads at the package, where there is something to say.
+pub fn Report.words(r: Report) -> Option<str> {
+    match r.happened {
+        .PartsMissing { names } => .Some("Not unpacked, because ${std.text.join(names, " and ")} is missing."),
+        .Tried(outcome) => outcome.words(),
+    }
+}
+
+/// Remembers which archives have been tried, so that each is unpacked once. The app keeps one.
+pub struct Unpacker {
+    priv tried: Set<str>
+    /// The limits that the user chose for an archive.
+    priv lifted: Map<str, Limits>
+}
+
+pub fn Unpacker.new() -> Unpacker {
+    Unpacker { tried: Set.new(), lifted: Map.new() }
+}
+
+/// The archive is tried again at the next [[Unpacker.finished]], for a password that was added or a
+/// part that was fetched again. `limits` are those that the user chose to go on with.
+pub fn Unpacker.try_again(mut u: Unpacker, archive: str, limits: Option<Limits> = .None) {
+    let _ = u.tried.remove(archive)
+    if limits is .Some(chosen) {
+        u.lifted.insert(archive.clone(), chosen)
+    }
+}
+
+/// One file of a package.
+struct Piece {
+    id: bd.model.DownloadId
+    name: str
+    part: PartName
+    finished: bool
+    failed: bool
+    unpacked: bool
+}
+
+/// The files of one archive.
+struct Archive {
+    pieces: Vec<Piece>
+}
+
+/// The name of the download's file, which is not yet chosen for one that never started.
+fn file_of(d: bd.model.Download) -> Option<str> {
+    if d.file_name is .Some(name) {
+        return .Some(name.clone())
+    }
+    // Only the name that the app chose is safe to open or delete.
+    if d.state.phase is .Finished { .. } {
+        return .None
+    }
+    if d.link.name is .Some(name) {
+        return .Some(name.clone())
+    }
+    let url = std.url.parse(d.link.url) catch { std.Malformed { .. } => return .None }
+    let parts = url.path.split("/")
+    let last = parts.get(parts.len() - 1) catch { std.NotFound { .. } => return .None }
+    if last == "" { .None } else { .Some(last.clone()) }
+}
+
+/// The archives among the package's files, by the name that their parts share.
+fn archives_of(package: bd.model.Package, downloads: [bd.model.Download]) -> Vec<Archive> {
+    let found: Map<str, u64> = Map.new()
+    let sets: Vec<Archive> = []
+    for id in package.downloads {
+        for d in downloads {
+            if d.id != id {
+                continue
+            }
+            let .Some(name) = file_of(d) else { continue }
+            let .Some(part) = part_name(name) else { continue }
+            let key = "${part.naming} ${part.archive}"
+            if !found.contains(key) {
+                found.insert(key.clone(), sets.len())
+                sets.push(Archive { pieces: [] })
+            }
+            let at = found.lookup(key) ?? 0
+            sets[at].pieces.push(Piece {
+                id: d.id,
+                unpacked: d.unpacked,
+                name: name.clone(),
+                part: PartName { archive: part.archive.clone(), naming: part.naming, index: part.index, width: part.width },
+                finished: d.state.phase is .Finished { .. },
+                failed: d.state.phase is .Failed { .. },
+            })
+        }
+    }
+    sets
+}
+
+/// The most missing parts that are named. A server can send a file that claims to be part 999999.
+const MOST_NAMED: u64 = 20
+
+/// The parts that an archive lacks: those that failed, and those that the numbering skips. At most
+/// [[MOST_NAMED]] of the latter.
+fn missing_parts(set: Archive) -> Vec<str> {
+    let names: Vec<str> = []
+    let highest: u64 = 0
+    for piece in set.pieces {
+        highest = std.num.max(highest, piece.part.index)
+        if piece.failed {
+            names.push(piece.name.clone())
+        }
+    }
+    let first = set.pieces[0]
+    // `.rar` and `.zip` are part `0` of their numbering; the others start at 1.
+    let from: u64 = if first.part.naming is .OldRar || first.part.naming is .SplitZip { 0 } else { 1 }
+    let skipped: u64 = 0
+    for index in from..=highest {
+        if skipped == MOST_NAMED {
+            break
+        }
+        let there = set.pieces.view_of().any { piece => piece.part.index == index }
+        if !there && first.part.naming != .Single {
+            names.push(name_of_part(first.name, first.part, index))
+            skipped += 1
+        }
+    }
+    names.sort()
+    names
+}
+
+/// The file that unpacking starts with.
+fn first_file(set: Archive) -> str {
+    let best: u64 = 0
+    for i in 1..set.pieces.len() {
+        if set.pieces[i].part.index < set.pieces[best].part.index {
+            best = i
+        }
+    }
+    set.pieces[best].name.clone()
+}
+
+/// The folder that the package's files are in.
+fn folder_of(package: bd.model.Package, download_folder: str) -> str {
+    if package.folder == "" {
+        download_folder.clone()
+    } else {
+        std.path.join(download_folder, package.folder)
+    }
+}
+
+/// The package's passwords, then the user's list.
+fn joined(first: [str], then: [str]) -> Vec<str> {
+    let all = first.to_vec()
+    for password in then {
+        all.push(password.clone())
+    }
+    all
+}
+
+/// Where the staging folder goes: beside the folder, so that nothing shows up in it before the end,
+/// unless that is another file system.
+fn staging_parent(into: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.parent(into) catch { std.NotFound { .. } => return into.clone() }
+    if parent == "" || std.sys.Fs.stat(parent)?.dev != std.sys.Fs.stat(into)?.dev {
+        return into.clone()
+    }
+    parent
+}
+
+fn free_staging(parent: str, id: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    loop {
+        let path = staging_folder(parent, "$id-$n")
+        if !std.sys.Fs.exists(path)? {
+            return path
+        }
+        n += 1
+    }
+}
+
+/// To be called each time a download of the package finishes or fails. Unpacks every archive of the
+/// package whose parts are now all there, each once, and reports what happened. One whose files are
+/// all marked as unpacked is left alone.
+///
+/// The passwords of the package are tried first, then the user's list. `download_folder` is the
+/// folder that a package without one of its own downloads to. A result of `NeedsPassword` is the
+/// question to the user.
+pub fn Unpacker.finished(
+    mut u: Unpacker,
+    package: bd.model.Package,
+    package_passwords: Vec<str>,
+    downloads: [bd.model.Download],
+    settings: bd.model.SettingValues,
+    download_folder: str,
+    keep_going: |u64| -> bool,
+) -> Vec<Report> needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+    let reports: Vec<Report> = []
+    if !settings.unpack {
+        return reports
+    }
+    let folder = folder_of(package, download_folder)
+    let into = settings.unpack_folder ?? folder.clone()
+    for set in archives_of(package, downloads) {
+        // Nothing happens while a part is still coming.
+        if set.pieces.view_of().any({ piece => !piece.finished && !piece.failed }) {
+            continue
+        }
+        if !set.pieces.view_of().any({ piece => piece.finished }) {
+            continue
+        }
+        if !set.pieces.view_of().any({ piece => !piece.unpacked }) {
+            continue
+        }
+        let archive = std.path.join(folder, first_file(set))
+        let missing = missing_parts(set)
+        if !missing.is_empty() {
+            reports.push(Report { package: package.id, archive, happened: .PartsMissing { names: missing } })
+            continue
+        }
+        if u.tried.contains(archive) {
+            continue
+        }
+        std.sys.Fs.make_dir_all(into)?
+        let limits = u.lifted.lookup(archive) ?? Limits {
+            max_bytes: settings.max_unpacked_bytes,
+            max_entries: settings.max_unpacked_files,
+        }
+        let job = Job {
+            archive: archive.clone(),
+            into: into.clone(),
+            staging: free_staging(staging_parent(into)?, package.id.n)?,
+            limits,
+            passwords: joined(package_passwords, settings.archive_passwords),
+        }
+        let outcome = unpack(job, keep_going)?
+        if !(outcome is .Cancelled) {
+            let _ = u.tried.insert(archive.clone())
+        }
+        if outcome is .Unpacked { .. } && settings.delete_archives {
+            for piece in set.pieces {
+                std.sys.Fs.remove(std.path.join(folder, piece.name))?
+            }
+        }
+        let unpacked: Vec<bd.model.DownloadId> = []
+        if outcome is .Unpacked { .. } {
+            for piece in set.pieces {
+                unpacked.push(piece.id)
+            }
+        }
+        reports.push(Report { package: package.id, archive, happened: .Tried(outcome), unpacked })
+    }
+    reports
+}

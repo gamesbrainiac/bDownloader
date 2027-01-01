@@ -1,0 +1,30 @@
+namespace acceptance.steps.click_n_load
+
+const PACKAGE_NAME: str = "Holiday photos"
+
+const ARCHIVE_PASSWORD: str = "geheim 1+1"
+
+/// @when a page posts links with a package name and an archive password
+pub fn posts_name_and_password(mut w: World) needs { Device } fails { bd.grabber.CnlOff, std.sys.IoError, std.Malformed } {
+    Device.set_click_n_load(.Allowed)?
+    w.sent = ["https://files.test/a.zip", "https://files.test/b.zip"]
+    let body = "urls="
+    std.url.encode_form(mut body, std.text.join(w.sent, "\r\n"))
+    body.push("&package=")
+    std.url.encode_form(mut body, PACKAGE_NAME)
+    body.push("&passwords=")
+    std.url.encode_form(mut body, ARCHIVE_PASSWORD)
+    let head = "POST /flash/add HTTP/1.1\r\nHost: 127.0.0.1:9666\r\nOrigin: https://page.test\r\nContent-Length: ${body.len()}"
+    let exchange = Device.send("$head\r\n\r\n$body")?
+    w.take(exchange.events)
+}
+
+/// @then the package has that name, and the password is used for unpacking
+pub fn has_name_and_password(mut w: World) fails { haemo.Mismatch } {
+    let packages = w.grabber.packages()
+    haemo.equal("packages in the grabber", packages.len(), 1)?
+    haemo.equal("the package's links", packages[0].downloads.len(), w.sent.len())?
+    haemo.equal("the package's name", packages[0].name, PACKAGE_NAME)?
+    haemo.equal("the password for unpacking the package", packages[0].passwords, [ARCHIVE_PASSWORD])?
+    haemo.equal("all passwords to try", w.grabber.passwords(packages[0].id), [ARCHIVE_PASSWORD])?
+}

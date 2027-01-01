@@ -1,0 +1,217 @@
+namespace acceptance.steps.extraction
+
+/// The folder that the user chose for unpacked files.
+const UNPACK_FOLDER: str = "/home/user/Unpacked"
+
+/// The parts of the archive in the scenarios with parts.
+const FILM_PARTS: [str; 3] = ["film.part1.rar", "film.part2.rar", "film.part3.rar"]
+
+/// Puts a download for `name` at the end of the package, in `phase`: waiting, finished or failed.
+fn add_download(mut w: World, name: str, event: Option<bd.model.Event>) fails { bd.model.Refused } {
+    let n = w.downloads.len() + 1
+    let d = bd.model.Download.new(.{ n }, .{ url: "https://files.test/$name", source: .User })
+    // The app chooses the file's name when a download starts.
+    d.file_name = .Some(name.clone())
+    if event is .Some(ending) {
+        d.apply(.Run)?
+        d.apply(ending)?
+    }
+    w.downloads.push(d)
+}
+
+const FINISHED: Option<bd.model.Event> = .Some(.Finish { checked: false })
+
+/// Tells the unpacker that a download of the package ended.
+fn download_ended(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip } fails { std.sys.IoError } {
+    let ids: Vec<bd.model.DownloadId> = []
+    for d in w.downloads {
+        ids.push(d.id)
+    }
+    let package = bd.model.Package {
+        id: .{ n: 1 },
+        name: "package",
+        folder: "",
+        passwords: [],
+        downloads: ids,
+    }
+    let settings = w.settings.clone()
+    let reports = w.unpacker.finished(package, [], w.downloads.view_of(), settings, FOLDER) { _ => true }?
+    for report in reports {
+        w.reports.push(report.clone())
+    }
+}
+
+/// A zip archive that holds `inside.txt`.
+fn zip_archive() -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    archive.put("inside.txt", std.bytes.of_str("from the zip").view_of(), .Deflated)?
+    archive.to_bytes()
+}
+
+/// A pretend RAR, which the pretend 7-Zip reads: no password, and one file.
+fn write_rar_parts(count: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(FOLDER)?
+    for i in 0..count {
+        std.sys.Fs.write("$FOLDER/${FILM_PARTS[i]}", std.bytes.of_str("\nfilm.mkv=the film"))?
+    }
+}
+
+/// @when `a.zip` is finished
+pub fn zip_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, zip.Error, bd.model.Refused } {
+    w.settings.unpack_folder = .Some(UNPACK_FOLDER.clone())
+    std.sys.Fs.make_dir_all(FOLDER)?
+    std.sys.Fs.write("$FOLDER/a.zip", zip_archive()?)?
+    add_download(mut w, "a.zip", FINISHED)?
+    download_ended(mut w)?
+}
+
+/// @then its files are in the chosen folder
+pub fn files_in_chosen_folder(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, haemo.Mismatch } {
+    haemo.is_true("the chosen folder is where unpacked files go", w.settings.unpack_folder == .Some(UNPACK_FOLDER.clone()))?
+    let content = std.sys.Fs.read("$UNPACK_FOLDER/inside.txt")?
+    haemo.is_true("the file of the archive is there", content == std.bytes.of_str("from the zip"))?
+}
+
+/// The first two parts are there and finished; the third is still coming.
+///
+/// @given `film.part1.rar` to `film.part3.rar`
+pub fn film_in_parts(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, bd.model.Refused, haemo.Mismatch } {
+    write_rar_parts(3)?
+    add_download(mut w, FILM_PARTS[0], FINISHED)?
+    add_download(mut w, FILM_PARTS[1], FINISHED)?
+    add_download(mut w, FILM_PARTS[2], .None)?
+    download_ended(mut w)?
+    haemo.is_true("nothing is unpacked yet", w.reports.is_empty())?
+}
+
+/// The app is told twice, as happens when two downloads end together.
+///
+/// @when the last part is finished
+pub fn last_part_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, bd.model.Refused } {
+    w.downloads[2].apply(.Run)?
+    w.downloads[2].apply(.Finish { checked: false })?
+    download_ended(mut w)?
+    download_ended(mut w)?
+}
+
+/// @then the archive is unpacked once
+pub fn unpacked_once(mut w: World) needs { std.sys.Fs, Runs } fails { std.sys.IoError, haemo.Mismatch } {
+    let extractions = Runs.all().filter { run => run.args[0] == "x" }
+    haemo.equal("times that 7-Zip unpacked", extractions.len(), 1)?
+    haemo.equal("reports", w.reports.len(), 1)?
+    haemo.is_true("it was unpacked", w.reports[0].happened == .Tried(.Unpacked { files: ["film.mkv"] }))?
+    haemo.is_true("the film is there", std.sys.Fs.exists("$FOLDER/film.mkv")?)?
+}
+
+/// @given a part that failed
+pub fn part_failed(mut w: World) needs { std.sys.Fs }
+    fails { std.sys.IoError, bd.model.Refused, haemo.Mismatch } {
+    write_rar_parts(1)?
+    add_download(mut w, FILM_PARTS[0], .None)?
+    add_download(mut w, FILM_PARTS[1], .Some(.Fail { reason: .NotFound }))?
+    add_download(mut w, FILM_PARTS[2], .None)?
+    haemo.is_true("the second part failed", w.downloads[1].state.phase is .Failed { .. })?
+}
+
+/// @when the others are finished
+pub fn others_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, bd.model.Refused } {
+    for i in [0u64, 2] {
+        std.sys.Fs.write("$FOLDER/${FILM_PARTS[i]}", std.bytes.of_str("\nfilm.mkv=the film"))?
+        w.downloads[i].apply(.Run)?
+        w.downloads[i].apply(.Finish { checked: false })?
+    }
+    download_ended(mut w)?
+}
+
+/// @then nothing is unpacked, and the package names the missing part
+pub fn nothing_unpacked_part_named(mut w: World) needs { std.sys.Fs, Runs } fails { std.sys.IoError, haemo.Mismatch } {
+    haemo.is_true("7-Zip did not run", Runs.all().is_empty())?
+    haemo.is_false("no film is there", std.sys.Fs.exists("$FOLDER/film.mkv")?)?
+    haemo.equal("reports", w.reports.len(), 1)?
+    haemo.is_true("the report is for the package", w.reports[0].package == .{ n: 1 })?
+    let words = w.reports[0].words() ?? ""
+    haemo.is_true("it names the missing part", words.contains(FILM_PARTS[1]))?
+}
+
+/// @given a new installation
+pub fn new_installation(mut w: World) fails { haemo.Mismatch } {
+    w.settings = bd.model.SettingValues {}
+    haemo.is_true("no setting was changed", w.settings == bd.model.SettingValues {})?
+}
+
+/// Two archives are unpacked: one with the settings as they are, and one after the user chose to
+/// delete archives.
+///
+/// @when an archive was unpacked
+pub fn archive_was_unpacked(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, zip.Error, bd.model.Refused } {
+    std.sys.Fs.make_dir_all(FOLDER)?
+    std.sys.Fs.write("$FOLDER/kept.zip", zip_archive()?)?
+    add_download(mut w, "kept.zip", FINISHED)?
+    w.settings.unpack_folder = .Some("/home/user/first")
+    download_ended(mut w)?
+    w.settings.delete_archives = true
+    w.settings.unpack_folder = .Some("/home/user/second")
+    std.sys.Fs.write("$FOLDER/gone.zip", zip_archive()?)?
+    add_download(mut w, "gone.zip", FINISHED)?
+    download_ended(mut w)?
+}
+
+/// @then the archive is kept, unless the user chose to delete it
+pub fn kept_unless_chosen(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, haemo.Mismatch } {
+    haemo.equal("archives unpacked", w.reports.len(), 2)?
+    haemo.is_true("both were unpacked",
+        std.sys.Fs.exists("/home/user/first/inside.txt")? && std.sys.Fs.exists("/home/user/second/inside.txt")?)?
+    haemo.is_true("the archive is kept when the user chose nothing", std.sys.Fs.exists("$FOLDER/kept.zip")?)?
+    haemo.is_false("the archive is deleted when the user chose that", std.sys.Fs.exists("$FOLDER/gone.zip")?)?
+}
+
+/// @when an archive is damaged
+pub fn archive_damaged(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, bd.model.Refused } {
+    w.settings.unpack_folder = .Some(UNPACK_FOLDER.clone())
+    std.sys.Fs.make_dir_all(FOLDER)?
+    let data = std.compress.gzip.compress(std.bytes.of_str("words that are cut off").view_of())
+    data.truncate(data.len() - 6)
+    std.sys.Fs.write("$FOLDER/damaged.txt.gz", data)?
+    add_download(mut w, "damaged.txt.gz", FINISHED)?
+    download_ended(mut w)?
+}
+
+/// @then unpacking fails with `damaged`, no half-written files are left, and the archive is kept
+pub fn fails_damaged(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, haemo.Mismatch } {
+    haemo.equal("reports", w.reports.len(), 1)?
+    haemo.is_true("it failed as damaged", w.reports[0].happened == .Tried(.Damaged))?
+    haemo.is_true("the words say damaged", (w.reports[0].words() ?? "").contains("damaged"))?
+    haemo.is_true("the folder for the files is empty", std.sys.Fs.list(UNPACK_FOLDER)?.is_empty())?
+    let left = std.sys.Fs.list("/home/user")?.filter { entry => entry.name.starts_with(".") }
+    haemo.is_true("no staging folder is left", left.is_empty())?
+    haemo.is_true("the archive is kept", std.sys.Fs.exists("$FOLDER/damaged.txt.gz")?)?
+}
+
+/// @given a device without 7-Zip
+pub fn without_seven_zip(mut w: World) needs { bd.extract.SevenZip, Runs } fails { haemo.Mismatch } {
+    Runs.remove_seven_zip()
+    haemo.is_false("7-Zip is installed", bd.extract.SevenZip.installed())?
+}
+
+/// @when a RAR archive is finished
+pub fn rar_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+    fails { std.sys.IoError, bd.model.Refused } {
+    write_rar_parts(1)?
+    add_download(mut w, FILM_PARTS[0], FINISHED)?
+    download_ended(mut w)?
+}
+
+/// @then the package says that 7-Zip is needed and how to install it
+pub fn says_seven_zip_needed(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("reports", w.reports.len(), 1)?
+    haemo.is_true("the report is for the package", w.reports[0].package == .{ n: 1 })?
+    let words = w.reports[0].words() ?? ""
+    haemo.is_true("it says that 7-Zip is needed", words.contains("7-Zip is needed"))?
+    haemo.is_true("it says how to install it", words.contains("Install 7-Zip (the package 7zip or p7zip, or from 7-zip.org)"))?
+}

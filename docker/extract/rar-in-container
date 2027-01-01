@@ -1,0 +1,74 @@
+#!/bin/sh
+# RAR with real data, from libarchive's test files in /rar. $1 is `official` for 7-Zip's own build,
+# which is then 7zz on the PATH, or `ubuntu` for the package, which has no code for RAR.
+set -u
+build=$1
+bad=0
+cd /rar
+
+check() {
+    name=$1 want=$2
+    rm -rf /work/out && mkdir -p /work/out
+    got=$(/extract "/rar/$name" /work/out /work/staging list=wrong list=password list=12345678) || got="failed: exit $?"
+    left=$(cd /work/out && find . -mindepth 1 | sort | tr '\n' ' ')
+    case $got in
+        "$want"*) ;;
+        *) echo "FAIL $name: $got (wanted $want)"; bad=1; return ;;
+    esac
+    case $got in
+        Outcome.Unpacked*) [ -n "$left" ] || { echo "FAIL $name: nothing there"; bad=1; return; } ;;
+        *) [ -z "$left" ] || { echo "FAIL $name: left $left"; bad=1; return; } ;;
+    esac
+    [ ! -e /work/staging ] || { echo "FAIL $name: staging is left"; bad=1; rm -rf /work/staging; return; }
+    echo "ok   $name: $(echo "$got" | cut -c1-100)"
+}
+
+t=test_read_format_rar
+unpacked='Outcome.Unpacked'
+link='Outcome.Refused { 0: Refusal.Link'
+if [ "$build" = official ]; then
+    norar=
+else
+    norar='Outcome.NeedsSevenZip { need: Need.Rar'
+fi
+# what 7-Zip's own build does, and what the package without RAR does
+both() { if [ -z "$norar" ]; then check "$1" "$2"; else check "$1" "$3"; fi; }
+
+# Stored files need no code for RAR.
+check ${t}5_stored.rar "$unpacked"
+check test_rar_multivolume_multiple_files.part1.rar "$unpacked"
+check ${t}5_symlink.rar "$link"
+check ${t}5_hardlink.rar "$link"
+both ${t}.rar "$link" "$unpacked"
+for f in ${t}5_compressed ${t}5_multiple_files ${t}5_multiarchive.part01 \
+    ${t}4_encrypted_filenames ${t}4_solid_encrypted ${t}5_encrypted_filenames ${t}5_solid_encrypted \
+    ${t}_encryption_data ${t}_encryption_header ${t}_encryption_partially; do
+    both "$f.rar" "$unpacked" "$norar"
+done
+# Two of their files have another password than the rest, and 7-Zip takes one.
+both ${t}4_encrypted.rar Outcome.NeedsPassword "$norar"
+both ${t}5_encrypted.rar Outcome.NeedsPassword "$norar"
+
+if [ -z "$norar" ]; then
+    echo "--- wrong password"
+    for f in ${t}4_solid_encrypted.rar ${t}5_solid_encrypted.rar ${t}5_encrypted_filenames.rar; do
+        rm -rf /work/out && mkdir -p /work/out
+        got=$(/extract "/rar/$f" /work/out /work/staging list=wrong list=alsowrong)
+        if [ "$got" = Outcome.NeedsPassword ] && [ -z "$(ls -A /work/out)" ]; then
+            echo "ok   $f: $got"
+        else
+            echo "FAIL $f: $got"; bad=1
+        fi
+    done
+    echo "--- a part is missing"
+    mkdir -p /work/parts && cp /rar/${t}5_multiarchive.part0*.rar /work/parts/
+    rm /work/parts/${t}5_multiarchive.part03.rar
+    rm -rf /work/out && mkdir -p /work/out
+    got=$(/extract /work/parts/${t}5_multiarchive.part01.rar /work/out /work/staging)
+    if [ "$got" = Outcome.Damaged ] && [ -z "$(ls -A /work/out)" ]; then
+        echo "ok   part 3 missing: $got"
+    else
+        echo "FAIL part 3 missing: $got"; bad=1
+    fi
+fi
+exit $bad

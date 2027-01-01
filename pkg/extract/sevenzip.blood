@@ -280,13 +280,6 @@ fn reads_rar(timeout_ns: u64) -> bool needs { SevenZip } fails { std.sys.IoError
         text.len() < MAX_LISTING
     }?
     let listed = std.text.from_utf8_slice(text.view_of()) ?? ""
-    for line in listed.split("\n") {
-        // A codec line ends in the codec's name; the format `Rar` is listed without this code too.
-        if line.trim().ends_with(" Rar3") || line.trim().ends_with(" Rar5") {
-            if line.contains(" 4030") {
-                return true
-            }
-        }
-    }
-    false
+    // The ids and names of the codecs; the format `Rar` is listed without this code too.
+    listed.contains(" 40303 Rar3") || listed.contains(" 40305 Rar5")
 }

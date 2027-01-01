@@ -107,6 +107,11 @@ pub fn Outcome.words(o: Outcome) -> Option<str> {
             .Rar => .Some("The installed 7-Zip cannot unpack RAR archives. Install 7-Zip from 7-zip.org, or the package 7zip-rar, and try again."),
         },
         .NeedsPassword => .Some("This archive needs a password that is not known yet."),
+        .Damaged => .Some("Unpacking failed: damaged. The archive is kept."),
+        .Refused(_) => .Some("This archive is not safe to unpack, so nothing was written."),
+        .OverLimit { .. } => .Some("Unpacking stopped at a limit. You can choose to go on."),
+        .Exists { names } => .Some("Nothing was unpacked, because these files are already there: ${std.text.join(names, ", ")}."),
+        .UnknownFormat => .Some("This kind of archive cannot be unpacked."),
         _ => .None,
     }
 }

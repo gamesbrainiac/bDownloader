@@ -54,11 +54,18 @@ test "names, links and devices in a listing are refused" {
             "Path = l\nSize = 1\nAttributes = A lrwxrwxrwx\n",
             "Path = l\nSize = 1\nSymbolic Link = /etc\n",
             "Path = l\nSize = 1\nHard Link = a\n",
-            "Path = p\nSize = 1\nAttributes =  prw-r--r--\n",
+            "Path = p\nSize = 0\nAttributes =  prw-r--r--\n",
             "Path = a\nSize = 1\n\nPath = a\nSize = 1\n",
         ] {
             refused_and_clean(canned(entries(lines), "x")?)?
         }
+    }
+}
+
+test "a file zipped from a pipe is a file" {
+    provide { std.sys.MemFs } {
+        let listing = entries("Path = a\nSize = 1\nAttributes =  prw-------\n")
+        assert canned(listing, "x")? == .Unpacked { files: ["a"] }
     }
 }
 

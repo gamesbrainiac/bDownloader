@@ -72,10 +72,18 @@ priv fn case_16() needs { std.sys.Fs } fails { haemo.StepFailure } {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:17", 0, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/watch_folder/reading.feature:17", 0, "$e")
     }
-    // 18: Then its file is in the `added` folder and is not read again after a restart
-    try { acceptance.steps.watch_folder.the_file_is_in_added_and_not_read_again(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:18", 1, "${haemo.Mismatch { what, want, got, diff }}")
+    // 18: And the app starts again and looks at the folder for 10 seconds
+    try { acceptance.steps.watch_folder.app_starts_again_and_looks(mut w, 10)? } catch {
         e => fail haemo.step_failure("features/watch_folder/reading.feature:18", 1, "$e")
+    }
+    // 19: Then the job file is in the `added` folder
+    try { acceptance.steps.watch_folder.job_file_is_in_added(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:19", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/watch_folder/reading.feature:19", 2, "$e")
+    }
+    // 20: And the job was read once
+    try { acceptance.steps.watch_folder.job_was_read_once(mut w)? } catch {
+        e => fail haemo.step_failure("features/watch_folder/reading.feature:20", 3, "$e")
     }
 }
 
@@ -87,27 +95,27 @@ test "Reading jobs > Job is read once" {
 }
 
 // acceptance.steps.watch_folder.a_growing_job_file needs std.sys.Fs.
-priv fn case_20() needs { std.sys.Fs } fails { haemo.StepFailure } {
+priv fn case_22() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.watch_folder.World.new()
-    // 21: Given a job file that is still growing
+    // 23: Given a job file that is still growing
     try { acceptance.steps.watch_folder.a_growing_job_file(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:21", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/watch_folder/reading.feature:21", 0, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:23", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/watch_folder/reading.feature:23", 0, "$e")
     }
-    // 22: When the app sees it
+    // 24: When the app sees it
     try { acceptance.steps.watch_folder.the_app_sees_it(mut w)? } catch {
-        e => fail haemo.step_failure("features/watch_folder/reading.feature:22", 1, "$e")
+        e => fail haemo.step_failure("features/watch_folder/reading.feature:24", 1, "$e")
     }
-    // 23: Then it waits until the file is complete
+    // 25: Then it waits until the file is complete
     try { acceptance.steps.watch_folder.it_waits_until_the_file_is_complete(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:23", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/watch_folder/reading.feature:23", 2, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/watch_folder/reading.feature:25", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/watch_folder/reading.feature:25", 2, "$e")
     }
 }
 
 @tag("watch-folder")
 test "Reading jobs > File is still being written" {
     provide { std.sys.MemFs } {
-        try { case_20()? } catch { e => std.test.fail_msg(e.report("features/watch_folder/reading.feature:20")) }
+        try { case_22()? } catch { e => std.test.fail_msg(e.report("features/watch_folder/reading.feature:22")) }
     }
 }

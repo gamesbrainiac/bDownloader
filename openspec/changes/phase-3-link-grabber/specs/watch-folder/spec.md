@@ -17,7 +17,9 @@ The app SHALL read `.crawljob` files that appear in the watch folder, in the pro
 
 #### Scenario: Job is read once
 - **WHEN** a job was read
-- **THEN** its file is in the `added` folder and is not read again after a restart
+- **AND** the app starts again and looks at the folder for 10 seconds
+- **THEN** the job file is in the `added` folder
+- **AND** the job was read once
 
 #### Scenario: File is still being written
 - **GIVEN** a job file that is still growing

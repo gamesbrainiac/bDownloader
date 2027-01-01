@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 image=$(sed -n 's/^FROM \(ubuntu:[^ ]*\) AS base$/\1/p' "$root/docker/Dockerfile")
 
 mkdir -p "$work/ws/pkg" "$work/ws/app" "$work/samples"
-cp -r "$root/pkg/extract" "$work/ws/pkg/"
+cp -r "$root/pkg/extract" "$root/pkg/model" "$work/ws/pkg/"
 cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
 cp "$here/package.lock" "$work/ws/"
 cat > "$work/ws/workspace.blood" <<'BLOOD'
@@ -34,9 +34,42 @@ ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
 [ -z "$ca" ] || args+=(--secret "id=ca,src=$ca")
 DOCKER_BUILDKIT=1 docker build -q "${args[@]}" -f "$here/Dockerfile" "$here" >/dev/null
 
+# For RAR: 7-Zip's own build, since Ubuntu's has no code for RAR, and libarchive's test files
+# (BSD-2-Clause, Copyright Tim Kientzle and others), both at fixed versions. Nothing of either is
+# kept or shipped.
+case "$(uname -m)" in
+    x86_64) seven=linux-x64 sum=727abe35ce156da6eb45c369467e2d10ca22939b647fe5c011745d9556a55615 ;;
+    aarch64) seven=linux-arm64 sum=0258c6db458e72ea7bdcf7537f5ea7a0668b6427dd87858aebec715a31d6149b ;;
+    *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+libarchive=68acf70c1fb6e490e45bbd0c29590945c29a069d # v3.8.12
+fetch() { curl -fsSL --proto '=https' --retry 3 -o "$2" "$1"; }
+mkdir -p "$work/7zip" "$work/uu" "$work/rar"
+fetch "https://github.com/ip7z/7zip/releases/download/26.07/7z2607-$seven.tar.xz" "$work/7zip.tar.xz"
+echo "$sum  $work/7zip.tar.xz" | sha256sum -c --quiet -
+tar -xJf "$work/7zip.tar.xz" -C "$work/7zip" --no-same-owner 7zz
+names=$(sed 's/^[0-9a-f]*  //; s/\.uu$//' "$here/rar-samples.sha256")
+for name in $names; do
+    fetch "https://raw.githubusercontent.com/libarchive/libarchive/$libarchive/libarchive/test/$name.uu" "$work/uu/$name.uu"
+done
+(cd "$work/uu" && sha256sum -c --quiet "$here/rar-samples.sha256")
+# shellcheck disable=SC2086 # one argument for each name
+python3 -I "$here/uudecode.py" "$work/uu" "$work/rar" $names
+
 python3 -I "$here/samples.py" "$work/samples"
 chmod -R a+rX "$work"
-docker run --rm --network none --read-only --user 65534:65534 --memory 2g \
+run() {
+    docker run --rm --network none --read-only --user 65534:65534 --memory 2g \
     --tmpfs /work:size=512m,mode=1777 \
     -v "$work/samples:/samples:ro" -v "$work/extract:/extract:ro" -v "$here/run-in-container:/run-in-container:ro" \
-    bd-extract-check sh /run-in-container
+        -v "$work/rar:/rar:ro" -v "$here/rar-in-container:/rar-in-container:ro" \
+        "$@"
+}
+status=0
+echo "=== Ubuntu's 7-Zip"
+run bd-extract-check sh /run-in-container || status=1
+echo "=== RAR with Ubuntu's 7-Zip"
+run bd-extract-check sh /rar-in-container ubuntu || status=1
+echo "=== RAR with 7-Zip's own build"
+run -v "$work/7zip/7zz:/usr/local/bin/7zz:ro" bd-extract-check sh /rar-in-container official || status=1
+exit $status

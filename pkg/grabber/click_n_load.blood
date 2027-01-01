@@ -13,8 +13,8 @@ priv const MAX_PASSWORDS: u64 = 100
 priv const MAX_PASSWORD_LEN: u64 = 256
 priv const MAX_KEY_SCRIPT_LEN: u64 = 256
 
-/// What came with the links.
-@derive(Eq, Show)
+/// What came with the links. Its text has the number of the passwords, never the passwords.
+@derive(Eq)
 pub struct CnlDetails {
     /// The package name that the page asks for.
     pub package: Option<str>
@@ -22,6 +22,12 @@ pub struct CnlDetails {
     pub passwords: Vec<str>
     /// How the page names itself. It is the page's own claim.
     pub source: Option<str>
+}
+
+impl std.Show for CnlDetails {
+    fn show(x: CnlDetails, mut s: str) {
+        s.push("CnlDetails { package: ${x.package}, passwords: ${x.passwords.len()} hidden, source: ${x.source} }")
+    }
 }
 
 /// Links that a page sent, ready for the grabber.

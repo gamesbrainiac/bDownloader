@@ -13,3 +13,7 @@ Feature: Compatible with existing pages
     Given links encrypted with the key `31323334353637383930393837363534`
     When a page posts them to `/flash/addcrypted2` with a function that returns that key
     Then the links are in the grabber
+
+  Scenario: Package name and password
+    When a page posts links with a package name and an archive password
+    Then the package has that name, and the password is used for unpacking

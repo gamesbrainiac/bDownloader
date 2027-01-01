@@ -78,10 +78,20 @@ test "reset of the whole queue goes by packages" {
     q.add(named(2, "b.bin"))
     q.fill()
     let packages: Vec<bd.model.Package> = [
-        .{ id: .{ n: 1 }, name: "p", folder: "x", password: .None, downloads: [.{ n: 1 }] },
-        .{ id: .{ n: 2 }, name: "r", folder: "y", password: .None, downloads: [.{ n: 2 }] },
+        .{ id: .{ n: 1 }, name: "p", folder: "x", passwords: [], downloads: [.{ n: 1 }] },
+        .{ id: .{ n: 2 }, name: "r", folder: "y", passwords: [], downloads: [.{ n: 2 }] },
     ]
     let changes = q.reset_all(packages.view_of())
     assert changes.stop.len() == 1
     assert changes.delete == ["x/a.bin.part", "y/b.bin.part"]
+}
+
+test "downloads are marked as unpacked, and starting over clears it" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(one(1))
+    q.add(one(2))
+    q.mark_unpacked([.{ n: 2 }])
+    assert !q.downloads()[0].unpacked && q.downloads()[1].unpacked
+    let _ = q.reset([.{ n: 2 }], "/dl")
+    assert !q.downloads()[1].unpacked
 }

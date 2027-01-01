@@ -99,6 +99,15 @@ pub fn Queue.add(mut q: Queue, move d: bd.model.Download) {
     q.list.push(move d)
 }
 
+/// Records that the archive of these downloads has been unpacked, see [[bd.model.Download.unpacked]].
+pub fn Queue.mark_unpacked(mut q: Queue, ids: Vec<bd.model.DownloadId>) {
+    for d in mut q.list {
+        if ids.contains(d.id) {
+            d.unpacked = true
+        }
+    }
+}
+
 /// Starts what may start now, and returns what it started, in that order. A held queue starts
 /// nothing, see [[Queue.Hold]].
 pub fn Queue.fill(mut q: Queue) -> Vec<bd.model.DownloadId> {

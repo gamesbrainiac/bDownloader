@@ -85,6 +85,7 @@ ln -s /etc link
 7z a -bd -psecret -mhe=on /work/made/hidden.7z a.txt d >/dev/null
 7z a -bd -tzip -psecret /work/made/crypto.zip a.txt d >/dev/null
 7z a -bd -tzip -mem=AES256 -psecret /work/made/aes.zip a.txt d >/dev/null
+echo piped | 7z a -bd -tzip -si"piped.txt" /work/made/piped.zip >/dev/null
 7z a -bd -snl /work/made/link.7z link a.txt >/dev/null
 7z a -bd -tzip -snl /work/made/link.zip link a.txt >/dev/null
 7z a -bd -v1m /work/made/parts.7z a.txt r.bin >/dev/null
@@ -103,6 +104,8 @@ for a in p.7z hidden.7z crypto.zip aes.zip @p.7z '-p *.7z'; do
     check "$a" Outcome.NeedsPassword
 done
 check p.7z Outcome.Unpacked password=secret list=wrong
+check piped.zip 'Outcome.Unpacked { files: [piped.txt] }'
+check piped.zip 'Outcome.Unpacked { files: [piped.txt] }' blood=0
 check link.7z 'Outcome.Refused { 0: Refusal.Link'
 check link.zip 'Outcome.Refused { 0: Refusal.Link' blood=0
 check bomb.7z 'Outcome.OverLimit { limit: Limit.Size' bytes=104857600

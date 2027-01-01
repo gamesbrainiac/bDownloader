@@ -35,6 +35,8 @@ pub struct Entry {
     pub already_downloaded: bool
     /// The user or the source chose the package, so no later check moves the link.
     priv placed: bool
+    /// Links go into one package by themselves only if this is the same, see [[origin_of]].
+    priv origin: str
     priv removed: bool
 }
 
@@ -84,6 +86,8 @@ pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Downl
     let passwords = usable_passwords(batch.passwords)
     let file_name: Option<str> = if found.links.len() == 1 { batch.file_name.clone() } else { .None }
     let folder = batch.folder ?? ""
+    // Every batch that adds a link makes this number larger.
+    let origin = origin_of(batch.source, g.entries.len())
     for url in found.links {
         if g.by_url.contains(url.clone()) { continue }
         if g.count == MAX_GRABBER_LINKS {
@@ -92,11 +96,11 @@ pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Downl
         }
         let id = bd.model.DownloadId { n: g.entries.len() + 1 }
         let link = bd.model.Link { url: url.clone(), name: file_name.clone(), source: batch.source.clone() }
-        let package = g.package_for(link, given, folder)
+        let package = g.package_for(link, origin, given, folder)
         g.packs[package.n - 1].take(id, passwords)
         let done = finished.contains(url.clone())
         g.by_url.insert(url.clone(), id.n)
-        g.entries.push(Entry { id, link, package, already_downloaded: done, placed: given.is_some(), removed: false })
+        g.entries.push(Entry { id, link, package, already_downloaded: done, placed: given.is_some(), origin: origin.clone(), removed: false })
         g.count += 1
         added.added.push(id)
     }

@@ -60,3 +60,23 @@ test "Compatible with existing pages > Encrypted links" {
         try { case_12()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:12")) }
     }
 }
+
+// acceptance.steps.click_n_load.posts_name_and_password needs acceptance.steps.click_n_load.Device.
+priv fn case_17() needs { acceptance.steps.click_n_load.Device } fails { haemo.StepFailure } {
+    let w = acceptance.steps.click_n_load.World.new()
+    // 18: When a page posts links with a package name and an archive password
+    try { acceptance.steps.click_n_load.posts_name_and_password(mut w)? } catch {
+        _ => fail haemo.step_failure("features/click_n_load/compatible.feature:18", 0, "failed with bd.grabber.CnlOff or std.sys.IoError or std.Malformed")
+    }
+    // 19: Then the package has that name, and the password is used for unpacking
+    try { acceptance.steps.click_n_load.has_name_and_password(mut w)? } catch {
+        e => fail haemo.step_failure("features/click_n_load/compatible.feature:19", 1, "$e")
+    }
+}
+
+@tag("click-n-load")
+test "Compatible with existing pages > Package name and password" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_17()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:17")) }
+    }
+}

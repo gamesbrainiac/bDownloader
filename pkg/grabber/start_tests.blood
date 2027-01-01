@@ -1,0 +1,83 @@
+namespace bd.grabber
+
+fn automatic() -> bd.model.SettingValues {
+    bd.model.SettingValues { start_automatically: true }
+}
+
+fn start_queue() -> bd.engine.Queue {
+    bd.engine.Queue.new(bd.engine.Limits.at_once(1))
+}
+
+/// Records every waiting link of the grabber as checked with this result.
+fn all_found(mut g: Grabber, state: LinkState) -> Checks {
+    let checks = Checks.new()
+    for entry in g.links() {
+        checks.record(mut g, Checked { id: entry.id, state })
+    }
+    checks
+}
+
+test "a started package leaves with its passwords, numbered from the given id" {
+    let g = Grabber.new()
+    let text = "https://files.test/a.part1.rar https://files.test/a.part2.rar https://files.test/other.zip"
+    let _ = g.add(Batch { text, source: .User, passwords: ["secret", "other"] }, [])
+    let queue = start_queue()
+    let started = g.start_package(g.packages()[0].id, mut queue, 7) catch { NotFound {} => { assert false; return } }
+    assert started.package.downloads == [bd.model.DownloadId { n: 7 }, bd.model.DownloadId { n: 8 }]
+    assert started.package.passwords == ["secret", "other"]
+    assert queue.downloads().len() == 2
+    assert queue.downloads()[0].state.phase == .Running
+    assert g.len() == 1
+    assert g.packages().len() == 1
+    let again: Result<Started, NotFound> = try g.start_package(started.package.id, mut queue, 9)
+    assert again.is_err()
+}
+
+test "automatic start takes every package that is all online, with ids of their own" {
+    let g = Grabber.new()
+    let _ = g.add(Batch { text: "https://files.test/a.zip https://files.test/b.zip", source: .User }, [])
+    let checks = all_found(mut g, .Online)
+    let queue = start_queue()
+    let started = checks.start_automatically(mut g, automatic(), mut queue, 1)
+    assert started.len() == 2
+    assert queue.downloads()[1].id == .{ n: 2 }
+    assert g.len() == 0
+}
+
+test "automatic start leaves a package with a link that is not online" {
+    let g = Grabber.new()
+    let _ = g.add(Batch { text: "https://files.test/a.part1.rar https://files.test/a.part2.rar", source: .User }, [])
+    let links = g.links()
+    let checks = Checks.new()
+    checks.record(mut g, Checked { id: links[0].id, state: .Online })
+    let queue = start_queue()
+    assert checks.start_automatically(mut g, automatic(), mut queue, 1).is_empty()
+    for state in [LinkState.Offline, LinkState.Unknown, LinkState.Page] {
+        checks.record(mut g, Checked { id: links[1].id, state })
+        assert checks.start_automatically(mut g, automatic(), mut queue, 1).is_empty()
+    }
+    assert g.len() == 2
+}
+
+test "nothing starts by itself with the setting off" {
+    let g = Grabber.new()
+    let _ = g.add(Batch { text: "https://files.test/a.zip", source: .User }, [])
+    let checks = all_found(mut g, .Online)
+    let queue = start_queue()
+    assert checks.start_automatically(mut g, bd.model.SettingValues {}, mut queue, 1).is_empty()
+    assert g.len() == 1
+}
+
+test "links from a web page and finished ones wait for the user" {
+    let g = Grabber.new()
+    let page = bd.model.Source.Page { address: "https://pages.test/" }
+    let _ = g.add(Batch { text: "https://files.test/a.zip", source: page }, [])
+    let done = bd.model.Download.new(.{ n: 1 }, bd.model.Link { url: "https://files.test/b.zip", source: .User })
+    assert (try done.apply(.Run)).is_ok()
+    assert (try done.apply(.Finish { checked: false })).is_ok()
+    let _ = g.add(Batch { text: "https://files.test/b.zip", source: .User }, [done])
+    let checks = all_found(mut g, .Online)
+    let queue = start_queue()
+    assert checks.start_automatically(mut g, automatic(), mut queue, 1).is_empty()
+    assert g.len() == 2
+}
