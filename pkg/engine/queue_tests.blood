@@ -100,3 +100,20 @@ test "moving to the top keeps the order of the others" {
     assert list_of(q) == "3 1 2 4"
     assert (try q.move_to_top(.{ n: 9 })).is_err()
 }
+
+test "what a transfer learned is recorded, and what the user did stays" {
+    let q = Queue.new(Limits.at_once(1))
+    let id = bd.model.DownloadId { n: 1 }
+    q.add(bd.model.Download.new(id, .{ url: "https://a.test/x", source: .User }))
+    let _ = q.fill()
+    let learned = q.get(id)?.to_owned()
+    learned.progress.add(0, 5)
+    learned.file_name = .Some("x")
+    learned.link.size = .Some(9)
+    learned.resumable = .Some(true)
+    let _ = q.control([id], .Pause)
+    q.record(id, learned)?
+    let d = q.get(id)?
+    assert d.state.phase == .Paused { reason: .User }
+    assert d.progress.total() == 5 && d.file_name == .Some("x") && d.link.size == .Some(9) && d.resumable == .Some(true)
+}

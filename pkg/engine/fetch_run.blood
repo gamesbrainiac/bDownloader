@@ -9,8 +9,10 @@ pub struct Fetch.Target {
 
 /// Runs the download until it has ended or `go_on` says no.
 ///
-/// `go_on` is asked before each request and each read, and before the `.part` file is emptied. That
-/// is the time to save the download, if its progress has changed. It is also asked before each part of the
+/// `go_on` is asked before each request and each read, and before the `.part` file is emptied, made or
+/// renamed. That is the time to save the download, if it has changed. Save it at once, before the answer, if
+/// it has less progress than before or if its name or [[bd.model.Download.claimed]] is another one: what
+/// happens next to the `.part` file relies on that. It is also asked before each part of the
 /// file that is read for a checksum, and at least every [[WAIT_STEP_MS]] milliseconds while all
 /// connections wait for the server or the download waits to try again, when [[Fetch.waiting]] says why
 /// and for how long. If it says no, or the task scope is cancelled, what was written is flushed and the
@@ -120,12 +122,17 @@ fn Fetch.lead(
             },
             .Reopen { size } => f.on(reopen(mut part, f.download, target, size)),
             .Prepare { wanted } => {
-                if go_on(f) { f.on(prepare(mut part, f.download, target, wanted)) } else { f.on(.Halted) }
+                let came = f.prepare(mut part, target, wanted, go_on)
+                f.on(came)
             },
             .Write { connection, at } => f.on(write(part, connection, at, data)),
             .Flush => f.on(flush(part)),
             .Check => f.on(compare(f, target, go_on)),
             .Place => {
+                if !go_on(f) {
+                    f.on(.Halted)
+                    continue
+                }
                 // Windows does not rename an open file.
                 close_part(std.mem.replace(mut part, .None))
                 f.on(place_file(f.download, target))
@@ -195,20 +202,43 @@ fn reopen(
     }
 }
 
-/// Makes an empty `.part` file, and puts it in `part`.
-fn prepare(
+/// Makes an empty `.part` file, and puts it in `part`, unless `go_on` says no.
+fn Fetch.prepare(
+    mut f: Fetch,
     mut part: Option<std.os.Fd>,
-    download: bd.model.Download,
     target: Fetch.Target,
     wanted: str,
+    go_on: |Fetch| -> bool,
 ) -> Fetch.Event needs { std.sys.Fs } {
-    let opened = open_part(download, target, wanted) catch { error => return .DiskFailed { full: is_full(error) } }
-    match move opened {
-        .Some((fd, name)) => {
+    if !go_on(f) { return .Halted }
+    try {
+        std.sys.Fs.make_dir_all(target.folder)?
+        if f.download.file_name is .Some(name) {
+            let path = part_of(target.folder, name)
+            if std.sys.Fs.exists(path)? {
+                let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+                errdefer std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.truncate(fd, 0)?
+                close_part(std.mem.replace(mut part, .Some(move fd)))
+                return .Prepared { name: name.clone() }
+            }
+        }
+        loop {
+            let .Save { name } = find_place(target.folder, wanted, target.if_taken)? else { return .Skipped }
+            // The caller saves the name first. A kill after the file is made would leave it behind if
+            // nobody knew whose it is.
+            f.on(.Named { name: name.clone() })
+            if !go_on(f) { return .Halted }
+            let fd = std.sys.Fs.open(part_of(target.folder, name), .ReadWriteCreateNew) catch { error => {
+                // Another download or program took the name after `find_place` looked.
+                if error.kind is .Exists { continue }
+                fail error
+            } }
             close_part(std.mem.replace(mut part, .Some(move fd)))
-            .Prepared { name }
-        },
-        .None => .Skipped,
+            return .Prepared { name: name.clone() }
+        }
+    } catch {
+        error => .DiskFailed { full: is_full(error) },
     }
 }
 
@@ -255,32 +285,6 @@ fn find_place(folder: str, wanted: str, choice: IfTaken) -> Placement needs { st
 /// Where the file `name` is written until it is complete.
 fn part_of(folder: str, name: str) -> str {
     "${path_in(folder, name)}.part"
-}
-
-/// Opens an empty `.part` file, and says for which name. A download that already has a name keeps it.
-/// `.None` if the user chose to skip files whose name is taken.
-fn open_part(download: bd.model.Download, target: Fetch.Target, wanted: str) -> Option<(std.os.Fd, str)>
-    needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(target.folder)?
-    if download.file_name is .Some(name) {
-        let part = std.sys.Fs.open(part_of(target.folder, name), .ReadWriteCreateNoFollow)?
-        errdefer std.sys.Fs.close_quiet(move part)
-        std.sys.Fs.truncate(part, 0)?
-        return .Some((move part, name.clone()))
-    }
-    loop {
-        match find_place(target.folder, wanted, target.if_taken)? {
-            .Skip => return .None,
-            .Save { name } => {
-                // Another download can take the name after `find_place` looked. Then it looks again.
-                let part = std.sys.Fs.open(part_of(target.folder, name), .ReadWriteCreateNew) catch { error => {
-                    if error.kind is .Exists { continue }
-                    fail error
-                } }
-                return .Some((move part, name.clone()))
-            },
-        }
-    }
 }
 
 /// Renames the `.part` file. If a file got the name in the meantime, it is not replaced unless the

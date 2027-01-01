@@ -1,0 +1,148 @@
+/// Kills the app at every change that it makes to the disk, with a disk and a server in memory.
+namespace headless
+
+const BYTES: str = "0123456789"
+
+const DONE: bd.model.Phase = .Finished { checked: false }
+
+fn url(n: u64) -> str { "https://files.test/$n.bin" }
+
+/// A list of one package with `count` downloads, whose files the fake server has.
+fn listed(count: u64) -> bd.store.List needs { bd.engine.Transfer.FakeControl } {
+    let list = bd.store.List.new()
+    let ids: Vec<bd.model.DownloadId> = []
+    for n in 1..=count {
+        ids.push(.{ n })
+        list.downloads.push(bd.model.Download.new(.{ n }, .{ url: url(n), source: .User }))
+        bd.engine.Transfer.FakeControl.serve(url(n), .{ bytes: std.bytes.of_str(BYTES), validator: .Some(.ETag("\"v1\"")) })
+    }
+    list.packages.push(.{ id: .{ n: 1 }, name: "p", folder: "/dl", downloads: ids })
+    list
+}
+
+fn files() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = [entry.name.clone() for entry in std.sys.Fs.list("/dl")?]
+    names.sort()
+    std.text.join(names, ", ")
+}
+
+/// How much of the disk's work is still done before the kill.
+shareable service Killer {
+    /// Starts a new app, which is killed after this many changes to the disk.
+    fn arm(changes: u64)
+    /// Counts one more change. False if the app is dead, so that the change does not happen.
+    fn step() -> bool
+    fn is_dead() -> bool
+}
+
+layer Killer.Live: Killer {
+    let left: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let dead: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn arm(changes: u64) {
+        std.sync.Mutex.with(left, |mut l: u64| { l = changes })
+        dead.store(false, .SeqCst)
+    }
+    fn step() -> bool {
+        let alive = std.sync.Mutex.with(left, |mut l: u64| {
+            let some = l > 0
+            if some { l -= 1 }
+            some
+        })
+        if !alive { dead.store(true, .SeqCst) }
+        alive
+    }
+    fn is_dead() -> bool { dead.load(.SeqCst) }
+}
+
+fn live() needs { Killer } fails { std.sys.IoError } {
+    if !Killer.step() { fail std.sys.io(.Denied, "killed") }
+}
+
+/// A disk on which nothing changes any more once the app is dead.
+layer DiskUntilKill: std.sys.Fs needs { std.sys.Fs, Killer } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .ReadWriteCreateNew { live()? }
+        std.sys.Fs.open(path, how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.truncate(fd, len)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        live()?
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// Starts the app on what is on the disk, and lets it run until it is done or dead.
+fn run_until_kill() needs { Killer, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let loaded = bd.runner.read("/state") catch {
+        // It was killed while it read the list.
+        std.sys.IoError { .. } => return,
+        bd.store.Newer { .. } => return,
+    }
+    provide { bd.runner.Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), loaded.list) } {
+        scope {
+            let work = fork { bd.runner.run() }
+            loop {
+                std.tasks.sleep(std.time.millis(2)) catch { std.tasks.Cancelled {} => break }
+                if Killer.is_dead() || is_over(bd.runner.Runner.snapshot()) { break }
+            }
+            bd.runner.Runner.close()
+            work.join_ok()
+        }
+    }
+}
+
+test "after a kill at any step on the disk, every file is whole and nothing else is left" {
+    let at: u64 = 0
+    loop {
+        let finished = false
+        provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Killer.Live } {
+            let list = listed(4)
+            // One has a checksum, one a server that says no length, and two want the same name.
+            list.downloads[0].link.checksum =
+                .Some(.{ algorithm: .Sha256, hex: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(BYTES))) })
+            for _ in 0..3 {
+                bd.engine.Transfer.FakeControl.plan(url(2), .Answer { head: .{ status: 200, headers: [] }, body: std.bytes.of_str(BYTES) })
+            }
+            list.downloads[3].link.name = .Some("3.bin")
+            bd.store.save("/state", list)?
+            provide { DiskUntilKill } {
+                Killer.arm(at)
+                run_until_kill()
+                finished = !Killer.is_dead()
+                // And again during the restart, a little later each time.
+                Killer.arm(at % 7)
+                run_until_kill()
+                Killer.arm(std.u64.MAX)
+                run_until_kill()
+            }
+            let phases = [d.state.phase for d in bd.store.load("/state")?.list.downloads]
+            assert phases == [.Finished { checked: true }, DONE, DONE, DONE]
+            assert files()? == "1.bin, 2.bin, 3 (2).bin, 3.bin"
+            for name in ["1.bin", "2.bin", "3 (2).bin", "3.bin"] { assert std.sys.Fs.read_text("/dl/$name")? == BYTES }
+        }
+        if finished { break }
+        at += 1
+    }
+    // Or it was never killed.
+    assert at > 30
+}

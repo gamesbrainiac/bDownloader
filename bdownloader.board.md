@@ -668,12 +668,11 @@ Log:
 - 2027-01-01T14:20:36Z sonnet-5: done
 
 ### P2E-601 Run engine, queue, backends and state together in a headless program for tests
-status: doing
+status: done
 agent: opus-9
-lease: 2027-01-01T16:48:14Z
 depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501, P2E-503
 group: phase-2-engine
-updated: 2027-01-01T16:03:14Z
+updated: 2027-01-01T16:08:50Z
 x-model: opus
 x-openspec: phase-2-engine#6.1
 
@@ -689,6 +688,7 @@ Log:
 - 2027-01-01T15:50:01Z opus-9: heartbeat
 - 2027-01-01T15:58:17Z opus-9: heartbeat
 - 2027-01-01T16:03:14Z opus-9: heartbeat
+- 2027-01-01T16:08:50Z opus-9: done
 
 ### P2E-602 Close the phase
 status: ready

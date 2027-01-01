@@ -1,0 +1,162 @@
+namespace bd.runner
+
+const BYTES: str = "0123456789"
+
+fn url(n: u64) -> str { "https://files.test/$n.bin" }
+
+/// A list of one package with `count` downloads, whose files the fake server has.
+fn listed(count: u64) -> bd.store.List needs { bd.engine.Transfer.FakeControl } {
+    let list = bd.store.List.new()
+    let ids: Vec<bd.model.DownloadId> = []
+    for n in 1..=count {
+        ids.push(.{ n })
+        list.downloads.push(bd.model.Download.new(.{ n }, .{ url: url(n), source: .User }))
+        bd.engine.Transfer.FakeControl.serve(url(n), .{ bytes: std.bytes.of_str(BYTES), validator: .Some(.ETag("\"v1\"")) })
+    }
+    list.packages.push(.{ id: .{ n: 1 }, name: "p", folder: "/dl", downloads: ids })
+    list
+}
+
+/// Opens the state folder and runs until nothing runs any more, or for at most a minute.
+fn run_list() -> Snapshot
+    needs { bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, bd.store.Newer } {
+    let list = read("/state")?.list
+    provide { Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        scope {
+            let work = fork { run() }
+            for _ in 0..600 {
+                pause(std.time.millis(100))
+                if Runner.snapshot().running == 0 { break }
+            }
+            Runner.close()
+            work.join_ok()
+        }
+        Runner.snapshot()
+    }
+}
+
+fn phases(s: Snapshot) -> Vec<bd.model.Phase> { [row.download.state.phase for row in s.rows] }
+
+fn pause(time: std.time.Duration) needs { std.tasks.Tasks } {
+    std.tasks.sleep(time) catch { std.tasks.Cancelled {} => return }
+}
+
+fn files() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = [entry.name.clone() for entry in std.sys.Fs.list("/dl")?]
+    names.sort()
+    std.text.join(names, ", ")
+}
+
+const DONE: bd.model.Phase = .Finished { checked: false }
+
+test "one download that fails does not stop the others, and the list is saved" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(5)
+        bd.engine.Transfer.FakeControl.plan(url(2), .Answer { head: .{ status: 404, headers: [] } })
+        bd.store.save("/state", list)?
+        let wanted: Vec<bd.model.Phase> = [DONE, .Failed { reason: .NotFound }, DONE, DONE, DONE]
+        assert phases(run_list()?) == wanted
+        assert [d.state.phase for d in bd.store.load("/state")?.list.downloads] == wanted
+        assert files()? == "1.bin, 3.bin, 4.bin, 5.bin"
+    }
+}
+
+test "a file that got its name just before a kill is not downloaded again" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(1)
+        list.downloads[0].file_name = .Some("1.bin")
+        list.downloads[0].link.size = .Some(10)
+        bd.store.save("/state", list)?
+        std.sys.Fs.make_dir_all("/dl")?
+        std.sys.write_text("/dl/1.bin", BYTES)?
+        assert phases(run_list()?) == [DONE]
+        assert files()? == "1.bin"
+        assert bd.engine.Transfer.FakeControl.seen().is_empty()
+    }
+}
+
+test "after a kill, a file with another checksum is not taken for the download" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(1)
+        list.downloads[0].file_name = .Some("1.bin")
+        list.downloads[0].link.size = .Some(10)
+        list.downloads[0].link.checksum =
+            .Some(.{ algorithm: .Sha256, hex: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(BYTES))) })
+        bd.store.save("/state", list)?
+        std.sys.Fs.make_dir_all("/dl")?
+        std.sys.write_text("/dl/1.bin", "9876543210")?
+        assert phases(run_list()?) == [.Finished { checked: true }]
+        assert files()? == "1 (2).bin, 1.bin"
+        assert std.sys.Fs.read_text("/dl/1 (2).bin")? == BYTES
+    }
+}
+
+test "a .part file made just before a kill is used again, and one of someone else is not" {
+    for (there, wanted) in [("", "1.bin"), ("another", "1 (2).bin, 1.bin.part")] {
+        provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+            let list = listed(1)
+            list.downloads[0].claimed = .Some("1.bin")
+            bd.store.save("/state", list)?
+            std.sys.Fs.make_dir_all("/dl")?
+            std.sys.write_text("/dl/1.bin.part", there)?
+            assert phases(run_list()?) == [DONE]
+            assert files()? == wanted
+        }
+    }
+}
+
+test "a claimed name does not delete the .part file of another download" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(2)
+        list.downloads[0].file_name = .Some("x.bin")
+        list.downloads[1].claimed = .Some("x.bin")
+        std.sys.Fs.make_dir_all("/dl")?
+        std.sys.write_text("/dl/x.bin.part", "")?
+        drop_claims(mut list)?
+        assert list.downloads[1].claimed.is_none()
+        assert files()? == "x.bin.part"
+    }
+}
+
+test "a link from a page stays one after a restart" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let near = "http://192.168.1.2/a.bin"
+        bd.engine.Transfer.FakeControl.serve(near, .{ bytes: std.bytes.of_str(BYTES) })
+        let list = listed(0)
+        list.downloads = [
+            bd.model.Download.new(.{ n: 1 }, .{ url: near.clone(), source: .User }),
+            bd.model.Download.new(.{ n: 2 }, .{ url: near, source: .Page { address: "https://page.test/x" } }),
+        ]
+        list.packages[0].downloads = [.{ n: 1 }, .{ n: 2 }]
+        bd.store.save("/state", list)?
+        assert phases(run_list()?) == [DONE, .Failed { reason: .Connection }]
+    }
+}
+
+test "a download that is started over while it runs leaves only its own file" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = listed(1)
+        bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: Vec.filled(200_000, 7) })
+        bd.store.save("/state", list)?
+        let settings = bd.model.Settings.new()
+        let values = settings.values()
+        values.speed_limit = 50_000
+        settings.change(values) catch { _ => { assert false } }
+        provide { Runner.Live("/state", settings, bd.consent.Gate.new(), list) } {
+            scope {
+                let work = fork { run() }
+                pause(std.time.seconds(2))
+                let half = Runner.snapshot().rows[0].bytes
+                assert half > 50_000 && half < 150_000
+                reset([.{ n: 1 }])
+                pause(std.time.seconds(1))
+                assert Runner.snapshot().rows[0].bytes < half
+                pause(std.time.seconds(5))
+                Runner.close()
+                work.join_ok()
+            }
+            assert phases(Runner.snapshot()) == [DONE]
+            assert files()? == "1.bin"
+        }
+    }
+}
