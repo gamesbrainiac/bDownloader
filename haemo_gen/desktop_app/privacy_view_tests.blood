@@ -56,7 +56,7 @@ priv fn case_13() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.question_names_what_goes(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:16", 2, "$e")
     }
-    // 17: And the question says that downloaded files stay
+    // 17: And the question says that unfinished downloads are deleted, and that finished files stay
     try { acceptance.steps.desktop_app.question_says_files_stay(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:17", 3, "$e")
     }
@@ -105,7 +105,7 @@ priv fn case_24() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.download_list_is_empty(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:27", 2, "$e")
     }
-    // 28: And the app says that downloaded files are still there
+    // 28: And the app says that finished files are still there
     try { acceptance.steps.desktop_app.says_files_are_still_there(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:28", 3, "$e")
     }

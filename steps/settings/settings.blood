@@ -144,7 +144,7 @@ pub fn the_watchers_and_consents_are_off(mut w: World) fails { haemo.Mismatch } 
     haemo.is_true("clipboard watching is off", w.window.words().contains("Watch the clipboard, switch"))?
     haemo.is_true("the watch folder is off", w.window.words().contains("Watch a folder for link files, switch"))?
     for id in CONSENTS { haemo.is_false("$id is on", w.window.engine.gate.is_on(id))? }
-    haemo.is_true("the settings say that none is on", w.window.says("Optional uses of data: 0 of 2 on"))?
+    haemo.is_true("the settings say that none is on", w.window.says("Consents: 0 of 2 on"))?
 }
 
 /// @when the user opens the list of archive passwords
