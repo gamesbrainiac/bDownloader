@@ -1,0 +1,66 @@
+name: benchmark
+
+# bDownloader against JDownloader. Only by hand: it takes up to 6 hours. The unmodified JDownloader is installed and only
+# downloads our made-up files, in a network without a way out. The log and the results are public, and have only numbers.
+# bench/README.md says what is measured.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: How often each case is run
+        type: choice
+        options: ['10', '3', '1']
+        default: '10'
+      quick:
+        description: Small files, to try the benchmark. The numbers mean nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: bDownloader and JDownloader
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # It is a part of Linux that the runner's kernel may have in a package of its own.
+      - name: Make delay and loss possible
+        timeout-minutes: 5
+        run: |
+          sudo modprobe sch_netem || {
+            sudo apt-get update
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe sch_netem
+          }
+
+      - name: Build the development image
+        timeout-minutes: 20
+        run: scripts/docker-build
+
+      # A quick run has 1 round of some minutes. In a full one, no round begins that would not end in time.
+      - name: Run every case in turn
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          QUICK: ${{ inputs.quick && '--quick' || '' }}
+          JD_INSTALL_SECONDS: '900'
+        run: bench/run benchmark --rounds "$ROUNDS" --minutes 290 $QUICK
+
+      - name: Show the report
+        if: ${{ !cancelled() }}
+        run: cat benchmark/report.md >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark
+          path: benchmark/
+          if-no-files-found: error
+          retention-days: 14
