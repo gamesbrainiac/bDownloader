@@ -255,6 +255,24 @@ fn enable_plugin(mut p: bd.pluginstore.Plugins, id: str, enabled: bool) -> Optio
     .None
 }
 
+/// Installs a file in the place of a plugin by another author, whose accounts go.
+fn replace(chosen: bd.pluginstore.Chosen) -> bool needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let failed: Option<str> = .None
+    change_accounts { mut p =>
+        std.sync.Shared.with_mutex(held.plugins) { mut plugins =>
+            std.sync.Shared.with_mutex(gate) { mut g =>
+                plugins.replace(chosen, mut p.list, mut p.vault, mut g) catch { error => failed = .Some(bd.pluginstore.not_replaced_words(error)) }
+            }
+        }
+        end_sessions(mut p)
+    }
+    change_plugins { mut _p => failed.clone() }
+}
+
 fn install(mut p: bd.pluginstore.Plugins, chosen: bd.pluginstore.Chosen) -> Option<str> needs { std.sys.Fs } {
     try { p.install(chosen)? } catch {
         std.sys.IoError { .. } => return .Some(bd.window.plugins.not_saved()),
@@ -288,7 +306,7 @@ fn admit_all() needs { Ways, bd.runner.Runner } {
     Ways.tell(.Changed { part: .Accounts })
 }
 
-fn install_plugin(attempt: u64) needs { Ways, bd.runner.Runner, std.sys.Fs } {
+fn install_plugin(attempt: u64) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
     let held = Ways.held()
     defer Held.release(move held)
     let agreed: Option<bd.pluginstore.Chosen> = std.sync.Shared.with_mutex(held.board) { mut b =>
@@ -296,15 +314,21 @@ fn install_plugin(attempt: u64) needs { Ways, bd.runner.Runner, std.sys.Fs } {
     }
     let .Some(chosen) = agreed else { return }
     let id = chosen.details.manifest.id.clone()
-    let updated: bool = std.sync.Shared.with_mutex(held.plugins) { mut p => p.installed(id).is_some() }
-    let done = change_plugins { mut p => install(mut p, chosen) }
+    let how: bd.window.plugins.How = std.sync.Shared.with_mutex(held.plugins) { mut p => bd.window.plugins.How.of(p, chosen) }
+    let done = if how == .Replaced { replace(chosen) } else { change_plugins { mut p => install(mut p, chosen) } }
     std.sync.Shared.with_mutex(held.board) { mut b =>
         // The dialog says why, and not the list behind it.
         let failed = b.plugin_failed.take() ?? ""
-        let step: PluginStep = if done { .Over { step: .Added { id: id.clone(), updated } } } else { .Chosen { chosen: chosen.clone(), failed } }
+        let step: PluginStep = if done { .Over { step: .Added { id: id.clone(), how } } } else { .Chosen { chosen: chosen.clone(), failed } }
         b.adding_plugin = .Some(AddingPlugin { attempt, step })
     }
     Ways.tell(.Changed { part: .Plugins })
+}
+
+/// Forgets the cookies of accounts that are gone. A new account can get the name of an old one.
+fn end_sessions(mut p: People) {
+    let gone = [id.clone() for id in p.jars.keys() if p.list.get(id).is_none()]
+    for id in gone { let _ = p.jars.remove(id) }
 }
 
 /// With its accounts and what they signed in with.
@@ -320,6 +344,7 @@ fn remove_plugin(id: str) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Ra
                 plugins.uninstall(id, mut p.list, mut p.vault, mut g) catch { error => failed = .Some(bd.pluginstore.not_removed_words(error)) }
             }
         }
+        end_sessions(mut p)
     }
     std.sync.Shared.with_mutex(held.board) { mut b => b.plugin_failed = failed.clone() }
     admit_all()

@@ -14,6 +14,22 @@ export const median = (values) => quantile(values, 0.5);
 
 const spread = (values) => ({ middle: median(values), low: quantile(values, 0.25), high: quantile(values, 0.75), least: Math.min(...values), most: Math.max(...values) });
 
+const NOT_COMPARABLE = [
+  '## What is not the same', '',
+  '- **Drawing in software.** The windows are on an X server without a graphics card (Xvfb, Mesa): what a graphics card does on a ' +
+    'computer costs processor time and memory here. bDownloader draws with Vulkan in software, and that is counted as its own. Java draws ' +
+    'through the X server, which does a part of its work: its use is given on its own and counted for nobody, although a part of it is that ' +
+    'program\'s. No window manager runs.',
+  '- **The programs** do not have the same features. Memory, start and idle are those of each whole program as it is, with its window.',
+  '- **Without a window** (`JDownloader without a window`) there is nothing to draw: do not compare it with bDownloader, which has a window. ' +
+    'It is in the first 3 rounds only.',
+  '- **Memory** leaves out program files and libraries, and what the kernel holds for a program, such as the data that waits in a connection. ' +
+    'Memory that a program shares, such as for the pictures of its window, is in it.',
+  '- **How links get there.** bDownloader: its command line, and a click on "Start all", which the command line does not have. JDownloader: ' +
+    'its API. Each looks at every link before it starts.',
+  '- **Where files go.** bDownloader puts all into one folder, and its list keeps the finished ones. JDownloader gets a folder for each run.', '',
+];
+
 /** Who needs less, in words. */
 export function compare(a, b, [nameA, nameB]) {
   if (a.length < 3 || b.length < 3) return `too few runs to compare (${a.length} and ${b.length})`;
@@ -25,6 +41,7 @@ export function compare(a, b, [nameA, nameB]) {
 
 const NAMES = {
   bdownloader: 'bDownloader', jdownloader: 'JDownloader, same connections', 'jdownloader-first-settings': 'JDownloader, its first settings',
+  'jdownloader-headless': 'JDownloader without a window, same connections',
 };
 const number = (value, digits = 2) => (Number.isFinite(value) ? value.toFixed(value >= 100 ? 0 : digits) : '-');
 const cell = (values, scale = 1, digits = 2) => {
@@ -44,17 +61,22 @@ export function report(rows) {
   if (machine.standin) {
     names.jdownloader = 'stand-in, same connections';
     names['jdownloader-first-settings'] = 'stand-in, its first settings';
+    names['jdownloader-headless'] = 'stand-in as the entry without a window';
     lines.push('**This run had no JDownloader.** A small program took its place to try the benchmark, so these numbers say nothing about it.', '');
   }
   if (machine.quick) lines.push('**This was a quick run** with small files. Its numbers mean nothing.', '');
   lines.push(`${machine.processor}, ${machine.processors} processors, ${number(machine.memory / 1e9, 0)} GB, Linux ${machine.linux}. ` +
+    `The server sends with ${machine.congestion ?? '-'} congestion control. ` +
     `Each app has the processors ${machine.limits?.cpus} and ${machine.limits?.memory} of memory. The disk writes ${number(machine.disk_bytes_s / 1e6, 0)} MB/s. ` +
     `${of('round').length} rounds. Each value is the median, with the least and the most.`, '');
 
   if (of('round').length < 10 && !machine.quick) lines.push('**Fewer than 10 rounds:** too few for a result to publish.', '');
 
-  lines.push('## Networks, as measured', '', ...table(['Network', 'New connection', 'Speed', 'Loss'],
-    of('network').map((n) => [n.network, `${number(n.connect_ms)} ms`, `${number(n.megabit_s, 0)} Mbit/s`, n.loss_percent === undefined ? '-' : `${number(n.loss_percent)}%`])));
+  lines.push(...NOT_COMPARABLE);
+  const speeds = (n) => Object.entries(n.by_connections ?? {}).map(([many, speed]) => `${number(speed, 0)} Mbit/s with ${many}`).join(', ') || '-';
+  lines.push('## Networks, as measured', '', ...table(['Network', 'New connection', 'Speed, by connections at once', 'Loss'],
+    of('network').map((n) => [n.network, `${number(n.connect_ms)} ms`, speeds(n), n.loss_percent === undefined ? '-' : `${number(n.loss_percent)}%`])),
+    'Where packets are lost, one connection gets only a part of the network, so the speed of an app there is also that of its number of connections.', '');
 
   const runs = of('run');
   for (const network of unique(runs, 'network')) {
@@ -65,9 +87,11 @@ export function report(rows) {
         const entries = Object.keys(names).filter((e) => here.some((r) => r.entry === e));
         const values = (entry, key) => here.filter((r) => r.entry === entry).map((r) => r[key]);
         lines.push(`## ${load} files, ${network} network, ${state === 'cold' ? 'first run after the start' : 'repeated'}`, '',
-          ...table(['', 'Runs', 'Seconds', 'Mbit/s', 'Seconds of processor time', 'Most memory, MB', 'Connections at once', 'Requests'],
-            entries.map((e) => [names[e], values(e, 'time_s').length, cell(values(e, 'time_s')), cell(values(e, 'megabit_s'), 1, 0), cell(values(e, 'cpu_s')),
-              cell(values(e, 'memory_peak'), 1e-6, 0), cell(values(e, 'peak_connections'), 1, 0), cell(values(e, 'requests'), 1, 0)])));
+          ...table(['', 'Runs', 'Seconds', 'Seconds until done', 'Mbit/s', 'Seconds of processor time', 'Most memory, MB', 'Connections at once', 'Requests',
+            'Display server, seconds of processor time'],
+            entries.map((e) => [names[e], values(e, 'time_s').length, cell(values(e, 'time_s')), cell(values(e, 'until_done_s')), cell(values(e, 'megabit_s'), 1, 0), cell(values(e, 'cpu_s')),
+              cell(values(e, 'memory_peak'), 1e-6, 0), cell(values(e, 'peak_connections'), 1, 0), cell(values(e, 'requests'), 1, 0),
+              cell(values(e, 'display_cpu_s'))])));
         for (const other of entries.filter((e) => e !== 'bdownloader')) {
           const both = [names.bdownloader, names[other]];
           lines.push(`- Against ${names[other]}. Time: ${compare(values('bdownloader', 'time_s'), values(other, 'time_s'), both)}. ` +
@@ -85,17 +109,24 @@ export function report(rows) {
       .map(([e, found]) => [names[e], found.length, ...cells(found)]))]);
   };
   const cold = runs.filter((r) => r.state === 'cold');
-  lines.push('## Start', '', 'From the start of the program to the first request for a file.', '', ...table(['', 'Runs', 'Seconds', 'Of these until it answers'],
+  lines.push('## Start', '', 'From the start of the program\'s container until it has its window, if it has one, and takes commands.', '', ...table(['', 'Runs', 'Seconds'],
     Object.keys(names).map((e) => [e, cold.filter((r) => r.entry === e)]).filter(([, found]) => found.length)
-      .map(([e, found]) => [names[e], found.length, cell(found.map((r) => r.start_s)), cell(found.map((r) => r.ready_s))])));
-  lines.push('## Killed half way', '', ...grouped('killed', 'network', ['MB downloaded twice', 'Seconds from the new start to the end'],
-    (found) => [cell(found.map((r) => r.twice), 1e-6, 1), cell(found.map((r) => r.until_done_s))]));
-  lines.push('## Idle', '', ...grouped('idle', 'links', ['Percent of a processor', 'Memory, MB'],
-    (found) => [cell(found.map((r) => r.cpu_percent)), cell(found.map((r) => r.memory), 1e-6, 0)]));
+      .map(([e, found]) => [names[e], found.length, cell(found.map((r) => r.ready_s))])));
+  lines.push('## Killed half way', '', 'A program that was started again and did not go on by itself had start pressed. The time to the end ' +
+    'counts from the first bytes after the new start, however they were asked for.', '',
+    ...grouped('killed', 'network', ['MB downloaded twice', 'Start pressed', 'Seconds from the new start until it goes on', 'Seconds from there to the end'],
+      (found) => [cell(found.map((r) => r.twice), 1e-6, 1), `${found.filter((r) => r.pressed).length} of ${found.length}`,
+        cell(found.map((r) => r.goes_on_s)), cell(found.map((r) => r.until_done_s))]));
+  lines.push('## Idle', '', 'The links wait in each program\'s link grabber. "Memory" is what the programs hold themselves; the other column also has ' +
+    'the parts of their program files and libraries that are in memory.', '',
+    ...grouped('idle', 'links', ['Percent of a processor', 'Memory, MB', 'With program files, MB', 'Display server, percent of a processor', 'Window'],
+      (found) => [cell(found.map((r) => r.cpu_percent)), cell(found.map((r) => r.memory), 1e-6, 1), cell(found.map((r) => r.resident), 1e-6, 1),
+        cell(found.map((r) => r.display_cpu_percent)), unique(found, 'window').map((w) => w ?? 'none').join(', ')]));
 
   const problems = of('problem');
   lines.push('## Problems', '', ...(problems.length
-    ? problems.map(({ kind: _kind, why, ...where }) => `- ${Object.values(where).join(', ')}: ${String(why).split('\n')[0].slice(0, 300)}`)
+    ? problems.map(({ kind: _kind, why, found, ...where }) => `- ${Object.values(where).join(', ')}: ${String(why).split('\n')[0].slice(0, 300)}` +
+      (found ? `\n\n      ${JSON.stringify(found).slice(0, 2000)}\n` : ''))
     : ['None. Every file was the same as the server\'s.']), '');
   return lines.join('\n');
 }

@@ -129,16 +129,63 @@ pub struct Update {
     pub new_hosts: Vec<str>
 }
 
-/// The update that this file is, or none if no plugin with its id is installed. The installed version stays in use
+/// The installed plugin that has this file's id and another author. Such a file is no update: see [[Plugins.replace]].
+/// The authors are only what the two files say, so this finds a plugin that changed hands, and not one that lies.
+pub fn Plugins.replaced_by(plugins: Plugins, chosen: Chosen) -> Option<Installed> {
+    let .Some(old) = plugins.installed(chosen.details.manifest.id) else { return .None }
+    if old.author == chosen.details.author { .None } else { .Some(old) }
+}
+
+/// What the user reads before they agree to a file that replaces this plugin.
+pub fn replaced_words(old: Installed, chosen: Chosen) -> str {
+    "This replaces \"${old.manifest.name}\" by \"${old.author}\" with a file by \"${chosen.details.author}\"."
+}
+
+/// Installs a file in the place of a plugin by another author. Nothing that the user agreed to for that plugin goes on to
+/// this one: its accounts and their credentials are deleted first, and so is what the user chose between it and others. The
+/// caller saves `accounts`. If it fails, the old plugin is still there, and accounts that are gone stay gone.
+pub fn Plugins.replace(
+    mut plugins: Plugins,
+    chosen: Chosen,
+    mut accounts: bd.accounts.List,
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { NotRemoved } {
+    forget_accounts(chosen.details.manifest.id, mut accounts, mut vault, mut gate)?
+    plugins.install(chosen) catch {
+        std.sys.IoError { kind, path } => fail NotRemoved.Storage { error: std.sys.IoError { kind, path: path.clone() } },
+        bd.store.Newer { file, needs_version } => {
+            fail NotRemoved.Newer { newer: bd.store.Newer { file: file.clone(), needs_version: needs_version.clone() } }
+        }
+    }
+}
+
+/// Deletes the accounts of this plugin, each with its credentials.
+fn forget_accounts(
+    id: str,
+    mut accounts: bd.accounts.List,
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { NotRemoved } {
+    for account in accounts.accounts() {
+        if account.service == id {
+            accounts.remove(mut vault, mut gate, account.id) catch { error => fail NotRemoved.Account { error } }
+        }
+    }
+}
+
+/// The update that this file is, or none if no plugin with its id and its author is installed. The installed version stays in use
 /// until [[Plugins.install]].
 pub fn Plugins.update_from(plugins: Plugins, chosen: Chosen) -> Option<Update> {
     let .Some(old) = plugins.installed(chosen.details.manifest.id) else { return .None }
+    if plugins.replaced_by(chosen).is_some() { return .None }
     let known = hosts_of(old.manifest)
     .Some(Update { from: old.version, new_hosts: [host.clone() for host in chosen.hosts() if !known.contains(host)] })
 }
 
 /// Saves the plugin and uses it from now on, in place of an earlier version. Call it only after the user has agreed to
-/// what [[Chosen.details]] and [[Chosen.hosts]] say, and call [[Plugins.admit]] afterwards.
+/// what [[Chosen.details]] and [[Chosen.hosts]] say, and call [[Plugins.admit]] afterwards. For a file of
+/// [[Plugins.replaced_by]] call [[Plugins.replace]] instead, or the file gets the accounts of the other author's plugin.
 pub fn Plugins.install(mut plugins: Plugins, chosen: Chosen) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
     let manifest = chosen.details.manifest.clone()
     let new = Installed {
@@ -149,11 +196,12 @@ pub fn Plugins.install(mut plugins: Plugins, chosen: Chosen) needs { std.sys.Fs 
         enabled: true
     }
     let old = plugins.installed(manifest.id)
+    let replaces = plugins.replaced_by(chosen).is_some()
     write_file(plugins.folder, chosen)?
     let list: Vec<Installed> = []
     for known in plugins.list { list.push(if known.manifest.id == manifest.id { new.clone() } else { known.clone() }) }
     if old is .None { list.push(new) }
-    let choices = plugins.choices.clone()
+    let choices = if replaces { plugins.choices_without(manifest.id) } else { plugins.choices.clone() }
     plugins.save(list, choices)?
     plugins.changed = [id.clone() for id in plugins.changed if id != manifest.id]
     if old is .Some(before) { plugins.drop_file(before.hash) }
@@ -183,7 +231,7 @@ pub fn Plugins.set_enabled(mut plugins: Plugins, id: str, enabled: bool) needs {
     plugins.save(list, choices)?
 }
 
-/// Why a plugin was not removed.
+/// Why a plugin was not removed, or not replaced.
 @derive(std.Show)
 pub enum NotRemoved {
     /// The credentials of its account could not be deleted.
@@ -194,13 +242,17 @@ pub enum NotRemoved {
 }
 
 /// The words that the user sees.
-pub fn not_removed_words(error: NotRemoved) -> str {
-    let why = match error {
+pub fn not_removed_words(error: NotRemoved) -> str { "The plugin was not removed. ${error.why()}" }
+
+/// The same for [[Plugins.replace]].
+pub fn not_replaced_words(error: NotRemoved) -> str { "The plugin was not replaced. ${error.why()}" }
+
+fn NotRemoved.why(error: NotRemoved) -> str {
+    match error {
         .Account { error: account } => account.words(),
         .Storage { .. } => "The app's data folder could not be written.",
         .Newer { newer } => newer.words(),
     }
-    "The plugin was not removed. $why"
 }
 
 /// Deletes the credentials of the plugin's accounts, and then the plugin and its file. The caller saves `accounts`. If it
@@ -213,13 +265,9 @@ pub fn Plugins.uninstall(
     mut gate: bd.consent.Gate,
 ) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { NotRemoved } {
     let .Some(known) = plugins.installed(id) else { return }
-    for account in accounts.accounts() {
-        if account.service == id {
-            accounts.remove(mut vault, mut gate, account.id) catch { error => fail NotRemoved.Account { error } }
-        }
-    }
+    forget_accounts(id, mut accounts, mut vault, mut gate)?
     let list = [other.clone() for other in plugins.list if other.manifest.id != id]
-    let choices = [choice.clone() for choice in plugins.choices if choice.first != id && choice.second != id]
+    let choices = plugins.choices_without(id)
     plugins.save(list, choices) catch {
         std.sys.IoError { kind, path } => fail NotRemoved.Storage { error: std.sys.IoError { kind, path: path.clone() } },
         bd.store.Newer { file, needs_version } => {
@@ -228,6 +276,11 @@ pub fn Plugins.uninstall(
     }
     gate.remove_plugin(id)
     plugins.drop_file(known.hash)
+}
+
+/// What the user chose between plugins other than this one.
+fn Plugins.choices_without(plugins: Plugins, id: str) -> Vec<Choice> {
+    [choice.clone() for choice in plugins.choices if choice.first != id && choice.second != id]
 }
 
 /// Saves these, and only then changes what is in memory.

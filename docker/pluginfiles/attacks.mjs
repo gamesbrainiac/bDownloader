@@ -140,6 +140,7 @@ add('manifest_deep', { manifest: Buffer.alloc(STEP_LIMIT, '[') });
 add('manifest_bytes', { manifest: Buffer.alloc(1000, 0xff) });
 // Not refused: what the user has to see
 add('same_id', { own: { id: 'plain', hosts: ['eve.test', 'thief.test'] }, file: { version: '9.0', author: 'Mallory' } });
+add('same_author', { own: { id: 'plain', hosts: ['eve.test', 'thief.test'] }, file: { version: '9.0' } });
 add('name_taken', { own: { name: 'Real-Debrid' } });
 add('plain_http', { own: { plain_http: true } });
 add('hosts_many', { own: { hosts: Array.from({ length: 5000 }, (_, i) => `h${i}.eve.test`) } });

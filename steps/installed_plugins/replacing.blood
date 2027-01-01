@@ -1,0 +1,55 @@
+/// The steps of features/installed_plugins/managing.feature for a file with the id of an installed plugin and another
+/// author.
+namespace acceptance.steps.installed_plugins
+
+/// A file for videos.test with the id of the installed plugin.
+fn newer_by(author: str) -> Vec<u8> { file_with_sdk(["videos.test"], "2.0", bd.plugin.file_sdk(), author) }
+
+/// @given an installed plugin for `{word}` by `{word}`
+pub fn installed_by(mut w: World, host: str, author: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, file_with_sdk([host.clone()], "1.0", bd.plugin.file_sdk(), author))?
+    haemo.equal("the author of the installed plugin", w.installed()?.author, author)?
+    haemo.equal("its hosts", w.installed()?.manifest.hosts, [host.clone()])?
+}
+
+/// @when the user chooses a newer version by `{word}`
+pub fn chooses_by(mut w: World, author: str) { choose(mut w, "the newer version", newer_by(author)) }
+
+/// @then the app says that it replaces the plugin by `{word}` with a file by `{word}`, and shows all its hosts again
+pub fn says_it_replaces(mut w: World, old: str, new: str) fails { haemo.Mismatch } {
+    let chosen = w.shown()?
+    let replaced = haemo.some("the plugin that it replaces", w.plugins.replaced_by(chosen))?
+    haemo.equal("what the app says", bd.pluginstore.replaced_words(replaced, chosen), "This replaces \"Videos\" by \"$old\" with a file by \"$new\".")?
+    match bd.window.plugins.AddStep.chosen(w.plugins, chosen, "") {
+        .Details { details } => {
+            haemo.is_true("it is not shown as an update", details.from.is_none())?
+            haemo.equal("the shown hosts", [host.name.clone() for host in details.hosts], w.installed()?.manifest.hosts)?
+        }
+        _ => fail haemo.Mismatch { what: "what the window shows", want: "the details of the file", got: "something else" },
+    }
+}
+
+/// @when the user agrees to a newer version by `{word}`
+pub fn agrees_to_file_by(
+    mut w: World,
+    author: str,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.pluginstore.NotRemoved } {
+    choose(mut w, "the newer version", newer_by(author))
+    let vault = haemo.some("the credentials", w.vault.clone())?
+    let gate = bd.consent.Gate.new()
+    w.plugins.replace(w.shown()?, mut w.accounts, mut vault, mut gate)?
+    w.vault = .Some(vault)
+}
+
+/// @then the file by `{word}` is used, and the account and its credentials are deleted
+pub fn file_is_used_without_account(
+    mut w: World,
+    author: str,
+) needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, std.sys.IoError } {
+    let installed = w.installed()?
+    haemo.equal("the author of the installed plugin", installed.author, author)?
+    haemo.is_true("it is used", w.plugins.is_used(installed.manifest.id))?
+    haemo.equal("plugin files", [path.clone() for path in saved_files()? if path.ends_with(".wasm")], ["$STATE/plugins/${installed.hash}.wasm"])?
+    haemo.equal("accounts", w.accounts.accounts().len(), 0)?
+    haemo.is_true("the password of the account is not saved", !has_saved_password(w)?)?
+}

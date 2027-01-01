@@ -18,7 +18,7 @@
 <header class="top">
   <div class="wrap">
     <a class="brand" href="../"><img src="../icon.svg" alt="" width="28" height="28"> bDownloader</a>
-    <nav aria-label="Plugins"><a href="tutorial.html">Tutorial</a> <a href="guide.html" aria-current="page">Guide</a> <a href="https://github.com/gamesbrainiac/bDownloader/blob/main/docs/plugins/reference.md">Reference</a></nav>
+    <nav aria-label="Plugins"><a href="tutorial.html">Tutorial</a> <a href="guide.html" aria-current="page">Guide</a> <a href="reference.html">Reference</a></nav>
   </div>
 </header>
 <main id="main" class="wrap doc" tabindex="-1">
@@ -42,7 +42,7 @@
 <li><a href="#publishing">Publishing</a></li>
 </ul>
 </nav>
-<p>How to do the things that file hosts need, one by one. Start with <a href="tutorial.html">the tutorial</a>. Every type and function is in <a href="https://github.com/gamesbrainiac/bDownloader/blob/main/docs/plugins/reference.md">the reference</a>.</p>
+<p>How to do the things that file hosts need, one by one. Start with <a href="tutorial.html">the tutorial</a>. Every type and function is in <a href="reference.html">the reference</a>.</p>
 <p>The code is from four small plugins in <a href="https://github.com/gamesbrainiac/bdownloader/tree/main/examples"><code>examples/</code></a>, which are built and tested: <code>fakehost</code> is the tutorial's, <code>locker</code> is a host with accounts, <code>relay</code> is a service that downloads from other hosts, and <code>shelf</code> has an API key and a picture to click.</p>
 <h2 id="waits-and-captchas">Waits and captchas</h2>
 <p>Return <code>.Wait</code> if the site makes the user wait. An hour is the most; for more, end with the reason <code>Limit</code>, and the app tries again when the time is over.</p>
@@ -371,7 +371,7 @@ fn signing_in() -&gt; bd.plugin.Job {
 <li>Run the tests, build the file, and check it with <code>bdownloader plugin check</code>.</li>
 <li>Publish the file with its SHA-256, so that users can compare it.</li>
 </ol>
-<p><strong>Keep the <code>id</code> the same for ever.</strong> A file with the same <code>id</code> is an update, and keeps the user's accounts. With another <code>id</code> it is another plugin.</p>
+<p><strong>Keep the <code>id</code> the same for ever.</strong> A file with the same <code>id</code> and the same author is an update, and keeps the user's accounts. With another author in <code>file_manifest</code> it replaces the plugin: the app says so, shows all hosts again and deletes the accounts. So do not change how you write your name. With another <code>id</code> it is another plugin.</p>
 <p>A plugin built with SDK 1.0 goes on working in later versions of the app. If yours needs something newer, users of an older app are told that it needs a newer bDownloader.</p>
 </main>
 </body>

@@ -232,7 +232,7 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
 fn add_dialog(shown: Shown, step: Option<AddStep>, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     match step {
         .Some(.Details { details }) => details_dialog(details, s, look, mut v),
-        .Some(.Added { id, updated }) => {
+        .Some(.Added { id, how }) => {
             // The question comes here, as soon as the plugin is in use.
             for conflict in shown.conflicts {
                 if conflict.first_id == id || conflict.second_id == id {
@@ -241,7 +241,11 @@ fn add_dialog(shown: Shown, step: Option<AddStep>, s: State, look: bd.window.par
                 }
             }
             bd.window.parts.dialog(
-                mut v, "add", if updated { "Plugin updated" } else { "Plugin added" }, look, .Close,
+                mut v, "add", match how {
+                    .New => "Plugin added",
+                    .Updated => "Plugin updated",
+                    .Replaced => "Plugin replaced",
+                }, look, .Close,
                 { mut v => v.text("what", "It is used from now on.", ui.StyleId.none()) },
                 { mut v => bd.window.parts.button(mut v, "close", "Done", .Main, look, .Close) },
             )
@@ -285,12 +289,24 @@ fn path_dialog(shown: Shown, step: Option<AddStep>, s: State, look: bd.window.pa
 }
 
 fn details_dialog(d: Details, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    let update = d.from.is_some()
+    let (title, agree) = if d.replaces.is_some() {
+        ("Replace this plugin?", "Agree and replace")
+    } else if d.from.is_some() {
+        ("Update this plugin?", "Agree and update")
+    } else {
+        ("Add this plugin?", "Agree and add")
+    }
     bd.window.parts.dialog(
-        mut v, "add", if update { "Update this plugin?" } else { "Add this plugin?" }, look, .Close,
+        mut v, "add", title, look, .Close,
         { mut v =>
             bd.window.parts.soft(mut v, "source", "The plugin comes from a file, and nothing checked who wrote it.", look)
             claims(d.name, d.version, d.author, mut v)
+            if d.replaces is .Some(words) {
+                let lines = v.open_col("replaces", ui.Box { gap: 2.0 })
+                v.text("who", words, ui.StyleId.none())
+                v.text("accounts", "If you agree, the accounts of the old one and their credentials are deleted.", ui.StyleId.none())
+                v.end(move lines)
+            }
             if d.from is .Some(from) {
                 let new = d.hosts.filter { host => host.new }.len()
                 let lines = v.open_col("update", ui.Box { gap: 2.0 })
@@ -315,7 +331,6 @@ fn details_dialog(d: Details, s: State, look: bd.window.parts.Look, mut v: ui.Vi
         },
         { mut v =>
             bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close)
-            let agree = if update { "Agree and update" } else { "Agree and add" }
             bd.window.parts.button(mut v, "go", agree, .Main, look, .Agree)
         },
     )

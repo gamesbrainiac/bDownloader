@@ -33,6 +33,8 @@ else
     made=$work
 fi
 trap '[ -z "$made" ] || rm -rf "$made"' EXIT
+# Files in a file system in memory would count as the memory of who writes them.
+if [ "$(stat -f -c %T "$work")" = tmpfs ]; then echo "bench: $work is in memory; set BENCH_WORK to a folder on a disk" >&2; exit 2; fi
 
 "$here/build" "$work/programs" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 2; }
 jd=${BENCH_JD:-}
@@ -44,6 +46,6 @@ fi
 
 # Measuring must not take the processors of what is measured.
 taskset --cpu-list 2,3 node "$here/bench.mjs" --program "$work/programs/bdownloader" --fakehost "$work/programs/fakehost" \
-    --jd "$jd" --out "$out" --work "$work" "$@" && code=0 || code=$?
+    --jd "$jd" --image bd-bench-desktop --out "$out" --work "$work" "$@" && code=0 || code=$?
 [ "$code" = 2 ] || node "$here/report.mjs" "$out/results.jsonl" >"$out/report.md"
 exit "$code"
