@@ -361,10 +361,16 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             let at = starts(shown, s.closed)
             if row >= at[at.len() - 1] { return }
             s.offset = offset
-            s.picked = .Some(match line_at(at.view_of(), row) {
+            let line = line_at(at.view_of(), row)
+            let before = s.picked
+            s.picked = .Some(match line {
                 .Package { package } => .Package { id: shown.package_id(package) },
                 .File { package, file } => .File { id: shown.file_id(package, file) },
             })
+            // Under the list it would only be found by looking there. What changes later is not said, as the user is
+            // elsewhere by then.
+            let words = shown.explanation(line)
+            if s.picked != before && !words.is_empty() { out.desktop.push(.Speak { words }) }
         },
         .Do { act } => {
             match act {

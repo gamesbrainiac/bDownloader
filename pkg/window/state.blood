@@ -194,7 +194,7 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         }
     }
     v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
-        bd.window.questions.draw_over(s.shown.questions, s.questions, look, mut v)
+        bd.window.questions.draw_over(s.shown.questions, s.questions, s.shown.status, look, mut v)
     }
 }
 

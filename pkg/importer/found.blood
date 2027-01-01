@@ -126,7 +126,7 @@ pub fn Note.words(n: Note) -> str {
         .PrioritiesNotImported { count } => "Priorities that are not imported: $count.",
         .StatesNotImported { count } => "Downloads whose state is not known here, so they wait again: $count.",
         .GrabberChoicesNotImported { count } => "Links in the link grabber that lose being disabled or their priority: $count.",
-        .ClickNLoadStillAsked => "bDownloader asks you itself whether web pages may send links.",
+        .ClickNLoadStillAsked => "Links from web pages are off until you turn them on in the settings.",
         .AccountsNotImported => "Accounts are not imported. Add them again.",
         .ArchivePasswordsNotImported => "Archive passwords are not imported.",
         .ExtensionsNotImported => "Settings for unpacking and the watch folder are not imported.",

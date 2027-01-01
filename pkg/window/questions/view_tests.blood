@@ -145,6 +145,18 @@ test "the question before closing names five downloads and counts the rest" {
     assert !w.says("f.bin, text")
 }
 
+test "the question before closing counts what the line at the bottom counts" {
+    let engine = bd.window.StandIn.new()
+    engine.queue = bd.engine.Queue.new(bd.engine.Limits.at_once(2))
+    let _ = engine.put("all", ["https://files.test/a.bin", "https://files.test/b.bin", "https://files.test/c.bin"])
+    let w = bd.window.TestWindow.open(engine)
+    assert w.says("2 running, 1 waiting")
+    w.send(.CloseAsked)
+    assert w.says("2 downloads are running and 1 is waiting., text")
+    assert (bd.window.Status { running: 0, waiting: 2 }).words() == "No downloads are running and 2 are waiting."
+    assert (bd.window.Status { running: 1, waiting: 0 }).words() == "1 download is running."
+}
+
 test "closing asked twice keeps the question, which Escape and Keep downloading close" {
     let w = downloading(["a.bin"])
     w.send(.CloseAsked)

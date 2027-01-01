@@ -14,7 +14,8 @@ pub struct Shown {
     /// Downloads that stopped because the file on the server has changed.
     pub changed: Vec<ChangedAsked> = []
     /// How many downloads run.
-    pub running: u64 = 0
+    /// Whether closing would end a transfer, or the wait for one that has begun.
+    pub busy: bool = false
     /// The names of the running downloads that cannot resume, shortened if they are long.
     pub restarting: Vec<str> = []
 }
@@ -81,7 +82,7 @@ pub fn Shown.of(
     }
     let asked = [PasswordAsked { id: p.id, package: bd.window.parts.shorten(p.package, LONGEST), archive: bd.window.parts.shorten(p.archive, LONGEST) } for p in passwords]
     let stopped = [LimitAsked { package: bd.window.parts.shorten(a.package, LONGEST), archive: bd.window.parts.shorten(a.archive, LONGEST), ..a } for a in limits]
-    let running: u64 = 0
+    let busy = false
     let restarting: Vec<str> = []
     let changed: Vec<ChangedAsked> = []
     for d in list {
@@ -89,10 +90,10 @@ pub fn Shown.of(
             changed.push(ChangedAsked { download: d.id, name: short_name(d), bytes: d.progress.total() })
         }
         if d.state.phase != .Running { continue }
-        running += 1
+        busy = true
         if d.resumable == .Some(false) { restarting.push(short_name(d)) }
     }
-    Shown { captcha, passwords: asked, limits: stopped, changed, running, restarting }
+    Shown { captcha, passwords: asked, limits: stopped, changed, busy, restarting }
 }
 
 fn short_name(d: bd.model.Download) -> str { bd.window.parts.shorten(bd.window.downloads.name_of(d), LONGEST) }
@@ -486,15 +487,11 @@ fn changed(asked: ChangedAsked, shown: Shown, s: State, look: bd.window.parts.Lo
 }
 
 /// The dialogs of this view, over the whole window.
-pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+pub fn draw_over(shown: Shown, s: State, status: bd.window.Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     if !s.closing { return }
     bd.window.parts.dialog(mut v, "close", "Close bDownloader?", look, .Keep, { mut v =>
-        let running = match shown.running {
-            0 => "No downloads are running any more.",
-            1 => "1 download is running.",
-            n => "$n downloads are running.",
-        }
-        v.text("running", running, ui.StyleId.none())
+        // The same numbers as in the line at the bottom of the window.
+        v.text("running", status.words(), ui.StyleId.none())
         if !shown.restarting.is_empty() {
             v.text("cannot", "These cannot resume and would start over:", ui.StyleId.none())
             for i in 0..std.num.min(shown.restarting.len(), NAMES_SHOWN) {
@@ -514,7 +511,7 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
 
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match move msg {
-        .CloseAsked => if shown.running == 0 { out.cmds.quit() } else {
+        .CloseAsked => if !shown.busy { out.cmds.quit() } else {
             s.closing = true
             // Nothing in the window was pressed for it, so the focus is somewhere behind it.
             out.cmds.focus(ui.key("layers").child("questions-over").child("close").child("panel").child("buttons").child("keep"))

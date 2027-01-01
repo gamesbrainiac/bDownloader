@@ -44,6 +44,7 @@ fn show_window(
     let window: u64 = 0
     let image = ui.ImageId.none()
     let pictures: Vec<bd.window.Picture> = []
+    let to_speak: Vec<str> = []
     // What the clipboard had when it was last read. It is read only if the user has turned that on, and then as often as
     // bd.control wakes the window, which is once a second.
     let watching = false
@@ -116,6 +117,7 @@ fn show_window(
                             for m in move bd.window.desktop.pasted(ui.engine.host_clipboard_read(window)) { cmds.send(move m) }
                         },
                         .LoadPicture { picture } => pictures.push(move picture),
+                        .Speak { words } => to_speak.push(words),
                         // The part has served these.
                         .OpenPage { .. } | .OpenFolder { .. } | .Choose { .. } => {},
                     },
@@ -129,6 +131,10 @@ fn show_window(
         if frame != state.frame {
             state.frame = frame
             r.invalidate(.Main)
+        }
+        for words in move std.mem.take(mut to_speak) {
+            // False where no screen reader can be reached.
+            let _ = r.with_window(.Main) { mut sh => { let _ = sh.a11y_announce(words, true) } }
         }
         for picture in move std.mem.take(mut pictures) {
             let _ = r.with_window(.Main) { mut sh =>

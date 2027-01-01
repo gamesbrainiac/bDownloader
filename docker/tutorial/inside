@@ -62,7 +62,6 @@ click() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep 0.5; }
 picture() { import -window "$win" "/out/$1.png"; }
 data=$HOME/.local/share/bdownloader
 picture start
-click 129 546 # Do not allow web pages
 click 340 22  # Plugins
 click 60 67   # Add a plugin
 xdotool type --delay 20 "$plugin"

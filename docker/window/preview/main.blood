@@ -60,6 +60,7 @@ fn run(
     let summary = ""
     let image = ui.ImageId.none()
     let pictures: Vec<bd.window.Picture> = []
+    let to_speak: Vec<str> = []
     let watch = bd.window.desktop.Watch.new()
     let message = ""
     let close_asked = !closing
@@ -108,6 +109,7 @@ fn run(
                             for m in move bd.window.desktop.pasted(ui.engine.host_clipboard_read(window)) { cmds.send(move m) }
                         },
                         .LoadPicture { picture } => pictures.push(move picture),
+                        .Speak { words } => to_speak.push(words),
                         // The part has served these.
                         .OpenPage { .. } | .OpenFolder { .. } | .Choose { .. } => {},
                     },
@@ -129,6 +131,10 @@ fn run(
         if frame != state.frame {
             state.frame = frame
             r.invalidate(.Main)
+        }
+        for words in move std.mem.take(mut to_speak) {
+            // False where no screen reader can be reached.
+            let _ = r.with_window(.Main) { mut sh => { let _ = sh.a11y_announce(words, true) } }
         }
         for picture in move std.mem.take(mut pictures) {
             let _ = r.with_window(.Main) { mut sh =>

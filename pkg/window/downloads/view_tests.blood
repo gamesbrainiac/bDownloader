@@ -362,6 +362,20 @@ test "the picked row says why it stopped and what to do, and the rows stay where
     assert w.says("camera.pdf: $words")
 }
 
+fn to_speak(w: bd.window.TestWindow) -> Vec<str> { [words.clone() for ask in w.desktop if ask is .Speak { words }] }
+
+test "a screen reader says the explanation when the user picks the row, and not again while it stays picked" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.sample("downloads"))
+    click(mut w, "beach.mkv")?
+    assert to_speak(w).is_empty()
+    click(mut w, "camera.pdf")?
+    let words = "The file is not on the server any more. Look for a new link on the page it came from."
+    assert to_speak(w) == [words.clone()]
+    click(mut w, "camera.pdf")?
+    w.pass(3_000)
+    assert to_speak(w) == [words.clone()]
+}
+
 test "an explanation with the longest name before it is not cut" {
     let engine = bd.window.StandIn.new()
     let ids = engine.put("one", ["https://files.test/WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.bin"])
