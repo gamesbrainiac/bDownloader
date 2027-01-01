@@ -14,7 +14,7 @@
 - [ ] 2.3 [model:sonnet] [after:2.2] Add resume and validators. Cover "Resume"; verify: those scenarios pass
 - [ ] 2.4 [model:sonnet] [after:2.3] Add retries and waits. Cover "Retries"; verify: those scenarios pass with a fixed clock
 - [x] 2.5 [model:sonnet] [after:1.1] Choose file names in their own module. Cover "Safe names and places"; verify: those scenarios pass, and a property test shows that no name leaves the folder
-- [ ] 2.6 [model:haiku] [after:2.1] Check checksums (MD5, SHA-1, SHA-256) as a stream. Cover "Checksums"; verify: those scenarios pass
+- [ ] 2.6 [model:haiku] [after:2.1] Check checksums (SHA-1, SHA-256) as a stream, and say so when one is MD5, which Blood cannot stream. Cover "Checksums"; verify: those scenarios pass
 
 ## 3. Backends
 

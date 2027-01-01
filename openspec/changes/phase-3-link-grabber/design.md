@@ -17,6 +17,12 @@ We do not run `jk`. We accept only a function that returns one literal string, w
 
 **Security.** Any web page can send requests to this port. So links only ever go to the grabber and wait for the user, the page is named, request size is limited, and the `Host` header must be local, which stops DNS rebinding. Pages can learn that the app is running. That is part of the protocol, so the user can turn Click'n'Load off.
 
+Links from a page are always `Source.Page`, never `.User`, also when the request names no sender. The page is
+taken from the request's `Origin`, then `Referer`, which the browser sets; the form's `source` is text that the page
+chose, so it is only shown, marked as the page's own words. Without either header the page is "unknown page". The
+grabber keeps the links of each page in packages of their own, so that a page cannot put links into a package that
+the user starts.
+
 ## Watch folder
 Reads `.crawljob` files in both forms, properties and JSON. A file is read after its size has been stable for 2 seconds, then moved to `added/`. Fields we do not support are listed for the user, not ignored silently.
 
