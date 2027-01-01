@@ -14,12 +14,12 @@ pub fn download_halfway(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("its speed", w.window.engine.speeds().lookup(ids[0]) ?? 0, 10 * 1048576)?
 }
 
-/// @when the view is shown
-pub fn view_is_shown(mut w: World) fails { bd.window.NotShown } {
+/// @when the user opens the downloads
+pub fn user_opens_the_downloads(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Downloads, button")?
 }
 
-/// @then it has 50%, 10 MiB\/s and 5 seconds left
+/// @then the download's row has 50%, 10 MiB\/s and 5 seconds left
 pub fn shows_progress_speed_and_time(mut w: World) fails { haemo.Mismatch } {
     let row = w.window.around("film.mkv")
     haemo.is_true("the row of film.mkv has 50%", row.contains("50%, text"))?
@@ -40,8 +40,10 @@ pub fn package_with_one_and_a_half(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("the bytes of the second", all[1].progress.total(), 50 * 1048576)?
 }
 
-/// @when it is closed
-pub fn package_is_closed(mut w: World) fails { haemo.Mismatch } {
+/// A click picks the row of the package, and the left arrow key closes what is picked.
+///
+/// @when the user closes the package
+pub fn user_closes_the_package(mut w: World) fails { haemo.Mismatch } {
     let name = haemo.some("the row of the package", w.window.place("Films, text"))?
     w.window.input([
         .Down { x: name.x + 2.0, y: name.y + 2.0 },
@@ -70,8 +72,9 @@ pub fn row_shows_reason_and_retry(mut w: World) fails { haemo.Mismatch } {
     haemo.contains("the row of film.mkv", row, "Try again film.mkv, button")?
 }
 
-/// @given a list without downloads
-pub fn list_without_downloads(mut w: World) fails { haemo.Mismatch } {
+/// @given an app without downloads
+pub fn app_without_downloads(mut w: World) fails { haemo.Mismatch } {
+    w.window = bd.window.TestWindow.open(bd.window.StandIn.new())
     haemo.equal("the downloads", w.window.engine.downloads().len(), 0)?
 }
 

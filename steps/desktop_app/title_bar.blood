@@ -30,7 +30,9 @@ pub fn dragging_moves(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the desktop is asked to move the window", w.window.desktop == [.Bar { act: .Move }])?
 }
 
-/// @then it has only the desktop's bar
+/// Our title bar has the app's name and these buttons. The desktop's bar is not a part of the window.
+///
+/// @then the window draws no title bar of its own
 pub fn has_only_the_desktops_bar(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the window is drawn", w.window.says("Downloads, button"))?
     for part in ["bDownloader, text", "Minimise, button", "Maximise, button", "Restore, button", "Close, button"] {

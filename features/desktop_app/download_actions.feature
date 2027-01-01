@@ -36,7 +36,7 @@ Feature: Downloads view
 
   Scenario: Nothing to clear
     Given a list without finished downloads
-    When the view is shown
+    When the user opens the downloads
     Then it has no button to clear finished ones
 
   Scenario: Open the folder

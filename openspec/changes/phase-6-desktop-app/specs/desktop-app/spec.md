@@ -5,12 +5,12 @@ The app SHALL show packages and files with their progress, speed, time left and 
 
 #### Scenario: Running download
 - **GIVEN** a download at 50 of 100 MiB with 10 MiB per second
-- **WHEN** the view is shown
-- **THEN** it has 50%, 10 MiB/s and 5 seconds left
+- **WHEN** the user opens the downloads
+- **THEN** the download's row has 50%, 10 MiB/s and 5 seconds left
 
 #### Scenario: Package sums up its files
 - **GIVEN** a package with one finished file and one at half, both of 100 MiB
-- **WHEN** it is closed
+- **WHEN** the user closes the package
 - **THEN** its row shows 75%
 
 #### Scenario: Failed download
@@ -18,8 +18,8 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **THEN** its row shows the reason and offers to try again
 
 #### Scenario: Empty list
-- **GIVEN** a list without downloads
-- **WHEN** the view is shown
+- **GIVEN** an app without downloads
+- **WHEN** the user opens the downloads
 - **THEN** it says how to add the first link
 
 #### Scenario: Long list
@@ -62,7 +62,7 @@ The app SHALL show packages and files with their progress, speed, time left and 
 
 #### Scenario: Nothing to clear
 - **GIVEN** a list without finished downloads
-- **WHEN** the view is shown
+- **WHEN** the user opens the downloads
 - **THEN** it has no button to clear finished ones
 
 #### Scenario: Open the folder
@@ -92,7 +92,7 @@ The window SHALL always have a title bar with which the user can move, maximise,
 #### Scenario: Desktop that draws a title bar
 - **GIVEN** a Wayland desktop that does not leave the title bar to the app
 - **WHEN** the window opens
-- **THEN** it has only the desktop's bar
+- **THEN** the window draws no title bar of its own
 
 ### Requirement: Adding links
 The user SHALL be able to add links by pasting them anywhere or through a dialog.

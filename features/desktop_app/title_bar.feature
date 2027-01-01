@@ -10,4 +10,4 @@ Feature: Title bar
   Scenario: Desktop that draws a title bar
     Given a Wayland desktop that does not leave the title bar to the app
     When the window opens
-    Then it has only the desktop's bar
+    Then the window draws no title bar of its own

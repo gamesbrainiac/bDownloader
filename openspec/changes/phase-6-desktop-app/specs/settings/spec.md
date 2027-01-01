@@ -6,7 +6,7 @@ The user SHALL be able to change folders, limits, speed, proxy, file name rules,
 #### Scenario: Change applies at once
 - **GIVEN** an app with 3 running and 3 waiting downloads
 - **WHEN** the user changes the limit for downloads at once from 3 to 5
-- **THEN** two more waiting downloads start
+- **THEN** 5 downloads run, and 1 waits
 
 #### Scenario: Value out of range
 - **WHEN** the user enters 0 for downloads at once

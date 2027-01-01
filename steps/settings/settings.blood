@@ -43,7 +43,7 @@ pub fn user_changes_the_limit(mut w: World) fails { bd.window.NotShown } {
     w.window.key(.Enter)
 }
 
-/// @then two more waiting downloads start
+/// @then 5 downloads run, and 1 waits
 pub fn two_more_start(mut w: World) fails { haemo.Mismatch } {
     let (running, waiting) = running_and_waiting(w)
     haemo.equal("downloads that run", running, 5)?

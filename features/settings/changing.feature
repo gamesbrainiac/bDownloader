@@ -4,7 +4,7 @@ Feature: Changing
   Scenario: Change applies at once
     Given an app with 3 running and 3 waiting downloads
     When the user changes the limit for downloads at once from 3 to 5
-    Then two more waiting downloads start
+    Then 5 downloads run, and 1 waits
 
   Scenario: Value out of range
     When the user enters 0 for downloads at once

@@ -147,8 +147,8 @@ priv fn case_37() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.list_without_finished(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:38", 0, "$e")
     }
-    // 39: When the view is shown
-    try { acceptance.steps.desktop_app.view_is_shown(mut w)? } catch {
+    // 39: When the user opens the downloads
+    try { acceptance.steps.desktop_app.user_opens_the_downloads(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:39", 1, "$e")
     }
     // 40: Then it has no button to clear finished ones

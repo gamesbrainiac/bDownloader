@@ -14,7 +14,7 @@ priv fn case_4() fails { haemo.StepFailure } {
     try { acceptance.steps.settings.user_changes_the_limit(mut w)? } catch {
         e => fail haemo.step_failure("features/settings/changing.feature:6", 1, "$e")
     }
-    // 7: Then two more waiting downloads start
+    // 7: Then 5 downloads run, and 1 waits
     try { acceptance.steps.settings.two_more_start(mut w)? } catch {
         e => fail haemo.step_failure("features/settings/changing.feature:7", 2, "$e")
     }

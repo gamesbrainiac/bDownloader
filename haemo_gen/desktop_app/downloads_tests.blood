@@ -10,11 +10,11 @@ priv fn case_4() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.download_halfway(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:5", 0, "$e")
     }
-    // 6: When the view is shown
-    try { acceptance.steps.desktop_app.view_is_shown(mut w)? } catch {
+    // 6: When the user opens the downloads
+    try { acceptance.steps.desktop_app.user_opens_the_downloads(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:6", 1, "$e")
     }
-    // 7: Then it has 50%, 10 MiB/s and 5 seconds left
+    // 7: Then the download's row has 50%, 10 MiB/s and 5 seconds left
     try { acceptance.steps.desktop_app.shows_progress_speed_and_time(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:7", 2, "$e")
     }
@@ -31,8 +31,8 @@ priv fn case_9() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.package_with_one_and_a_half(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:10", 0, "$e")
     }
-    // 11: When it is closed
-    try { acceptance.steps.desktop_app.package_is_closed(mut w)? } catch {
+    // 11: When the user closes the package
+    try { acceptance.steps.desktop_app.user_closes_the_package(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:11", 1, "$e")
     }
     // 12: Then its row shows 75%
@@ -63,12 +63,12 @@ test "Downloads view > Failed download" {
 
 priv fn case_18() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 19: Given a list without downloads
-    try { acceptance.steps.desktop_app.list_without_downloads(mut w)? } catch {
+    // 19: Given an app without downloads
+    try { acceptance.steps.desktop_app.app_without_downloads(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:19", 0, "$e")
     }
-    // 20: When the view is shown
-    try { acceptance.steps.desktop_app.view_is_shown(mut w)? } catch {
+    // 20: When the user opens the downloads
+    try { acceptance.steps.desktop_app.user_opens_the_downloads(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:20", 1, "$e")
     }
     // 21: Then it says how to add the first link

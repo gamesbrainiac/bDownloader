@@ -8,13 +8,13 @@
 
 ## 2. Views
 
-- [ ] 2.1 [model:sonnet] [after:1.2] Write the downloads view. Cover "Downloads view"; verify: those scenarios pass
-- [ ] 2.2 [model:sonnet] [after:1.2] Write the link grabber view and add dialog. Cover "Adding links"; verify: those scenarios pass
-- [ ] 2.3 [model:sonnet] [after:1.2] Write the accounts view with the notice for services; verify: tests add, check and remove an account
-- [ ] 2.4 [model:sonnet] [after:1.2] Write the settings view. Cover "Settings" and "Private defaults"; verify: those scenarios pass
-- [ ] 2.5 [model:sonnet] [after:1.2] Write the privacy view. Cover "Privacy view"; verify: those scenarios pass
-- [ ] 2.6 [model:sonnet] [after:1.2] Write the questions. Cover "Questions"; verify: those scenarios pass
-- [ ] 2.7 [model:sonnet] [after:1.2] Write the import view; verify: tests go from folder to preview to result
+- [x] 2.1 [model:sonnet] [after:1.2] Write the downloads view. Cover "Downloads view"; verify: those scenarios pass
+- [x] 2.2 [model:sonnet] [after:1.2] Write the link grabber view and add dialog. Cover "Adding links"; verify: those scenarios pass
+- [x] 2.3 [model:sonnet] [after:1.2] Write the accounts view with the notice for services; verify: tests add, check and remove an account
+- [x] 2.4 [model:sonnet] [after:1.2] Write the settings view. Cover "Settings" and "Private defaults"; verify: those scenarios pass
+- [x] 2.5 [model:sonnet] [after:1.2] Write the privacy view. Cover "Privacy view"; verify: those scenarios pass
+- [x] 2.6 [model:sonnet] [after:1.2] Write the questions. Cover "Questions"; verify: those scenarios pass
+- [x] 2.7 [model:sonnet] [after:1.2] Write the import view; verify: tests go from folder to preview to result
 
 ## 3. System
 
