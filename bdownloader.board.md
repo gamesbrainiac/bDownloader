@@ -15,6 +15,11 @@ agents:
   sonnet-4: { model: sonnet, role: features }
   sonnet-5: { model: sonnet, role: features }
   opus-3: { model: opus, role: hard parts }
+  sonnet-6: { model: sonnet, role: features }
+  sonnet-7: { model: sonnet, role: features }
+  sonnet-8: { model: sonnet, role: features }
+  sonnet-9: { model: sonnet, role: features }
+  sonnet-10: { model: sonnet, role: features }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -92,10 +97,10 @@ Log:
 ### P1F-202 Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half…
 status: doing
 agent: opus-2
-lease: 2027-01-01T14:20:02Z
+lease: 2027-01-01T14:28:44Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:35:02Z
+updated: 2027-01-01T13:43:44Z
 x-model: opus
 x-openspec: phase-1-foundation#2.2
 
@@ -105,14 +110,15 @@ verify: the snippet passes under AddressSanitizer
 
 Log:
 - 2027-01-01T13:35:02Z opus-2: claimed
+- 2027-01-01T13:43:44Z opus-2: heartbeat
 
 ### P1F-203 Spike the native UI in Docker: what Linux needs, whether a window opens under…
 status: doing
 agent: opus-3
-lease: 2027-01-01T14:27:20Z
+lease: 2027-01-01T14:29:20Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:42:20Z
+updated: 2027-01-01T13:44:20Z
 x-model: opus
 x-openspec: phase-1-foundation#2.3
 
@@ -123,6 +129,7 @@ verify: a screenshot and a headless test from the container
 Log:
 - 2027-01-01T13:35:04Z opus-3: claimed
 - 2027-01-01T13:42:20Z opus-3: heartbeat
+- 2027-01-01T13:44:20Z opus-3: heartbeat
 
 ### P1F-204 Spike plugin isolation: show that a `caps: []` package cannot reach files…
 status: done
@@ -241,14 +248,18 @@ Log:
 
 ### P1F-401 Write `bd.consent`: consent records, versions of their text, and the request…
 status: ready
-depends: P1F-103, P1F-301, P1F-303
+depends: P1F-101, P1F-301, P1F-303
 group: phase-1-foundation
+updated: 2027-01-01T13:45:03Z
 x-model: sonnet
 x-openspec: phase-1-foundation#4.1
 
 Write `bd.consent`: consent records, versions of their text, and the request gate. Cover "Explicit consent" and "Every request has a reason" as features
 
 verify: `haemo test --suite privacy` passes, and every step scores above 0.7
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P1F-402 Write log redaction and data deletion in `bd.consent`
 status: ready
@@ -263,14 +274,18 @@ verify: `haemo test --suite privacy` passes
 
 ### P1F-403 Write the container test that runs a program in a network where a recorder…
 status: ready
-depends: P1F-401
+depends: P1F-102
 group: phase-1-foundation
+updated: 2027-01-01T13:45:03Z
 x-model: sonnet
 x-openspec: phase-1-foundation#4.3
 
 Write the container test that runs a program in a network where a recorder answers every name. Cover "Nothing is collected by default" with a stand-in program until the app exists
 
 verify: the test fails for a program that makes one request
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P1F-501 Add every check to `scripts/verify`, join the findings in `docs/findings.md`…
 status: ready
@@ -285,8 +300,9 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 ### P2E-101 Define links, packages, download states and their allowed changes in `pkg/model`
 status: ready
-depends: P1F-501
+depends: P1F-101
 group: phase-2-engine
+updated: 2027-01-01T13:45:03Z
 x-model: sonnet
 x-openspec: phase-2-engine#1.1
 
@@ -294,16 +310,23 @@ Define links, packages, download states and their allowed changes in `pkg/model`
 
 verify: unit tests cover each allowed change and refuse the others
 
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+
 ### P2E-102 Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost`…
 status: ready
-depends: P1F-501
+depends: P1F-101
 group: phase-2-engine
+updated: 2027-01-01T13:45:03Z
 x-model: haiku
 x-openspec: phase-2-engine#1.2
 
 Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost` with their `caps`, and the suites `transfers`, `queue` and `saved-state` with an empty World each
 
 verify: `scripts/verify` exits 0
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P2E-103 Build the fake host: deterministic files, ranges, validators, and each fault…
 status: ready
@@ -494,14 +517,18 @@ verify: in the container, 50 downloads survive 20 random kills and every file is
 
 ### P2E-602 Close the phase
 status: ready
-depends: P2E-502, P2E-601
+depends: P2E-502, P2E-601, P1F-501
 group: phase-2-engine
+updated: 2027-01-01T13:45:03Z
 x-model: sonnet
 x-openspec: phase-2-engine#6.2
 
 Close the phase
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P3LG-101 Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and…
 status: ready
@@ -516,14 +543,18 @@ verify: `scripts/verify` exits 0
 
 ### P3LG-102 Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public…
 status: ready
-depends: P1F-501
+depends: P1F-101
 group: phase-3-link-grabber
+updated: 2027-01-01T13:45:03Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#1.2
 
 Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public descriptions only, with a source for each claim. Note what could not be confirmed
 
 verify: every scenario of both specs is backed by a source or marked for the owner
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P3LG-201 Find, clean up and compare links
 status: ready
@@ -648,14 +679,18 @@ verify: `scripts/verify` exits 0
 
 ### P4AP-102 Read the official API documentation of Real-Debrid, TorBox and Premiumize, and…
 status: ready
-depends: P1F-501
+depends: P1F-101
 group: phase-4-accounts-plugins
+updated: 2027-01-01T13:45:03Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#1.2
 
 Read the official API documentation of Real-Debrid, TorBox and Premiumize, and record sign-in, supported hosts, link requests, errors and limits in `docs/protocols/`. Check each service's terms for use by third-party apps
 
 verify: every claim links to an official page, and open points are listed for the owner
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P4AP-103 Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin…
 status: ready
@@ -681,14 +716,18 @@ verify: those scenarios pass
 
 ### P4AP-202 Run plugins within their limits
 status: ready
-depends: P4AP-201
+depends: P4AP-201, P4AP-205
 group: phase-4-accounts-plugins
+updated: 2027-01-01T13:45:03Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#2.2
 
 Run plugins within their limits. Cover "Limited plugins"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P4AP-203 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
 status: ready

@@ -2,6 +2,8 @@ Package {
     name: "acceptance"
     caps: []
     test_caps: [.Fs]
+    // This package is at the root, so it would also load sources that are only test data or examples.
+    unloaded: ["tools/*"]
     deps: [
         Dep {
             name: "haemo"
@@ -12,5 +14,7 @@ Package {
             }
             caps: []
         }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.model", caps: [] }
     ]
 }
