@@ -17,13 +17,14 @@ fn show_window(
     woken: std.os.Fd,
     signals: std.sys.SignalWatcher,
     inbox: std.sync.Channel<bd.control.Event>,
-    outside: std.sync.Channel<str>,
+    outside: std.sync.Channel<bd.control.Outside>,
     snapshots: std.sync.Channel<bd.window.Snapshot>,
 ) -> bool needs { ui.WindowHost, ui.WaylandHost, ui.desktop.Host, bd.window.desktop.System, std.sys.Net, std.sys.Signals } {
     let r = ui.app.Runner.open<Win, bd.window.Msg>()
     defer r.close()
     let state = bd.window.State.new()
     state.dialogs = bd.window.desktop.has_dialogs()
+    state.notifications = bd.window.desktop.has_notifications()
     let watch = bd.window.desktop.Watch.new()
     let wake_fd = woken.borrow().raw_fd()
     let signal_fd: Option<i32> = if std.sys.Signals.poll_fd(signals) is .Some(fd) { .Some(fd.raw_fd()) } else { .None }
@@ -33,6 +34,7 @@ fn show_window(
     // What the clipboard had when it was last read. It is read only if the user has turned that on, and then as often as
     // bd.control wakes the window, which is once a second.
     let watching = false
+    let names = false
     let copied: Option<str> = .None
     while r.next(
         mut state,
@@ -48,21 +50,31 @@ fn show_window(
             if msg is .Woken {
                 quiet(woken)
                 while snapshots.try_recv() is .Ok(snapshot) {
-                    if snapshot.settings is .Some(now) { watching = now.values.clipboard_watching }
-                    // False: a notification can be read on a locked screen. The setting for names is not there yet.
-                    for m in move bd.window.desktop.notify(watch.see(snapshot).view_of(), false) { cmds.send(move m) }
+                    if snapshot.settings is .Some(now) {
+                        watching = now.values.clipboard_watching
+                        names = now.values.notification_names
+                    }
+                    for m in move bd.window.desktop.notify(watch.see(snapshot).view_of(), names) { cmds.send(move m) }
                     s.arrive(move snapshot)
                 }
-                // Folders that bd.control allows.
-                while outside.try_recv() is .Ok(path) {
-                    if bd.window.desktop.serve(.OpenFolder { path }) is .Send { msgs } { for m in msgs { cmds.send(m.clone()) } }
+                while outside.try_recv() is .Ok(ask) {
+                    match move ask {
+                        .Say { text } => cmds.send(.Say { text }),
+                        // bd.control allows it.
+                        .OpenFolder { path } => if bd.window.desktop.serve(.OpenFolder { path }) is .Send { msgs } {
+                            for m in msgs { cmds.send(m.clone()) }
+                        },
+                    }
                 }
                 for m in move bd.window.desktop.ended() { cmds.send(move m) }
                 for m in move bd.window.desktop.clicked() { cmds.send(move m) }
-                if !watching { copied = .None } else if ui.engine.host_clipboard_read(window) is .Some(text) {
+                if !watching { copied = .None } else {
+                    let text = ui.engine.host_clipboard_read(window) ?? ""
                     // What was copied before the user turned it on is not taken.
-                    if copied is .Some(before) && before != text { let _ = inbox.send(.Copied { text: text.clone() }) }
-                    copied = .Some(text)
+                    if copied is .Some(before) && before != text && !text.is_empty() {
+                        let _ = inbox.send(.Copied { text: text.clone() })
+                    }
+                    if copied.is_none() || !text.is_empty() { copied = .Some(text) }
                 }
                 let asked: Option<std.sys.Signal> = std.sys.Signals.try_recv(signals) ?? .None
                 // The system or the user's terminal ends the app, so nobody is asked.

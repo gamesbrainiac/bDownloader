@@ -151,8 +151,7 @@ enum Format {
 
 /// The format, and the name of the archive without its ending.
 fn format_of(archive: str) -> Option<(Format, str)> {
-    let parts = archive.split("/")
-    let name = parts.get(parts.len() - 1) catch { std.NotFound { .. } => return .None }
+    let name = std.path.file_name_in(std.path.host_flavor(), archive) catch { std.NotFound { .. } => return .None }
     let lower = std.text.ascii_lower_str(name)
     // Longer endings first: `.tar.gz` is also `.gz`.
     let endings: Vec<(str, Format)> = [

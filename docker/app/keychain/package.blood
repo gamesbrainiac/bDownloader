@@ -1,0 +1,10 @@
+Package {
+    name: "bd.keychaintest"
+    entry: "bd.keychaintest.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "bd.control", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "ui.desktop", caps: [], allow_ffi: true }
+    ]
+}

@@ -37,6 +37,24 @@
 
 **Untested:** `bd.accounts`, `bd.extract`, `bd.grabber`, `bd.importer` and `bd.secrets` were still empty in that commit, and `bd.plugin` had no tests. Another run has to cover them.
 
+## Our own parts for Windows (task 1.13)
+Written after that run. **No Windows has run them yet.** They were tried in Wine 9 on Linux, built with MinGW's libraries in the place of Microsoft's, which shows that the code works but not that Windows does the same.
+
+| Part | What it does | Tried |
+|---|---|---|
+| Credentials | `bd.windows.SealedStore`: one file for each account, encrypted by DPAPI with the account's name mixed in. `bd.secrets.Place.of(.Windows)` is now the system's store. | Wine |
+| Command line to app | `bd.windows.Pipe` and `listen`: a named pipe with the user's SID and the folder's hash in its name. Only this user may open it, and the command checks the pipe's owner before it sends anything. | Wine, eight commands at once. The check of the owner with a second user: not tried. |
+| Files in use | `bd.windows.PatientDisk` tries a rename or deletion again for 2 seconds if Windows says "access denied". It holds its thread, so never use it in the window's task. | Wine: saved after 0.9 s, and refused after 2.5 s |
+| Workers | Started directly, without `/bin/sh`, and with an empty environment. Their memory limit is the one that `bd.worker.serve` sets itself. | Wine: answers, hangs, too much memory |
+| Plugin files | None of the engine is in the program. Opening one says that plugin files do not work on Windows yet. | Wine |
+| libcurl | `shim.c` no longer needs `pthread.h`. On Windows a transfer waits inside curl, 50 ms at a time, and holds a thread of the pool meanwhile. | The shim's Windows code: compiled only, with MinGW. The waiting: all tests of `scripts/net-test` on Linux |
+| 7-Zip | Only from `Program Files` or `Program Files (x86)`, where its installer puts it, and not from the `PATH` | Only what the app says without it |
+| Names in archives | Reserved names, `a:b`, the characters `<>"?*` and a pipe, and a dot or space at the end are refused, as what Windows cannot keep | Wine |
+| The data folder | The claim, a second start, and its name in other letter case | Wine |
+| Deleting all app data | **Open:** the app keeps its own claim open until the end. Blood asks Windows to remove an open file's name at once, which Windows 10 1809 and later can do on NTFS. Wine cannot, and there the last folder stays. | The trial asks it |
+
+Still missing: the program `bdownloader-cli.exe`, the app's layers that put these parts together, and "experimental" in the window's title.
+
 ## libcurl
 | | |
 |---|---|
@@ -50,14 +68,15 @@
 On Windows, the run built it with AWS-LC and with Windows' own TLS (Schannel). Both downloaded over TLS 1.2, with Windows' own certificates, and refused a certificate for another name. So AWS-LC can stay the only TLS library on every platform.
 
 ## Run it again
-Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at the latest. The run's summary has the report, and the artifact `windows-trial` also has the pictures and logs, for 5 days.
+Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at the latest. The report is at the end of the log and in the run's summary, and the artifact `windows-trial` also has the pictures and logs, for 5 days.
 
 | Part | Questions |
 |---|---|
 | `install` | Does Blood install and start? Which Clang and graphics does the runner have? |
+| `parts` | Our own packages as the app uses them: credentials, also copied to another user, the pipe, saving while another program has the file open, the claim of the data folder, names, long paths, archives with and without 7-Zip, workers, and deleting all app data. |
 | `programs` | File locks, renames, long and odd file names, who can open a private file. Starting, limiting and killing a worker, also when the app itself is killed. The pipe and the encrypted credentials, each also tried by a second user. HTTPS with Blood's client. |
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
-| `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? |
+| `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? |
 
 Each program's size and the DLLs it needs are in the report too. A question that fails does not stop the others. "Unknown" in the report means that the test itself failed.

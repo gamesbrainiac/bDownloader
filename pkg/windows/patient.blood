@@ -1,0 +1,33 @@
+namespace bd.windows
+
+/// How long to go on trying, in all.
+const PATIENCE_MS: u64 = 2_000
+
+/// The disk, for Windows: a file that another program holds cannot be renamed, replaced or deleted there, and virus
+/// scanners and backups hold new files for a moment. Blood gives up after about 75 ms. This goes on for 2 seconds, and
+/// waits longer each time.
+///
+/// So never use it in the window's own task.
+pub layer PatientDisk: std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { patiently { => try std.sys.Fs.rename(from, to) }? }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        patiently { => try std.sys.Fs.rename_os(from, to) }?
+    }
+    fn remove(path: str) fails { std.sys.IoError } { patiently { => try std.sys.Fs.remove(path) }? }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } { patiently { => try std.sys.Fs.remove_os(path) }? }
+    ..
+}
+
+/// Tries again while the system says "permission denied", which is also its answer for a file that is held.
+fn patiently(act: || -> Result<(), std.sys.IoError>) needs { std.sys.Clock } fails { std.sys.IoError } {
+    let pause: u64 = 20
+    let waited: u64 = 0
+    loop {
+        let done: Result<(), std.sys.IoError> = act()
+        let .Err(e) = done else { return }
+        if e.kind != .Denied || waited >= PATIENCE_MS || std.tasks.scope_cancelled() { fail e.clone() }
+        pause = std.num.min(pause * 2, PATIENCE_MS - waited)
+        std.time.sleep(std.time.millis(pause.to_i64()))
+        waited += pause
+    }
+}

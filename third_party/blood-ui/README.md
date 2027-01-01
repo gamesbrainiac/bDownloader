@@ -1,6 +1,6 @@
 # Blood's `ui` with a title bar for Wayland
 
-Blood 0.0.30 asks a Wayland desktop to draw the title bar and ignores the answer. GNOME and Weston draw none, so the window cannot be moved or closed. `titlebar.patch` makes the host report that, and adds the requests that a bar drawn by the app needs. Why it is done this way: [docs/findings/ui/titlebar.md](../../docs/findings/ui/titlebar.md).
+Blood 0.0.30 asks a Wayland desktop to draw the title bar and ignores the answer. GNOME and Weston draw none, so the window cannot be moved or closed. `titlebar.patch` makes the host report that, and adds the requests that a bar drawn by the app needs. It also marks the two Keychain services as `shareable`, because several of our tasks use them. Their C code keeps no state. Why it is done this way: [docs/findings/ui/titlebar.md](../../docs/findings/ui/titlebar.md).
 
 | File | |
 |---|---|

@@ -126,6 +126,10 @@ test "names that leave the folder are refused" {
             assert safe_path(name).is_none()
         }
         assert safe_path("./a//b/") == .Some("a/b")
+        // What Windows would keep under another name, or not as a file.
+        for name in ["NUL", "a/con.txt", "a./b", "a ", "ab:c", "what?", "COM1.zip"] {
+            assert safe_path_on(.Windows, name).is_none() && safe_path_on(.Linux, name) == .Some(name.clone())
+        }
         for name in ["../a", "/abs", "a/../../b", "C:\\x"] {
             refused_and_clean(run("x.zip", zip_of([name.clone()])?)?)?
             refused_and_clean(run("x.tar", tar_of([file(name, "harm")])?)?)?

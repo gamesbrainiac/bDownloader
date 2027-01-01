@@ -59,7 +59,7 @@ fn Control.show_choices(c: Control, mut snapshot: bd.window.Snapshot) needs { Wa
     let stored = proxy_password_stored()
     std.sync.Shared.with_mutex(gate) { mut g =>
         if c.changed.settings { snapshot.settings = .Some(bd.window.settings.Shown.of(c.settings.values(), g, stored, c.refused.view_of())) }
-        if c.changed.privacy { snapshot.privacy = .Some(bd.window.privacy.Shown.of(g, .None)) }
+        if c.changed.privacy { snapshot.privacy = .Some(bd.window.privacy.Shown.of(g, .None, c.check)) }
     }
 }
 

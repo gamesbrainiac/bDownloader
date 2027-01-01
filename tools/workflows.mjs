@@ -355,7 +355,7 @@ export function checkPages(file, text) {
 // benchmark.yml has the same rules, and more time.
 const TRIALS = {
   'windows-trial.yml': { runner: 'windows-2025', maxMinutes: 60, maxDays: 5 },
-  'macos-trial.yml': { runner: 'macos-15', maxMinutes: 60, maxDays: 5 },
+  'macos-trial.yml': { runner: 'macos-15', maxMinutes: 80, maxDays: 5 },
   'benchmark.yml': { runner: 'ubuntu-24.04', maxMinutes: 350, maxDays: 14 },
 };
 

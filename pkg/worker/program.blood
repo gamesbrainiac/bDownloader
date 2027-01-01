@@ -8,7 +8,7 @@ namespace bd.worker
 pub struct WorkerCommand {
     pub program: str
     pub args: Vec<str>
-    /// The most address space that it may have, in bytes. macOS cannot set this limit: there [[serve]] and the engine
+    /// The most address space that it may have, in bytes. macOS and Windows cannot set this limit: there [[serve]] and the engine
     /// of plugin files keep to their own.
     pub memory: u64
 }
@@ -67,6 +67,16 @@ pub layer Programs.Live: Programs needs { std.sys.Process } {
     defer stop_children(move children)
 
     fn start(command: WorkerCommand) -> Program fails { std.sys.IoError } {
+        let options = std.sys.SpawnOptions.piped()
+        // What a crash prints can hold parts of a page, so nobody reads it.
+        options.stderr = .Null
+        if std.os.target() is .Windows {
+            // There is no shell to set a limit. New processes get only the pipes, and [[serve]] keeps to its own limit.
+            let direct = std.sys.command(command.program)
+            for arg in command.args { std.sys.arg(mut direct, arg) }
+            direct.env = .Some([])
+            return begun(children, std.sys.spawn_io(direct, options)?)
+        }
         let shell = std.sys.command("/bin/sh")
         std.sys.arg(mut shell, "-c")
         std.sys.arg(mut shell, if std.os.target() is .MacOs { ON_MACOS } else { "ulimit -v \"$1\" || exit 1; shift; exec \"$@\"" })
@@ -75,14 +85,7 @@ pub layer Programs.Live: Programs needs { std.sys.Process } {
         std.sys.arg(mut shell, command.program)
         for arg in command.args { std.sys.arg(mut shell, arg) }
         shell.env = .Some([])
-        let options = std.sys.SpawnOptions.piped()
-        // What a crash prints can hold parts of a page, so nobody reads it.
-        options.stderr = .Null
-        let child = std.sys.spawn_io(shell, options)?
-        let program = Program.new()
-        let id = program.id
-        std.sync.Mutex.with(children, |mut c: Children| { c.put(id, move child) })
-        program
+        begun(children, std.sys.spawn_io(shell, options)?)
     }
 
     // Each takes the process out of the list while it waits, so that the others can go on.
@@ -122,6 +125,14 @@ pub layer Programs.Live: Programs needs { std.sys.Process } {
 const ON_MACOS: str = "shift; for f in /dev/fd/*; do f=$${f##*/}; case $$f in 0|1|2) ;; *[!0-9]*) exit 1 ;; *) eval \"exec $$f>&-\" ;; esac; done; exec \"$@\""
 
 fn not_here() -> std.sys.IoError { std.sys.IoError { kind: .Invalid, path: "worker" } }
+
+/// Keeps the new process.
+fn begun(children: std.sync.Mutex<Children>, move child: std.sys.IoChild) -> Program {
+    let program = Program.new()
+    let id = program.id
+    std.sync.Mutex.with(children, |mut c: Children| { c.put(id, move child) })
+    program
+}
 
 /// The running processes, by the id of their [[Program]].
 struct Children {

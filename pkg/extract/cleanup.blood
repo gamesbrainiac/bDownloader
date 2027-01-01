@@ -105,7 +105,7 @@ pub fn recover(
                 record(if whole { .Unpacked(plan.clone()) } else { .NotMoved(plan.clone()) })
             } else {
                 // Somebody deleted it. If its drive is not there, nobody knows.
-                std.sys.Fs.exists(std.path.parent(plan.staging) ?? "/")? && record(.NotMoved(plan.clone()))
+                std.sys.Fs.exists(std.path.parent_in(std.path.host_flavor(), plan.staging) ?? "/")? && record(.NotMoved(plan.clone()))
             }
         } catch { std.sys.IoError { .. } => false }
         if !settled { waiting.push(plan.staging.clone()) }
@@ -131,7 +131,7 @@ fn staging_parents(
     for package in packages { folders.push(folder_of(package, download_folder)) }
     let parents: Vec<str> = []
     for folder in folders {
-        for place in [folder.clone(), std.path.parent(folder) ?? ""] {
+        for place in [folder.clone(), std.path.parent_in(std.path.host_flavor(), folder) ?? ""] {
             if place != "" && !parents.contains(place) { parents.push(place.clone()) }
         }
     }

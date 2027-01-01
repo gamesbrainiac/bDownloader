@@ -1,3 +1,29 @@
+diff --git a/pkg/ui/desktop/cred.blood b/pkg/ui/desktop/cred.blood
+index cdc1f18f8e6279762a24c566f32a1f21131ea27a..5b4f9683f544a21dfa1f54263e35206d2a15c228 100644
+--- a/pkg/ui/desktop/cred.blood
++++ b/pkg/ui/desktop/cred.blood
+@@ -55,7 +55,7 @@ pub fn validate_credential_secret(secret: [u8]) fails { CredentialError } {
+ 
+ /// Capability-gated host service for storing and retrieving secret credentials by
+ /// `(service_name, account)` pair.
+-pub service CredentialHost {
++pub shareable service CredentialHost {
+     /// Retrieves the stored secret bytes for `(service_name, account)`, or fails with `NotFound`.
+     fn get(service_name: str, account: str) -> Vec<u8> fails { CredentialError }
+     /// Stores or replaces the secret bytes for `(service_name, account)`.
+diff --git a/pkg/ui/desktop/cred_darwin.blood b/pkg/ui/desktop/cred_darwin.blood
+index 3c97281745146807dea1fab2b5741487066cfb2e..39f34307b947fc6405d916b24463a9814b949fbd 100644
+--- a/pkg/ui/desktop/cred_darwin.blood
++++ b/pkg/ui/desktop/cred_darwin.blood
+@@ -18,7 +18,7 @@ priv const CRED_ERR_FAILED: i32 = -6i32
+ /// Low-level Darwin Keychain C ABI bindings backing `CredentialHost.Live`.
+ /// `@target(os: "macos")` covers every Darwin target (`os_tag() == 1`: macOS, iOS, simulators, Catalyst).
+ @target(os: "macos")
+-pub extern service KeychainSys {
++pub shareable extern service KeychainSys {
+     priv fn cred_get(
+         svc: [u8],
+         acct: [u8],
 diff --git a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
 index a200655092ec2036965d64c6f42ed6d97def3860..596318e7051809e47ba8acdd5b4cf7709ba3b211 100644
 --- a/pkg/ui/linux/shell_linux.h

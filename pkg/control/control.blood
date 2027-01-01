@@ -72,7 +72,9 @@ struct Control {
     import_reads: u64 = 0
     import_stage: bd.window.importing.Stage = .Folder { wrong: "" }
     import_preview: Option<bd.importer.Preview> = .None
-    last_update_ms: Option<i64> = .None
+    checks: Checks
+    /// The last check for a newer version, as the privacy view shows it.
+    check: bd.window.privacy.Check = .None
     next_update_look_ms: u64 = 0
     orders: Orders = Orders {}
     deleting: bool = false
@@ -88,23 +90,22 @@ struct Orders {
     web_links: Option<bd.model.WebLinks> = .None
     /// The proxy has to be worked out again. True if it is for the same host and user, so the password stays.
     proxy: Option<bool> = .None
-    /// Folders for the desktop to show.
-    open: Vec<str> = []
+    outside: Vec<Outside> = []
     jobs: Vec<Job> = []
     answers: Vec<Answer> = []
     unpack: Vec<UnpackJob> = []
     replies: Vec<LineReply> = []
 }
 
-/// Runs the app until [[Event.End]]. Then every transfer has ended and all is saved. Folders that the user wants to
-/// see go to `outside`, as full paths.
+/// Runs the app until [[Event.End]]. Then every transfer has ended and all is saved. What only the
+/// window can do goes to `outside`.
 ///
 /// `.Some` if the user has all data deleted: then every task has ended, and [[delete_all]] does it, outside the layers.
 pub fn run(
     start: Start,
     proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
     inbox: std.sync.Channel<Event>,
-    outside: std.sync.Channel<str>,
+    outside: std.sync.Channel<Outside>,
     snapshots: std.sync.Channel<bd.window.Snapshot>,
     replies: std.sync.Channel<LineReply>,
 ) -> Option<Leaving> needs {
@@ -112,14 +113,15 @@ pub fn run(
     bd.extract.SevenZip, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock,
     std.sys.Random, std.tasks.Tasks,
 } fails { std.sys.IoError, bd.store.Newer } {
-    let Start { places, settings, suggested, last_update_ms, notices, .. } = start.clone()
+    let Start { places, settings, suggested, checks, notices, .. } = start.clone()
     read_proxy_password(settings.values(), proxy)
     let folders = in_use(places, settings.values())
     let intake = bd.intake.Intake.open(places.state, folders.downloads, folders.watch, folders.unpack)?
     let c = Control {
         places, suggested, settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices, finished: Set.new(),
-        list_version: (0, 0), last_update_ms,
+        list_version: (0, 0), checks,
     }
+    if make_watch_folder(c.places, c.folders) is .Some(why) { c.tell(why) }
     for row in bd.runner.Runner.snapshot().rows { let _ = c.note_finished(row.download) }
     ask_again()
     run_tasks(mut c, proxy, inbox, outside, snapshots, replies)
@@ -145,7 +147,7 @@ fn run_tasks(
     mut c: Control,
     proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
     inbox: std.sync.Channel<Event>,
-    outside: std.sync.Channel<str>,
+    outside: std.sync.Channel<Outside>,
     snapshots: std.sync.Channel<bd.window.Snapshot>,
     replies: std.sync.Channel<LineReply>,
 ) needs {
@@ -189,8 +191,8 @@ fn run_tasks(
             if !orders.checks.is_empty() { let _ = checks.send(orders.checks.clone()) }
             if orders.web_links is .Some(setting) { let _ = web_links.send(setting) }
             if orders.proxy is .Some(same) { c.use_proxy(proxy, same) }
-            for path in orders.open {
-                let _ = outside.send(path.clone())
+            for ask in orders.outside {
+                let _ = outside.send(ask.clone())
                 Screen.wake()
             }
             for job in orders.jobs { let _ = if job.is_slow() { slow.send(job.clone()) } else { quick.send(job.clone()) } }
@@ -249,7 +251,7 @@ fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Ru
     match move happened {
         .Asked { request } => c.serve(move request),
         .End => c.over = true,
-        .OpenFolder { path } => if c.knows_folder(path) { c.orders.open.push(path) },
+        .OpenFolder { path } => if c.knows_folder(path) { c.orders.outside.push(.OpenFolder { path }) },
         .Handed { link } => {
             c.intake.paste(link)
             c.changed.grabber = true
@@ -276,6 +278,7 @@ fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Ru
             c.changed.grabber = true
         }
         .Told { words } => c.tell(words),
+        .CheckedForUpdate { found, by_hand } => c.checked_for_update(found, by_hand),
         .Changed { part } => match part {
             .Downloads => c.changed.downloads = true,
             .Accounts => c.changed.accounts = true,
@@ -331,6 +334,8 @@ fn Control.look(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.
     if c.intake.len() != before {
         c.changed.grabber = true
         c.changed.downloads = true
+        // Those of the watch folder are new now, and the window's next snapshot takes the mark away.
+        c.ask_servers()
     }
     c.look_for_update()
     c.release_waiting()

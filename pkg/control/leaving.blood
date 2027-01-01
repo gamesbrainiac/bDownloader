@@ -32,7 +32,7 @@ pub fn delete_all(start: Start, what: Leaving, inbox: std.sync.Channel<Event>, s
         accounts: .Some(bd.window.accounts.Shown {}),
         plugins: .Some(bd.window.plugins.Shown {}),
         questions: .Some(bd.window.questions.Shown {}),
-        privacy: .Some(bd.window.privacy.Shown.of(bd.consent.Gate.new(), .Some(move deletion))),
+        privacy: .Some(bd.window.privacy.Shown.of(bd.consent.Gate.new(), .Some(move deletion), .None)),
         told: .Some([words]),
     }
     let waiting: Option<bd.window.Snapshot> = .Some(move snapshot)

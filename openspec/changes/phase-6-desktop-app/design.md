@@ -24,6 +24,10 @@ Each part of the window has a mark that says whether it has changed. Only those 
 
 The same program runs plugins: with `--plugin-worker` or `--plugin-file-worker` as its first argument it is a worker, before it opens anything. A plugin file then runs without any rights.
 
+On macOS, credentials go to the Keychain through `ui.desktop.CredentialHost`. Several tasks use it, so the patch of `ui` marks it as `shareable`; its C code keeps no state. If the Keychain refuses, the user reads why and the account is not saved. Only `docs/findings/macos/trial app` tries this on a Mac.
+
+The daily check for a newer version, which needs the user's consent, names each version once. The app's data keeps the version that was named, so a restart does not name it again. "Check now" always shows its answer.
+
 "Delete all app data" ends every task first, then deletes, and then only waits for the window to close. So nothing can be saved again.
 
 ## Limits of the platform

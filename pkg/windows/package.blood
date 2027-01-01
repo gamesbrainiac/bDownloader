@@ -1,0 +1,30 @@
+Package {
+    name: "bd.windows"
+    caps: []
+    // For the layer around the disk, with a test disk and a test clock inside.
+    test_caps: [.Clock, .Fs]
+    deps: [
+        Dep { name: "bd.cli", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+    ]
+    // On other systems each function only says that it is not there, so that the app builds everywhere.
+    ffi: Ffi {
+        symbols: [
+            "bd_windows_seal"
+            "bd_windows_open"
+            "bd_windows_pipe_listen"
+            "bd_windows_pipe_accept"
+            "bd_windows_pipe_connect"
+            "bd_windows_pipe_read"
+            "bd_windows_pipe_write"
+            "bd_windows_pipe_hang_up"
+            "bd_windows_pipe_close"
+        ]
+        common: Link {
+            c_sources: ["windows.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+        }
+        windows: Link { libs: ["advapi32", "crypt32"] }
+    }
+}

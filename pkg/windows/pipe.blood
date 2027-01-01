@@ -1,0 +1,151 @@
+/// [[bd.cli.Line]] over a named pipe, which Windows has in the place of a Unix socket.
+///
+/// Only the user who started the app can open the pipe, and its name has the user and the data folder in it. The command
+/// makes sure that the pipe is this user's before it sends anything, since a link may hold a password. A message is
+/// its length in 4 bytes, the highest first, and then what `bd.cli` makes: one request and one answer.
+///
+/// The app talks to one command at a time. The others wait for their turn.
+namespace bd.windows
+
+/// How long one call may wait, so that the end of the app or of a task is seen soon.
+const SLICE_MS: u64 = 50
+
+const CHUNK: u64 = 65_536
+
+/// Windows errors.
+const FILE_NOT_FOUND: i64 = -2
+const ACCESS_DENIED: i64 = -5
+const PIPE_BUSY: i64 = -231
+const INVALID_OWNER: i64 = -1_307
+const TIMEOUT: i64 = -1_460
+
+/// The app's end of the pipe. Call [[Listener.serve_one]] again and again, and [[Listener.close]] it at the end.
+pub linear struct Listener { priv pipe: i64 }
+
+/// Opens the pipe for commands. `running` is the claim on `data_folder` that [[bd.store.start]] gave: pass the same folder.
+pub fn listen(running: bd.store.Running, data_folder: str) -> Listener needs { Sys, std.sys.Fs } fails { bd.cli.LineError } {
+    let pipe = Sys.pipe_listen(std.bytes.of_str(pipe_name(data_folder)?))
+    if pipe == ACCESS_DENIED || pipe == PIPE_BUSY { fail .Refused { why: "Another program has the name of bDownloader's pipe." } }
+    if pipe < 0 { fail broken(pipe) }
+    Listener { pipe }
+}
+
+/// Waits at most `wait` for a command, and serves it. `answer` gives the whole answer to a whole request. Says whether the
+/// command got it. This holds a thread meanwhile.
+pub fn Listener.serve_one(mut l: Listener, wait: std.time.Duration, answer: |[u8]| -> Vec<u8>) -> bool
+    needs { Sys, std.sys.Clock } fails { bd.cli.LineError } {
+    let pipe = l.pipe
+    let until = std.sys.Clock.now() + std.num.max(wait.ns, 0).to_u64()
+    loop {
+        let left = time_left(until)
+        let came = Sys.pipe_accept(pipe, left.to_u32())
+        if came < 0 { fail broken(came) }
+        if came == 1 { break }
+        if left == 0 || std.tasks.scope_cancelled() { return false }
+    }
+    defer Sys.pipe_hang_up(pipe)
+    let end = std.sys.Clock.now() + bd.cli.SERVE_NS
+    let served: Result<(), bd.cli.LineError> = try {
+        let request = receive(pipe, bd.cli.MAX_REQUEST, end)?
+        send(pipe, answer(request.view_of()), end)?
+        // Hanging up throws away what the command has not read, so its own end comes first.
+        let nothing: Vec<u8> = [0]
+        while Sys.pipe_read(pipe, mut nothing, time_left(end).to_u32()) == TIMEOUT && time_left(end) > 0 {}
+    }
+    // What is wrong with one command does not end the pipe.
+    served.is_ok()
+}
+
+pub fn Listener.close(move l: Listener) needs { Sys } {
+    let Listener { pipe } = move l
+    Sys.pipe_close(pipe)
+}
+
+/// The way of a command to the app that runs on `data_folder`.
+pub layer Pipe(move data_folder: str): bd.cli.Line needs { Sys, std.sys.Fs, std.sys.Clock } {
+    fn ask(request: [u8]) -> Vec<u8> fails { bd.cli.LineError } {
+        let end = std.sys.Clock.now() + bd.cli.ASK_NS
+        let name = pipe_name(data_folder)?
+        let pipe = Sys.pipe_connect(std.bytes.of_str(name), (bd.cli.ASK_NS / 1_000_000).to_u32())
+        match pipe {
+            FILE_NOT_FOUND => fail .NotRunning,
+            ACCESS_DENIED | INVALID_OWNER => fail .Refused { why: "Another user runs the program at bDownloader's pipe, so nothing was sent to it." },
+            _ => if pipe < 0 { fail broken(pipe) },
+        }
+        defer Sys.pipe_close(pipe)
+        send(pipe, request.to_vec(), end)?
+        receive(pipe, bd.cli.MAX_ANSWER, end)?
+    }
+}
+
+/// Short, and the same for every way to write the folder's name.
+fn pipe_name(data_folder: str) -> str needs { std.sys.Fs } fails { bd.cli.LineError } {
+    // A folder that is not there has no app.
+    if !(std.sys.Fs.exists(data_folder) ?? false) { fail .NotRunning }
+    let real = std.sys.Fs.resolve(data_folder) catch { std.sys.IoError { .. } => fail .NotRunning }
+    hash_of(std.text.ascii_lower_str(real))[0..32].clone()
+}
+
+/// The milliseconds until then, at most [[SLICE_MS]].
+fn time_left(until: u64) -> u64 needs { std.sys.Clock } {
+    std.num.min(until.saturating_sub(std.sys.Clock.now()) / 1_000_000, SLICE_MS)
+}
+
+fn send(pipe: i64, move message: Vec<u8>, until: u64) needs { Sys, std.sys.Clock } fails { bd.cli.LineError } {
+    let bytes = framed(message)
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        let wrote = Sys.pipe_write(pipe, bytes.view_of()[sent..bytes.len()], time_left(until).to_u32())
+        if wrote == TIMEOUT {
+            go_on(until)?
+            continue
+        }
+        if wrote <= 0 { fail broken(wrote) }
+        sent += wrote.to_u64()
+    }
+}
+
+/// One message without its length.
+fn receive(pipe: i64, most: u64, until: u64) -> Vec<u8> needs { Sys, std.sys.Clock } fails { bd.cli.LineError } {
+    let all: Vec<u8> = []
+    let part: Vec<u8> = Vec.filled(CHUNK, 0)
+    let want: u64 = 4
+    while all.len() < want {
+        let room = std.num.min(want - all.len(), CHUNK)
+        let got = Sys.pipe_read(pipe, mut part[0..room], time_left(until).to_u32())
+        if got == TIMEOUT {
+            go_on(until)?
+            continue
+        }
+        if got == 0 { fail .Broken { why: "The other end closed the connection." } }
+        if got < 0 { fail broken(got) }
+        all.push_bytes(part[0..got.to_u64()])
+        if want == 4 && all.len() == 4 {
+            let length = framed_length(all)
+            if length > most { fail .Broken { why: "The message is too large." } }
+            want += length
+        }
+    }
+    all.slice(4, all.len())
+}
+
+fn go_on(until: u64) needs { std.sys.Clock } fails { bd.cli.LineError } {
+    if std.sys.Clock.now() >= until || std.tasks.scope_cancelled() { fail .TookTooLong }
+}
+
+/// The message with its length before it.
+fn framed(message: Vec<u8>) -> Vec<u8> {
+    let n = message.len()
+    let out: Vec<u8> = [((n >> shift) & 255).to_u8() for shift in [24u64, 16, 8, 0]]
+    out.push_bytes(message)
+    out
+}
+
+/// What the first 4 bytes say.
+fn framed_length(bytes: Vec<u8>) -> u64 {
+    let n: u64 = 0
+    for i in 0..4 { n = (n << 8) | bytes[i].to_u64() }
+    n
+}
+
+fn broken(error: i64) -> bd.cli.LineError { .Broken { why: "The pipe failed: Windows error ${-error}." } }

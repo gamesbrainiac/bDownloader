@@ -1,0 +1,98 @@
+namespace bd.windows
+
+/// Encrypts for this user on this computer. `about` is not secret, and has to be the same to open it again.
+pub shareable service Seal {
+    /// None if Windows refuses.
+    fn seal(secret: [u8], about: str) -> Option<Vec<u8>>
+    fn open(sealed: [u8], about: str) -> Option<Vec<u8>>
+}
+
+/// Windows' own, DPAPI. As with the system's stores elsewhere, programs that the user runs can open it too.
+pub layer Seal.Dpapi: Seal needs { Sys } {
+    fn seal(secret: [u8], about: str) -> Option<Vec<u8>> {
+        // What DPAPI adds is some hundred bytes.
+        let to: Vec<u8> = Vec.filled(secret.len() + 4_096, 0)
+        let size = Sys.seal(secret, std.bytes.of_str(about), mut to)
+        if size < 0 { return .None }
+        to.truncate(size.to_u64())
+        .Some(to)
+    }
+
+    fn open(sealed: [u8], about: str) -> Option<Vec<u8>> {
+        let to: Vec<u8> = Vec.filled(sealed.len(), 0)
+        let size = Sys.open(sealed, std.bytes.of_str(about), mut to)
+        if size < 0 { return .None }
+        to.truncate(size.to_u64())
+        .Some(to)
+    }
+}
+
+/// The largest file that is read.
+const MAX_SEALED: u64 = 16_777_216
+
+/// Credentials in `folder`, one file for each account, encrypted by [[Seal]]. The folder is the app's folder for
+/// credentials, so "Delete all app data" takes it too.
+///
+/// What Windows cannot open any more, such as after an administrator has set a new password, counts as not there: the user
+/// is asked again, and the new file takes the place of the old one.
+pub layer SealedStore(move folder: str): bd.secrets.SystemStore needs { Seal, std.sys.Fs } {
+    fn get(account: str) -> Vec<u8> fails { bd.secrets.SystemStore.Error } {
+        let path = sealed_path(folder, account)
+        if !is_there(path)? { fail .NotFound }
+        let sealed = read_sealed(path) catch { std.sys.IoError { .. } => fail .Failed }
+        Seal.open(sealed.view_of(), account) ?? fail .NotFound
+    }
+
+    fn set(account: str, secret: [u8]) fails { bd.secrets.SystemStore.Error } {
+        let .Some(sealed) = Seal.seal(secret, account) else { fail .Failed }
+        write_sealed(folder, sealed_path(folder, account), sealed) catch { std.sys.IoError { .. } => fail .Failed }
+    }
+
+    fn delete(account: str) fails { bd.secrets.SystemStore.Error } {
+        let path = sealed_path(folder, account)
+        if !is_there(path)? { fail .NotFound }
+        std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail .Failed }
+    }
+}
+
+/// An account's name can hold what a file's name cannot, and two can differ only in letter case.
+fn sealed_path(folder: str, account: str) -> str {
+    std.path.join(folder, "${hash_of(account)}.sealed")
+}
+
+/// The SHA-256 as text.
+fn hash_of(text: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text)))
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } fails { bd.secrets.SystemStore.Error } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => fail .Failed }
+}
+
+fn read_sealed(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.read_regular_bounded_fd(fd, MAX_SEALED)?
+}
+
+/// Puts the new file in the place of the old one. If the app is killed, one of the two is there.
+fn write_sealed(folder: str, path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let temp = "$path.tmp"
+    if std.sys.Fs.exists(temp)? { std.sys.Fs.remove(temp)? }
+    write_new(temp, bytes)?
+    std.sys.Fs.rename(temp, path) catch { e => {
+        std.sys.Fs.remove(temp) ?? ()
+        fail e
+    } }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
+}
+
+/// Closed at the end, because Windows does not rename an open file.
+fn write_new(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // 0o600, for the tests: on Windows the user's own folder keeps others out.
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}

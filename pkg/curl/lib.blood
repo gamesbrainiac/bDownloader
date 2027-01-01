@@ -34,6 +34,8 @@ struct Conn {
 }
 
 const MAX_PART: u64 = 262_144
+/// How long [[Conn.wait_in_curl]] may hold a thread.
+const WAIT_MS: i64 = 50
 const NO_RESULT: RawOut = RawOut { written: 0, timeout_ms: 0, sent: 0 }
 
 /// Sends the request and waits for the head, as `Transfer.open` says.
@@ -213,6 +215,7 @@ fn Conn.next(mut conn: Conn, mut buf: [u8]) -> Event
 
 /// Waits until curl has something to do: for its descriptors, its own timer, or at most a second.
 fn Conn.wait(mut conn: Conn, timeout_ms: i64, left_ns: u64) needs { Sys, std.sys.Poll } fails { bd.engine.Transfer.Error } {
+    if std.os.target() is .Windows { return conn.wait_in_curl(timeout_ms, left_ns)? }
     let raw: Vec<RawFd> = Vec.filled(16, RawFd { fd: -1, events: 0 })
     let n = Sys.fds(conn.handle, mut raw)
     if n < 0 {
@@ -222,6 +225,15 @@ fn Conn.wait(mut conn: Conn, timeout_ms: i64, left_ns: u64) needs { Sys, std.sys
     let ms = if timeout_ms < 0 || timeout_ms > 1_000 { 1_000 } else { timeout_ms }
     conn.poll_fds(raw, std.num.min(ms.to_u64() * 1_000_000, left_ns)) catch {
         e => fail .Lost { detail: "cannot wait: ${e.kind}" },
+    }
+}
+
+/// For systems where Blood cannot wait for curl's sockets. It holds the thread, so it is short: then the caller sees soon that
+/// its scope is cancelled.
+fn Conn.wait_in_curl(conn: Conn, timeout_ms: i64, left_ns: u64) needs { Sys } fails { bd.engine.Transfer.Error } {
+    let ms = if timeout_ms < 0 || timeout_ms > WAIT_MS { WAIT_MS } else { timeout_ms }
+    if Sys.wait(conn.handle, std.num.min(ms.to_u64(), left_ns / 1_000_000 + 1).to_i32()) < 0 {
+        fail .Lost { detail: "cannot wait" }
     }
 }
 
