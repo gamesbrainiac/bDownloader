@@ -35,12 +35,12 @@ test "a link that starts with a dash is not an option" {
 test "help and the plugin word" {
     assert read(["--help"]) == .Help
     assert read(["list", "--help"]) == .Help
-    assert read(["plugin", "new"]) == .Plugin { json: false }
-    assert read(["plugin", "check", "x.wasm", "--json"]) == .Plugin { json: true }
+    assert read(["plugin", "new", "videos"]) == .Plugin { task: .New { name: "videos" }, json: false }
+    assert read(["plugin", "check", "x.wasm", "--json"]) == .Plugin { task: .Check { file: "x.wasm" }, json: true }
 }
 
 test "wrong use is refused, and --json is still seen" {
-    let cases: Vec<Vec<str>> = [["fly"], ["plugin"], ["plugin", "fly"], ["add"], ["list", "x"], ["status", "-v"], ["start", "one"], ["start", "-1"], ["-x"], ["a.dlc", "b.dlc"], ["--json"], [""]]
+    let cases: Vec<Vec<str>> = [["fly"], ["plugin"], ["plugin", "fly"], ["plugin", "new"], ["plugin", "check"], ["plugin", "new", "a", "b"], ["add"], ["list", "x"], ["status", "-v"], ["start", "one"], ["start", "-1"], ["-x"], ["a.dlc", "b.dlc"], ["--json"], [""]]
     for args in cases {
         assert !why_wrong(args).is_empty()
     }

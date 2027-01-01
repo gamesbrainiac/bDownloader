@@ -7,8 +7,10 @@ pub struct World {
     pub script: bd.plugin.Script
     /// Why the plugin test failed. None if it has not run, or if it passed.
     pub failure: Option<bd.plugin.ScriptError>
+    /// How the author's command ended.
+    pub outcome: Option<bd.cli.Outcome>
 }
 
 pub fn World.new() -> World {
-    World { script: bd.plugin.Script {}, failure: .None }
+    World { script: bd.plugin.Script {}, failure: .None, outcome: .None }
 }
