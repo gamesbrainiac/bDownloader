@@ -1,0 +1,89 @@
+/// Tests with written answers of the site.
+namespace locker
+
+const FILE: str = "https://locker.test/file/7"
+const ASKED: str = "GET https://api.locker.test/file?link=https%3A%2F%2Flocker.test%2Ffile%2F7"
+
+fn run(move job: bd.plugin.Job, script: bd.plugin.Script) -> bd.plugin.Played
+    needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    bd.plugin.test_play(bd.plugin.Plugin { manifest: MANIFEST, step }, move job, script)?
+}
+
+fn known(name: str, value: str, hidden: bool) -> bd.plugin.Secret {
+    bd.plugin.Secret { name: name.clone(), value: std.Redacted.new(value.clone()), hidden }
+}
+
+/// A download with an account that is signed in.
+fn with_account(url: str) -> bd.plugin.Job {
+    bd.plugin.Job { task: .Download { url: url.clone() }, link: 1, account: "locker/1", secrets: [known("token", "made-up-token", true)] }
+}
+
+fn signing_in() -> bd.plugin.Job {
+    let secrets: Vec<bd.plugin.Secret> = [known("user", "ann", false), known("password", "made-up-password", true)]
+    bd.plugin.Job { task: .SignIn, account: "locker/1", secrets }
+}
+
+test "a file for an account" {
+    let body = "{\"url\":\"https://cdn.test/a/7\",\"name\":\"cat.mp4\",\"size\":1000}"
+    let played = run(with_account(FILE), bd.plugin.Script { replies: [bd.plugin.reply(ASKED, 200, body)] })?
+    assert played.sent[0].header("Authorization") == .Some("Bearer made-up-token")
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://cdn.test/a/7"
+    assert download.name == .Some("cat.mp4")
+}
+
+test "a file without an account" {
+    let played = run(bd.plugin.Job { task: .Download { url: FILE }, link: 1 }, bd.plugin.Script {})?
+    assert played.outcome == .Failed { reason: .NeedAccount }
+}
+
+test "a folder becomes its links" {
+    let page = "<a class=\"file\" href=\"/file/7\">cat</a> <a class=\"file\" href=\"/file/8\">dog</a>"
+    let url = "https://locker.test/folder/1"
+    let script = bd.plugin.Script { replies: [bd.plugin.reply("GET $url", 200, page)] }
+    let played = run(bd.plugin.Job { task: .Download { url }, link: 1 }, script)?
+    let .Links { links } = played.outcome else { assert false; return }
+    assert [link.url.clone() for link in links] == ["https://locker.test/file/7", "https://locker.test/file/8"]
+}
+
+test "signing in keeps the token, and the plugin does not see it" {
+    let script = bd.plugin.Script {
+        replies: [
+            bd.plugin.reply("POST https://api.locker.test/login", 200, "{\"session\":{\"token\":\"made-up-token\"}}"),
+            bd.plugin.reply("GET https://api.locker.test/account", 200, "{\"plan\":\"Pro\",\"paid_until\":1893456000,\"bytes_left\":5000}"),
+        ],
+        private: ["made-up-token"],
+    }
+    let played = run(signing_in(), script)?
+    assert played.sent[0].body == "{\"user\":\"ann\",\"password\":\"made-up-password\"}"
+    assert played.secret("token") == .Some("made-up-token")
+    let info = bd.plugin.AccountInfo { premium: true, kind: "Pro", until: .Some(1_893_456_000), traffic_left: .Some(5_000) }
+    assert played.outcome == .Account { account: info }
+}
+
+test "a wrong password" {
+    let played = run(signing_in(), bd.plugin.Script { replies: [bd.plugin.reply("POST https://api.locker.test/login", 401, "")] })?
+    assert played.outcome == .Failed { reason: .WrongLogin { message: "Wrong user name or password." } }
+}
+
+test "what an error means" {
+    let wanted: Vec<(u16, bd.plugin.Reason)> = [
+        (401, .SessionEnded),
+        (402, .TrafficUsedUp { seconds: .None }),
+        (404, .Gone),
+        (429, .TooManyRequests { seconds: .None }),
+        (503, .TryLater { message: "Locker has a problem (503)." }),
+        (403, .Refused { message: "Locker refused this (403)." }),
+    ]
+    for (status, reason) in wanted {
+        let played = run(with_account(FILE), bd.plugin.Script { replies: [bd.plugin.reply(ASKED, status, "")] })?
+        assert played.outcome == .Failed { reason: reason.clone() }
+    }
+}
+
+test "the site says how long to wait" {
+    let response = bd.plugin.Response { status: 429, headers: [bd.plugin.Header { name: "Retry-After", value: "60" }] }
+    let script = bd.plugin.Script { replies: [bd.plugin.Scripted { request: ASKED, response }] }
+    let played = run(with_account(FILE), script)?
+    assert played.outcome == .Failed { reason: .TooManyRequests { seconds: .Some(60) } }
+}

@@ -15,5 +15,7 @@ BLOOD_CPU=-mno-simd128 blood build videos --target wasm32-unknown-unknown --emit
 
 The build needs `clang` and `wasm-ld`. `videos.wasm` is the file that users install.
 
-The SDK is described in
-[the reference](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/reference.md).
+Read more:
+[tutorial](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/tutorial.md),
+[guide](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/guide.md),
+[reference](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/reference.md).

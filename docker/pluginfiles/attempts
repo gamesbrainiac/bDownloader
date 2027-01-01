@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# What a plugin file could do if it broke out of the engine: each attempt works in a process that has opened no plugin
+# file, and ends one that has.
+#
+#   docker/pluginfiles/attempts PROGRAM FILE     the program files_check, and a plugin file that works
+set -uo pipefail
+failed=0
+for name in read_file write_file connect local_socket start become signal_app run_memory other_output; do
+    before=$("$1" attempt "$name" 2>/dev/null </dev/null)
+    after=$("$1" attempt "$name" "$2" 2>/dev/null </dev/null)
+    status=$?
+    # 159 is the end by SIGSYS, the signal for a system call that is not allowed.
+    if [ "$before" = yes ] && [ "$after" = open ] && [ "$status" = 159 ]; then
+        echo "ok   $name ends the process"
+    else
+        echo "FAIL $name: before \"$before\", after \"$after\", status $status"
+        failed=$((failed + 1))
+    fi
+done
+echo "$failed attempts got through"
+[ "$failed" = 0 ]

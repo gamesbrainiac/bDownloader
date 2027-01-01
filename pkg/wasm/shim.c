@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "platform_api_vmcore.h"
+#include "rights.h"
 #include "wasm_export.h"
 
 #define STACK (1024 * 1024)
@@ -85,6 +87,13 @@ plugin *bd_wasm_open(const uint8_t *file, size_t size, uint32_t pages, uint8_t *
         init.mem_alloc_type = Alloc_With_System_Allocator;
         if (!wasm_runtime_full_init(&init)) goto fail;
         wasm_runtime_set_log_level(WASM_LOG_LEVEL_FATAL);
+        /* WAMR asks for this later, and remembers it. On Linux the answer is in a file. */
+        os_thread_get_stack_boundary();
+        const char *cannot = bd_wasm_give_up_rights();
+        if (cannot) {
+            snprintf(why, sizeof why, "%s", cannot);
+            goto fail;
+        }
         ready = 1;
     }
     /* A copy, because WAMR changes the bytes that it loads. */

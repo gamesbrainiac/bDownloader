@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SEARCH_DIRS = ['pkg', 'plugins', 'apps', 'tools'];
+const SEARCH_DIRS = ['pkg', 'plugins', 'apps', 'examples', 'tools'];
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'build']);
 const CAP_PATTERN = /^\.[A-Za-z][A-Za-z0-9_]*$/;
 

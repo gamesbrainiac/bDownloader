@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Makes a Blood workspace in the empty folder DIR, with the program of this test (files_check), the engine that we ship
+# and the SDK's sample plugin as a file (sample_file). Needs Git.
+#
+#   docker/pluginfiles/workspace DIR
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$1
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/pkg" "$work/sample" "$work/file"
+for name in accounts consent engine model plugin pluginhost pluginstore secrets store wasm worker; do cp -r "$root/pkg/$name" "$work/pkg/"; done
+"$root/packaging/wamr/add" "$work/pkg/wasm" || exit 2
+cp -r "$here" "$work/check"
+[ ! -f "$here/package.lock" ] || cp "$here/package.lock" "$work/"
+# The sample plugin becomes a package of its own, and another one makes a file of it.
+mv "$work/pkg/plugin/sample_tests.blood" "$work/sample/lib.blood"
+find "$work/pkg" -name '*_tests.blood' -delete
+echo 'Package { name: "bd.plugin.sample", caps: [], deps: [Dep { name: "bd.plugin", caps: [] }] }' >"$work/sample/package.blood"
+cat >"$work/file/package.blood" <<'BLOOD'
+Package {
+    name: "sample_file"
+    caps: []
+    ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }
+    deps: [Dep { name: "bd.plugin", caps: [] }, Dep { name: "bd.plugin.sample", caps: [] }]
+}
+BLOOD
+cat >"$work/file/lib.blood" <<'BLOOD'
+namespace sample_file
+@export("bd_sdk")
+pub fn sdk() -> u32 { bd.plugin.file_sdk() }
+@export("bd_manifest")
+pub fn manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(bd.plugin.sample.MANIFEST, "1.0", "Ann", mut out) }
+@export("bd_step")
+pub fn step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(bd.plugin.sample.step, call, mut out) }
+BLOOD
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"check\", \"file\", \"pkg/*\", \"sample\"] }" >"$work/workspace.blood"
