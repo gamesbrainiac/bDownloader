@@ -1,0 +1,321 @@
+namespace bd.window.accounts
+
+/// A window with the accounts open, and no account yet.
+fn opened() -> bd.window.TestWindow fails { bd.window.NotShown } {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Accounts, button")?
+    w
+}
+
+/// Starts to add an account of a service, up to its way to sign in.
+fn choose(mut w: bd.window.TestWindow, service: str) fails { bd.window.NotShown } {
+    w.press("Add account, button")?
+    w.press("$service, button")?
+    if w.says("Agree and continue, button") { w.press("Agree and continue, button")? }
+}
+
+fn add_cloud(mut w: bd.window.TestWindow) fails { bd.window.NotShown } {
+    choose(mut w, "Example Cloud")?
+    w.fill("API key", "cloud-key")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    w.press("Done, button")?
+}
+
+fn add_files(mut w: bd.window.TestWindow, user: str) fails { bd.window.NotShown } {
+    choose(mut w, "Example Files")?
+    w.fill("User name", user)?
+    w.fill("Password", "letmein")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    w.press("Done, button")?
+}
+
+/// What the list says of the account with this name: the name and what follows it in its row.
+fn row(w: bd.window.TestWindow, name: str) -> Vec<str> {
+    let all = w.words()
+    for i in 0..all.len() {
+        if all[i] == "$name, text" {
+            return [all[k].clone() for k in i..std.num.min(i + 6, all.len())]
+        }
+    }
+    []
+}
+
+/// The names of the accounts in the list, from the top.
+fn names(w: bd.window.TestWindow) -> Vec<str> {
+    [a.name.clone() for a in w.state.shown.accounts.accounts]
+}
+
+test "with no account the view says so, and offers only to add one" {
+    let w = opened()?
+    assert w.says("No accounts yet")
+    assert w.says("Add account, button")
+    assert !w.says("Check, button")
+    assert !w.says("Remove, button")
+}
+
+test "a valid account is listed with its type and expiry date" {
+    let w = opened()?
+    choose(mut w, "Example Cloud")?
+    w.fill("API key", "cloud-key")?
+    w.press("Sign in, button")?
+    assert w.says("being checked")
+    w.pass(2000)
+    assert w.says("The account works.")
+    w.press("Done, button")?
+    let listed = row(w, "Example Cloud")
+    assert listed.contains("Pro, text")
+    assert listed.contains("premium, text")
+    assert listed.contains("until 30 Jun 2027, text")
+    assert listed.contains("works, text")
+}
+
+test "a wrong password is not saved, the reason is shown and only the password is typed again" {
+    let w = opened()?
+    choose(mut w, "Example Files")?
+    w.fill("User name", "sam")?
+    w.fill("Password", "guess")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    assert w.says("Wrong user name or password.")
+    assert w.state.accounts.fields[0].value == "sam"
+    assert w.state.accounts.fields[1].value == ""
+    assert names(w).is_empty()
+    w.press("Cancel, button")?
+    assert w.says("No accounts yet")
+}
+
+test "a service that does not answer is not said to refuse the account, and the user can try again" {
+    let w = opened()?
+    choose(mut w, "Example Cloud")?
+    w.fill("API key", "offline")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    assert w.says("did not answer")
+    assert !w.says("did not accept")
+    assert names(w).is_empty()
+    w.fill("API key", "cloud-key")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    assert w.says("The account works.")
+}
+
+test "a service is named with what it will see, and cancelling there sends and saves nothing" {
+    let w = opened()?
+    w.press("Add account, button")?
+    w.press("Example Cloud, button")?
+    assert w.says("Example Cloud will see the links to hosts that it supports")
+    assert !w.says("API key")
+    w.press("Cancel, button")?
+    assert !w.says("Agree and continue")
+    assert w.engine.for_accounts.pending.is_none()
+    assert names(w).is_empty()
+}
+
+test "a host's own account needs no notice" {
+    let w = opened()?
+    w.press("Add account, button")?
+    w.press("Example Files, button")?
+    assert !w.says("will see the links")
+    assert w.says("Password, ")
+}
+
+test "a code is shown with its page, which the user can open, until the service has it" {
+    let w = opened()?
+    choose(mut w, "Example Box")?
+    assert w.says("https://box.test/link")
+    assert w.says("BOX-4711")
+    assert w.says("Waiting for you to enter the code")
+    w.press("Open the page, button")?
+    assert w.desktop.contains(.OpenPage { url: "https://box.test/link" })
+    w.pass(20000)
+    assert w.says("The account works.")
+    w.press("Done, button")?
+    assert row(w, "Example Box").contains("works, text")
+}
+
+test "Escape and Cancel stop adding at every step" {
+    let w = opened()?
+    w.press("Add account, button")?
+    w.key(.Escape)
+    assert !w.says("Choose the service")
+    w.press("Add account, button")?
+    w.press("Example Cloud, button")?
+    w.key(.Escape)
+    assert !w.says("Agree and continue")
+    choose(mut w, "Example Files")?
+    w.key(.Escape)
+    assert !w.says("Password, ")
+    choose(mut w, "Example Box")?
+    w.key(.Escape)
+    w.pass(20000)
+    assert !w.says("BOX-4711")
+    assert names(w).is_empty()
+    choose(mut w, "Example Cloud")?
+    w.fill("API key", "cloud-key")?
+    w.press("Sign in, button")?
+    w.press("Cancel, button")?
+    w.pass(2000)
+    assert names(w).is_empty()
+}
+
+test "what is secret is hidden, and leaves the field when it is sent" {
+    let w = opened()?
+    choose(mut w, "Example Files")?
+    w.fill("User name", "sam")?
+    w.fill("Password", "letmein")?
+    assert !w.says("letmein")
+    w.press("Sign in, button")?
+    assert w.state.accounts.fields[1].value == ""
+    assert w.state.accounts.fields[0].value == "sam"
+}
+
+test "what is typed stays when a new snapshot arrives" {
+    let w = opened()?
+    choose(mut w, "Example Files")?
+    w.fill("User name", "sam")?
+    w.pass(500)
+    assert w.state.accounts.fields[0].value == "sam"
+}
+
+test "signing in waits until every field has something" {
+    let w = opened()?
+    choose(mut w, "Example Files")?
+    w.fill("User name", "sam")?
+    w.press("Sign in, button")?
+    assert !w.says("being checked")
+}
+
+test "two accounts of one service are told apart by a number" {
+    let w = opened()?
+    add_cloud(mut w)?
+    assert names(w) == ["Example Cloud"]
+    add_cloud(mut w)?
+    assert names(w) == ["Example Cloud 1", "Example Cloud 2"]
+}
+
+test "a host's own account is tried before a service's until the user moves them" {
+    let w = opened()?
+    add_cloud(mut w)?
+    add_files(mut w, "sam")?
+    assert names(w) == ["Example Files", "Example Cloud"]
+    // The one that was added last is picked.
+    w.press("Move down, button")?
+    assert names(w) == ["Example Cloud", "Example Files"]
+    w.press("Move up, button")?
+    assert names(w) == ["Example Files", "Example Cloud"]
+}
+
+test "the arrow keys pick the account that is acted on" {
+    let w = opened()?
+    add_cloud(mut w)?
+    add_files(mut w, "sam")?
+    w.key(.Down)
+    w.press("Disable, button")?
+    assert row(w, "Example Cloud").contains("disabled, text")
+    assert row(w, "Example Files").contains("works, text")
+}
+
+test "a check is seen while it runs, and its result after it" {
+    let w = opened()?
+    add_cloud(mut w)?
+    w.press("Check, button")?
+    assert row(w, "Example Cloud").contains("being checked, text")
+    assert !w.says("Last check")
+    w.pass(2000)
+    assert row(w, "Example Cloud").contains("works, text")
+    assert w.says("Last check: The account works.")
+}
+
+test "an account that the service refuses at a check says so" {
+    let w = opened()?
+    add_cloud(mut w)?
+    w.engine.for_accounts.refused.insert(w.engine.for_accounts.accounts[0].id.clone(), "The key was revoked.")
+    w.press("Check, button")?
+    w.pass(2000)
+    assert row(w, "Example Cloud").contains("not accepted, text")
+    assert w.says("Last check: The service did not accept the account: The key was revoked.")
+}
+
+test "an account is disabled and enabled again" {
+    let w = opened()?
+    add_cloud(mut w)?
+    w.press("Disable, button")?
+    assert row(w, "Example Cloud").contains("disabled, text")
+    w.press("Enable, button")?
+    assert row(w, "Example Cloud").contains("works, text")
+}
+
+test "paused and expired accounts say so, and enabling tries them again" {
+    let w = opened()?
+    add_cloud(mut w)?
+    w.engine.for_accounts.accounts[0].paused = true
+    w.refresh()
+    assert row(w, "Example Cloud").contains("paused after failed sign-ins, text")
+    w.press("Enable, button")?
+    assert row(w, "Example Cloud").contains("works, text")
+    w.engine.for_accounts.accounts[0].expired = true
+    w.refresh()
+    assert row(w, "Example Cloud").contains("expired, text")
+}
+
+test "removing asks first, and then the account is gone" {
+    let w = opened()?
+    add_cloud(mut w)?
+    w.press("Remove, button")?
+    assert w.says("Remove Example Cloud?")
+    w.press("Cancel, button")?
+    assert names(w) == ["Example Cloud"]
+    w.press("Remove, button")?
+    w.key(.Escape)
+    assert names(w) == ["Example Cloud"]
+    w.press("Remove, button")?
+    w.press("Remove account, button")?
+    assert w.says("No accounts yet")
+    assert w.engine.for_accounts.accounts.is_empty()
+}
+
+test "the focus is where the user goes on" {
+    let w = opened()?
+    w.press("Add account, button")?
+    assert w.focused().starts_with("Example Cloud, button")
+    w.press("Example Cloud, button")?
+    // Not on agreeing, so that a second Enter does not agree.
+    assert w.focused().starts_with("Cancel, button")
+    w.press("Agree and continue, button")?
+    assert w.focused().starts_with("API key, ")
+    w.key(.Escape)
+    assert w.focused().starts_with("Add account, button")
+    choose(mut w, "Example Files")?
+    assert w.focused().starts_with("User name, ")
+    w.key(.Escape)
+    choose(mut w, "Example Box")?
+    assert w.focused().starts_with("Cancel, button")
+    w.key(.Escape)
+    add_cloud(mut w)?
+    w.press("Remove, button")?
+    assert w.focused().starts_with("Cancel, button")
+    w.press("Cancel, button")?
+    assert w.focused().starts_with("Remove, button")
+}
+
+test "an end date is said in words, and what has none says nothing" {
+    assert date(0) == "1 Jan 1970"
+    assert date(1_804_204_800) == "5 Mar 2027"
+    assert date(-1) == "31 Dec 1969"
+}
+
+test "an error at a check is shown in its words, and a plugin without accounts is not offered" {
+    let manifests = [
+        bd.plugin.Manifest { id: "bare", name: "No Accounts", hosts: ["bare.test"] },
+    ]
+    let account = bd.accounts.Account { id: "bare/1", service: "bare", enabled: true, premium: false, kind: "Free" }
+    let found: Map<str, Result<bd.accounts.Verdict, bd.accounts.Error>> = Map.new()
+    found.insert("bare/1", .Err(.BadCredentials { id: "bare/1" }))
+    let shown = Shown.of([account], false, manifests, Set.new(), found, .None)
+    assert shown.services.is_empty()
+    assert shown.accounts[0].last == .Some("The saved credentials of bare/1 cannot be read. Remove the account and add it again.")
+    assert shown.accounts[0].until == .None
+    assert AddStep.of(.Err(.NotFound { id: "bare/1" })) is .Failed { .. }
+}
