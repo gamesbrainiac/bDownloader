@@ -1,0 +1,62 @@
+namespace bd.pluginstore
+
+/// What a WebAssembly module asks its host for.
+enum Imports {
+    Nothing
+    /// The first import, as `module.name`.
+    Asks { what: str }
+}
+
+/// The start of every module of version 1: `\0asm` and the version.
+const MAGIC: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0]
+const IMPORT_SECTION: u8 = 2
+
+/// Not a module that can be read.
+@derive(Copy)
+struct Damaged { }
+
+/// Reads what the module imports, without running any of it. The engine checks the rest.
+fn imports(file: [u8]) -> Imports fails { Damaged } {
+    if file.len() < MAGIC.len() { fail Damaged {} }
+    for i in 0..MAGIC.len() {
+        if file[i] != MAGIC[i] { fail Damaged {} }
+    }
+    let at = MAGIC.len()
+    while at < file.len() {
+        let id = file[at]
+        at += 1
+        let size = number(file, mut at)?
+        if size > file.len() - at { fail Damaged {} }
+        if id == IMPORT_SECTION {
+            let section = file[at..at + size]
+            let here: u64 = 0
+            if number(section, mut here)? > 0 {
+                let from = name(section, mut here)?
+                return .Asks { what: "$from.${name(section, mut here)?}" }
+            }
+        }
+        at += size
+    }
+    .Nothing
+}
+
+/// A number in LEB128, which has at most 32 bits here.
+fn number(bytes: [u8], mut at: u64) -> u64 fails { Damaged } {
+    let value: u64 = 0
+    for shift in 0..5 {
+        if at >= bytes.len() { fail Damaged {} }
+        let byte = bytes[at].to_u64()
+        at += 1
+        value += (byte % 128) << (shift * 7)
+        if byte < 128 { return value }
+    }
+    fail Damaged {}
+}
+
+fn name(bytes: [u8], mut at: u64) -> str fails { Damaged } {
+    let size = number(bytes, mut at)?
+    if size > bytes.len() - at { fail Damaged {} }
+    let found = std.text.from_utf8_lossy(bytes[at..at + size])
+    at += size
+    found
+}

@@ -1,20 +1,21 @@
 namespace bd.worker
 
-const FILE: str = "a file\n{\"Plugin\":{\"sdk\":65536,\"manifest\":\"{}\"}}"
+const SAID: Opened = Opened.Plugin { sdk: 65_536, manifest: "{}" }
+
 
 /// One plugin, `installed`, whose file is now this one. What is read is another file if that is so.
-layer Kept(now: std.sync.Shared<std.sync.Mutex<str>>, damaged: bool): PluginFiles {
+layer Kept(now: std.sync.Shared<std.sync.Mutex<Vec<u8>>>, damaged: bool): PluginFiles {
     fn find(plugin: str) -> Option<str> {
         if plugin != "installed" { return .None }
-        .Some(std.sync.Shared.with_mutex(now) { mut text => hash_of(text) })
+        .Some(std.sync.Shared.with_mutex(now) { mut file => hash_of(file) })
     }
     fn read(hash: str) -> Option<Vec<u8>> {
         if damaged { return .None }
-        .Some(std.sync.Shared.with_mutex(now) { mut text => std.bytes.of_str(text) })
+        .Some(std.sync.Shared.with_mutex(now) { mut file => file.clone() })
     }
 }
 
-fn hash_of(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+fn hash_of(file: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(file)) }
 
 /// What runs the plugins that are no files.
 layer BuiltIn: bd.plugin.Steps {
@@ -22,18 +23,18 @@ layer BuiltIn: bd.plugin.Steps {
 }
 
 test "a step of an installed plugin runs its file, and that of another plugin does not" {
-    let now = std.sync.Shared.new_mutex<str>(FILE.clone())
+    let now = std.sync.Shared.new_mutex<Vec<u8>>(pretend_file(SAID))
     defer std.sync.Shared.release_mutex(move now)
     provide { Actors, Count.Memory, Programs.Pretend, BuiltIn, Kept(now, false) } {
         provide { Counted } {
             provide { FilesInWorkers(command()) } {
-                assert ask_plugin("installed", "1") == said("${hash_of(FILE)} 1")
-                assert ask_plugin("installed", "2") == said("${hash_of(FILE)} 2")
+                assert ask_plugin("installed", "1") == said("${hash_of(pretend_file(SAID))} 1")
+                assert ask_plugin("installed", "2") == said("${hash_of(pretend_file(SAID))} 2")
                 assert ask_plugin("other", "1") == said("built-in other")
                 assert Count.started() == 1
 
-                let newer = "newer $FILE"
-                std.sync.Shared.with_mutex(now) { mut text => { text = newer.clone() } }
+                let newer = pretend_file(.Plugin { sdk: 65_537, manifest: "{}" })
+                std.sync.Shared.with_mutex(now) { mut file => { file = newer.clone() } }
                 assert ask_plugin("installed", "1") == said("${hash_of(newer)} 1")
             }
             assert Count.stopped() == Count.started()
@@ -42,7 +43,7 @@ test "a step of an installed plugin runs its file, and that of another plugin do
 }
 
 test "a file that is gone or changed is not run" {
-    let now = std.sync.Shared.new_mutex<str>(FILE.clone())
+    let now = std.sync.Shared.new_mutex<Vec<u8>>(pretend_file(SAID))
     defer std.sync.Shared.release_mutex(move now)
     provide { Actors, Programs.Pretend, BuiltIn, Kept(now, true) } {
         provide { FilesInWorkers(command()) } {
@@ -54,8 +55,8 @@ test "a file that is gone or changed is not run" {
 test "a file says what it is before it runs" {
     provide { Actors, Programs.Pretend } {
         provide { DescribeInWorkers(command()) } {
-            assert Describer.describe(std.bytes.of_str(FILE)) == .Ok(.Plugin { sdk: 65_536, manifest: "{}" })
-            assert Describer.describe(std.bytes.of_str("x\n\"NeedsSimd\"")) == .Ok(.NeedsSimd)
+            assert Describer.describe(pretend_file(SAID)) == .Ok(SAID)
+            assert Describer.describe(std.bytes.of_str("text")) is .Ok(.Unusable { .. })
         }
     }
 }

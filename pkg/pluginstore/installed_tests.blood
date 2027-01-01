@@ -1,0 +1,112 @@
+namespace bd.pluginstore
+
+const STATE: str = "/state"
+
+fn nothing() -> Plugins { Plugins { folder: STATE, list: [], choices: [], changed: [] } }
+
+fn add(mut plugins: Plugins, id: str, host: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer, Refused } {
+    let one = chosen(file(manifest(id, [host.clone()]), version))?
+    plugins.add(one)?
+}
+
+fn files() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [entry.name.clone() for entry in std.sys.Fs.list("/state/plugins")?]
+}
+
+fn handler(plugins: Plugins, built_in: Vec<bd.plugin.Manifest>, url: str) -> str {
+    plugins.handler(built_in, url).map { move found => found.id } ?? "direct"
+}
+
+test "an update replaces the version before it, and its file" {
+    provide { std.sys.MemFs } {
+        let plugins = nothing()
+        add(mut plugins, "videos", "videos.test", "1.0")?
+        let old = files()?
+        add(mut plugins, "videos", "cdn-videos.test", "2.0")?
+        assert plugins.list().len() == 1 && plugins.list()[0].version == "2.0"
+        assert files()? == ["${plugins.list()[0].hash}.wasm"] && files()? != old
+        // The same file again changes nothing.
+        add(mut plugins, "videos", "cdn-videos.test", "2.0")?
+        assert files()? == ["${plugins.list()[0].hash}.wasm"]
+    }
+}
+
+/// Whether the gate lets the plugin ask this host for a page.
+fn reaches(mut gate: bd.consent.Gate, host: str) -> bool {
+    let reason: bd.consent.Reason = .Plugin { plugin: "installed:videos", link: 1, url: "https://link.test/" }
+    let answer: Option<bd.consent.Permit> = try gate.permit(reason, "https://$host/")
+    answer.is_some()
+}
+
+test "the gate knows the hosts of the installed version only" {
+    provide { std.sys.MemFs } {
+        let plugins = nothing()
+        let gate = bd.consent.Gate.new()
+        gate.add_link(1, "https://link.test/")
+        let accounts = bd.accounts.List.new()
+        add(mut plugins, "videos", "videos.test", "1.0")?
+        plugins.admit(mut gate, accounts)
+        assert reaches(mut gate, "videos.test")
+        add(mut plugins, "videos", "cdn-videos.test", "2.0")?
+        plugins.admit(mut gate, accounts)
+        assert reaches(mut gate, "cdn-videos.test") && !reaches(mut gate, "videos.test")
+        plugins.set_enabled("installed:videos", false)?
+        plugins.admit(mut gate, accounts)
+        assert !reaches(mut gate, "cdn-videos.test")
+    }
+}
+
+test "a file that is changed or gone is not read, and adding it again helps" {
+    provide { std.sys.MemFs } {
+        let plugins = nothing()
+        add(mut plugins, "videos", "videos.test", "1.0")?
+        let path = path_of(STATE, plugins.list()[0].hash)
+        std.sys.Fs.remove(path)?
+        let loaded = load(STATE, [])?
+        assert loaded.notices == [.FileChanged { name: "Videos" }]
+        assert loaded.plugins.used().is_empty() && loaded.plugins.list().len() == 1
+        add(mut loaded.plugins, "videos", "videos.test", "1.0")?
+        assert loaded.plugins.used().len() == 1
+        assert load(STATE, [])?.notices.is_empty()
+    }
+}
+
+test "the user's choice between two plugins is kept until one of them goes away" {
+    provide { std.sys.MemFs } {
+        let built_in: Vec<bd.plugin.Manifest> = [manifest("fakehost", ["fakehost.test"])]
+        let plugins = nothing()
+        add(mut plugins, "videos", "www.fakehost.test", "1.0")?
+        let url = "https://www.fakehost.test/f/1"
+        // Until the user has answered, nothing changes.
+        assert handler(plugins, built_in, url) == "fakehost"
+        let asked = plugins.questions(built_in)
+        assert asked.len() == 1 && asked[0].host == "www.fakehost.test"
+        plugins.answer(asked[0], "installed:videos")?
+        assert plugins.questions(built_in).is_empty()
+        let after = load(STATE, built_in)?.plugins
+        assert handler(after, built_in, url) == "installed:videos"
+        // Other links of the built-in plugin are not concerned.
+        assert handler(after, built_in, "https://fakehost.test/f/1") == "fakehost"
+        // A plugin that is turned off takes no link.
+        after.set_enabled("installed:videos", false)?
+        assert handler(after, built_in, url) == "fakehost"
+        after.set_enabled("installed:videos", true)?
+        // A version of the app without the built-in plugin forgets the choice.
+        after = load(STATE, [])?.plugins
+        assert after.questions(built_in).len() == 1
+    }
+}
+
+test "two installed plugins for the same host are asked about too" {
+    provide { std.sys.MemFs } {
+        let plugins = nothing()
+        add(mut plugins, "one", "videos.test", "1.0")?
+        add(mut plugins, "two", "videos.test", "1.0")?
+        add(mut plugins, "three", "other.test", "1.0")?
+        let asked = plugins.questions([])
+        assert asked.len() == 1
+        assert asked[0].first.id == "installed:one" && asked[0].second.id == "installed:two"
+        plugins.answer(asked[0], "installed:two")?
+        assert handler(plugins, [], "https://videos.test/") == "installed:two"
+    }
+}

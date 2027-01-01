@@ -1,0 +1,244 @@
+namespace bd.pluginstore
+
+/// A plugin that the user agreed to.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Installed {
+    /// The SHA-256 of its file, which is also the file's name.
+    pub hash: str
+    /// The plugin's own version.
+    pub version: str
+    pub author: str
+    /// As the user saw it. Its id is the plugin's id in the app: `installed:` and the author's id.
+    pub manifest: bd.plugin.Manifest
+    /// The user can turn it off.
+    pub enabled: bool
+}
+
+/// The installed plugins, in the order in which they were added.
+pub struct Plugins {
+    /// The app's data folder. The list is in it, and the files are in its folder `plugins`.
+    priv folder: str
+    priv list: Vec<Installed>
+    priv choices: Vec<Choice>
+    /// The ids of those whose file is not the one that the user agreed to.
+    priv changed: Vec<str>
+}
+
+@derive(std.Json)
+struct Saved {
+    plugins: Vec<Installed>
+    choices: Vec<Choice>
+}
+
+/// What [[load]] found.
+pub struct Loaded {
+    pub plugins: Plugins
+    pub notices: Vec<Notice>
+}
+
+/// Something that the user has to be told.
+@derive(std.Eq)
+pub enum Notice {
+    /// The list of plugins could not be read as it was.
+    Saved { notice: bd.store.Notice }
+    /// The saved file of this plugin is not the one that the user agreed to, or it is gone.
+    FileChanged { name: str }
+}
+
+/// The words that the user sees.
+pub fn Notice.words(notice: Notice) -> str {
+    match notice {
+        .Saved { notice: about } => about.words(),
+        .FileChanged { name } => "The file of the plugin \"$name\" has changed, so it is not used. Add the plugin again to use it.",
+    }
+}
+
+fn path_of(folder: str, hash: str) -> str { std.path.join(std.path.join(folder, "plugins"), "$hash.wasm") }
+
+/// Reads the list from the app's data folder when the app starts, and looks at each file. One that has changed is not
+/// run, and the user is told. `built_in` are the plugins of this version of the app.
+pub fn load(folder: str, built_in: Vec<bd.plugin.Manifest>) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let found = bd.store.load_plugins(folder)?
+    let notices: Vec<Notice> = [.Saved { notice: notice.clone() } for notice in found.notices]
+    let plugins = Plugins { folder: folder.clone(), list: [], choices: [], changed: [] }
+    if found.saved is .Some(text) {
+        let saved: Option<Saved> = try std.json.decode<Saved>(text)
+        match saved {
+            .Some(known) => {
+                plugins.list = known.plugins.clone()
+                plugins.choices = known.choices.clone()
+            }
+            .None => notices.push(.Saved { notice: .Lost { kept: [] } }),
+        }
+    }
+    for plugin in plugins.list {
+        if read_file(folder, plugin.hash).is_none() {
+            plugins.changed.push(plugin.manifest.id.clone())
+            notices.push(.FileChanged { name: plugin.manifest.name.clone() })
+        }
+    }
+    plugins.forget_choices(built_in)
+    Loaded { plugins, notices }
+}
+
+/// The file with this hash, or none if what is there now has another one.
+fn read_file(folder: str, hash: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path = path_of(folder, hash)
+    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    if size == 0 || size > FILE_LIMIT { return .None }
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let .Some(file) = bytes else { return .None }
+    if std.enc.hex_str(std.crypto.sha256(file)) == hash { .Some(file) } else { .None }
+}
+
+/// All of them, also those that are turned off or not run.
+pub fn Plugins.list(plugins: Plugins) -> Vec<Installed> { plugins.list.clone() }
+
+/// The plugin with this id.
+pub fn Plugins.get(plugins: Plugins, id: str) -> Option<Installed> {
+    for known in plugins.list { if known.manifest.id == id { return .Some(known.clone()) } }
+    .None
+}
+
+/// Whether the plugin is run: it is turned on, and its file is the one that the user agreed to.
+pub fn Plugins.is_used(plugins: Plugins, id: str) -> bool {
+    let .Some(known) = plugins.get(id) else { return false }
+    known.enabled && !plugins.changed.contains(id)
+}
+
+/// The manifests of those that are run.
+pub fn Plugins.used(plugins: Plugins) -> Vec<bd.plugin.Manifest> {
+    [known.manifest.clone() for known in plugins.list if plugins.is_used(known.manifest.id)]
+}
+
+/// What a chosen file would replace.
+@derive(std.Eq, std.Show)
+pub struct Update {
+    /// The version that is installed.
+    pub from: str
+    /// The hosts that the installed version does not have, to show as new.
+    pub new_hosts: Vec<str>
+}
+
+/// The update that this file is, or none if no plugin with its id is installed. The installed version stays in use
+/// until [[Plugins.add]].
+pub fn Plugins.update(plugins: Plugins, chosen: Chosen) -> Option<Update> {
+    let .Some(old) = plugins.get(chosen.details.manifest.id) else { return .None }
+    let known = hosts_of(old.manifest)
+    .Some(Update { from: old.version, new_hosts: [host.clone() for host in chosen.hosts() if !known.contains(host)] })
+}
+
+/// Saves the plugin and uses it from now on, in place of an earlier version. Call it only after the user has agreed to
+/// what [[Chosen.details]] and [[Chosen.hosts]] say, and call [[Plugins.admit]] afterwards.
+pub fn Plugins.add(mut plugins: Plugins, chosen: Chosen) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let manifest = chosen.details.manifest.clone()
+    let new = Installed {
+        hash: chosen.hash.clone()
+        version: chosen.details.version.clone()
+        author: chosen.details.author.clone()
+        manifest: manifest.clone()
+        enabled: true
+    }
+    let old = plugins.get(manifest.id)
+    write_file(plugins.folder, chosen)?
+    let list: Vec<Installed> = []
+    for known in plugins.list { list.push(if known.manifest.id == manifest.id { new.clone() } else { known.clone() }) }
+    if old is .None { list.push(new) }
+    let choices = plugins.choices.clone()
+    plugins.save(list, choices)?
+    plugins.changed = [id.clone() for id in plugins.changed if id != manifest.id]
+    if old is .Some(before) { plugins.drop_file(before.hash) }
+}
+
+/// Writes the file under another name first, so that a file with a hash as its name is always whole.
+fn write_file(folder: str, chosen: Chosen) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_of(folder, chosen.hash)
+    let parts = "$path.part"
+    std.sys.Fs.make_dir_all(std.path.join(folder, "plugins"))?
+    if std.sys.Fs.exists(parts)? { std.sys.Fs.remove(parts)? }
+    std.sys.Fs.write(parts, chosen.file)?
+    std.sys.Fs.rename(parts, path)?
+}
+
+/// Deletes the file, unless a listed plugin has it. One that cannot be deleted is never run, so this is no failure.
+fn Plugins.drop_file(plugins: Plugins, hash: str) needs { std.sys.Fs } {
+    for known in plugins.list { if known.hash == hash { return } }
+    std.sys.Fs.remove(path_of(plugins.folder, hash)) ?? ()
+}
+
+/// Turns a plugin on or off. Links of its hosts are direct links while it is off.
+pub fn Plugins.set_enabled(mut plugins: Plugins, id: str, enabled: bool) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let list = plugins.list.clone()
+    for known in mut list { if known.manifest.id == id { known.enabled = enabled } }
+    let choices = plugins.choices.clone()
+    plugins.save(list, choices)?
+}
+
+/// Why a plugin was not removed.
+pub enum NotRemoved {
+    /// The credentials of its account could not be deleted.
+    Account { error: bd.accounts.Error }
+    Storage { error: std.sys.IoError }
+    /// The list is from a newer version of the app.
+    Newer { newer: bd.store.Newer }
+}
+
+/// Deletes the credentials of the plugin's accounts, and then the plugin and its file. The caller saves `accounts`. If it
+/// fails, the plugin is still there, and accounts that are gone stay gone.
+pub fn Plugins.remove(
+    mut plugins: Plugins,
+    id: str,
+    mut accounts: bd.accounts.List,
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { NotRemoved } {
+    let .Some(known) = plugins.get(id) else { return }
+    for account in accounts.accounts() {
+        if account.service == id {
+            accounts.remove(mut vault, mut gate, account.id) catch { error => fail NotRemoved.Account { error } }
+        }
+    }
+    let list = [other.clone() for other in plugins.list if other.manifest.id != id]
+    let choices = [choice.clone() for choice in plugins.choices if choice.first != id && choice.second != id]
+    plugins.save(list, choices) catch {
+        std.sys.IoError { kind, path } => fail NotRemoved.Storage { error: std.sys.IoError { kind, path: path.clone() } },
+        bd.store.Newer { file, needs_version } => {
+            fail NotRemoved.Newer { newer: bd.store.Newer { file: file.clone(), needs_version: needs_version.clone() } }
+        }
+    }
+    gate.remove_plugin(id)
+    plugins.drop_file(known.hash)
+}
+
+/// Saves these, and only then changes what is in memory.
+fn Plugins.save(mut plugins: Plugins, list: Vec<Installed>, choices: Vec<Choice>) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    bd.store.save_plugins(plugins.folder, std.json.encode(Saved { plugins: list.clone(), choices: choices.clone() }))?
+    plugins.list = list.clone()
+    plugins.choices = choices.clone()
+}
+
+/// Tells the gate which hosts the plugins that are run and their accounts may use. Call it when the app starts and after
+/// each change, or the gate refuses their requests or allows those of an earlier version.
+pub fn Plugins.admit(plugins: Plugins, mut gate: bd.consent.Gate, accounts: bd.accounts.List) {
+    for known in plugins.list {
+        gate.remove_plugin(known.manifest.id)
+        for account in accounts.accounts() { if account.service == known.manifest.id { gate.remove_account(account.id) } }
+    }
+    let used = plugins.used()
+    for manifest in used { gate.add_plugin(manifest.id, manifest.hosts) }
+    accounts.admit(mut gate, used)
+}
+
+/// The files of the installed plugins, for `bd.worker`. Each is checked again before it is used.
+pub layer Files(plugins: std.sync.Shared<std.sync.Mutex<Plugins>>): bd.worker.PluginFiles needs { std.sys.Fs } {
+    fn find(plugin: str) -> Option<str> {
+        std.sync.Shared.with_mutex(plugins) { mut all =>
+            if all.is_used(plugin) { all.get(plugin).map { move known => known.hash } } else { .None }
+        }
+    }
+
+    fn read(hash: str) -> Option<Vec<u8>> {
+        let folder = std.sync.Shared.with_mutex(plugins) { mut all => all.folder.clone() }
+        read_file(folder, hash)
+    }
+}

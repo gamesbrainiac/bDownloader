@@ -1,0 +1,87 @@
+/// The plugins that the user added from files: [[choose]] checks a file before the user sees what it is, [[Plugins]]
+/// keeps those that the user agreed to, and [[Files]] gives their files to `bd.worker`. Nothing here fetches a plugin.
+namespace bd.pluginstore
+
+/// The largest plugin file, in bytes. The sample plugin has 280 KB.
+pub const FILE_LIMIT: u64 = 8_388_608
+
+/// A file that can be added as a plugin, and is not added yet.
+pub struct Chosen {
+    /// What the app shows before the user agrees. The author wrote all of it.
+    pub details: bd.plugin.FileDetails
+    /// The SHA-256 of the file.
+    pub hash: str
+    priv file: Vec<u8>
+}
+
+/// Why a file cannot be added.
+@derive(std.Eq, std.Show)
+pub enum Refused {
+    /// `why` is for the plugin's author.
+    NotAPlugin { why: str }
+    /// It imports `what`.
+    AsksForAccess { what: str }
+    NeedsNewerApp
+    HostTooBroad { host: str }
+}
+
+/// The words that the user sees.
+pub fn Refused.words(refused: Refused) -> str {
+    match refused {
+        .NotAPlugin { .. } => "not a bDownloader plugin",
+        .AsksForAccess { .. } => "asks for access that plugins do not get",
+        .NeedsNewerApp => "needs a newer bDownloader",
+        .HostTooBroad { host } => "a plugin may not ask for the host \"$host\"",
+    }
+}
+
+/// Checks the content of a file that the user chose. Its code runs in a process of its own, and only after it is
+/// known that it has nothing to call. Nothing is saved.
+pub fn choose(file: [u8]) -> Chosen needs { bd.worker.Describer } fails { Refused } {
+    if file.len() > FILE_LIMIT { fail Refused.NotAPlugin { why: "it has more than $FILE_LIMIT bytes" } }
+    let asks = imports(file) catch { Damaged {} => fail Refused.NotAPlugin { why: "it is not a WebAssembly module" } }
+    if asks is .Asks { what } { fail Refused.AsksForAccess { what: what.clone() } }
+    let (sdk, manifest) = match bd.worker.Describer.describe(file) {
+        .Ok(.Plugin { sdk, manifest }) => (sdk, manifest.clone()),
+        .Ok(.NeedsSimd) => fail Refused.NotAPlugin { why: "it was built with SIMD: build it with BLOOD_CPU=-mno-simd128" },
+        .Ok(.Unusable { why }) => fail Refused.NotAPlugin { why: why.clone() },
+        .Err(fault) => fail Refused.NotAPlugin { why: "it does not say what it is: $fault" },
+    }
+    let details = bd.plugin.read_file(sdk, std.bytes.of_str(manifest)) catch {
+        bd.plugin.FileRefused.NeedsNewerApp => fail Refused.NeedsNewerApp,
+        bd.plugin.FileRefused.NotAPlugin => fail Refused.NotAPlugin { why: "its manifest cannot be read" },
+    }
+    if bad_text(details) is .Some(what) { fail Refused.NotAPlugin { why: "$what is empty, too long or has unusual characters" } }
+    for host in hosts_of(details.manifest) {
+        if !allowed(host) { fail Refused.HostTooBroad { host: host.clone() } }
+    }
+    // This is only for the fake host that is built into test versions.
+    details.manifest.plain_http = false
+    details.manifest.id = installed_id(details.manifest.id)
+    Chosen { details, hash: std.enc.hex_str(std.crypto.sha256(file)), file: file.to_vec() }
+}
+
+/// The hosts that the plugin may contact or whose links it takes, each once.
+pub fn Chosen.hosts(chosen: Chosen) -> Vec<str> { hosts_of(chosen.details.manifest) }
+
+fn hosts_of(manifest: bd.plugin.Manifest) -> Vec<str> {
+    let all: Vec<str> = []
+    for list in [manifest.hosts.clone(), manifest.links.clone()] {
+        for host in list { if !all.contains(host) { all.push(host.clone()) } }
+    }
+    all
+}
+
+/// The id in the app of an installed plugin. No built-in plugin has such an id, so a file cannot get the accounts
+/// of one.
+fn installed_id(id: str) -> str { "installed:$id" }
+
+/// The first text that cannot be shown or used, by its name.
+fn bad_text(details: bd.plugin.FileDetails) -> Option<str> {
+    if details.manifest.id.len() > 40 || !is_label(details.manifest.id.replace("_", "x")) { return .Some("the id") }
+    for (what, text) in [("the name", details.manifest.name.clone()), ("the version", details.version.clone()), ("the author", details.author.clone())] {
+        if text.trim().is_empty() || text.len() > 100 { return .Some(what.clone()) }
+        for char in text.chars() { if std.text.is_term_hazard(char) { return .Some(what.clone()) } }
+    }
+    .None
+}

@@ -7,6 +7,8 @@ pub enum Behaviour {
     Hangs
     /// Its process ends before it answers.
     Crashes
+    /// It takes memory until there is no more, which ends its process.
+    FillsMemory
 }
 
 /// The plugins that [[Programs.Pretend]] runs. A test writes the layer.
@@ -24,8 +26,8 @@ struct Pretence {
 /// Worker processes in memory, for tests. They read and write the same lines as real ones. Its time starts at
 /// 0, and waiting for a plugin that hangs moves it on at once.
 ///
-/// It runs no plugin file: what follows the last line break of a file is taken for what the file says about itself,
-/// as [[Opened]] in JSON. `Pretended` then gets the file's hash, in hex, as the plugin.
+/// It runs no plugin file. A file from [[pretend_file]] says about itself what it was made with, and another one is
+/// unusable. `Pretended` then gets the file's hash, in hex, as the plugin.
 pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
     let time: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let running: std.sync.Mutex<Map<u64, Pretence>> = std.sync.Mutex.new(Map.new())
@@ -58,7 +60,7 @@ pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
                 .Some(asked) => match Pretended.answer(asked.plugin, asked.call) {
                     .Answers { step } => state.output = "${std.json.encode(Reply { id: asked.id, step })}\n",
                     .Hangs => state.hangs = true,
-                    .Crashes => state.ended = true,
+                    .Crashes | .FillsMemory => state.ended = true,
                 },
             }
         }
@@ -90,6 +92,23 @@ pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
     fn pause() { let _ = std.sync.Atomic.fetch_add(time, 1_000_000, .SeqCst) }
 }
 
+/// A plugin file for tests: a WebAssembly module without code, which only carries `said`.
+pub fn pretend_file(said: Opened) -> Vec<u8> {
+    let bytes: Vec<u8> = [0, 97, 115, 109, 1, 0, 0, 0]
+    // A section that has a name and no meaning.
+    let section = std.bytes.of_str("\u{4}test\n${std.json.encode(said)}")
+    bytes.push(0)
+    let size = section.len()
+    while size >= 128 {
+        bytes.push((size % 128 + 128).to_u8())
+        size /= 128
+    }
+    bytes.push(size.to_u8())
+    bytes.push_bytes(section)
+    bytes
+}
+
+/// What follows the last line break says what the file is, as [[Opened]] in JSON.
 fn pretend_open(file: str) -> Opened {
     let nothing: Vec<u8> = []
     let bytes = std.enc.base64_decode_vec(std.bytes.of_str(file), .Standard) ?? nothing

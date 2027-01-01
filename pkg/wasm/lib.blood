@@ -46,7 +46,7 @@ pub layer Engine: bd.worker.FileEngine needs { Sys } {
     }
 
     fn step(call: [u8]) -> Option<Vec<u8>> {
-        let .Some(handle) = std.sync.Mutex.with(module) { mut m => m.clone() } else { return .None }
+        let .Some(handle) = std.sync.Mutex.with(module) { mut m => m } else { return .None }
         try ask(handle, STEP, call)
     }
 }

@@ -1,0 +1,20 @@
+// The list of installed plugins. Their files are not read here.
+namespace bd.store
+
+/// What [[load_plugins]] found, and what the user has to be told about it.
+pub struct LoadedPlugins {
+    /// The text that `bd.pluginstore` saved, or `.None` if no plugin was ever added.
+    pub saved: Option<str>
+    pub notices: Vec<Notice>
+}
+
+/// Reads the list of installed plugins.
+pub fn load_plugins(folder: str) -> LoadedPlugins needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    let found = read_state<str>(folder, "plugins")?
+    LoadedPlugins { saved: found.data.clone(), notices: found.notices.clone() }
+}
+
+/// Writes the list of installed plugins. The list is `bd.pluginstore`'s own, and is not read here.
+pub fn save_plugins(folder: str, saved: str) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    write_state(folder, "plugins", saved.clone(), SAVE_STEPS)?
+}

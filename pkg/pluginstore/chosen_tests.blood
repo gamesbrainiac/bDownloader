@@ -1,0 +1,96 @@
+namespace bd.pluginstore
+
+layer NoPlugin: bd.worker.Pretended {
+    fn answer(_plugin: str, _call: bd.plugin.Call) -> bd.worker.Behaviour { .Crashes }
+}
+
+fn manifest(id: str, hosts: Vec<str>) -> bd.plugin.Manifest {
+    bd.plugin.Manifest { id: id.clone(), name: "Videos", links: hosts.clone(), hosts: hosts.clone() }
+}
+
+/// What a plugin file with this manifest and version says about itself.
+fn said(manifest: bd.plugin.Manifest, version: str) -> bd.worker.Opened {
+    let out: Vec<u8> = Vec.filled(10_000, 0)
+    let length = bd.plugin.file_manifest(manifest, version, "Ann", mut out)
+    .Plugin { sdk: bd.plugin.file_sdk(), manifest: std.text.from_utf8_lossy(out.slice(0, length.to_u64())) }
+}
+
+fn file(manifest: bd.plugin.Manifest, version: str) -> Vec<u8> { bd.worker.pretend_file(said(manifest, version)) }
+
+fn chosen(file: [u8]) -> Result<Chosen, Refused> {
+    provide { NoPlugin, bd.worker.Programs.Pretend } {
+        provide { bd.worker.DescribeInWorkers(.{ program: "/app", args: [], memory: 0 }) } { try choose(file) }
+    }
+}
+
+fn refusal(file: [u8]) -> str {
+    match chosen(file) {
+        .Ok(_) => "added",
+        .Err(refused) => refused.words(),
+    }
+}
+
+test "a plugin gets an id that no built-in plugin has, and never sends secrets over http" {
+    let wish = manifest("realdebrid", ["videos.test"])
+    wish.plain_http = true
+    let good = chosen(file(wish, "1.0"))?
+    assert good.details.manifest.id == "installed:realdebrid"
+    assert !good.details.manifest.plain_http
+}
+
+test "what the user sees can be read" {
+    let long = Vec.filled<u8>(101, 'a')
+    for name in ["", "  ", "two\nlines", "\u{202e}sneaky", std.text.from_utf8_lossy(long)] {
+        let bad = manifest("videos", ["videos.test"])
+        bad.name = name.clone()
+        assert refusal(file(bad, "1.0")) == "not a bDownloader plugin"
+    }
+    for id in ["", "Videos", "a/b", "a:b", "../x"] {
+        assert refusal(file(manifest(id, ["videos.test"]), "1.0")) == "not a bDownloader plugin"
+    }
+    assert refusal(file(manifest("my_site-2", ["videos.test"]), "1.0")) == "added"
+    assert refusal(file(manifest("videos", ["videos.test"]), "")) == "not a bDownloader plugin"
+}
+
+test "the author is told what is wrong with the file" {
+    assert chosen(bd.worker.pretend_file(.NeedsSimd)) is .Err(.NotAPlugin { why }) && why.contains("BLOOD_CPU=-mno-simd128")
+    assert chosen(std.bytes.of_str("text")) is .Err(.NotAPlugin { why }) && why == "it is not a WebAssembly module"
+}
+
+test "a host is a full name that one owner has" {
+    for host in ["videos.test", "cdn-1.videos.test", "videos.co.uk", "videos.test:8443", "xn--bcher-kva.example", "me.github.io", "www.ck", "1.fm"] {
+        assert allowed(host)
+    }
+    let broad = [
+        "", "*", "com", "co.uk", "github.io", "anything.ck", "*.videos.test", "videos.test.", ".videos.test", "a..test",
+        "localhost", "nas.local", "router.lan", "printer.home.arpa", "wiki.corp", "api.internal",
+        "192.168.1.1", "1.1", "0x7f.1", "127.0.0.1:80", "[::1]", "::1", "a.1", "a.0x7f",
+        "videos.test:0", "videos.test:x", "videos.test:", "videos.test:70000", "Videos.test", "vid eos.test", "videos.test/x",
+        "user@videos.test", "b\u{fc}cher.example", "-a.test",
+    ]
+    for host in broad {
+        assert !allowed(host)
+        // The message names it.
+        assert refusal(file(manifest("videos", ["fine.test", host.clone()]), "1.0")).contains("\"$host\"")
+    }
+}
+
+test "imports are found without running the module, and a damaged module has none" {
+    let magic: Vec<u8> = [0, 97, 115, 109, 1, 0, 0, 0]
+    // A type section, and an import section with one import, `env.open`.
+    let asking: Vec<u8> = [1, 1, 0, 2, 12, 1, 3, 'e', 'n', 'v', 4, 'o', 'p', 'e', 'n', 0, 0]
+    let whole = magic.clone()
+    whole.push_bytes(asking)
+    assert chosen(whole) is .Err(.AsksForAccess { what }) && what == "env.open"
+    for length in 0..whole.len() {
+        // Cut off between two sections, it is a module without imports.
+        if length == magic.len() || length == magic.len() + 3 { continue }
+        assert (try imports(whole.slice(0, length))) is .Err(Damaged {})
+    }
+    let huge = magic.clone()
+    huge.push_bytes([2, 255, 255, 255, 255, 15, 1])
+    assert (try imports(huge)) is .Err(Damaged {})
+    let none = magic.clone()
+    none.push_bytes([2, 1, 0])
+    assert (try imports(none)) is .Ok(.Nothing)
+}
