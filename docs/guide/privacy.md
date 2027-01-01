@@ -64,6 +64,8 @@ This deletes everything in the table above except your finished files. **Downloa
 
 Afterwards the app does nothing any more until you close it and start it again. Then it is as new.
 
+Your graphics driver keeps files of its own in `.cache` in your home folder, which other programs share. They stay, and have nothing about you or your downloads.
+
 If your download folder is on a disk that is not connected, nothing is deleted, so that no file of yours is lost by mistake. Connect the disk and try again.
 
 Do this before you remove bDownloader from your computer, if you want nothing of it to stay.

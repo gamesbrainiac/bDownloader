@@ -56,8 +56,7 @@ bDownloader does not have these:
 - Other languages than English, and other looks than light and dark
 
 **Your system**
-- Accounts on macOS and Windows: they cannot be saved yet
-- Plugin files on Windows, where bDownloader is experimental
+- A version for Windows. It is being made, as an experiment and at first without plugin files.
 
 ## Using both for a while
 

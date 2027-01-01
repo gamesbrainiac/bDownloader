@@ -13,7 +13,9 @@ The files go to the folder of the archive, or to the **Unpack folder** that you 
 
 **On Linux**, install the package `7zip`, or `p7zip` on some systems, with the program with which you install other software. Some systems leave RAR out of it: then also install the package `7zip-rar`, or take 7-Zip from [7-zip.org](https://www.7-zip.org). If something is missing, a message in the window says what. After you have installed it, start bDownloader again, and it unpacks the archive.
 
-bDownloader uses the program `7zz` or `7z`, if it is where your system looks for programs.
+**On a Mac**, you can install 7-Zip with [Homebrew](https://brew.sh): `brew install sevenzip`. We have not tried this on a Mac yet.
+
+bDownloader uses the program `7zz` or `7z`, if it is where your system looks for programs. On a Mac it also looks where Homebrew puts them.
 
 ## Passwords
 

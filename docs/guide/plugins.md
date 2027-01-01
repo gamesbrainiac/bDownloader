@@ -2,7 +2,7 @@
 
 A plugin teaches bDownloader another site. It is a file that someone gives you or that you find on the web. bDownloader never fetches one by itself, and there is no shop for them.
 
-**Plugin files do not work on Windows yet.**
+**Plugin files will not work in the first version for Windows.**
 
 ## Add one
 
