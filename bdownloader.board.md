@@ -1720,10 +1720,10 @@ Log:
 - 2027-01-01T14:32:44Z sonnet-9: done
 
 ### P7R-108 Build the benchmark in `bench/`: the fake host with set delay, bandwidth and…
-status: ready
+status: done
 depends: P2E-602, P5EI-102
 group: phase-7-release
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-01T20:20:26Z
 x-model: sonnet
 x-openspec: phase-7-release#1.8
 
@@ -1733,6 +1733,7 @@ verify: a short run of every case finishes for both apps, and every file is iden
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T20:20:26Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-109 Run the benchmark in full, check the numbers for unfair setups, and write…
 status: ready

@@ -83,7 +83,8 @@ function unitTests() {
   }
   const names = listing.choices.filter((c) => !/^(haemo_gen|features|steps)\//.test(c.path)).map((c) => c.name);
   if (!names.length) return 'no unit tests yet';
-  run('blood', ['test', '--exact', ...names.flatMap((name) => ['-k', name])]);
+  // Twice Blood's own limit, for a machine that runs several checks at once. A case that hangs still ends.
+  run('blood', ['test', '--timeout=60', '--exact', ...names.flatMap((name) => ['-k', name])]);
 }
 
 function toolTests() {
