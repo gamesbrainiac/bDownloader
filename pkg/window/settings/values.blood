@@ -28,6 +28,7 @@ pub enum Setting {
     WatchFolder
     Clipboard
     StartAutomatically
+    NotificationNames
 }
 
 /// The name in `Reset <name>`.
@@ -52,6 +53,7 @@ pub fn Setting.name(s: Setting) -> str {
         .WatchFolder => "watch folder",
         .Clipboard => "clipboard watching",
         .StartAutomatically => "automatic start",
+        .NotificationNames => "names in notifications",
     }
 }
 
@@ -78,6 +80,7 @@ pub fn Setting.reset(s: Setting, mut v: bd.model.SettingValues) {
         .WatchFolder => v.watch_folder = .None,
         .Clipboard => v.clipboard_watching = first.clipboard_watching,
         .StartAutomatically => v.start_automatically = first.start_automatically,
+        .NotificationNames => v.notification_names = first.notification_names,
     }
 }
 

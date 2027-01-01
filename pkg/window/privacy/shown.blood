@@ -7,6 +7,18 @@ pub struct Shown {
     pub contacts: Vec<Contact> = []
     /// What came of [[Request.DeleteAll]], until the app ends.
     pub deletion: Option<Deletion> = .None
+    /// The last check for a newer version.
+    pub check: Check = .None
+}
+
+/// Where the check for a newer version is.
+@derive(Eq)
+pub enum Check {
+    /// There was none since the app started.
+    None
+    /// GitHub has not answered yet.
+    Asking
+    Done { found: bd.update.Found }
 }
 
 pub enum Deletion {
@@ -36,7 +48,7 @@ pub struct Contact {
     pub times_words: str
 }
 
-pub fn Shown.of(gate: bd.consent.Gate, deletion: Option<Deletion>) -> Shown {
+pub fn Shown.of(gate: bd.consent.Gate, deletion: Option<Deletion>, check: Check) -> Shown {
     let consents: Vec<ConsentRow> = []
     for id in gate.declared() {
         let found: Option<bd.consent.Consent> = try { gate.question(id)? }
@@ -52,7 +64,7 @@ pub fn Shown.of(gate: bd.consent.Gate, deletion: Option<Deletion>) -> Shown {
             changed,
         })
     }
-    Shown { consents, contacts: contacts(gate), deletion: deletion.clone() }
+    Shown { consents, contacts: contacts(gate), deletion: deletion.clone(), check: check.clone() }
 }
 
 fn contacts(gate: bd.consent.Gate) -> Vec<Contact> {

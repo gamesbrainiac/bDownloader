@@ -103,7 +103,7 @@ test "an account names its service, and a consent its purpose" {
     w.engine.gate.add_account("debrid.test/1", ["api.debrid.test"])
     permit(mut w, .Account { account: "debrid.test/1" }, "https://api.debrid.test/unlock")
     w.press("Update check, switch")?
-    permit(mut w, .Consented { consent: "update-check" }, "https://updates.bdownloader.test/latest")
+    permit(mut w, .Consented { consent: "update-check" }, "https://api.github.com/latest")
     w.refresh()
     w.press("Activity, button")?
     assert w.says("for your account at debrid.test, text")
@@ -233,4 +233,38 @@ test "more consents than fit are on pages, each with its whole text in the windo
         }
         assert seen.len() == 6
     }
+}
+
+test "Check now asks once, says what it found, and leaves the consent off" {
+    let w = opened(true)
+    let before = w.engine.gate.activity().len()
+    w.press("Check now, button")?
+    assert w.engine.gate.activity().len() == before + 1
+    assert !w.engine.gate.is_on("update-check")
+    assert w.says("You have the newest version.")
+    assert !w.says("Open its page, button")
+}
+
+test "a newer version is shown with its number, and its page opens in the browser" {
+    let w = opened(true)
+    let link = "https://github.com/gamesbrainiac/bDownloader/releases/tag/v1.3.0"
+    w.engine.for_privacy.newest = .Newer { version: "1.3.0", link: link.clone() }
+    w.press("Check now, button")?
+    assert w.says("bDownloader 1.3.0 is out.")
+    w.press("Open its page, button")?
+    assert w.desktop == [bd.window.Desktop.OpenPage { url: link }]
+}
+
+test "while a check is under way, another cannot be started" {
+    let w = opened(true)
+    w.engine.for_privacy.check = .Asking
+    w.refresh()
+    assert w.says("Asking GitHub") && w.says("Check now, button, dimmed")
+}
+
+test "only the consent for the update check has the button" {
+    let w = opened(false)
+    w.engine.gate.declare(bd.consent.Consent { id: "crash-report", purpose: "p", recipient: "r.test", version: 1 })
+    w.refresh()
+    assert w.says("Crash report, switch") && !w.says("Check now")
 }

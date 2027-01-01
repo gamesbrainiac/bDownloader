@@ -58,6 +58,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
                         .Connection => connection(shown, s, look, mut v),
                         .Unpacking => unpacking(shown, s, look, mut v),
                         .Passwords => passwords(shown, s, look, mut v),
+                        .Notifications => notifications(shown, s, look, mut v),
                     }
                 }
             }
@@ -258,6 +259,12 @@ fn unpacking(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<
     number_row(mut v, .UnpackedFiles, .UnpackedFiles, "Most unpacked files", "Unpacking stops there and asks you.", shown, s, look)
 }
 
+fn notifications(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let on = s.base(shown).notification_names
+    switch_row(mut v, .NotificationNames, "Show file names in notifications", on, shown, look)
+    bd.window.parts.soft(mut v, "why", "They can be seen on a locked screen.", look)
+}
+
 fn passwords(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     let all = values.archive_passwords[..]
@@ -345,6 +352,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 .WatchOn => values.watch_folder_on = !values.watch_folder_on,
                 .Clipboard => values.clipboard_watching = !values.clipboard_watching,
                 .StartAutomatically => values.start_automatically = !values.start_automatically,
+                .NotificationNames => values.notification_names = !values.notification_names,
                 _ => return,
             }
             s.send(move values, mut out)

@@ -106,7 +106,7 @@ fn run(
             }
             if live {
                 if engine.snapshot() is .Some(snapshot) {
-                    for m in move bd.window.desktop.notify(watch.see(snapshot).view_of(), false) { cmds.send(move m) }
+                    for m in move bd.window.desktop.notify(watch.see(snapshot).view_of(), engine.settings.values().notification_names) { cmds.send(move m) }
                     s.arrive(move snapshot)
                 }
             } else {
