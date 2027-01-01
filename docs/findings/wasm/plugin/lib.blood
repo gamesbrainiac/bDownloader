@@ -1,0 +1,31 @@
+/// The sample plugin as a WebAssembly file. Each function writes JSON into the caller's buffer and
+/// gives its length, or -1 if the input is not JSON of a call, or -2 if the buffer is too small.
+namespace trial_plugin
+
+@derive(std.Json)
+struct Listed {
+    sdk: u32
+    id: str
+    name: str
+    links: Vec<str>
+    hosts: Vec<str>
+}
+
+@export("bd_manifest")
+pub fn manifest(mut out: [u8]) -> i64 {
+    let m = bd.plugin.sample.MANIFEST
+    put(std.json.encode(Listed { sdk: 1, id: m.id.clone(), name: m.name.clone(), links: m.links.clone(), hosts: m.hosts.clone() }), mut out)
+}
+
+@export("bd_step")
+pub fn step(call: [u8], mut out: [u8]) -> i64 {
+    let asked = std.json.decode_bytes<bd.plugin.Call>(call) catch { std.json.Bad { .. } => return -1 }
+    put(std.json.encode(bd.plugin.sample.step(asked)), mut out)
+}
+
+fn put(text: str, mut out: [u8]) -> i64 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > out.len() { return -2 }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i64()
+}

@@ -1,29 +1,21 @@
-namespace bd.plugin
-
-/// How long a plugin may take for one step.
-pub const STEP_SECONDS: u64 = 5
+/// The app's side of a plugin's process: [[InWorkers]] runs the steps of `bd.plugin` in worker processes, and
+/// [[serve]] is the whole program of such a process.
+///
+/// It is not part of `bd.plugin`, which authors of plugins get: it needs access to processes, which the packages of
+/// others do not have.
+namespace bd.worker
 
 const IDLE_WORKERS: u64 = 8
-
-/// Runs the steps of plugins. A test that needs no process writes a layer that calls the plugins:
-///
-///     layer Mine: bd.plugin.Steps {
-///         fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { .Ok(step(call).clone()) }
-///     }
-pub shareable service Steps {
-    /// Asks the plugin with this id.
-    fn step(plugin: str, call: Call) -> Result<Step, Fault>
-}
 
 /// Runs each step in a worker process. A process only ever runs one plugin, and one step at a time, so a
 /// plugin that hangs or crashes holds up no other link, and no plugin shares memory with another.
 ///
 /// Processes are kept for the next step, and all end with this layer.
-pub layer Steps.InWorkers(command: WorkerCommand): Steps needs { Programs, Pace } {
+pub layer InWorkers(command: WorkerCommand): bd.plugin.Steps needs { Programs, Pace } {
     let idle: std.sync.Channel<Worker> = std.sync.Channel.new(IDLE_WORKERS)
     defer stop_all(move idle)
 
-    fn step(plugin: str, call: Call) -> Result<Step, Fault> {
+    fn step(plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
         let worker = take_idle(idle, command, plugin)
         let result = worker.step(call)
         keep_idle(idle, move worker)
@@ -73,12 +65,12 @@ pub fn Worker.new(command: WorkerCommand, plugin: str) -> Worker {
 }
 
 /// Runs one step. After a fault the process is gone, and the next call starts another.
-pub fn Worker.step(mut w: Worker, call: Call) -> Result<Step, Fault> needs { Programs, Pace } {
+pub fn Worker.step(mut w: Worker, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { Programs, Pace } {
     let id = w.next_id
     w.next_id += 1
     let line = "${std.json.encode(Question { id, plugin: w.plugin.clone(), call: call.clone() })}\n"
     let program = w.take() catch { std.sys.IoError { .. } => return .Err(.NotStarted) }
-    let result = exchange(mut program, id, line, Pace.now() + STEP_SECONDS * 1_000_000_000)
+    let result = exchange(mut program, id, line, Pace.now() + bd.plugin.STEP_SECONDS * 1_000_000_000)
     if result.is_ok() {
         w.running.push_linear(move program)
     } else {
@@ -98,7 +90,7 @@ fn Worker.take(mut w: Worker) -> Program needs { Programs } fails { std.sys.IoEr
 }
 
 /// Sends one line and reads one line, both before the deadline.
-fn exchange(mut program: Program, id: u64, line: str, deadline: u64) -> Result<Step, Fault> needs { Programs, Pace } {
+fn exchange(mut program: Program, id: u64, line: str, deadline: u64) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { Programs, Pace } {
     let bytes = std.bytes.of_str(line)
     let sent: u64 = 0
     while sent < bytes.len() {
@@ -120,7 +112,7 @@ fn exchange(mut program: Program, id: u64, line: str, deadline: u64) -> Result<S
             std.sys.IoError { kind, .. } => return .Err(if kind == .TimedOut { .NoAnswer } else { .Crashed })
         }
         if got == 0 { return .Err(.Crashed) }
-        if input.len() > STEP_LIMIT { return .Err(.BadMessage) }
+        if input.len() > bd.plugin.STEP_LIMIT { return .Err(.BadMessage) }
         for at in before..input.len() {
             if input.view_of()[at] != '\n' { continue }
             // There is one answer to one call, so nothing may follow it.

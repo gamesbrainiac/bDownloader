@@ -14,25 +14,27 @@ struct Cookie {
     secure: bool
 }
 
-/// The cookies of one account, or of one link without an account. They are kept in memory only.
+/// The cookies of one account, or of one link without an account. They are kept in memory only. In a test, give
+/// those of [[Played]] to the next [[Script]] to go on where the last run ended.
 ///
 /// A plugin never sees them. They go only to the hosts of its manifest, and only over `https` unless the
 /// manifest allows `http`.
 pub struct Cookies {
-    priv all: Vec<Cookie>
+    priv kept: Vec<Cookie>
 }
 
-pub fn Cookies.new() -> Cookies { Cookies { all: [] } }
+/// No cookies.
+pub fn Cookies.new() -> Cookies { Cookies { kept: [] } }
 
-pub fn Cookies.is_empty(cookies: Cookies) -> bool { cookies.all.is_empty() }
+pub fn Cookies.is_empty(cookies: Cookies) -> bool { cookies.kept.is_empty() }
 
 /// Keeps the cookies of an answer from this address.
-pub fn Cookies.take(mut cookies: Cookies, from: std.url.Url, headers: Vec<bd.consent.Header>) {
+pub fn Cookies.take(mut cookies: Cookies, from: std.url.Url, headers: Vec<Header>) {
     for header in headers {
         if !std.text.eq_ignore_ascii_case(header.name, "set-cookie") { continue }
         let .Some((cookie, gone)) = read_cookie(from, header.value) else { continue }
         let others: Vec<Cookie> = []
-        for old in cookies.all {
+        for old in cookies.kept {
             let same = old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path
             if !same { others.push(old.clone()) }
         }
@@ -41,7 +43,7 @@ pub fn Cookies.take(mut cookies: Cookies, from: std.url.Url, headers: Vec<bd.con
             if others.len() >= COOKIES_LIMIT { others = others.slice(1, others.len()) }
             others.push(cookie)
         }
-        cookies.all = others
+        cookies.kept = others
     }
 }
 
@@ -92,7 +94,7 @@ fn folder(path: str) -> str {
 pub fn Cookies.header(cookies: Cookies, manifest: Manifest, to: std.url.Url) -> Option<bd.consent.Header> {
     if !manifest.trusts(to) { return .None }
     let pairs: Vec<str> = []
-    for cookie in cookies.all {
+    for cookie in cookies.kept {
         let host = cookie.domain == to.host || (cookie.subdomains && to.host.ends_with(".${cookie.domain}"))
         if host && path_fits(cookie.path, to.path) && (!cookie.secure || to.scheme == "https") { pairs.push("${cookie.name}=${cookie.value}") }
     }

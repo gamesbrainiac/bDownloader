@@ -1,7 +1,7 @@
 namespace acceptance.steps.privacy
 
-fn app_data() -> bd.consent.AppData {
-    bd.consent.AppData {
+fn app_data() -> bd.store.AppData {
+    bd.store.AppData {
         settings: "/data/settings.json",
         history: "/data/history",
         logs: "/data/logs",
@@ -42,7 +42,7 @@ pub fn data_on_disk(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError }
 
 /// @when the user chooses to delete all app data
 pub fn delete_all(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
-    bd.consent.delete(bd.consent.deletion_plan(app_data()))?
+    bd.store.delete(bd.store.deletion_plan(app_data()))?
 }
 
 /// @then settings, history, logs, accounts and consents are removed, and downloaded files are kept

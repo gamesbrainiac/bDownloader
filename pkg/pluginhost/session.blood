@@ -136,7 +136,7 @@ fn answer_to(request: bd.engine.Transfer.Request) -> bd.plugin.Response
     let deadline = std.sys.Clock.now() + ANSWER_SECONDS * 1_000_000_000
     let (head, body) = bd.engine.Transfer.open(request)?
     defer bd.engine.Transfer.close(move body)
-    let response = bd.plugin.Response { status: head.status, headers: head.headers }
+    let response = bd.plugin.Response { status: head.status, headers: [bd.plugin.Header { name: h.name.clone(), value: h.value.clone() } for h in head.headers] }
     while response.body.len() <= bd.plugin.BODY_LIMIT {
         if std.sys.Clock.now() >= deadline { fail .TimedOut }
         let room = std.num.min(bd.plugin.BODY_LIMIT + 1 - response.body.len(), 65_536)
@@ -176,7 +176,7 @@ pub fn Session.file_redirect(
 fn Session.request_to(
     s: Session,
     url: str,
-    own: Vec<bd.consent.Header>,
+    own: Vec<bd.plugin.Header>,
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
     cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
 ) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
@@ -186,7 +186,7 @@ fn Session.request_to(
         if account { try g.permit(.Account { account: s.account.clone() }, url) } else { try page_permit(mut g, s.link, url) }
     }
     let request = bd.engine.Transfer.Request.new(answer?)
-    for header in own { request.headers.push(header.clone()) }
+    for header in own { request.headers.push(bd.consent.Header { name: header.name.clone(), value: header.value.clone() }) }
     add_cookies(mut request.headers, s.manifest, to, cookies)
     request
 }

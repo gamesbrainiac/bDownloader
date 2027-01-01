@@ -30,7 +30,7 @@ pub fn reply(request: str, status: u16, body: str) -> Scripted {
 
 /// A scripted request that is sent somewhere else.
 pub fn reply_redirect(request: str, to: str) -> Scripted {
-    let headers: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: to.clone() }]
+    let headers: Vec<Header> = [Header { name: "Location", value: to.clone() }]
     Scripted { request: request.clone(), response: Response { status: 302, headers } }
 }
 
@@ -66,7 +66,7 @@ pub struct Sent {
     /// As in [[Scripted]].
     pub request: str
     /// All its headers, with secrets and cookies filled in.
-    pub headers: Vec<bd.consent.Header>
+    pub headers: Vec<Header>
     /// The body, with secrets filled in. Empty for a GET.
     pub body: str
 }
@@ -117,7 +117,7 @@ fn cross(plugin: Plugin, call: Call) -> Step fails { std.json.Bad } {
     std.json.decode<Step>(std.json.encode(step(arrived).clone()))?
 }
 
-/// The same with another way to get a step, such as [[Worker.step]].
+/// The same with another way to get a step, such as `bd.worker.Worker.step`.
 pub fn play_with(
     manifest: Manifest,
     move job: Job,
@@ -157,7 +157,7 @@ pub fn play_with(
                     if cookies.header(manifest, url) is .Some(cookie) { headers.push(cookie.clone()) }
                     cookies.take(url, response.headers)
                 }
-                sent.push(Sent { request: line, headers, body: send.body ?? "" })
+                sent.push(Sent { request: line, headers: own_headers(headers), body: send.body ?? "" })
                 run.received(mut gate, move response)
             }
             .Wait { seconds, why } => {

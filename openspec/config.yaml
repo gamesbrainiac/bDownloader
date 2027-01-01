@@ -37,6 +37,7 @@ context: |
   - pkg/grabber      bd.grabber      []              link finding, grouping, .crawljob, Click'n'Load
   - pkg/importer     bd.importer     []              reads JDownloader's files
   - pkg/plugin       bd.plugin       []              plugin interface and registry
+  - pkg/worker       bd.worker       []              runs a plugin's steps in another process
   - plugins/*        bd.plugins.*    []              one package per service
   - pkg/accounts     bd.accounts     []              accounts, captcha queue
   - pkg/secrets      bd.secrets      [Fs, Random]    Keychain and protected file

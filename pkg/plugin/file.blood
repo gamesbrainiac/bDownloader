@@ -1,0 +1,96 @@
+/// A plugin as a file that users install: one WebAssembly module, which exports three functions.
+namespace bd.plugin
+
+/// The version of this SDK. A plugin file carries the one that it was built with.
+///
+/// `minor` rises when something is added, and files with a lower one go on working. `major` rises when that is
+/// impossible.
+pub const SDK_VERSION: SdkVersion = SdkVersion { major: 1, minor: 0 }
+
+/// A version of the SDK. See [[SDK_VERSION]].
+@derive(std.Eq, std.Show, Copy)
+pub struct SdkVersion {
+    /// Rises when plugins must change.
+    pub major: u32
+    /// Rises when something is added.
+    pub minor: u32
+}
+
+/// The version as the one number that a file gives.
+pub fn SdkVersion.number(version: SdkVersion) -> u32 { version.major * 65_536 + version.minor }
+
+/// What [[file_step]] gives for a call that it cannot read.
+pub const BAD_CALL: i64 = -1
+/// What [[file_manifest]] and [[file_step]] give if the answer does not fit into the buffer.
+pub const NO_ROOM: i64 = -2
+
+/// What a file says about itself, as JSON.
+@derive(std.Json)
+struct Told {
+    version: str
+    author: str
+    manifest: Manifest
+}
+
+/// What the app shows before the user agrees to a plugin file. All of it is the author's own claim.
+@derive(std.Eq, std.Show)
+pub struct FileDetails {
+    pub sdk: SdkVersion
+    /// The plugin's own version.
+    pub version: str
+    pub author: str
+    pub manifest: Manifest
+}
+
+/// Why a file cannot be used.
+@derive(std.Eq, std.Show, Copy)
+pub enum FileRefused {
+    NotAPlugin
+    /// It was built with a newer SDK than this app has.
+    NeedsNewerApp
+}
+
+/// The whole body of the export `bd_sdk`, which tells the app the SDK's version:
+///
+///     @export("bd_sdk")
+///     pub fn sdk() -> u32 { bd.plugin.file_sdk() }
+pub fn file_sdk() -> u32 { SDK_VERSION.number() }
+
+/// The whole body of the export `bd_manifest`, which the app calls once to see what the plugin is. `version` is
+/// your plugin's own, and `author` is the name that the user sees:
+///
+///     @export("bd_manifest")
+///     pub fn manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Ann", mut out) }
+pub fn file_manifest(manifest: Manifest, version: str, author: str, mut out: [u8]) -> i64 {
+    put(std.json.encode(Told { version: version.clone(), author: author.clone(), manifest: manifest.clone() }), mut out)
+}
+
+/// The whole body of the export `bd_step`, which the app calls for each step. `step` is your plugin's function:
+///
+///     @export("bd_step")
+///     pub fn file_step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(step, call, mut out) }
+pub fn file_step(step: fn(Call) -> Step, call: [u8], mut out: [u8]) -> i64 {
+    let asked = std.json.decode_bytes<Call>(call) catch { std.json.Bad { .. } => return BAD_CALL }
+    put(std.json.encode(step(asked).clone()), mut out)
+}
+
+/// Writes the text, and gives its length in bytes.
+fn put(text: str, mut out: [u8]) -> i64 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > out.len() { return NO_ROOM }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i64()
+}
+
+/// For the app: what a file says about itself, from the results of `bd_sdk` and `bd_manifest`.
+///
+/// The version comes first, because a newer SDK can have another form of manifest.
+pub fn read_file(sdk: u32, manifest: [u8]) -> FileDetails fails { FileRefused } {
+    let version = SdkVersion { major: sdk / 65_536, minor: sdk % 65_536 }
+    if version.major == 0 { fail FileRefused.NotAPlugin }
+    if version.major > SDK_VERSION.major || (version.major == SDK_VERSION.major && version.minor > SDK_VERSION.minor) {
+        fail FileRefused.NeedsNewerApp
+    }
+    let told = std.json.decode_bytes<Told>(manifest) catch { std.json.Bad { .. } => fail FileRefused.NotAPlugin }
+    FileDetails { sdk: version, version: told.version, author: told.author, manifest: told.manifest }
+}

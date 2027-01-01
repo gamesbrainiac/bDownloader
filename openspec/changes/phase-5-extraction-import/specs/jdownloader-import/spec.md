@@ -68,7 +68,7 @@ Nothing SHALL be imported before the user has seen what would change and agreed.
 
 #### Scenario: Damaged list
 - **GIVEN** the newest list is damaged and an older one is not
-- **WHEN** the folder is read
+- **WHEN** the import reads the JDownloader folder
 - **THEN** the older one is used, and the preview says so
 
 #### Scenario: Imported twice

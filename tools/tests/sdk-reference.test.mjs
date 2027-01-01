@@ -51,8 +51,8 @@ test('[plugin-sdk] Every public item is described', (t) => {
     // The description is the text after the signature.
     assert.match(section, /```\n\n[^\n-]/, `no description of ${name}`);
     for (const member of item.member_docs) {
-      // A private field is not part of the SDK.
-      if (item.text.includes(`\n  priv ${member.name}:`)) continue;
+      // A private field is not part of the SDK. Blood shows a name that is also a keyword as `r#name`.
+      if (new RegExp(`\\n  priv (r#)?${member.name}:`).test(item.text)) continue;
       const line = new RegExp(`^- \\*\\*\`${member.name}\`\\*\\*.* — \\S`, 'm');
       assert.match(section, line, `no description of ${name}.${member.name}`);
       fields++;

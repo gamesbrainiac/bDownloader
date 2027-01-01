@@ -17,11 +17,11 @@ const LONGEST_WAIT: u64 = 3_600
 const LONGEST_LIMIT: u64 = 604_800
 /// The most links that a plugin can find in one.
 pub const LINKS_LIMIT: u64 = 500
-/// Shorter secrets cannot be told from ordinary text, so a run with one does not start.
+/// The shortest hidden secret, in bytes. A shorter one cannot be told from ordinary text, so a run with one
+/// does not start.
 ///
-/// For reviewers: every longer one is taken out wherever it stands, also inside a word. So a password such
-/// as `name` can take the words away that a plugin looks for. Then the link fails as `OutOfDate`, and
-/// the password still stays hidden. The app should advise against passwords of less than 6 characters.
+/// A longer one is taken out of answers wherever it stands, also inside a word. So a user's password such as
+/// `name` can take away the words that a plugin looks for. Then report `OutOfDate`, as for any missing part.
 pub const SHORTEST_SECRET: u64 = 3
 /// Services do not make tokens this short, so a shorter one is a mistake in the plugin's `keep`.
 const SHORTEST_KEPT: u64 = 6
@@ -51,7 +51,7 @@ pub struct Job {
 
 /// What the app does next. Each says which function of [[Run]] to call with the result.
 pub enum Next {
-    /// Run the plugin's function, such as with [[Worker.step]], and give the result to `stepped`.
+    /// Run the plugin's function, such as with [[Steps.step]], and give the result to `stepped`.
     Call { call: Call }
     /// Send this, without following redirects, and give the answer to `received`. If there is no
     /// answer, call `unreachable`.
@@ -89,7 +89,7 @@ pub struct Response {
     /// The HTTP status.
     pub status: u16
     /// The headers, with their cookies.
-    pub headers: Vec<bd.consent.Header> = []
+    pub headers: Vec<Header> = []
     /// The body, as bytes.
     pub body: Vec<u8> = []
 }
@@ -121,7 +121,7 @@ pub struct Download {
     /// The address of the file. It is not shown when printed.
     pub url: std.Redacted<str>
     /// For the host of `url` only. Leave them out after a redirect to another host.
-    pub headers: std.Redacted<Vec<bd.consent.Header>>
+    pub headers: std.Redacted<Vec<Header>>
     /// Whether the URL or a header holds a secret. Then ask the gate with `Account` as the reason. If not,
     /// tell the gate about the URL with `add_page_link`, and ask with `UserLink`.
     pub private: bool
@@ -340,6 +340,11 @@ pub fn Manifest.declares(manifest: Manifest, url: std.url.Url) -> bool {
         if declared is .Some(d) && d.host == url.host && d.port == url.port { return true }
     }
     false
+}
+
+/// Headers of the app's requests, as this package shows them.
+fn own_headers(headers: Vec<bd.consent.Header>) -> Vec<Header> {
+    [Header { name: header.name.clone(), value: header.value.clone() } for header in headers]
 }
 
 /// A request with its values filled in.
@@ -691,7 +696,7 @@ fn Run.download(run: Run, move file: File) -> Download fails { Fault } {
     if file.connections is .Some(0) { fail bad("a file that allows no connection") }
     Download {
         url: std.Redacted.new(filled.url),
-        headers: std.Redacted.new(filled.headers),
+        headers: std.Redacted.new(own_headers(filled.headers)),
         private: filled.private,
         name: file_name(file.name),
         size: file_size(file.size),

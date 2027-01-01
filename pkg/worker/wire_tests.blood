@@ -1,16 +1,16 @@
-namespace bd.plugin
+namespace bd.worker
 
-fn echo(call: Call) -> Step {
+fn echo(call: bd.plugin.Call) -> bd.plugin.Step {
     .Failed { reason: .OutOfDate { missing: call.then.clone() } }
 }
 
 fn question(id: u64, plugin: str, then: str) -> str {
-    let call = Call { task: .SignIn, event: .Start, then: then.clone() }
+    let call = bd.plugin.Call { task: .SignIn, event: .Start, then: then.clone() }
     "${std.json.encode(Question { id, plugin: plugin.clone(), call })}\n"
 }
 
-fn registry() -> Vec<Plugin> {
-    [Plugin { manifest: Manifest { id: "echo", name: "Echo", hosts: [] }, step: echo }]
+fn registry() -> Vec<bd.plugin.Plugin> {
+    [bd.plugin.Plugin { manifest: bd.plugin.Manifest { id: "echo", name: "Echo", hosts: [] }, step: echo }]
 }
 
 test "the worker answers each line with one line" {

@@ -18,11 +18,16 @@ pub fn archive_with_outside_path(mut w: World) needs { std.sys.Fs }
     haemo.is_true("the archive has the file ../../evil.sh", written.find("../../evil.sh").is_some())?
 }
 
+/// @given a system file `{word}`
+pub fn a_system_file(mut w: World, path: str) needs { std.sys.Fs } fails { std.sys.IoError, haemo.Mismatch } {
+    std.sys.Fs.make_dir_all("/etc")?
+    std.sys.Fs.write(path, std.bytes.of_str("root"))?
+    haemo.is_true("$path is there", std.sys.Fs.exists(path)?)?
+}
+
 /// @given an archive with a link to `\/etc` and a file inside that link
 pub fn archive_with_link(mut w: World) needs { std.sys.Fs }
     fails { std.sys.IoError, tar.Error, haemo.Mismatch } {
-    std.sys.Fs.make_dir_all("/etc")?
-    std.sys.Fs.write("/etc/passwd", std.bytes.of_str("root"))?
     let link = tar.Header.symlink("settings", "/etc")
     let inside = tar.Header.file("settings/passwd", 4)
     let writer = tar.Writer.for_format(.Pax, tar.Options.raw())
@@ -64,7 +69,7 @@ fn push_block_header(mut out: Vec<u8>, kind: u64, size: u64, last: bool) {
     out.push((header / 65_536).to_u8())
 }
 
-/// @given a 1 MiB archive that unpacks to 100 GiB
+/// @given a 1 MiB archive of a file of 100 GiB
 pub fn archive_that_grows(mut w: World) needs { std.sys.Fs }
     fails { std.sys.IoError, tar.Error, haemo.Mismatch } {
     let file = tar.Header.file("zeros.bin", 100 * GIB)

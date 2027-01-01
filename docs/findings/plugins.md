@@ -83,8 +83,8 @@ VERBOSE=1 docs/findings/plugins/run.sh fs_call test_caps_test_reads
 
 ## The worker process
 
-Measured with `pkg/plugin/worker_check.sh` (P4AP-103), which runs the sample plugin and broken ones
-through `bd.plugin.Worker` and `bd.plugin.serve`, over pipes. Linux x86-64, 4 cores that other work
+Measured with `pkg/worker/worker_check.sh` (P4AP-103), which runs the sample plugin and broken ones
+through `bd.worker.Worker` and `bd.worker.serve`, over pipes. Linux x86-64, 4 cores that other work
 kept busy, several runs. The program is small: it has no window and no TLS.
 
 | What | Result |
