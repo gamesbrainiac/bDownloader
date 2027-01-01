@@ -29,6 +29,8 @@ $AwslcName = 'awslc-5.19.0-1-windows-x64'
 $AwslcSum = '8abe41202f62287f19b816838cccf3aa258d0e39f399bf1a2a77abac702524b3'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+# What each program or part needs of this repository. tools/windows-trial.mjs checks the same workspaces on Linux.
+$Workspaces = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'workspaces.json') | ConvertFrom-Json -AsHashtable
 New-Item -ItemType Directory -Force -Path $Out, $Work | Out-Null
 $Out = (Resolve-Path $Out).Path
 $Work = (Resolve-Path $Work).Path
@@ -156,9 +158,26 @@ function Add-Measure([string]$Name, [string]$File) {
     Add-Result 'note' "DLLs of $Name that Windows may not have" $(if ($extra) { $extra -join ', ' } else { 'none' }) $run.Log
 }
 
-# Builds a trial program from a copy outside the repository, so that it is a project of its own. With $Packages it gets
-# copies of these packages of ours, and $Change can change the copies first.
-function Build-Trial([string]$Name, [string[]]$Packages = @(), [scriptblock]$Change = {}) {
+# A second workspace with copies of some folders of the repository, without the members that it cannot have.
+function New-Workspace([string]$Name) {
+    $folder = Join-Path $Work $Name
+    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+    foreach ($path in $Workspaces[$Name].folders) {
+        $to = Join-Path $folder $path
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Root $path) -Destination $to -Recurse
+    }
+    $drop = @($Workspaces[$Name].without | ForEach-Object { "`"$_`"" })
+    $lines = Get-Content -LiteralPath (Join-Path $Root 'workspace.blood') | Where-Object { $_.Trim() -notin $drop }
+    Set-Content -LiteralPath (Join-Path $folder 'workspace.blood') -Value $lines -Encoding utf8NoBOM
+    Copy-Item -LiteralPath (Join-Path $Root 'package.lock') -Destination $folder
+    $folder
+}
+
+# Builds a trial program from a copy outside the repository, so that it is a project of its own. It gets copies of the
+# packages that workspaces.json names for it, and $Change can change the copies first.
+function Build-Trial([string]$Name, [scriptblock]$Change = {}) {
+    $Packages = @(if ($Workspaces.ContainsKey($Name)) { $Workspaces[$Name].packages })
     $folder = Join-Path $Work $Name
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     if ($Packages) {
@@ -237,13 +256,10 @@ function Invoke-PackagesPart {
     # A second workspace without the acceptance suites, so that Haemoglobin cannot get in the way.
     $copy = Join-Path $Work 'packages'
     Ask 'a workspace of our own packages' {
-        New-Item -ItemType Directory -Force -Path $copy | Out-Null
-        foreach ($folder in 'pkg', 'apps') { Copy-Item -LiteralPath (Join-Path $Root $folder) -Destination $copy -Recurse }
-        $text = Get-Content -Raw -LiteralPath (Join-Path $Root 'workspace.blood')
-        Set-Content -LiteralPath (Join-Path $copy 'workspace.blood') -Value ($text -replace '(?m)^\s*"\."\r?\n', '') -Encoding utf8NoBOM
+        [void](New-Workspace 'packages')
         Add-Run 'lock our own packages alone' (Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock' $copy)
     }
-    foreach ($folder in Get-ChildItem -Path (Join-Path $copy 'pkg/*'), (Join-Path $copy 'apps/*') -Directory) {
+    foreach ($folder in Get-ChildItem -Path (Join-Path $copy 'pkg/*'), (Join-Path $copy 'plugins/*'), (Join-Path $copy 'apps/*') -Directory) {
         $name = "$($folder.Parent.Name)/$($folder.Name)"
         Ask $name {
             $run = Invoke-Tool 'blood' @('check', $name) 180 "check $name" $copy
@@ -434,7 +450,7 @@ function New-TrialZip([string]$File, [string[]]$Names) {
 function Invoke-PartsPart {
     $script:partsExe = $null
     Ask 'build the parts' {
-        $script:partsExe = Build-Trial 'parts' @('cli', 'consent', 'engine', 'erase', 'extract', 'model', 'plugin', 'secrets', 'store', 'wasm', 'windows', 'worker')
+        $script:partsExe = Build-Trial 'parts'
     }
     $exe = $script:partsExe
     if (-not $exe) { return }
@@ -516,8 +532,9 @@ function Invoke-PartsPart {
                 'good.zip' = 'Unpacked'; 'long.zip' = 'Unpacked'; 'device.zip' = 'UnsafeName'; 'stream.zip' = 'UnsafeName'; 'case.zip' = 'SameName'
             }
             if (Test-Path -LiteralPath $seven) {
-                Set-Content -LiteralPath (Join-Path $files 'inside.txt') -Value 'x'
-                $run = Invoke-Tool $seven @('a', (Join-Path $files 'seven.7z'), (Join-Path $files 'inside.txt')) 30 'make a 7z'
+                $inside = New-Item -ItemType Directory -Force -Path (Join-Path $files 'inside/folder')
+                Set-Content -LiteralPath (Join-Path $inside 'file.txt') -Value 'x'
+                $run = Invoke-Tool $seven @('a', (Join-Path $files 'seven.7z'), (Join-Path $files 'inside')) 30 'make a 7z'
                 if ($run.Code -eq 0) { $want['seven.7z'] = 'Unpacked' }
             } else { Add-Result 'note' '7-Zip on the runner' "not at $seven, so only what the app says without it is tried" }
             if (-not $want.Contains('seven.7z')) {
@@ -705,7 +722,7 @@ function Invoke-CurlPart {
     Ask 'our curl package' {
         $lib = Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' | Select-Object -First 1
         if (-not $lib) { Add-Result 'unknown' 'our curl package' 'there is no libcurl with AWS-LC to link'; return }
-        $exe = Build-Trial 'transfer' @('model', 'consent', 'engine', 'curl') {
+        $exe = Build-Trial 'transfer' {
             param($folder)
             Use-OurCurl $folder
         }
@@ -733,15 +750,7 @@ function Invoke-AppPart {
     }
     $script:appExe = $null
     Ask 'build the app' {
-        # The workspace of docker/app/build: the app and our packages, without tests and examples.
-        if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path (Join-Path $folder 'apps'), (Join-Path $folder 'blood-ui') | Out-Null
-        foreach ($name in 'pkg', 'plugins') { Copy-Item -LiteralPath (Join-Path $Root $name) -Destination $folder -Recurse }
-        Copy-Item -LiteralPath (Join-Path $Root 'apps/bdownloader') -Destination (Join-Path $folder 'apps') -Recurse
-        Copy-Item -LiteralPath (Join-Path $Root 'third_party/blood-ui/src/ui') -Destination (Join-Path $folder 'blood-ui') -Recurse
-        Copy-Item -LiteralPath (Join-Path $Root 'package.lock') -Destination $folder
-        $lines = Get-Content -LiteralPath (Join-Path $Root 'workspace.blood') | Where-Object { $_ -notmatch '^ *"(\.|examples/\*)"$' }
-        Set-Content -LiteralPath (Join-Path $folder 'workspace.blood') -Value ($lines -replace 'third_party/blood-ui/src/', 'blood-ui/') -Encoding utf8NoBOM
+        [void](New-Workspace 'app')
         Use-OurCurl $folder
         $run = Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock the app' $folder
         if ($run.Code -ne 0) { Add-Run 'lock the packages of the app' $run; return }
