@@ -185,7 +185,7 @@ fn activity(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: u
 
 fn your_data(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     bd.window.parts.page(mut v, "page", look) { mut v =>
-        v.text("where", "Your settings, download list, accounts, plugins, consents and log are saved on this computer only.", ui.StyleId.none())
+        v.text("where", "Your settings, download list, accounts, plugins, consents and crash details are saved on this computer only.", ui.StyleId.none())
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
             bd.window.parts.button(mut v, "delete", "Delete all app data", .Plain, look, .AskDelete)
         }
@@ -207,7 +207,7 @@ pub fn draw_over(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     bd.window.parts.dialog(
         mut v, "ask", "Delete all app data?", look, .Keep,
         { mut v =>
-            v.text("what", "This deletes your settings, the download list, your accounts, the plugins that you added, your consents and the log.", ui.StyleId.none())
+            v.text("what", "This deletes your settings, the download list, your accounts, the plugins that you added, your consents and the crash details.", ui.StyleId.none())
             v.text("stays", "Downloads that are not finished are deleted. Finished files stay where they are.", ui.StyleId.none())
         },
         { mut v =>

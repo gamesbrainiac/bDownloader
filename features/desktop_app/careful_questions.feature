@@ -37,3 +37,14 @@ Feature: Questions before something is lost or saved elsewhere
     Given the question before a pause that loses data
     When the user presses `Pause and throw away`
     Then the download is paused
+
+  Scenario: File that changed on the server
+    Given a running download at 50 of 100 MiB
+    When the app finds that the file on the server has changed
+    Then the window asks whether to start over, and says that 50 MiB would be thrown away
+    And the download is paused, and keeps its 50 MiB
+
+  Scenario: Starting over with the changed file
+    Given the question about a file that changed on the server
+    When the user presses `Start over`
+    Then the download runs again, from the beginning

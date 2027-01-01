@@ -1,0 +1,33 @@
+namespace bd.window.parts
+
+fn failures() -> Vec<bd.model.FailReason> {
+    let all: Vec<bd.model.FailReason> = [
+        .Incomplete, .NotFound, .Certificate, .Proxy, .NotSecure, .ChecksumFailed, .Connection, .CannotWrite,
+        .CaptchaNotSupported, .WrongCaptcha, .PluginError, .PluginOutOfDate,
+    ]
+    let statuses: [u64; 10] = [400, 401, 403, 404, 416, 429, 500, 503, 599, 600]
+    for status in statuses { all.push(.Server { status }) }
+    all
+}
+
+test "every error has a sentence on what happened and one on what to do, and both fit on a line" {
+    let phases: Vec<bd.model.Phase> = [.Failed { reason } for reason in failures()]
+    phases.push(.Paused { reason: .DiskFull })
+    phases.push(.Paused { reason: .FileChanged })
+    for phase in phases {
+        let words = explained(phase)
+        assert words.ends_with(".") && words.split(". ").len() == 2
+        assert words.len() <= EXPLAINED_CHARS
+    }
+    for reason in failures() {
+        assert cause(reason).ends_with(".") && next_step(reason).ends_with(".")
+    }
+}
+
+test "what the user has done, or what goes well, needs no explanation" {
+    let phases: [bd.model.Phase; 6] = [
+        .Waiting, .Running, .Finished { checked: true },
+        .Paused { reason: .User }, .Paused { reason: .Stopped }, .Paused { reason: .Skipped },
+    ]
+    for phase in phases { assert explained(phase).is_empty() }
+}

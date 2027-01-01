@@ -38,7 +38,12 @@ Settings that read or send more than a download needs SHALL be off at first.
 - **WHEN** the settings are shown
 - **THEN** clipboard watching, the watch folder and every consent are off
 
-#### Scenario: Click'n'Load at first start
+#### Scenario: Click'n'Load is off until it is turned on
 - **GIVEN** a new installation
 - **WHEN** the app starts for the first time
-- **THEN** it asks whether web pages may send links, and does not listen before the answer
+- **THEN** it does not ask about web pages, and does not listen for them
+
+#### Scenario: Turning Click'n'Load on asks first
+- **GIVEN** a new installation whose settings are shown
+- **WHEN** the user turns on taking links from web pages
+- **THEN** the window asks whether web pages may send links, and the app does not listen before the answer

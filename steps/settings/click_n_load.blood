@@ -23,12 +23,38 @@ pub fn app_starts_first_time(mut w: World) needs { acceptance.steps.click_n_load
     w.window = bd.window.TestWindow.open(move engine)
 }
 
-/// @then it asks whether web pages may send links, and does not listen before the answer
+/// @then it does not ask about web pages, and does not listen for them
+pub fn does_not_ask_or_listen(mut w: World) needs { acceptance.steps.click_n_load.Device } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the window is open", w.window.says("No downloads yet."))?
+    haemo.is_false("the window asks about web pages", w.window.says("May web pages send links?"))?
+    nobody_listens()?
+}
+
+/// @given a new installation whose settings are shown
+pub fn new_installation_with_settings(mut w: World) needs { acceptance.steps.click_n_load.Device } fails { bd.grabber.CnlOff, bd.window.NotShown, haemo.Mismatch } {
+    new_installation(mut w)?
+    app_starts_first_time(mut w)?
+    w.window.press("Settings, button")?
+    haemo.contains("the settings", w.window.words(), "Take links from web pages (Click'n'Load), switch")?
+}
+
+/// @when the user turns on taking links from web pages
+pub fn turns_on_links_from_pages(mut w: World) needs { acceptance.steps.click_n_load.Device } fails { bd.grabber.CnlOff, bd.window.NotShown } {
+    w.window.press("Take links from web pages (Click'n'Load), switch")?
+    // As the app does after each change of the settings: the server follows what is set now.
+    acceptance.steps.click_n_load.Device.set_click_n_load(w.window.engine.settings.values().click_n_load)?
+}
+
+/// @then the window asks whether web pages may send links, and the app does not listen before the answer
 pub fn asks_and_does_not_listen(mut w: World) needs { acceptance.steps.click_n_load.Device } fails { haemo.Mismatch, std.sys.IoError } {
-    let words = w.window.words()
-    for part in ["May web pages send links?, heading", "Allow, button", "Do not allow, button", "Ask me later, button"] {
-        haemo.is_true("the window says $part", words.contains(part))?
+    for part in ["May web pages send links?, heading", "Allow, button", "Cancel, button"] {
+        haemo.contains("the window", w.window.words(), part)?
     }
+    nobody_listens()?
+}
+
+/// Checks that the app's server is off, and that nothing answers on its port.
+fn nobody_listens() needs { acceptance.steps.click_n_load.Device } fails { haemo.Mismatch, std.sys.IoError } {
     haemo.is_false("the app listens for pages", acceptance.steps.click_n_load.Device.app_listens())?
     haemo.equal("a connection to 127.0.0.1:9666", acceptance.steps.click_n_load.Device.connect(acceptance.steps.click_n_load.loopback())?, .Refused)?
     haemo.equal("a connection to [::1]:9666", acceptance.steps.click_n_load.Device.connect(acceptance.steps.click_n_load.loopback_v6())?, .Refused)?

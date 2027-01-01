@@ -33,14 +33,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
         .Control { ids, action } => {
             let _ = engine.queue.control(ids.view_of(), action)
         },
-        .Reset { ids } => {
-            for package in engine.packages.clone() {
-                let here = [id for id in ids if package.downloads.contains(id)]
-                let _ = engine.queue.reset(here.view_of(), package.folder)
-            }
-            for id in ids { engine.write(id, 0) }
-            engine.start_waiting()
-        },
+        .Reset { ids } => queue_afresh(mut engine, ids),
         .MoveToTop { id } => engine.queue.move_to_top(id) catch { NotFound {} => return },
         .Remove { ids } => forget(mut engine, ids),
         .RemoveFinished => {
@@ -48,6 +41,16 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             forget(mut engine, ids)
         },
     }
+}
+
+/// Throws away what these downloads have, and queues them from the beginning.
+pub fn queue_afresh(mut engine: bd.window.StandIn, ids: [bd.model.DownloadId]) {
+    for package in engine.packages.clone() {
+        let here = [id for id in ids if package.downloads.contains(id)]
+        let _ = engine.queue.reset(here.view_of(), package.folder)
+    }
+    for id in ids { engine.write(id, 0) }
+    engine.start_waiting()
 }
 
 /// The queue cannot drop a download, so a removed one stays in it, disabled so that it neither runs nor

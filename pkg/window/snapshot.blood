@@ -25,6 +25,26 @@ pub struct Status {
     pub speed: u64 = 0
 }
 
+/// The line for this list, at this speed of all downloads together.
+pub fn Status.of(list: bd.window.downloads.List, speed: u64) -> Status {
+    let (running, waiting) = list.counts()
+    Status { running, waiting, speed }
+}
+
+/// The same numbers as a sentence, for the question before closing.
+pub fn Status.words(s: Status) -> str {
+    let running = match s.running {
+        0 => "No downloads are running",
+        1 => "1 download is running",
+        n => "$n downloads are running",
+    }
+    match s.waiting {
+        0 => "$running.",
+        1 => "$running and 1 is waiting.",
+        n => "$running and $n are waiting.",
+    }
+}
+
 /// What the user wants from the engine, by the view in which they asked.
 pub enum Request {
     Downloads { request: bd.window.downloads.Request }

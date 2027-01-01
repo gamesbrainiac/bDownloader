@@ -319,3 +319,13 @@ test "an error at a check is shown in its words, and a plugin without accounts i
     assert shown.accounts[0].until == .None
     assert AddStep.of(.Err(.NotFound { id: "bare/1" })) is .Failed { .. }
 }
+
+test "without an account the view says that most links need none, and names the services" {
+    let engine = bd.window.StandIn.new()
+    let w = bd.window.TestWindow.open(move engine)
+    w.press("Accounts, button")?
+    assert w.says("No accounts yet. Most links need none.")
+    for service in w.state.shown.accounts.services { assert w.says(service.name) }
+    let many = Shown { services: [Service { id: "s$i", name: "Service $i", notice: .None, way: .Code } for i in 0..6] }
+    assert many.known_services() == "If you pay for one of these services, add your account: Service 0, Service 1, Service 2, Service 3 and 2 more."
+}

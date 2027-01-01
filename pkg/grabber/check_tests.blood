@@ -120,6 +120,29 @@ test "an empty file is online and a server error is unknown" {
         assert checks.state(g.links()[0].id) == .Some(.Online)
         assert g.links()[0].link.size == .Some(0)
         assert checks.state(g.links()[1].id) == .Some(.Unknown)
+        assert checks.why(g.links()[0].id) == .None
+        assert checks.why(g.links()[1].id) == .Some(.Server { status: 503 })
+    }
+}
+
+test "a link without an answer says why, until it is checked again" {
+    for (error, why) in [
+        (bd.engine.Transfer.Error.Connect { detail: "no route" }, bd.model.FailReason.Connection),
+        (.TimedOut, .Connection),
+        (.Proxy { detail: "refused" }, .Proxy),
+        (.Certificate { detail: "expired" }, .Certificate),
+        (.NotSecure, .NotSecure),
+    ] {
+        provide { std.tasks.Tasks.Deterministic, bd.engine.Transfer.Fake } {
+            let url = "https://files.test/a.bin"
+            bd.engine.Transfer.FakeControl.plan(url, .Fail { error: error.clone() })
+            let g = grabber_with([url], .User)
+            let checks = checked(mut g, CheckLimits {})
+            let id = g.links()[0].id
+            assert checks.state(id) == .Some(.Unknown) && checks.why(id) == .Some(why)
+            checks.forget(id)
+            assert checks.why(id) == .None
+        }
     }
 }
 

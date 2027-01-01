@@ -140,16 +140,19 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     if now is .Some((_, line)) {
         let p = shown.packages[line.package()]
         if p.missing.count > 0 { note = p.missing_names() }
+        if line is .Link { at, .. } && p.links[at].why.is_some() { note = p.links[at].explanation() }
     }
     let note_h: f32 = if note.is_empty() { 0.0 } else { ADDED_H }
     if note_h > 0.0 {
         let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), color: .Some(look.paint(look.colours.soft)) })
         v.text_box("added", note, .Fill, .Fixed(ADDED_H), style)
+        v.describe_live_polite()
     }
     if shown.packages.is_empty() {
         v.col("empty", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
             v.text("none", "No links are waiting.", ui.StyleId.none())
             bd.window.parts.soft(mut v, "how", "Choose Add links, or copy links and paste them anywhere in this window.", look)
+            bd.window.parts.soft(mut v, "pages", "Web pages can send links here too (Click'n'Load). You turn that on in the settings.", look)
         }
         return
     }

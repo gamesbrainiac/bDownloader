@@ -229,9 +229,8 @@ fn shown(setting: Setting, values: bd.model.SettingValues) -> (str, str) {
         .StartAutomatically(_) => ("start downloads by themselves", on_off(values.start_automatically)),
         .ClipboardWatching(_) => ("watch the clipboard", on_off(values.clipboard_watching)),
         .ClickNLoadRefused => ("links from web pages", match values.click_n_load {
-            .NotAsked => "not asked yet",
-            .Allowed => "allowed",
-            .Refused => "refused",
+            .NotAsked | .Refused => "off",
+            .Allowed => "on",
         }),
     }
 }

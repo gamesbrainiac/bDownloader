@@ -169,7 +169,8 @@ fn made_account(id: str, service: str, kind: str, until: Option<i64>) -> bd.acco
     bd.accounts.Account { id: id.clone(), service: service.clone(), enabled: true, premium: until.is_some(), kind: kind.clone(), until }
 }
 
-pub fn sample(mut engine: bd.window.StandIn, _picture: str) {
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if picture == "accounts-empty" { return }
     let files = made_account("files/1", "files", "Premium", .Some(UNTIL))
     let cloud = made_account("cloud/2", "cloud", "Pro", .Some(UNTIL))
     let second = made_account("cloud/3", "cloud", "Free", .None)

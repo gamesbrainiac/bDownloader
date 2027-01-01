@@ -11,6 +11,9 @@ pub enum Msg {
     Chosen { field: Field, path: str }
     /// A switch was used.
     Flip { setting: Setting }
+    /// The answers to the question if web pages may send links.
+    AllowPages
+    Cancel
     /// What to do when a file exists, by its place in the choice.
     Names { at: u64 }
     /// The kind of proxy, by its place in the choice.
@@ -32,9 +35,12 @@ pub enum Request {
     ProxyPassword { password: std.Redacted<str> }
 }
 
+const PAGES_SWITCH: str = "Take links from web pages (Click'n'Load)"
 const NAV_W: f32 = 180.0
 /// The room beside a field or switch for its `Reset` button.
 const RESET_W: f32 = 220.0
+/// The longest folder that a hint shows whole.
+const USUAL_CHARS: u64 = 60
 /// From the top of a field with a label to the top of its input.
 const LABEL_H: f32 = 21.0
 const ROW_H: f32 = 30.0
@@ -49,7 +55,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         groups(shown, s, look, mut v)
         v.col("open", ui.Box { h: .Fill }) { mut v =>
             // Each group has its own key, so that nothing of one is taken for another's.
-            v.col_ix(s.group.place(), ui.Box { h: .Fill }) { mut v =>
+            v.col(s.group.title(), ui.Box { h: .Fill }) { mut v =>
                 bd.window.parts.page(mut v, "page", look) { mut v =>
                     match s.group {
                         .Links => links(shown, s, look, mut v),
@@ -66,13 +72,6 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     }
 }
 
-fn Group.place(g: Group) -> u64 {
-    for i in 0..GROUPS.len() {
-        if GROUPS[i] == g { return i }
-    }
-    0
-}
-
 fn groups(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let c = look.colours
     let side = v.style(ui.Style { bg: .Some(look.paint(c.surface)), pad: ui.Insets.all(12.0) })
@@ -83,7 +82,7 @@ fn groups(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
         }
         v.space()
         if shown.consents > 0 {
-            let words = "Consents: ${shown.consents_on} of ${shown.consents} on. See the Privacy view."
+            let words = "You have allowed ${shown.consents_on} of ${shown.consents} optional uses of your data. See Consents, in the Privacy view."
             bd.window.parts.soft(mut v, "consents", words, look)
         }
     }
@@ -197,17 +196,22 @@ fn switch_row(
     }
 }
 
+/// What an empty folder field means.
+fn empty_is(folder: str, otherwise: str) -> str {
+    "Leave it empty for ${if folder.is_empty() { otherwise } else { bd.window.parts.shorten(folder, USUAL_CHARS) }}."
+}
+
 fn links(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     switch_row(mut v, .Clipboard, "Watch the clipboard", values.clipboard_watching, shown, look)
-    switch_row(mut v, .ClickNLoad, "Take links from web pages (Click'n'Load)", values.click_n_load == .Allowed, shown, look)
+    switch_row(mut v, .ClickNLoad, PAGES_SWITCH, values.click_n_load == .Allowed, shown, look)
     switch_row(mut v, .WatchOn, "Watch a folder for link files", values.watch_folder_on, shown, look)
-    number_row(mut v, .WatchFolder, .WatchFolder, "Watch folder", "A full path. Empty is the app's own folder.", shown, s, look)
+    number_row(mut v, .WatchFolder, .WatchFolder, "Watch folder", "A full path. ${empty_is(shown.usual.watch, "a folder of the app")}", shown, s, look)
     switch_row(mut v, .StartAutomatically, "Start downloads without asking", values.start_automatically, shown, look)
 }
 
 fn folders(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    number_row(mut v, .DownloadFolder, .DownloadFolder, "Download folder", "A full path. Empty is your downloads folder.", shown, s, look)
+    number_row(mut v, .DownloadFolder, .DownloadFolder, "Download folder", "A full path. ${empty_is(shown.usual.downloads, "your downloads folder")}", shown, s, look)
     let picked: u64 = 0
     for i in 0..NAME_RULES.len() {
         if NAME_RULES[i] == s.base(shown).name_taken { picked = i }
@@ -222,7 +226,7 @@ fn limits(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
     number_row(mut v, .AtOnce, .AtOnce, "Downloads at once", "", shown, s, look)
     number_row(mut v, .PerHost, .PerHost, "Downloads per host", "0 or empty is no limit", shown, s, look)
     number_row(mut v, .PerFile, .PerFile, "Connections per file", "", shown, s, look)
-    number_row(mut v, .Retries, .Retries, "Retries", "How often a failed download is tried again", shown, s, look)
+    number_row(mut v, .Retries, .Retries, "Tries after a failure", "How often the app tries again by itself. 0 is never.", shown, s, look)
 }
 
 fn connection(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -256,7 +260,7 @@ fn connection(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View
 fn unpacking(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     switch_row(mut v, .Unpack, "Unpack archives", values.unpack, shown, look)
-    number_row(mut v, .UnpackFolder, .UnpackFolder, "Unpack folder", "A full path. Empty is the folder of the archive.", shown, s, look)
+    number_row(mut v, .UnpackFolder, .UnpackFolder, "Unpack folder", "A full path. Leave it empty for the folder of the archive.", shown, s, look)
     switch_row(mut v, .DeleteArchives, "Delete archives after unpacking", values.delete_archives, shown, look)
     number_row(mut v, .UnpackedSize, .UnpackedSize, "Largest unpacked size", "In GiB. Unpacking stops there and asks you.", shown, s, look)
     number_row(mut v, .UnpackedFiles, .UnpackedFiles, "Most unpacked files", "Unpacking stops there and asks you.", shown, s, look)
@@ -308,6 +312,27 @@ fn passwords(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<
     }
 }
 
+/// The question before web pages may send links, over the whole window.
+pub fn draw_over(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if !s.asking { return }
+    bd.window.parts.dialog(mut v, "ask", "May web pages send links?", look, .Cancel,
+        { mut v =>
+            v.text("what", "Pages open in your browser can then hand links to this app on this computer. They wait in the link grabber until you start them.", ui.StyleId.none())
+            bd.window.parts.soft(mut v, "off", "You can turn it off here at any time.", look)
+        },
+        { mut v =>
+            bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
+            bd.window.parts.button(mut v, "allow", "Allow", .Main, look, .AllowPages)
+        })
+}
+
+/// Puts the focus back on the switch that opened the question.
+fn State.close_question(mut s: State, mut out: bd.window.Out<Msg, Request>) {
+    s.asking = false
+    let page = ui.key("layers").child("window").child("view").child("settings").child("settings").child("open").child(Group.Links.title()).child("page").child("across").child("page")
+    out.cmds.focus(page.child(PAGES_SWITCH).child("what").child("switch").child("action"))
+}
+
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match move msg {
         .Open { group } => {
@@ -351,7 +376,15 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             match setting {
                 .Unpack => values.unpack = !values.unpack,
                 .DeleteArchives => values.delete_archives = !values.delete_archives,
-                .ClickNLoad => values.click_n_load = if values.click_n_load == .Allowed { .Refused } else { .Allowed },
+                .ClickNLoad => {
+                    if values.click_n_load != .Allowed {
+                        s.asking = true
+                        // On the answer that changes nothing.
+                        out.cmds.focus(ui.key("layers").child("settings-over").child("ask").child("panel").child("buttons").child("cancel"))
+                        return
+                    }
+                    values.click_n_load = .Refused
+                },
                 .WatchOn => values.watch_folder_on = !values.watch_folder_on,
                 .Clipboard => values.clipboard_watching = !values.clipboard_watching,
                 .StartAutomatically => values.start_automatically = !values.start_automatically,
@@ -360,6 +393,13 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             }
             s.send(move values, mut out)
         }
+        .AllowPages => {
+            s.close_question(mut out)
+            let values = s.base(shown)
+            values.click_n_load = .Allowed
+            s.send(move values, mut out)
+        }
+        .Cancel => s.close_question(mut out),
         .Names { at } => {
             let values = s.base(shown)
             values.name_taken = NAME_RULES[at]

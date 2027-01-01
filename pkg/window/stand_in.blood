@@ -46,7 +46,7 @@ struct Known {
     resumable: bool = true
 }
 
-/// An engine with nothing in it. The user has started the app before, and does not want links from web pages.
+/// An engine with nothing in it. The user has started the app before, and has turned links from web pages off.
 pub fn StandIn.new() -> StandIn {
     let saved = bd.model.SettingValues { click_n_load: .Refused }
     let restored = bd.model.Settings.restore(move saved)
@@ -121,6 +121,8 @@ pub fn StandIn.start_package(mut e: StandIn, id: bd.model.PackageId) {
     e.last_download += moved.package.downloads.len()
     e.last_package += 1
     moved.package.id = .{ n: e.last_package }
+    // A package without a folder of its own goes to the download folder, as in the app.
+    if moved.package.folder.is_empty() { moved.package.folder = "/downloads" }
     e.packages.push(moved.package.clone())
     e.start_waiting()
 }
@@ -224,17 +226,11 @@ pub fn StandIn.snapshot(mut e: StandIn) -> Option<Snapshot> {
 
 /// All that there is to show. The links of the grabber are only there if they are new.
 pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
-    let status = Status {}
-    for d in e.queue.downloads() {
-        if d.state.phase == .Running {
-            status.running += 1
-            status.speed += e.speed
-        }
-        if d.state.phase == .Waiting && !d.state.disabled { status.waiting += 1 }
-    }
+    let list = bd.window.downloads.show(e)
+    let (running, _) = list.counts()
     Snapshot {
-        status: .Some(status),
-        downloads: .Some(bd.window.downloads.show(e)),
+        status: .Some(Status.of(list, running * e.speed)),
+        downloads: .Some(move list),
         grabber: bd.window.grabber.show_new(mut e),
         accounts: .Some(bd.window.accounts.show(e)),
         plugins: .Some(bd.window.plugins.show(e)),

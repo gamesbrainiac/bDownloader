@@ -66,7 +66,6 @@ ok "the app opens"
 before=$(sent)
 sleep 8
 check "a new app that nobody uses sends nothing" test "$(sent)" = "$before"
-click 129 546 # Do not allow web pages
 
 paste_link "$direct/files/3000000/first.bin"
 start_all
@@ -199,7 +198,10 @@ click_n_load() { # the first line of the answer to a page that sends this link
 nobody_listens() { ! (exec 3<>/dev/tcp/127.0.0.1/9666) 2>/dev/null; }
 check "nobody listens for web pages without consent" nobody_listens
 click 492 22
-click 257 121
+click 257 121 # The app asks first, with the focus on Cancel.
+sleep 2
+check "  nor before the question is answered" nobody_listens
+xdotool key Tab Return # Allow
 sleep 2
 click_n_load "$direct/files/1000/sent.bin" | grep -q ' 200 ' && ok "a web page can send a link with consent" || bad "a web page can send a link with consent"
 check "  which is downloaded" downloaded sent.bin

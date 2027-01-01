@@ -30,6 +30,7 @@ pub fn serve(move ask: bd.window.Desktop) -> Served needs { ui.desktop.Host, Sys
         .ReadClipboard => return .Yours { ask: .ReadClipboard },
         .Bar { act } => return .Yours { ask: .Bar { act } },
         .LoadPicture { picture } => return .Yours { ask: .LoadPicture { picture } },
+        .Speak { words } => return .Yours { ask: .Speak { words } },
     }
     .Send { msgs }
 }

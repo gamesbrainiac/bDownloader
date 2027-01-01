@@ -160,3 +160,47 @@ priv fn case_36() fails { haemo.StepFailure } {
 test "Questions before something is lost or saved elsewhere > Confirming the pause" {
     try { case_36()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/careful_questions.feature:36")) }
 }
+
+priv fn case_41() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 42: Given a running download at 50 of 100 MiB
+    try { acceptance.steps.desktop_app.running_at_half(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:42", 0, "$e")
+    }
+    // 43: When the app finds that the file on the server has changed
+    acceptance.steps.desktop_app.app_finds_changed_file(mut w)
+    // 44: Then the window asks whether to start over, and says that 50 MiB would be thrown away
+    try { acceptance.steps.desktop_app.window_asks_about_changed_file(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:44", 2, "$e")
+    }
+    // 45: And the download is paused, and keeps its 50 MiB
+    try { acceptance.steps.desktop_app.paused_with_its_bytes(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:45", 3, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Questions before something is lost or saved elsewhere > File that changed on the server" {
+    try { case_41()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/careful_questions.feature:41")) }
+}
+
+priv fn case_47() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 48: Given the question about a file that changed on the server
+    try { acceptance.steps.desktop_app.question_about_changed_file(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:48", 0, "$e")
+    }
+    // 49: When the user presses `Start over`
+    try { acceptance.steps.desktop_app.user_presses_start_over(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:49", 1, "$e")
+    }
+    // 50: Then the download runs again, from the beginning
+    try { acceptance.steps.desktop_app.download_runs_from_beginning(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:50", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Questions before something is lost or saved elsewhere > Starting over with the changed file" {
+    try { case_47()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/careful_questions.feature:47")) }
+}

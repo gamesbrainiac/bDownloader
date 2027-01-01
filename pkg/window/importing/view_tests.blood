@@ -36,6 +36,13 @@ test "the user goes from the folder to the preview to the result" {
     w.press("Import now, button")?
     assert w.says("Imported 5 links in 2 packages.")
     assert w.says("3 settings changed.")
+    let off = "Click'n'Load is off here. You turn it on in the settings, under Links."
+    assert w.says(off)
+    let values = w.engine.settings.values()
+    values.click_n_load = .Allowed
+    w.engine.settings.change(move values)?
+    w.refresh()
+    assert !w.says(off)
     assert [p.name.clone() for p in w.engine.packages] == ["Summer holiday", "Camera manuals"]
     assert w.engine.queue.downloads().len() == 5
     assert w.engine.settings.values().downloads_at_once == 5

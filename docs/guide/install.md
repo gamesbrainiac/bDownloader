@@ -10,7 +10,7 @@ the checksum, how to remove, where the command is on macOS, and what macOS says 
 | System | What it needs |
 |---|---|
 | macOS | A Mac with an Apple chip (M1 or newer) |
-| Linux | A 64-bit Intel, AMD or ARM computer with a desktop (Wayland or X11), and a graphics driver for Vulkan. Mesa's software driver is enough. |
+| Linux | A 64-bit Intel, AMD or ARM computer with a desktop (Wayland or X11), and a graphics driver for Vulkan. Mesa's software driver is enough. The system needs glibc 2.35 or newer, as Ubuntu 22.04, Debian 12 and current Fedora have. |
 | Windows, **experimental** | 64-bit Windows on Intel or AMD |
 
 To unpack RAR and 7z archives you also need [7-Zip](unpacking.md#which-archives).

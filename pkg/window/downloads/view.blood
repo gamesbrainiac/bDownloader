@@ -77,6 +77,10 @@ const BAR_H: f32 = 44.0
 const ACTIONS_H: f32 = 38.0
 const NOTE_H: f32 = 24.0
 const HEAD_H: f32 = 24.0
+/// The line under the list, which explains the picked row. It is always there, so that the rows stay where they are.
+const EXPLAINED_H: f32 = 28.0
+/// How wide the button for adding links is.
+const ADD_W: f32 = 87.0
 const ROW_H: f32 = 40.0
 const EDGE: f32 = 12.0
 const GAP: f32 = 12.0
@@ -175,9 +179,9 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         }
     }
     if shown.len() == 0 {
-        let pad = v.style(ui.Style { pad: ui.Insets.all(24.0) })
-        v.col("empty", ui.Box { style: pad }) { mut v =>
-            bd.window.parts.soft(mut v, "words", "No downloads yet. Copy a link and paste it into this window, or use Add links.", look)
+        v.col("empty", ui.Box { gap: 12.0, pad: ui.Insets.all(24.0) }) { mut v =>
+            v.text("words", "No downloads yet. Copy a link and paste it into this window, or use Add links.", ui.StyleId.none())
+            v.row("buttons", ui.Box {}) { mut v => bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add) }
         }
         return
     }
@@ -187,7 +191,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     )
     header(name_w, look, mut v)
     let at = starts(shown, s.closed)
-    let h = std.num.max<f32>(look.room.h - BAR_H - ACTIONS_H - note_h - HEAD_H, 0.0)
+    let h = std.num.max<f32>(look.room.h - BAR_H - ACTIONS_H - note_h - HEAD_H - EXPLAINED_H, 0.0)
     let rows = bd.window.parts.Rows { count: at[at.len() - 1], row_h: ROW_H, h, offset: s.offset }
     let picked: Option<u64> = line.map({ move l => row_of(at.view_of(), l) })
     bd.window.parts.pick_list(
@@ -219,6 +223,17 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         v.key(.Left, ui.Mods {}, .Close)
         v.key(.Right, ui.Mods {}, .Open)
     }
+    explained(if line is .Some(at) { shown.explanation(at) } else { "" }, look, mut v)
+}
+
+/// Why the picked row has stopped, and what to do about it. It is marked to be read out by itself, which Blood's `ui` takes
+/// but does not pass on to a screen reader yet.
+fn explained(words: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    v.row("explained", ui.Box { h: .Fixed(EXPLAINED_H), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        if words.is_empty() { return }
+        bd.window.parts.cut_text(mut v, "words", words, look.room.w - 2.0 * EDGE, v.style(ui.Style {}), ui.Font {})
+        v.describe_live_polite()
+    }
 }
 
 fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -227,7 +242,8 @@ fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         let some = shown.len() > 0
         let hold = shown.hold()
         let runs = hold == .Open || hold == .AfterRunning
-        bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add)
+        // In an empty list this button is beside the words that name it, and the others stay where they are.
+        if some { bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add) } else { v.spacer("add", .Fixed(ADD_W), .Hug) }
         bd.window.parts.button_if(mut v, "pause-all", "Pause all", .Plain, some && runs, look, .PauseAll)
         bd.window.parts.button_if(mut v, "start-all", "Start all", .Plain, hold != .Open, look, .StartAll)
         if shown.some_finished() {
@@ -345,10 +361,16 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             let at = starts(shown, s.closed)
             if row >= at[at.len() - 1] { return }
             s.offset = offset
-            s.picked = .Some(match line_at(at.view_of(), row) {
+            let line = line_at(at.view_of(), row)
+            let before = s.picked
+            s.picked = .Some(match line {
                 .Package { package } => .Package { id: shown.package_id(package) },
                 .File { package, file } => .File { id: shown.file_id(package, file) },
             })
+            // Under the list it would only be found by looking there. What changes later is not said, as the user is
+            // elsewhere by then.
+            let words = shown.explanation(line)
+            if s.picked != before && !words.is_empty() { out.desktop.push(.Speak { words }) }
         },
         .Do { act } => {
             match act {

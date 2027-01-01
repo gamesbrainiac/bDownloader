@@ -46,6 +46,8 @@ pub enum Desktop {
     ReadClipboard
     /// A button of the title bar was used, or the bar was dragged.
     Bar { act: ui.WaylandFrameAct }
+    /// Have a screen reader say this when it has finished what it says now.
+    Speak { words: str }
     /// Open a web page that the user asked for, in the browser.
     OpenPage { url: str }
     /// Open a folder that the user asked for, in the file manager.

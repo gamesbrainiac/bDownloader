@@ -4,7 +4,12 @@
 
 Some pages have a Click'n'Load button. With it, the links go straight to your link grabber. Pages made for JDownloader work without changes.
 
-bDownloader asks at the first start whether you want this. To change it, open **Settings**, **Links**, and use **Take links from web pages (Click'n'Load)**.
+This is off at first. To turn it on, open **Settings**, **Links**, and use **Take links from web pages (Click'n'Load)**. The app asks once more before it listens: press **Allow**. The same switch turns it off again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/settings-click-n-load-dark.png">
+  <img alt="The question: may web pages send links? With the buttons Cancel and Allow" src="../findings/ui/views/settings-click-n-load-light.png" width="720">
+</picture>
 
 - Only programs on your own computer can reach it, such as your browser. Other devices cannot.
 - Links from a page never start by themselves, whatever you have set.

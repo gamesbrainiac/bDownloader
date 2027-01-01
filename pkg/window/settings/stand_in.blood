@@ -16,7 +16,8 @@ pub struct Made {
 pub fn show(engine: bd.window.StandIn) -> Shown {
     let made = engine.for_settings
     let stored = made.credentials.contains(PROXY_CREDENTIAL)
-    Shown.of(engine.settings.values(), engine.gate, stored, made.refused.view_of())
+    let usual = Usual { downloads: "/home/you/Downloads", watch: "/home/you/.local/share/bdownloader/watch" }
+    Shown { usual, ..Shown.of(engine.settings.values(), engine.gate, stored, made.refused.view_of()) }
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
