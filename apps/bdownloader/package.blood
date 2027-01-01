@@ -33,4 +33,6 @@ Package {
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
     ]
+    // Blood's `ui` has it: see `Waker`.
+    ffi: Ffi { symbols: ["blood_ui_post_event"] }
 }

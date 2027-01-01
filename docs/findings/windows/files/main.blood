@@ -128,13 +128,14 @@ fn all(folder: str) needs { std.sys.Host } {
 }
 
 /// trial.ps1 has `busy.json` open, as a virus scanner would. How does a save end, and when?
-fn busy(folder: str, question: str) needs { std.sys.Host } {
+/// The answer is a note if nobody expects the save to work.
+fn busy(folder: str, question: str, only_note: bool) needs { std.sys.Host } {
     let t = std.time.Timer.start()
     let result = try save(folder, "busy.json", "two")
     let ms = t.elapsed_ms()
     match result {
-        .Ok(_) => say("yes", question, "saved after $ms ms"),
-        .Err(e) => say("no", question, "$e after $ms ms"),
+        .Ok(_) => say(if only_note { "note" } else { "yes" }, question, "saved after $ms ms"),
+        .Err(e) => say(if only_note { "note" } else { "no" }, question, "$e after $ms ms"),
     }
 }
 
@@ -148,6 +149,6 @@ pub fn main() fails { std.sys.IoError } {
             std.time.sleep(std.time.seconds(60))
             lock.release()
         }
-        if args.len() == 3 && args[0] == "busy" { busy(args[1], args[2]) }
+        if args.len() == 4 && args[0] == "busy" { busy(args[1], args[2], args[3] == "note") }
     }
 }

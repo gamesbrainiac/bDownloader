@@ -4,15 +4,16 @@ namespace bd.app
 @derive(Copy, Eq)
 enum Win { Main }
 
-/// Wakes the window through a pair of sockets, so that it sleeps until there is something to show.
-layer Bell(ring: Option<std.os.Fd>): bd.control.Screen needs { std.sys.Net } {
+/// Wakes the window through a pair of sockets, so that it sleeps until there is something to show. Without the pair it
+/// does so through [[Door]].
+layer Bell(ring: Option<std.os.Fd>, door: std.sync.Shared<std.sync.Mutex<Door>>): bd.control.Screen needs { std.sys.Net, Waker } {
     fn wake() {
         // If it is full, the window wakes anyway.
-        if ring is .Some(fd) { std.sys.Net.send(fd, [1]) ?? () }
+        if ring is .Some(fd) { std.sys.Net.send(fd, [1]) ?? () } else { knock(door) }
     }
 }
 
-/// The pair, or none on Windows, where the window looks by itself: see [[LOOK_EVERY_MS]].
+/// The pair, or none on Windows, where a window cannot wait for a socket: see [[Door]].
 fn bell() -> (Option<std.os.Fd>, Option<std.os.Fd>) needs { std.sys.Unix } fails { std.sys.IoError } {
     if on_windows() { return (.None, .None) }
     let (ring, woken) = std.sys.Unix.pair_nonblocking()?
@@ -27,6 +28,7 @@ fn hang_up(move ring: Option<std.os.Fd>, move woken: Option<std.os.Fd>) needs { 
 /// Shows the window until the user closes it or the system asks the app to end. False if no window could be opened.
 fn show_window(
     woken: Option<std.os.Fd>,
+    door: std.sync.Shared<std.sync.Mutex<Door>>,
     signals: std.sys.SignalWatcher,
     inbox: std.sync.Channel<bd.control.Event>,
     outside: std.sync.Channel<bd.control.Outside>,
@@ -48,19 +50,24 @@ fn show_window(
     let watching = false
     let names = false
     let copied: Option<str> = .None
+    // Of turns, counted only where [[Door]] is used.
+    let turn: u64 = 0
     while r.next(
         mut state,
         { s, mut sh =>
             let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
             sh.window_with(.Main, "bDownloader", ui.app.WindowSpec { kind, theme: s.theme() })
             sh.on_close(.CloseAsked)
-            if wake_fd is .Some(fd) { sh.fd(fd, .Woken) } else { sh.every("look", std.time.millis(LOOK_EVERY_MS), .Woken) }
+            if wake_fd is .Some(fd) { sh.fd(fd, .Woken) } else if somebody_knocked(door) {
+                // At once. Each turn has its own time, or it would count as the one before.
+                sh.at("knock", turn, .Woken)
+            }
             if signal_fd is .Some(fd) { sh.fd(fd, .Woken) }
         },
         { _w, s, mut v => bd.window.draw(s, mut v) },
         { mut s, move msg, mut cmds =>
             if msg is .Woken {
-                if woken is .Some(fd) { quiet(fd) }
+                if woken is .Some(fd) { quiet(fd) } else { open_door(door) }
                 while snapshots.try_recv() is .Ok(snapshot) {
                     if snapshot.settings is .Some(now) {
                         watching = now.values.clipboard_watching
@@ -124,6 +131,13 @@ fn show_window(
     ) {
         if r.open_error_count() > 0 { return false }
         window = r.window_handle(.Main)
+        if woken.is_none() {
+            turn += 1
+            std.sync.Shared.with_mutex(door) { mut d => d.window = window }
+            // Nothing wakes the window for these, but it has a turn every two seconds.
+            let asked: Option<std.sys.Signal> = std.sys.Signals.try_recv(signals) ?? .None
+            if asked is .Some(_) { r.request_quit() }
+        }
         let frame = ui.WaylandFrame.of(window)
         if frame != state.frame {
             state.frame = frame

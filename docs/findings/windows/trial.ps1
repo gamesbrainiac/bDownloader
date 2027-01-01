@@ -257,6 +257,9 @@ function Invoke-PackagesPart {
     $copy = Join-Path $Work 'packages'
     Ask 'a workspace of our own packages' {
         [void](New-Workspace 'packages')
+        # The tests of bd.curl link it.
+        if (Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' -ErrorAction SilentlyContinue) { Use-OurCurl $copy }
+        else { Add-Result 'unknown' 'unit tests of pkg/curl' "there is no libcurl: the part 'curl' has to run first" }
         Add-Run 'lock our own packages alone' (Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock' $copy)
     }
     foreach ($folder in Get-ChildItem -Path (Join-Path $copy 'pkg/*'), (Join-Path $copy 'plugins/*'), (Join-Path $copy 'apps/*') -Directory) {
@@ -329,16 +332,17 @@ function Invoke-ProgramsPart {
         $exe = Build-Trial 'files'
         if (-not $exe) { return }
         Add-Reported 'files' (Invoke-Tool $exe @($state) 120 'run files')
+        # The first two fail with Blood alone, which is why the app has bd.windows.PatientDisk. The part 'parts' tries that.
         foreach ($case in @(
-                @{ Share = [System.IO.FileShare]::Read; Ms = -1; Question = 'save over a file that another program keeps open' },
-                @{ Share = [System.IO.FileShare]::Read; Ms = 1000; Question = 'save over a file that another program has open for a second' },
-                @{ Share = [System.IO.FileShare]'ReadWrite, Delete'; Ms = -1; Question = 'save over a file that another program keeps open and shares' })) {
+                @{ Share = [System.IO.FileShare]::Read; Ms = -1; As = 'note'; Question = 'Blood alone saves over a file that another program keeps open' },
+                @{ Share = [System.IO.FileShare]::Read; Ms = 1000; As = 'note'; Question = 'Blood alone saves over a file that another program has open for a second' },
+                @{ Share = [System.IO.FileShare]'ReadWrite, Delete'; Ms = -1; As = 'answer'; Question = 'save over a file that another program keeps open and shares' })) {
             $file = Join-Path $state 'busy.json'
             Set-Content -LiteralPath $file -Value 'one'
             Remove-Item -LiteralPath (Join-Path $state 'busy.json.tmp') -Force -ErrorAction SilentlyContinue
             $handle = [System.IO.File]::Open($file, 'Open', 'Read', $case.Share)
             try {
-                $tool = Start-Tool $exe @('busy', $state, $case.Question)
+                $tool = Start-Tool $exe @('busy', $state, $case.Question, $case.As)
                 if ($case.Ms -ge 0) { Start-Sleep -Milliseconds $case.Ms; $handle.Dispose() }
                 Add-Reported 'files' (Wait-Tool $tool 60 'run files busy')
             } finally { $handle.Dispose() }
@@ -795,7 +799,8 @@ function Invoke-AppPart {
             Start-Sleep -Seconds 10
             $tool.Process.Refresh()
             $used = ($tool.Process.TotalProcessorTime - $before).TotalMilliseconds
-            Add-Result 'note' 'the app while nobody uses it' ('{0:n0} ms of processor time in 10 s, {1:n0} MB' -f $used, ($tool.Process.WorkingSet64 / 1MB))
+            # 3,188 ms when the window looked for news 5 times a second and drew itself each time, in software.
+            Add-Check ($used -le 200) 'the app needs next to nothing while nobody uses it' ('{0:n0} ms of processor time in 10 s, {1:n0} MB' -f $used, ($tool.Process.WorkingSet64 / 1MB))
             [void]$tool.Process.CloseMainWindow()
         } finally {
             $run = Wait-Tool $tool 30 'run the app'
