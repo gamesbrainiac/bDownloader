@@ -1,0 +1,79 @@
+Package {
+    name: "trial_engine"
+    caps: []
+    // run.sh puts WAMR's source in wamr/. Only the classic interpreter is compiled: no WASI, no machine
+    // code, and not the fast interpreter, whose loader had the last two memory errors.
+    ffi: Ffi {
+        symbols: ["bd_wasm_open", "bd_wasm_call", "bd_wasm_close"]
+        common: Link {
+            c_sources: [
+                "shim.c"
+                "wamr/core/iwasm/interpreter/wasm_interp_classic.c"
+                "wamr/core/iwasm/interpreter/wasm_loader.c"
+                "wamr/core/iwasm/interpreter/wasm_runtime.c"
+                "wamr/core/iwasm/common/arch/invokeNative_general.c"
+                "wamr/core/iwasm/common/wasm_blocking_op.c"
+                "wamr/core/iwasm/common/wasm_c_api.c"
+                "wamr/core/iwasm/common/wasm_exec_env.c"
+                "wamr/core/iwasm/common/wasm_loader_common.c"
+                "wamr/core/iwasm/common/wasm_memory.c"
+                "wamr/core/iwasm/common/wasm_native.c"
+                "wamr/core/iwasm/common/wasm_runtime_common.c"
+                "wamr/core/iwasm/common/wasm_shared_memory.c"
+                "wamr/core/shared/mem-alloc/mem_alloc.c"
+                "wamr/core/shared/mem-alloc/ems/ems_alloc.c"
+                "wamr/core/shared/mem-alloc/ems/ems_gc.c"
+                "wamr/core/shared/mem-alloc/ems/ems_hmu.c"
+                "wamr/core/shared/mem-alloc/ems/ems_kfc.c"
+                "wamr/core/shared/utils/bh_assert.c"
+                "wamr/core/shared/utils/bh_bitmap.c"
+                "wamr/core/shared/utils/bh_common.c"
+                "wamr/core/shared/utils/bh_hashmap.c"
+                "wamr/core/shared/utils/bh_leb128.c"
+                "wamr/core/shared/utils/bh_list.c"
+                "wamr/core/shared/utils/bh_log.c"
+                "wamr/core/shared/utils/bh_queue.c"
+                "wamr/core/shared/utils/bh_vector.c"
+                "wamr/core/shared/utils/runtime_timer.c"
+            ]
+            include_dirs: [
+                "wamr/core/iwasm/interpreter"
+                "wamr/core/iwasm/include"
+                "wamr/core/iwasm/common"
+                "wamr/core/shared/platform/include"
+                "wamr/core/shared/mem-alloc"
+                "wamr/core/shared/utils"
+            ]
+            c_flags: [
+                "-std=gnu11"
+                "-O2"
+                "-DNDEBUG"
+                "-DBH_MALLOC=wasm_runtime_malloc"
+                "-DBH_FREE=wasm_runtime_free"
+                "-DBH_VPRINTF=bd_wasm_print"
+                "-DWASM_ENABLE_INTERP=1"
+                "-DWASM_ENABLE_FAST_INTERP=0"
+                "-DWASM_ENABLE_BULK_MEMORY=1"
+                "-DWASM_ENABLE_REF_TYPES=1"
+                "-DWASM_ENABLE_SIMD=0"
+                "-DWASM_ENABLE_SHARED_MEMORY=0"
+                "-DWASM_ENABLE_INSTRUCTION_METERING=1"
+                "-DWASM_DISABLE_HW_BOUND_CHECK=1"
+                "-DWASM_DISABLE_STACK_HW_BOUND_CHECK=1"
+            ]
+        }
+        linux: Link {
+            c_sources: [
+                "wamr/core/shared/platform/linux/platform_init.c"
+                "wamr/core/shared/platform/common/posix/posix_blocking_op.c"
+                "wamr/core/shared/platform/common/posix/posix_malloc.c"
+                "wamr/core/shared/platform/common/posix/posix_memmap.c"
+                "wamr/core/shared/platform/common/posix/posix_sleep.c"
+                "wamr/core/shared/platform/common/posix/posix_thread.c"
+                "wamr/core/shared/platform/common/posix/posix_time.c"
+            ]
+            include_dirs: ["wamr/core/shared/platform/linux"]
+            c_flags: ["-DBH_PLATFORM_LINUX", "-DWASM_HAVE_MREMAP=1", "-D_GNU_SOURCE"]
+        }
+    }
+}

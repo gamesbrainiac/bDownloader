@@ -1,0 +1,9 @@
+Package {
+    name: "trial_plugin"
+    caps: []
+    ffi: Ffi { symbols: ["bd_manifest", "bd_step"] }
+    deps: [
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.plugin.sample", caps: [] }
+    ]
+}

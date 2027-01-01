@@ -61,11 +61,13 @@ The app SHALL say that a service sees the links sent to it, before its account i
 The app SHALL keep to a service's limits and show them to the user.
 
 #### Scenario: Too many requests
-- **WHEN** a service answers that there were too many requests and names a wait of 30 seconds
+- **GIVEN** an account of one service
+- **WHEN** the service answers that there were too many requests and names a wait of 30 seconds
 - **THEN** the app sends it nothing for 30 seconds, and the download shows why it waits
 
 #### Scenario: Too many requests without a wait time
-- **WHEN** a service answers that there were too many requests and names no wait
+- **GIVEN** an account of one service
+- **WHEN** the service answers that there were too many requests and names no wait
 - **THEN** the app sends it nothing for 60 seconds, and for twice as long after each repeat, up to 15 minutes
 
 #### Scenario: Traffic used up

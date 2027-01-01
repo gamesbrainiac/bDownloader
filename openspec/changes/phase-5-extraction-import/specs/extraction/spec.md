@@ -56,11 +56,12 @@ An archive SHALL NOT write outside its folder or fill the disk.
 - **THEN** it is refused, and nothing is written outside the folder
 
 #### Scenario: Link that leaves the folder
-- **GIVEN** an archive with a link to `/etc` and a file inside that link
+- **GIVEN** a system file `/etc/passwd`
+- **AND** an archive with a link to `/etc` and a file inside that link
 - **WHEN** it is unpacked
 - **THEN** it is refused, and nothing is written outside the folder
 
 #### Scenario: Archive that grows too much
-- **GIVEN** a 1 MiB archive that unpacks to 100 GiB
+- **GIVEN** a 1 MiB archive of a file of 100 GiB
 - **WHEN** it is unpacked
 - **THEN** it stops at the limit, and the user can choose to go on

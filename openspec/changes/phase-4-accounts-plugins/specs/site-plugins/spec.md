@@ -39,7 +39,8 @@ A plugin SHALL have no access to files, network, processes, other plugins' data 
 #### Scenario: Redirect to another host
 - **GIVEN** a page on a declared host that redirects to an undeclared host
 - **WHEN** the plugin's request follows it
-- **THEN** the declared host got the password and the cookie, and the undeclared host got neither
+- **THEN** the declared host got the password and the cookie
+- **AND** the undeclared host got neither the password nor the cookie
 
 #### Scenario: Endless plugin
 - **WHEN** a plugin asks for a 51st request for one link

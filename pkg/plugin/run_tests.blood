@@ -104,7 +104,7 @@ fn after(mut run: Run, mut gate: bd.consent.Gate, move step: Step, move response
 }
 
 fn moved(status: u16, to: str) -> Response {
-    Response { status, headers: [bd.consent.Header { name: "location", value: to.clone() }] }
+    Response { status, headers: [Header { name: "location", value: to.clone() }] }
 }
 
 test "a redirect to another host of the plugin carries no secret, and one on the same host does" {
@@ -180,8 +180,8 @@ test "cookies and secrets are taken out of what the plugin gets" {
     let response = Response {
         status: 200
         headers: [
-            bd.consent.Header { name: "Set-Cookie", value: "session=1" },
-            bd.consent.Header { name: "X-Echo", value: "s3cr+t/key" },
+            Header { name: "Set-Cookie", value: "session=1" },
+            Header { name: "X-Echo", value: "s3cr+t/key" },
         ]
         body: std.bytes.of_str("a=s3cr%2Bt%2Fkey b=s3cr+t/key")
     }

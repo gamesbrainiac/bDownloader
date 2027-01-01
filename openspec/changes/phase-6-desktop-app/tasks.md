@@ -2,8 +2,8 @@
 
 ## 1. Base
 
-- [ ] 1.1 [model:opus] [after:3.3] Write `pkg/window` (`bd.window`) without host access: the state, `draw` and `on`, the snapshot that the engine will send, the requests that go back to it, a stand-in engine for tests, and three suites that draw into `ui.FakeShell`; verify: a test adds a link and sees it finish through the stand-in, and the window opens in a container
-- [ ] 1.2 [model:sonnet] [after:1.1] Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark; verify: tests check names, roles and contrast
+- [x] 1.1 [model:opus] [after:3.3] Write `pkg/window` (`bd.window`) without host access: the state, `draw` and `on`, the snapshot that the engine will send, the requests that go back to it, a stand-in engine for tests, and three suites that draw into `ui.FakeShell`; verify: a test adds a link and sees it finish through the stand-in, and the window opens in a container
+- [x] 1.2 [model:sonnet] [after:1.1] Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark; verify: tests check names, roles and contrast
 - [ ] 1.3 [model:opus] [after:1.1,phase-2-engine#6.2,phase-4-accounts-plugins#6.1,phase-5-extraction-import#4.1] Write `apps/bdownloader`: all real layers in `main`, and the engine behind the window's snapshots; verify: the app downloads one file in the container, and a closed window leaves no process
 
 ## 2. Views

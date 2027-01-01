@@ -351,15 +351,25 @@ fn link_requests_at(c: ChoosingWorld) -> Vec<u64> {
     [second for (second, url) in c.sent_at if url == "https://api.torbox.test/link"]
 }
 
-/// @when a service answers that there were too many requests and names a wait of {int} seconds
+/// @given an account of one service
+pub fn account_of_one_service(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error, bd.secrets.Error } {
+    w.choosing.services = [torbox()]
+    add_to_list(mut w.choosing, torbox())?
+    haemo.equal("the accounts", [account.service.clone() for account in w.choosing.list.accounts()], ["torbox"])?
+}
+
+/// Status 429 is "too many requests", and `retry_after` is the wait that the service names. The app runs
+/// until 5 seconds after that wait, so that the next step sees when it asks again.
+///
+/// @when the service answers that there were too many requests and names a wait of {int} seconds
 pub fn too_many_requests_with_wait(
     mut w: World,
     seconds: u64,
 ) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
-    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error, NotFound,
+    haemo.Mismatch, bd.secrets.Error, NotFound,
 } {
-    w.choosing.services = [torbox()]
-    add_to_list(mut w.choosing, torbox())?
     w.choosing.failing = [.{ url: "https://api.torbox.test/link", status: 429, retry_after: "$seconds", times: 1 }]
     app_runs(mut w.choosing, HOSTED, seconds + 5)?
 }
@@ -378,14 +388,12 @@ pub fn sends_nothing_and_shows_why(mut w: World, seconds: u64) fails { haemo.Mis
 
 /// The service keeps answering so, and the app runs for three quarters of an hour.
 ///
-/// @when a service answers that there were too many requests and names no wait
+/// @when the service answers that there were too many requests and names no wait
 pub fn too_many_requests_without_wait(
     mut w: World,
 ) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
-    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error, NotFound,
+    haemo.Mismatch, bd.secrets.Error, NotFound,
 } {
-    w.choosing.services = [torbox()]
-    add_to_list(mut w.choosing, torbox())?
     w.choosing.failing = [.{ url: "https://api.torbox.test/link", status: 429, retry_after: "", times: 100 }]
     app_runs(mut w.choosing, HOSTED, 2_700)?
 }

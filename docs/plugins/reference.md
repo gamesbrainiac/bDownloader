@@ -12,7 +12,8 @@ Every item is in the namespace `bd.plugin`, so write `bd.plugin.Manifest` for `M
 - [Waits and captchas](#waits-and-captchas): [`CaptchaKind`](#captchakind)
 - [Accounts](#accounts): [`AccountInfo`](#accountinfo)
 - [Results](#results): [`File`](#file), [`FoundLink`](#foundlink), [`LINKS_LIMIT`](#links_limit), [`Reason`](#reason)
-- [Testing](#testing): [`play`](#play), [`Job`](#job), [`Secret`](#secret-1), [`Script`](#script), [`Scripted`](#scripted), [`reply`](#reply), [`reply_redirect`](#reply_redirect), [`Response`](#response), [`UserDoes`](#userdoes), [`Played`](#played), [`Played.secret`](#playedsecret), [`Outcome`](#outcome), [`Download`](#download), [`Fault`](#fault), [`Sent`](#sent), [`Sent.header`](#sentheader), [`ScriptError`](#scripterror)
+- [Testing](#testing): [`play`](#play), [`Job`](#job), [`Secret`](#secret-1), [`Script`](#script), [`Cookies`](#cookies), [`Cookies.new`](#cookiesnew), [`Scripted`](#scripted), [`reply`](#reply), [`reply_redirect`](#reply_redirect), [`Response`](#response), [`UserDoes`](#userdoes), [`Played`](#played), [`Played.secret`](#playedsecret), [`Outcome`](#outcome), [`Download`](#download), [`Fault`](#fault), [`Sent`](#sent), [`Sent.header`](#sentheader), [`ScriptError`](#scripterror)
+- [The plugin file](#the-plugin-file): [`file_sdk`](#file_sdk), [`file_manifest`](#file_manifest), [`file_step`](#file_step), [`SDK_VERSION`](#sdk_version), [`SdkVersion`](#sdkversion), [`BAD_CALL`](#bad_call), [`NO_ROOM`](#no_room)
 
 ## The manifest
 
@@ -191,7 +192,7 @@ How long a plugin may take for one step.
 pub const STEP_LIMIT: u64 = 262_144
 ```
 
-The longest step that the app reads. Steps are small; a plugin never sends a page back.
+The longest step that the app reads, in bytes of JSON. Steps are small; a plugin never sends a page back.
 
 ## Requests and answers
 
@@ -375,11 +376,11 @@ Fields:
 pub const SHORTEST_SECRET: u64 = 3
 ```
 
-Shorter secrets cannot be told from ordinary text, so a run with one does not start.
+The shortest hidden secret, in bytes. A shorter one cannot be told from ordinary text, so a run with one
+does not start.
 
-For reviewers: every longer one is taken out wherever it stands, also inside a word. So a password such
-as `name` can take the words away that a plugin looks for. Then the link fails as `OutOfDate`, and
-the password still stays hidden. The app should advise against passwords of less than 6 characters.
+A longer one is taken out of answers wherever it stands, also inside a word. So a user's password such as
+`name` can take away the words that a plugin looks for. Then report `OutOfDate`, as for any missing part.
 
 ## Waits and captchas
 
@@ -541,7 +542,29 @@ Fields:
 - **`user`** `Vec<`[`UserDoes`](#userdoes)`>` (optional, default `[]`) — What the user does with each captcha.
 - **`private`** `Vec<str>` (optional, default `[]`) — Values in the replies that the plugin must never see, such as the tokens of a sign-in. The
   job's secrets and those that the plugin has the app keep are always checked.
-- **`cookies`** `Cookies` (optional, default `Cookies.new()`) — The cookies at the start, such as those that a sign-in left in [`Played`](#played).
+- **`cookies`** [`Cookies`](#cookies) (optional, default `Cookies.new()`) — The cookies at the start, such as those that a sign-in left in [`Played`](#played).
+
+### Cookies
+
+```blood
+pub struct Cookies
+```
+
+The cookies of one account, or of one link without an account. They are kept in memory only. In a test, give
+those of [`Played`](#played) to the next [`Script`](#script) to go on where the last run ended.
+
+A plugin never sees them. They go only to the hosts of its manifest, and only over `https` unless the
+manifest allows `http`.
+
+### Cookies.new
+
+```blood
+pub fn Cookies.new() -> Cookies
+```
+
+No cookies.
+
+Types: [`Cookies`](#cookies)
 
 ### Scripted
 
@@ -587,7 +610,7 @@ A server's answer, as it came.
 Fields:
 
 - **`status`** `u16` — The HTTP status.
-- **`headers`** `Vec<bd.consent.Header>` (optional, default `[]`) — The headers, with their cookies.
+- **`headers`** `Vec<`[`Header`](#header)`>` (optional, default `[]`) — The headers, with their cookies.
 - **`body`** `Vec<u8>` (optional, default `[]`) — The body, as bytes.
 
 ### UserDoes
@@ -619,7 +642,7 @@ Fields:
 - **`shown`** `Vec<str>` — What the user saw while nothing else happened, in order: `wait 30`, `not ready 40% 10`,
   `code AB-12 https://example.test/device 5`, `captcha text`, `captcha click`.
 - **`secrets`** `Vec<`[`Secret`](#secret-1)`>` — The secrets at the end, such as new ones after `SignIn`.
-- **`cookies`** `Cookies` — The cookies at the end.
+- **`cookies`** [`Cookies`](#cookies) — The cookies at the end.
 
 ### Played.secret
 
@@ -661,7 +684,7 @@ Where the file is. The URL may be good for only a short time, so do not save it.
 Fields:
 
 - **`url`** `Redacted<str>` — The address of the file. It is not shown when printed.
-- **`headers`** `Redacted<Vec<bd.consent.Header>>` — For the host of `url` only. Leave them out after a redirect to another host.
+- **`headers`** `Redacted<Vec<`[`Header`](#header)`>>` — For the host of `url` only. Leave them out after a redirect to another host.
 - **`private`** `bool` — Whether the URL or a header holds a secret. Then ask the gate with `Account` as the reason. If not,
   tell the gate about the URL with `add_page_link`, and ask with `UserLink`.
 - **`name`** `Option<str>` — The site's suggestion. Make it a safe file name before use.
@@ -703,7 +726,7 @@ One request that the plugin made, as it was sent.
 Fields:
 
 - **`request`** `str` — As in [`Scripted`](#scripted).
-- **`headers`** `Vec<bd.consent.Header>` — All its headers, with secrets and cookies filled in.
+- **`headers`** `Vec<`[`Header`](#header)`>` — All its headers, with secrets and cookies filled in.
 - **`body`** `str` — The body, with secrets filled in. Empty for a GET.
 
 ### Sent.header
@@ -730,3 +753,85 @@ Variants:
 - **`Unused`** `{ what: str }` — The run ended before this was used.
 - **`NoUserAnswer`** — The plugin showed a captcha, but the script has no fitting answer.
 - **`SecretSeen`** `{ call: u64 }` — The plugin got a secret's value. Use [`Keep`](#keep) for a secret in an answer.
+
+## The plugin file
+
+Users install a plugin as one WebAssembly file, which exports `bd_sdk`, `bd_manifest` and `bd_step`. The functions here are their whole bodies. The exports must be in your own package, and its `package.blood` must name them: `ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }`.
+
+### file_sdk
+
+```blood
+pub fn file_sdk() -> u32
+```
+
+The whole body of the export `bd_sdk`, which tells the app the SDK's version:
+
+    @export("bd_sdk")
+    pub fn sdk() -> u32 { bd.plugin.file_sdk() }
+
+### file_manifest
+
+```blood
+pub fn file_manifest(manifest: Manifest, version: str, author: str, mut out: [u8]) -> i64
+```
+
+The whole body of the export `bd_manifest`, which the app calls once to see what the plugin is. `version` is
+your plugin's own, and `author` is the name that the user sees:
+
+    @export("bd_manifest")
+    pub fn manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Ann", mut out) }
+
+Types: [`Manifest`](#manifest)
+
+### file_step
+
+```blood
+pub fn file_step(step: fn(Call) -> Step, call: [u8], mut out: [u8]) -> i64
+```
+
+The whole body of the export `bd_step`, which the app calls for each step. `step` is your plugin's function:
+
+    @export("bd_step")
+    pub fn file_step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(step, call, mut out) }
+
+Types: [`Call`](#call), [`Step`](#step)
+
+### SDK_VERSION
+
+```blood
+pub const SDK_VERSION: SdkVersion = SdkVersion { major: 1, minor: 0 }
+```
+
+The version of this SDK. A plugin file carries the one that it was built with.
+
+`minor` rises when something is added, and files with a lower one go on working. `major` rises when that is
+impossible.
+
+### SdkVersion
+
+```blood
+pub struct SdkVersion
+```
+
+A version of the SDK. See [`SDK_VERSION`](#sdk_version).
+
+Fields:
+
+- **`major`** `u32` — Rises when plugins must change.
+- **`minor`** `u32` — Rises when something is added.
+
+### BAD_CALL
+
+```blood
+pub const BAD_CALL: i64 = -1
+```
+
+What [`file_step`](#file_step) gives for a call that it cannot read.
+
+### NO_ROOM
+
+```blood
+pub const NO_ROOM: i64 = -2
+```
+
+What [`file_manifest`](#file_manifest) and [`file_step`](#file_step) give if the answer does not fit into the buffer.

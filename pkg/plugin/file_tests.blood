@@ -1,0 +1,58 @@
+namespace bd.plugin
+
+const SHOP: Manifest = Manifest { id: "shop", name: "Shop", links: ["shop.test"], hosts: ["shop.test", "api.shop.test"] }
+
+fn echo(call: Call) -> Step { .Failed { reason: .OutOfDate { missing: call.then.clone() } } }
+
+/// What the exported function wrote, or the number that it gave instead.
+fn written(size: u64, write: |mut [u8]| -> i64) -> Result<str, i64> {
+    let out: Vec<u8> = Vec.filled(size, 0)
+    let length = write(mut out)
+    if length < 0 { return .Err(length) }
+    .Ok(std.text.from_utf8_lossy(out.slice(0, length.to_u64())))
+}
+
+fn shop() -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(STEP_LIMIT, 0)
+    let length = file_manifest(SHOP, "1.2", "Ann", mut out)
+    out.slice(0, length.to_u64())
+}
+
+fn read(sdk: SdkVersion) -> Result<FileDetails, FileRefused> { try read_file(sdk.number(), shop()) }
+
+test "the app reads what a plugin file says about itself" {
+    let details = read_file(file_sdk(), shop())?
+    assert details.version == "1.2" && details.author == "Ann" && details.manifest == SHOP
+    assert details.sdk == SDK_VERSION
+}
+
+test "a file of an SDK that this app does not know is refused" {
+    let (major, minor) = (SDK_VERSION.major, SDK_VERSION.minor)
+    assert read(SdkVersion { major, minor: minor + 1 }) == .Err(.NeedsNewerApp)
+    assert read(SdkVersion { major: major + 1, minor: 0 }) == .Err(.NeedsNewerApp)
+    assert read(SdkVersion { major: 0, minor: 9 }) == .Err(.NotAPlugin)
+}
+
+test "a newer SDK is named before its manifest is read, which can have changed" {
+    let newer = SdkVersion { major: SDK_VERSION.major + 1, minor: 0 }
+    let got: Result<FileDetails, FileRefused> = try read_file(newer.number(), std.bytes.of_str("{}"))
+    assert got == .Err(.NeedsNewerApp)
+}
+
+test "a manifest that is not one is refused" {
+    let got: Result<FileDetails, FileRefused> = try read_file(file_sdk(), std.bytes.of_str("{\"author\":1}"))
+    assert got == .Err(.NotAPlugin)
+}
+
+test "a step goes through the file as JSON" {
+    let call = std.bytes.of_str(std.json.encode(Call { task: .SignIn, event: .Start, then: "a\nb" }))
+    let got = written(STEP_LIMIT) { mut out => file_step(echo, call, mut out) }
+    assert got is .Ok(text) && std.json.decode<Step>(text)? == echo(Call { task: .SignIn, event: .Start, then: "a\nb" })
+}
+
+test "a call that cannot be read, and an answer without room" {
+    assert written(100) { mut out => file_step(echo, std.bytes.of_str("{"), mut out) } == .Err(BAD_CALL)
+    let call = std.bytes.of_str(std.json.encode(Call { task: .SignIn, event: .Start }))
+    assert written(3) { mut out => file_step(echo, call, mut out) } == .Err(NO_ROOM)
+    assert written(3) { mut out => file_manifest(SHOP, "1", "Ann", mut out) } == .Err(NO_ROOM)
+}

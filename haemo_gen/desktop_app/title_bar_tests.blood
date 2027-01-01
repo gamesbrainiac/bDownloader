@@ -10,9 +10,13 @@ priv fn case_4() fails { haemo.StepFailure } {
     acceptance.steps.desktop_app.desktop_leaves_the_bar(mut w)
     // 6: When the window opens
     acceptance.steps.desktop_app.window_opens(mut w)
-    // 7: Then it has a bar with its title and buttons to minimise, maximise and close, and dragging the bar moves the window
+    // 7: Then it has a bar with its title and buttons to minimise, maximise and close
     try { acceptance.steps.desktop_app.has_our_bar(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/title_bar.feature:7", 2, "$e")
+    }
+    // 8: And dragging the bar moves the window
+    try { acceptance.steps.desktop_app.dragging_moves(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/title_bar.feature:8", 3, "$e")
     }
 }
 
@@ -21,19 +25,19 @@ test "Title bar > Desktop that draws no title bar" {
     try { case_4()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/title_bar.feature:4")) }
 }
 
-priv fn case_9() fails { haemo.StepFailure } {
+priv fn case_10() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 10: Given a desktop that draws title bars itself
+    // 11: Given a Wayland desktop that does not leave the title bar to the app
     acceptance.steps.desktop_app.desktop_draws_the_bar(mut w)
-    // 11: When the window opens
+    // 12: When the window opens
     acceptance.steps.desktop_app.window_opens(mut w)
-    // 12: Then it has only the desktop's bar
+    // 13: Then it has only the desktop's bar
     try { acceptance.steps.desktop_app.has_only_the_desktops_bar(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/title_bar.feature:12", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/title_bar.feature:13", 2, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Title bar > Desktop that draws a title bar" {
-    try { case_9()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/title_bar.feature:9")) }
+    try { case_10()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/title_bar.feature:10")) }
 }

@@ -1393,12 +1393,12 @@ Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
-status: doing
+status: done
 agent: opus-11
 lease: 2027-01-01T16:40:36Z
 depends: P6DA-303
 group: phase-6-desktop-app
-updated: 2027-01-01T15:55:36Z
+updated: 2027-01-01T18:37:22Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.1
 
@@ -1411,17 +1411,22 @@ Log:
 - 2027-01-01T15:42:55Z opus-11: claimed
 - 2027-01-01T15:46:31Z opus-11: heartbeat
 - 2027-01-01T15:55:36Z opus-11: heartbeat
+- 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
-status: ready
+status: done
 depends: P6DA-101
 group: phase-6-desktop-app
+updated: 2027-01-01T18:37:22Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#1.2
 
 Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark
 
 verify: tests check names, roles and contrast
+
+Log:
+- 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-201 Write the downloads view
 status: ready
@@ -1839,12 +1844,12 @@ Write the Windows versions of the parts that need one, and build the experimenta
 verify: that scenario passes, and the installed app downloads a file on the runner
 
 ### P8PS-101 Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare…
-status: doing
+status: done
 agent: opus-10
 lease: 2027-01-01T16:40:36Z
 depends: P4AP-202
 group: phase-8-plugin-sdk
-updated: 2027-01-01T15:55:36Z
+updated: 2027-01-01T18:32:39Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#1.1
 
@@ -1856,17 +1861,22 @@ Log:
 - 2027-01-01T15:42:56Z opus-10: claimed
 - 2027-01-01T15:46:31Z opus-10: heartbeat
 - 2027-01-01T15:55:36Z opus-10: heartbeat
+- 2027-01-01T18:32:39Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-102 Settle the SDK: what belongs to it and what stays private, its version, the…
-status: ready
+status: done
 depends: P8PS-101, P4AP-303
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:32:39Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#1.2
 
 Settle the SDK: what belongs to it and what stays private, its version, the exports of a plugin file, and how authors get it. Add doc comments to every public item
 
 verify: the sample plugin builds as a file outside this repository, and a unit test refuses an unknown version
+
+Log:
+- 2027-01-01T18:32:39Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-201 Write `pkg/wasm` with the engine from pinned source, and run plugin files in…
 status: ready
@@ -2010,4 +2020,15 @@ x-openspec: phase-6-desktop-app#1.3
 Write `apps/bdownloader`: all real layers in `main`, and the engine behind the window's snapshots
 
 verify: the app downloads one file in the container, and a closed window leaves no process
+
+### P8PS-204 Take from the worker what it does not need before it loads a plugin file…
+status: ready
+depends: P8PS-201
+group: phase-8-plugin-sdk
+x-model: opus
+x-openspec: phase-8-plugin-sdk#2.4
+
+Take from the worker what it does not need before it loads a plugin file, after a trial of what Linux, macOS and Windows allow
+
+verify: a worker that tries to open a file, connect or start a process is stopped, on each platform where that is possible, and `docs/findings/wasm.md` says where it is not
 

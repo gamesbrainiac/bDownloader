@@ -20,14 +20,18 @@
 ///
 /// Test a plugin with [[play]]. `sample_tests.blood` is a whole plugin with its tests.
 ///
+/// To make a plugin that users can install, export the three functions of [[file_sdk]], [[file_manifest]] and
+/// [[file_step]] from its package, and build that as WebAssembly.
+///
 /// For the app: `bd.pluginhost.Session` takes one job through a plugin and the network, up to what the user must do.
-/// Inside it, [[Run]] decides what is allowed, [[Steps.InWorkers]] runs the plugin's function in another
-/// process, where [[serve]] is the whole program, and `bd.engine.Transfer` sends the requests.
+/// Inside it, [[Run]] decides what is allowed, `bd.worker` runs the plugin's function in another process, and
+/// `bd.engine.Transfer` sends the requests. This package itself needs no access, so that it can be fetched by
+/// authors of plugins.
 namespace bd.plugin
 
 /// What the app must know of a plugin before it runs any of its code. It is a constant, so the
 /// compiler works it out and a plugin cannot do anything here.
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, std.Json)
 pub struct Manifest {
     /// The package's name without `bd.plugins.`.
     pub id: str
@@ -46,7 +50,7 @@ pub struct Manifest {
 }
 
 /// How a user signs in to an account. See [[Manifest.sign_in]].
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, std.Json)
 pub enum SignInWay {
     /// The user types these. Each becomes a secret with the field's name.
     Form { fields: Vec<SignInField> }
@@ -56,7 +60,7 @@ pub enum SignInWay {
 }
 
 /// One thing that the user types to sign in.
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, std.Json)
 pub struct SignInField {
     /// The secret's name, such as `password`.
     pub secret: str

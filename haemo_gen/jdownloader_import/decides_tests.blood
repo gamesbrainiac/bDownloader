@@ -53,8 +53,8 @@ priv fn case_12() needs { std.sys.Fs } fails { haemo.StepFailure } {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/jdownloader_import/decides.feature:13", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/jdownloader_import/decides.feature:13", 0, "failed with std.sys.IoError or zip.Error")
     }
-    // 14: When the folder is read
-    try { acceptance.steps.jdownloader_import.the_folder_is_read(mut w)? } catch {
+    // 14: When the import reads the JDownloader folder
+    try { acceptance.steps.jdownloader_import.the_import_reads_the_folder(mut w)? } catch {
         e => fail haemo.step_failure("features/jdownloader_import/decides.feature:14", 1, "$e")
     }
     // 15: Then the older one is used, and the preview says so

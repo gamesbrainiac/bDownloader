@@ -5,7 +5,7 @@ pub fn desktop_leaves_the_bar(mut w: World) {
     w.frame = ui.WaylandFrame { app_draws: true }
 }
 
-/// @given a desktop that draws title bars itself
+/// @given a Wayland desktop that does not leave the title bar to the app
 pub fn desktop_draws_the_bar(mut w: World) {
     w.frame = ui.WaylandFrame { app_draws: false }
 }
@@ -15,12 +15,16 @@ pub fn window_opens(mut w: World) {
     w.window = bd.window.TestWindow.open_framed(bd.window.StandIn.new(), w.frame)
 }
 
-/// @then it has a bar with its title and buttons to minimise, maximise and close, and dragging the bar moves the window
+/// @then it has a bar with its title and buttons to minimise, maximise and close
 pub fn has_our_bar(mut w: World) fails { haemo.Mismatch } {
     let words = w.window.words()
     for part in ["bDownloader, text", "Minimise, button", "Maximise, button", "Close, button"] {
         haemo.is_true("the bar has $part", words.contains(part))?
     }
+}
+
+/// @then dragging the bar moves the window
+pub fn dragging_moves(mut w: World) fails { haemo.Mismatch } {
     let bar = haemo.some("where the title is", w.window.place("bDownloader, text"))?
     w.window.input([.Down { x: bar.x + 5.0, y: bar.y + 5.0 }, .Move { x: bar.x + 45.0, y: bar.y + 25.0 }, .Up { x: bar.x + 45.0, y: bar.y + 25.0 }])
     haemo.is_true("the desktop is asked to move the window", w.window.desktop == [.Bar { act: .Move }])?

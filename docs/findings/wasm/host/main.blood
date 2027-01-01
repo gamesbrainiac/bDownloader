@@ -1,0 +1,140 @@
+/// Runs plugin files: `host measure FILE -1 HOST` and `host attack FILE STEPS HOST`, where HOST is this
+/// program. As `host worker FILE STEPS` it is the worker process that the other two start.
+namespace trial_host
+
+const LINK: str = "https://sample.test/f/1"
+/// 64 MB for the module, in a worker that may have 512 MB of addresses.
+const PAGES: u32 = 1024
+const MEMORY: u64 = 536_870_912
+
+@derive(std.Json)
+struct Question { id: u64, plugin: str, call: bd.plugin.Call }
+
+@derive(std.Json)
+struct Reply { id: u64, step: bd.plugin.Step }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, trial_engine.Sys } {
+        let args = std.os.args()
+        try {
+            match args[0] {
+                "worker" => work(args[1], number(args[2]))?,
+                "measure" => measure(args[3], args[1])?,
+                _ => attack(args[3], args[1], args[2])?,
+            }
+        } catch {
+            std.sys.IoError { .. } | std.json.Bad { .. } => return 2,
+            trial_engine.Refused { why } => {
+                std.sys.Stdio.eprintln("    engine: $why")
+                return 3
+            }
+        }
+        0
+    }
+}
+
+fn number(text: str) -> i32 {
+    std.num.parse_i64(text).to_i32() catch { std.Malformed { .. } | std.Overflow { .. } => -1 }
+}
+
+/// Loads the file, then answers each line until the input ends.
+fn work(path: str, steps: i32) needs { trial_engine.Sys, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, trial_engine.Refused } {
+    let module = trial_engine.open(std.sys.Fs.read(path)?, PAGES, steps, bd.plugin.STEP_LIMIT)?
+    defer trial_engine.Module.close(move module)
+    let input = std.bytes.Bytes.new()
+    while true {
+        let seen = input.len()
+        if std.sys.Stdio.read_in(mut input)? == 0 { return }
+        for at in seen..input.len() {
+            if input.view_of()[at] != '\n' { continue }
+            let question = std.json.decode_bytes<Question>(input.view_of()[0..at])?
+            let answer = module.step(std.bytes.of_str(std.json.encode(question.call)))?
+            let step = std.json.decode_bytes<bd.plugin.Step>(answer)?
+            std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(Reply { id: question.id, step })}\n"))?
+            input = std.bytes.Bytes.new()
+            break
+        }
+    }
+}
+
+fn page(size: u64) -> bd.plugin.Call {
+    let body = std.text.from_utf8_lossy(Vec.filled<u8>(size, 'a'))
+    let answer = bd.plugin.Answer { status: 200, url: LINK, body }
+    bd.plugin.Call { task: .Download { url: LINK }, event: .Answered { answer }, then: "page" }
+}
+
+fn start() -> bd.plugin.Call { bd.plugin.Call { task: .Download { url: LINK }, event: .Start } }
+
+fn json(call: bd.plugin.Call) -> Vec<u8> { std.bytes.of_str(std.json.encode(call)) }
+
+fn since(from: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - from) / 1_000 }
+
+/// The engine alone in this process, and then in a worker as the app would have it.
+fn measure(program: str, path: str) needs { trial_engine.Sys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, trial_engine.Refused } {
+    let file = std.sys.Fs.read(path)?
+    let opening: u64 = 0
+    for _ in 0..20 {
+        let from = std.sys.Clock.now()
+        let one = trial_engine.open(file, PAGES, -1, bd.plugin.STEP_LIMIT)?
+        opening += since(from)
+        trial_engine.Module.close(move one)
+    }
+    let module = trial_engine.open(file, PAGES, -1, bd.plugin.STEP_LIMIT)?
+    defer trial_engine.Module.close(move module)
+    std.sys.Stdio.eprintln("manifest: ${std.text.from_utf8_lossy(module.manifest()?)}")
+    std.sys.Stdio.eprintln("step: ${std.text.from_utf8_lossy(module.step(json(start()))?)}")
+    std.sys.Stdio.eprintln("engine: open ${opening / 20} us")
+    let sizes: Vec<u64> = [100, 100_000, 2_000_000]
+    for size in sizes {
+        let call = json(page(size))
+        let from = std.sys.Clock.now()
+        for _ in 0..10 { let _ = module.step(call)? }
+        std.sys.Stdio.eprintln("engine: page of $size bytes: ${since(from) / 10} us")
+    }
+    provide { bd.worker.Programs.Live, bd.worker.Pace.Live } { through_worker(program, path) }
+}
+
+fn through_worker(program: str, path: str) needs { bd.worker.Programs, bd.worker.Pace, std.sys.Clock, std.sys.Stdio } {
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", path.clone(), "-1"], memory: MEMORY }
+    let starts: u64 = 0
+    for _ in 0..20 {
+        let fresh = bd.worker.Worker.new(command, "file")
+        let from = std.sys.Clock.now()
+        let _ = fresh.step(start())
+        starts += since(from)
+        fresh.stop()
+    }
+    std.sys.Stdio.eprintln("worker: start and first call ${starts / 20} us")
+    let worker = bd.worker.Worker.new(command, "file")
+    defer bd.worker.Worker.stop(move worker)
+    let sizes: Vec<u64> = [100, 100_000, 2_000_000]
+    for size in sizes {
+        let call = page(size)
+        let _ = worker.step(call)
+        let from = std.sys.Clock.now()
+        let good: u64 = 0
+        for _ in 0..10 { if worker.step(call).is_ok() { good += 1 } }
+        std.sys.Stdio.eprintln("worker: page of $size bytes: ${since(from) / 10} us, $good of 10 answered")
+    }
+}
+
+/// What the app sees of a hostile file, and then what the engine says about it. The engine runs in this
+/// process for that and without a limit of time, so it needs a limit of steps.
+fn attack(program: str, path: str, steps: str) needs { trial_engine.Sys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, trial_engine.Refused } {
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", path.clone(), steps.clone()], memory: MEMORY }
+    provide { bd.worker.Programs.Live, bd.worker.Pace.Live } {
+        let worker = bd.worker.Worker.new(command, "file")
+        defer bd.worker.Worker.stop(move worker)
+        let from = std.sys.Clock.now()
+        let what = match worker.step(start()) {
+            .Err(fault) => "$fault",
+            .Ok(step) => "ANSWERED $step",
+        }
+        std.sys.Stdio.eprintln("    app: $what after ${since(from) / 1_000} ms")
+    }
+    if steps == "-1" { return }
+    let module = trial_engine.open(std.sys.Fs.read(path)?, PAGES, number(steps), bd.plugin.STEP_LIMIT)?
+    defer trial_engine.Module.close(move module)
+    let _ = module.step(json(start()))?
+    std.sys.Stdio.eprintln("    engine: ANSWERED")
+}
