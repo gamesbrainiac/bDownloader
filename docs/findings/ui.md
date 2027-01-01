@@ -54,15 +54,15 @@ Measured on 1 January 2027 in a release build, on a cloud machine with 4 cores. 
 
 | | Before | After |
 |---|---|---|
-| A snapshot of 10,000 downloads, in the window | 1.7 to 2.7 ms | 0.3 to 0.5 ms |
-| The same with 100,000 | 31 to 35 ms | 7.5 to 8.3 ms |
-| 100,000 links in the grabber, if something is new | 104 ms | 15 ms |
+| A snapshot of 10,000 downloads, in the window | 1.7 to 2.7 ms | 0.3 to 0.8 ms |
+| The same with 100,000 | 31 to 35 ms | 7.5 to 11.4 ms |
+| 100,000 links in the grabber, if something is new | 104 ms | 15 to 19 ms |
 | The same, if nothing is new | 104 ms | below 0.01 ms |
 | The test that opens 100,000 links, in a debug build | 9.9 s | 4.1 s |
 
 - Words, such as sizes and shortened names, are made for the rows that are drawn. Making them for every row took most of the time.
 - The window takes over the engine's rows without a copy. It looks at each once, to see whether it has moved or failed, and frees the old ones.
-- **The engine copies all rows for each snapshot**, which comes on top: 0.4 to 1.5 ms for 10,000 downloads, and 7 to 16 ms for 100,000. Comparing them for notifications takes 0.1 and 2 ms. With 10,000 downloads, all of it stays near 2 ms.
+- **The engine copies all rows for each snapshot**, which comes on top: 0.4 to 1.7 ms for 10,000 downloads, and 7 to 18 ms for 100,000. Comparing them for notifications takes 0.1 and up to 2.8 ms. With 10,000 downloads, all of it stays below 3 ms.
 - While links are being checked, each result is news, so the grabber's part is made again for each snapshot.
 - Tests limit the steps that a snapshot may take (`@budget`), so they do not depend on the machine. Time to draw was not measured.
 
