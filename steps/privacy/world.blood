@@ -1,10 +1,42 @@
 namespace acceptance.steps.privacy
 
-/// The state shared by the steps of the privacy suite. Empty until the first scenario needs it.
+/// The state shared by the steps of the privacy suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub gate: bd.consent.Gate
+    pub log: bd.consent.Log
+    /// The id of the consent the scenario is about.
+    pub consent: str
+    /// What an earlier run of the app saved.
+    pub saved: str
+    pub reason: Option<bd.consent.Reason>
+    pub url: str
+    /// The id of the link the user added.
+    pub link: u64
+    /// Every address a connection was opened to. Stands in for the network.
+    pub connections_opened: Vec<str>
+    pub device_name: str
+    pub user_name: str
+    pub installation_id: str
+    pub refusal: Option<bd.consent.Refused>
+    /// The header lines of the request that was built.
+    pub headers: Vec<str>
+}
 
 pub fn World.new() -> World {
-    World {}
+    World {
+        gate: bd.consent.Gate.new(),
+        log: bd.consent.Log.new(),
+        consent: "",
+        saved: "",
+        reason: .None,
+        url: "",
+        link: 0,
+        connections_opened: [],
+        device_name: "",
+        user_name: "",
+        installation_id: "",
+        refusal: .None,
+        headers: [],
+    }
 }

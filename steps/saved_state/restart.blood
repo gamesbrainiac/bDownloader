@@ -1,0 +1,200 @@
+namespace acceptance.steps.saved_state
+
+/// @given a list with finished, paused and waiting downloads
+pub fn a_mixed_list(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused } {
+    let finished = download(1, "finished.bin")
+    finished.apply(.Run)?
+    finished.progress.add(0, 1000)
+    finished.apply(.Finish { checked: false })?
+    let paused = download(2, "paused.bin")
+    paused.apply(.Run)?
+    paused.progress.add(0, 400)
+    paused.apply(.Pause { reason: .User })?
+    let waiting = download(3, "waiting.bin")
+    waiting.progress.add(0, 100)
+    waiting.progress.add(500, 600)
+
+    std.sys.Fs.make_dir_all("/dl/a")?
+    std.sys.Fs.make_dir_all("/dl/b")?
+    receive("/dl/b/finished.bin", 0, 1000)?
+    receive(bd.store.part_path("/dl/a", "paused.bin"), 0, 400)?
+    receive(bd.store.part_path("/dl/b", "waiting.bin"), 0, 600)?
+
+    haemo.is_true("one is finished", finished.state.phase == .Finished { checked: false })?
+    haemo.is_true("one is paused", paused.state.phase == .Paused { reason: .User })?
+    haemo.is_true("one is waiting", waiting.state.phase == .Waiting)?
+    // The order of the list is not the order of the ids.
+    w.list = bd.store.List {
+        packages: [package(2, "/dl/b", [3, 1]), package(1, "/dl/a", [2])],
+        downloads: [finished, paused, waiting],
+    }
+}
+
+/// The app saves its list as it closes, and reads it as it starts.
+///
+/// @when the app restarts
+pub fn restart(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    bd.store.save("/state", w.list)?
+    w.loaded = .Some(bd.store.load("/state")?)
+}
+
+/// Which package and which position in it each download has, in the order of the list.
+fn places(list: bd.store.List) -> str {
+    let lines: Vec<str> = []
+    for p in list.packages {
+        lines.push("package ${p.id.n}: ${std.json.encode(p.downloads)}")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The state of each download.
+fn states(list: bd.store.List) -> str {
+    std.text.join(["${d.id.n}: ${std.json.encode(d.state)}" for d in list.downloads], "\n")
+}
+
+/// The written bytes of each download.
+fn progresses(list: bd.store.List) -> str {
+    std.text.join(["${d.id.n}: ${std.json.encode(d.progress)}" for d in list.downloads], "\n")
+}
+
+/// @then each has the same place, state and progress
+pub fn same_as_before(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the app started again", w.loaded.is_some())?
+    if w.loaded is .Some(loaded) {
+        haemo.equal("place of each", places(loaded.list), places(w.list))?
+        haemo.equal("state of each", states(loaded.list), states(w.list))?
+        haemo.equal("progress of each", progresses(loaded.list), progresses(w.list))?
+    }
+}
+
+/// A list of one download into `folder`, running, with the first `written` bytes done.
+fn one_running(folder: str, written: u64) -> bd.store.List fails { bd.model.Refused } {
+    let d = download(1, "file.bin")
+    d.apply(.Run)?
+    d.progress.add(0, written)
+    bd.store.List { packages: [package(1, folder, [1])], downloads: [d] }
+}
+
+/// 400 bytes are written and saved, and 300 more have arrived since.
+///
+/// @given a running download
+pub fn a_running_download(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused, bd.store.Newer } {
+    let part = bd.store.part_path("/dl", "file.bin")
+    std.sys.Fs.make_dir_all("/dl")?
+    receive(part, 0, 400)?
+    bd.store.save("/state", one_running("/dl", 400)?)?
+    receive(part, 400, 700)?
+    w.list = one_running("/dl", 700)?
+    haemo.is_true("it is running", w.list.downloads[0].state.phase == .Running)?
+    haemo.equal("bytes on the disk", std.sys.Fs.stat(part)?.len, 700)?
+}
+
+/// The kill comes in the middle of saving, after the old copy was renamed and before the new one
+/// was: the worst moment for the list.
+///
+/// @when the app is killed and starts again
+pub fn killed_and_started(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    kill_while_saving(w.list)?
+    w.loaded = .Some(bd.store.load("/state")?)
+}
+
+/// Saves the list as the app does, but stops for good where a kill would stop it: 3 of the steps
+/// are done and the rest never are.
+fn kill_while_saving(list: bd.store.List) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    bd.store.save_steps("/state", list, 3)?
+}
+
+/// Continues `d` where it was, as the engine does: asks the server only for the bytes that the
+/// progress does not have, until the file is complete, and then gives the file its final name.
+fn continue_download(mut d: bd.model.Download) needs { std.sys.Fs } fails { std.sys.IoError, bd.model.Refused } {
+    let part = bd.store.part_path("/dl", "file.bin")
+    d.apply(.Run)?
+    for gap in d.progress.gaps(1000) {
+        receive(part, gap.start, gap.end)?
+        d.progress.add(gap.start, gap.end)
+    }
+    d.apply(.Finish { checked: false })?
+    std.sys.Fs.rename(part, "/dl/file.bin")?
+}
+
+/// @then the download continues, and the finished file is identical to the server's
+pub fn continues_to_the_same_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused } {
+    haemo.is_true("the app started again", w.loaded.is_some())?
+    if w.loaded is .Some(loaded) {
+        haemo.equal("downloads", loaded.list.downloads.len(), 1)?
+        let d = loaded.list.downloads.get_cloned(0)?? download(0, "")
+        haemo.equal("bytes it has already, so it does not start over", d.progress.total(), 400)?
+        continue_download(mut d)?
+        let finished_file = std.sys.Fs.read("/dl/file.bin")?
+        haemo.is_true("the finished file is identical to the server's", finished_file == server())?
+    }
+}
+
+/// The moments in the work on one piece of 200 bytes: the data is written, it is flushed, each
+/// step of saving the progress, and after the save with the end of the data lost by the disk.
+const MOMENTS: u64 = 8
+
+/// Leaves in `root` what a kill at `moment` of the given piece leaves on the disk. Data that was
+/// not flushed is lost.
+fn kill_at(root: str, piece: u64, moment: u64) needs { std.sys.Fs } fails { std.sys.IoError, bd.model.Refused, bd.store.Newer } {
+    let folder = "$root/dl"
+    let part = bd.store.part_path(folder, "file.bin")
+    std.sys.Fs.make_dir_all(folder)?
+    for done in 0..piece {
+        receive(part, done * 200, (done + 1) * 200)?
+        bd.store.save("$root/state", one_running(folder, (done + 1) * 200)?)?
+    }
+    if moment == 0 { return }
+    receive(part, piece * 200, (piece + 1) * 200)?
+    if moment == 1 { return }
+    let steps = std.num.min(moment - 1, bd.store.SAVE_STEPS)
+    bd.store.save_steps("$root/state", one_running(folder, (piece + 1) * 200)?, steps)?
+    if moment == MOMENTS - 1 {
+        let fd: std.os.Fd = std.sys.Fs.open(part, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, piece * 200 + 100)?
+    }
+}
+
+/// @when the app is killed at any moment
+pub fn killed_at_any_moment(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.model.Refused, bd.store.Newer } {
+    for piece in 0..5 {
+        for moment in 0..MOMENTS {
+            let root = "/piece$piece-moment$moment"
+            kill_at(root, piece, moment)?
+            w.killed.push(root)
+        }
+    }
+}
+
+/// The saved ranges in `root` that are not in the partial file with the server's bytes, and the
+/// number of saved bytes.
+struct Checked {
+    wrong: Vec<str>
+    saved: u64
+}
+
+fn check_saved(roots: Vec<str>) -> Checked needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let bytes = server()
+    let checked = Checked { wrong: [], saved: 0 }
+    for root in roots {
+        let part = bd.store.part_path("$root/dl", "file.bin")
+        let disk: Vec<u8> = if std.sys.Fs.exists(part)? { std.sys.Fs.read(part)? } else { [] }
+        for d in bd.store.load("$root/state")?.list.downloads {
+            for r in d.progress.ranges() {
+                if r.end > disk.len() || disk.slice(r.start, r.end) != bytes.slice(r.start, r.end) {
+                    checked.wrong.push("$root: ${r.start}-${r.end}")
+                }
+            }
+            checked.saved += d.progress.total()
+        }
+    }
+    checked
+}
+
+/// @then the saved progress covers only data that is on the disk
+pub fn only_data_on_disk(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let checked = check_saved(w.killed)?
+    haemo.is_true("there is saved progress to check", checked.saved > 0)?
+    haemo.equal("saved ranges without their data on the disk", std.text.join(checked.wrong, "\n"), "")?
+}

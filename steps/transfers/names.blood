@@ -1,0 +1,165 @@
+/// The steps of features/transfers/names.feature. Files are really written, to the suite's
+/// in-memory file system.
+namespace acceptance.steps.transfers
+
+/// The folder that the user chose.
+const CHOSEN_FOLDER: str = "/home/user/downloads"
+
+/// What the server sends as the file.
+const SERVED: str = "the new file"
+
+/// What a file that was there before holds.
+const OLD: str = "the old file"
+
+pub struct NamesWorld {
+    /// What the server answers to the request for the file.
+    pub response: bd.engine.Transfer.Head
+    /// A name suggested with the link.
+    pub link_name: Option<str>
+    pub url: str
+    /// The file that the folder already had.
+    pub there: str
+    /// The name the file was saved as.
+    pub saved: Option<str>
+}
+
+pub fn NamesWorld.new() -> NamesWorld {
+    NamesWorld { response: server_response([]), link_name: .None, url: "https://files.test/download?id=1", there: "", saved: .None }
+}
+
+/// A server's answer that has the file, with these headers.
+fn server_response(move headers: Vec<bd.consent.Header>) -> bd.engine.Transfer.Head {
+    bd.engine.Transfer.Head { status: 200, headers }
+}
+
+/// The header with which a server suggests a file name.
+fn content_disposition(value: str) -> bd.consent.Header {
+    bd.consent.Header { name: "Content-Disposition", value: value.clone() }
+}
+
+/// Saves the served file in `folder` under the name that the engine chooses.
+fn save(
+    names: NamesWorld,
+    folder: str,
+    choice: bd.engine.IfTaken,
+) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let wanted = bd.engine.choose_name(names.response.header("Content-Disposition"), names.link_name, names.url)
+    let placement = bd.engine.place(folder, wanted, choice) { path => std.sys.Fs.exists(path)? }?
+    match placement {
+        .Skip => .None,
+        .Save { name } => {
+            std.sys.write_text(bd.engine.path_in(folder, name), SERVED)?
+            .Some(name.clone())
+        },
+    }
+}
+
+/// The names of what is in `folder`, sorted.
+fn entries(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? { found.push(entry.name.clone()) }
+    found.sort()
+    found
+}
+
+/// @given a server that suggests the name `{}`
+pub fn server_suggests(mut w: World, name: str) {
+    w.names.response = server_response([content_disposition("attachment; filename=\"$name\"")])
+}
+
+/// @given the header `Content-Disposition: {}`
+pub fn server_header(mut w: World, value: str) fails { haemo.Mismatch } {
+    w.names.response = server_response([content_disposition(value)])
+    haemo.equal("Content-Disposition", w.names.response.header("Content-Disposition"), .Some(value.clone()))?
+}
+
+/// @given a suggested name of {int} characters that ends in `{}`
+pub fn long_name(mut w: World, characters: u64, ending: str) fails { haemo.Mismatch } {
+    let name = ""
+    for _ in 0..characters - std.text.char_count(ending) { name.push("é") }
+    name.push(ending)
+    haemo.equal("characters", std.text.char_count(name), characters)?
+    haemo.is_true("the name ends in $ending", name.ends_with(ending))?
+    w.names.link_name = .Some(name)
+}
+
+/// @when the file is saved
+pub fn file_saved(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.names.saved = save(w.names, CHOSEN_FOLDER, .Number)?
+}
+
+/// @then it is in the chosen folder as `{}`
+pub fn in_folder_as(mut w: World, name: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    haemo.equal("files in the chosen folder", entries(CHOSEN_FOLDER)?, [name.clone()])?
+    haemo.equal("the saved file", std.sys.Fs.read_text("$CHOSEN_FOLDER/$name")?, SERVED)?
+    nothing_outside_the_chosen_folder()?
+}
+
+/// The file system has nothing but the chosen folder and the folders it is in.
+fn nothing_outside_the_chosen_folder() needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the root", entries("/")?, ["home"])?
+    haemo.equal("/home", entries("/home")?, ["user"])?
+    haemo.equal("/home/user", entries("/home/user")?, ["downloads"])?
+}
+
+/// @given a folder that has `{}`
+pub fn folder_has(mut w: World, name: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(CHOSEN_FOLDER)?
+    std.sys.write_text(bd.engine.path_in(CHOSEN_FOLDER, name), OLD)?
+    haemo.equal("the folder", entries(CHOSEN_FOLDER)?, [name.clone()])?
+    w.names.there = name.clone()
+}
+
+/// @when another `{}` is downloaded
+pub fn another_downloaded(mut w: World, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.names.response = server_response([content_disposition("attachment; filename=\"$name\"")])
+    w.names.saved = save(w.names, CHOSEN_FOLDER, .Number)?
+}
+
+/// @then it is saved as `{}`, unless the user chose to replace or skip
+pub fn saved_as_unless(mut w: World, numbered: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    haemo.equal("saved name", w.names.saved, .Some(numbered.clone()))?
+    haemo.equal("the new file", std.sys.Fs.read_text(bd.engine.path_in(CHOSEN_FOLDER, numbered))?, SERVED)?
+    haemo.equal("the old file", std.sys.Fs.read_text(bd.engine.path_in(CHOSEN_FOLDER, w.names.there))?, OLD)?
+    let both: Vec<str> = [numbered.clone(), w.names.there.clone()]
+    both.sort()
+    haemo.equal("files", entries(CHOSEN_FOLDER)?, both)?
+    replaces_if_chosen(w.names, "/choice/replace")?
+    skips_if_chosen(w.names, "/choice/skip")?
+}
+
+/// Downloads the same file into a folder like the first, for a user who chose to replace: it
+/// takes the old file's place.
+fn replaces_if_chosen(names: NamesWorld, folder: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(bd.engine.path_in(folder, names.there), OLD)?
+    haemo.equal("name when replacing", save(names, folder, .Replace)?, .Some(names.there.clone()))?
+    haemo.equal("files after replacing", entries(folder)?, [names.there.clone()])?
+    haemo.equal("the replaced file", std.sys.Fs.read_text(bd.engine.path_in(folder, names.there))?, SERVED)?
+}
+
+/// Downloads the same file into a folder like the first, for a user who chose to skip: nothing
+/// is saved and the old file stays.
+fn skips_if_chosen(names: NamesWorld, folder: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(bd.engine.path_in(folder, names.there), OLD)?
+    haemo.equal("name when skipping", save(names, folder, .Skip)?, .None)?
+    haemo.equal("files after skipping", entries(folder)?, [names.there.clone()])?
+    haemo.equal("the kept file", std.sys.Fs.read_text(bd.engine.path_in(folder, names.there))?, OLD)?
+}
+
+/// @then its name is `{}`
+pub fn name_is(mut w: World, name: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("saved name", w.names.saved, .Some(name.clone()))?
+    haemo.equal("files", entries(CHOSEN_FOLDER)?, [name.clone()])?
+}
+
+/// @then its name fits the file system and still ends in `{}`
+pub fn name_fits(mut w: World, ending: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let name = haemo.some("saved name", w.names.saved.clone())?
+    // 255 bytes is the most a name can have on ext4 and APFS, and `.part` has to fit too.
+    haemo.is_true("${name.len()} bytes and .part fit in 255", name.len() + ".part".len() <= 255)?
+    haemo.is_true("$name ends in $ending", name.ends_with(ending))?
+    haemo.equal("files", entries(CHOSEN_FOLDER)?, [name.clone()])?
+}

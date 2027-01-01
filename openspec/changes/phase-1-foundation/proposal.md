@@ -21,7 +21,7 @@ Most of bDownloader will be written by several agents at once. The checks that k
 ## Out of scope
 - Any downloading. Phase 2 starts that.
 - Publishing releases
-- A Windows build
+- Tests on Windows, which Haemoglobin does not support
 
 ## Impact
 Every later phase depends on this one.

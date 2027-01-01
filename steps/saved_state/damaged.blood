@@ -1,0 +1,109 @@
+namespace acceptance.steps.saved_state
+
+/// Saves a list with one download, then one with two, so that the previous copy holds the first.
+fn save_twice(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    w.list = bd.store.List { packages: [package(1, "/dl", [1])], downloads: [download(1, "a.bin")] }
+    bd.store.save("/state", w.list)?
+    let second = bd.store.List {
+        packages: [package(1, "/dl", [1, 2])],
+        downloads: [download(1, "a.bin"), download(2, "b.bin")],
+    }
+    bd.store.save("/state", second)?
+}
+
+/// Keeps only the first half of a file, and gives that half.
+fn cut_off(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let half = text[0..text.len() / 2].clone()
+    std.sys.write_text(path, half)?
+    half
+}
+
+/// Whether the file holds JSON that stops before its end.
+fn is_cut_off(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    text.starts_with("{") && (try std.json.format_pretty(text)).is_err()
+}
+
+/// @given a state file that is cut off
+pub fn a_cut_off_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed, bd.store.Newer } {
+    save_twice(mut w)?
+    w.written.push(cut_off("/state/downloads.json")?)
+    haemo.is_true("the state file is cut off", is_cut_off("/state/downloads.json")?)?
+}
+
+/// @given a state file and a previous copy that are both damaged
+pub fn both_damaged(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed, bd.store.Newer } {
+    save_twice(mut w)?
+    w.written.push(cut_off("/state/downloads.json")?)
+    w.written.push(cut_off("/state/downloads.previous.json")?)
+    haemo.is_true("the state file is damaged", is_cut_off("/state/downloads.json")?)?
+    haemo.is_true("the previous copy is damaged", is_cut_off("/state/downloads.previous.json")?)?
+}
+
+/// @given state written by a newer version of the app
+pub fn newer_state(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.json.Bad } {
+    let text = "{\"version\":${bd.store.FORMAT + 1},\"app\":\"9.0.0\",\"data\":{\"queues\":[]}}"
+    std.sys.Fs.make_dir_all("/state")?
+    std.sys.write_text("/state/downloads.json", text)?
+    w.written.push(text)
+    let bytes = std.sys.Fs.read("/state/downloads.json")?
+    let version = std.json.Cursor.new(bytes).field("version")?.as_u64()?
+    haemo.is_true("the state has a newer format", version > bd.store.FORMAT)?
+}
+
+/// @when the app starts
+pub fn start(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { w.loaded = .Some(bd.store.load("/state")?) } catch {
+        bd.store.Newer { file, needs_version } => w.refusal = .Some(bd.store.Newer { file, needs_version }),
+        e => fail e,
+    }
+}
+
+/// All that the user is told after the start.
+fn told(loaded: bd.store.Loaded) -> str {
+    std.text.join([n.words() for n in loaded.notices], "\n")
+}
+
+/// @then it uses the previous copy and tells the user
+pub fn previous_copy_and_notice(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the app started", w.loaded.is_some())?
+    if w.loaded is .Some(loaded) {
+        haemo.equal("the list is the previous copy's", std.json.encode(loaded.list), std.json.encode(w.list))?
+        haemo.contains_text("what the user is told", told(loaded), "previous copy is used")?
+    }
+}
+
+/// @then it starts with an empty list, keeps the damaged files and says where they are
+pub fn empty_and_kept(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    haemo.is_true("the app started", w.loaded.is_some())?
+    if w.loaded is .Some(loaded) {
+        haemo.equal("the list", std.json.encode(loaded.list), std.json.encode(bd.store.List.new()))?
+        let file = "/state/downloads.json.damaged"
+        let previous = "/state/downloads.previous.json.damaged"
+        haemo.equal("the damaged file", std.sys.Fs.read_text(file)?, w.written.get_cloned(0)?? "")?
+        haemo.equal("the damaged previous copy", std.sys.Fs.read_text(previous)?, w.written.get_cloned(1)?? "")?
+        haemo.contains_text("where the damaged file is", told(loaded), file)?
+        haemo.contains_text("where the damaged previous copy is", told(loaded), previous)?
+    }
+}
+
+/// Whether the app refuses to save over the state that is there.
+fn refuses_to_save() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { bd.store.save("/state", bd.store.List.new())? } catch {
+        bd.store.Newer { .. } => return true,
+        e => fail e,
+    }
+    false
+}
+
+/// @then it refuses to change it and says which version is needed
+pub fn refuses_newer(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    haemo.is_true("saving is refused", refuses_to_save()?)?
+    haemo.equal("files in the state folder", std.sys.Fs.list("/state")?.len(), 1)?
+    haemo.equal("the newer file", std.sys.Fs.read_text("/state/downloads.json")?, w.written.get_cloned(0)?? "")?
+    haemo.is_true("the start was refused", w.refusal.is_some())?
+    if w.refusal is .Some(refusal) {
+        haemo.contains_text("what the user is told", refusal.words(), "Use bDownloader 9.0.0 or newer")?
+    }
+}

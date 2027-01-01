@@ -24,7 +24,7 @@ Haemo's generated tests list each step's text next to the function it calls. The
 - When: does the code do what the step says?
 - Then: does the code check what the step says, and fail if it is not so?
 
-A pair passes if its probability is above 0.7. Exactly 0.7 fails.
+A pair passes if its probability is above 0.5. Exactly 0.5 fails.
 
 **Results are kept** in `conformance/report.json`, keyed by a SHA-256 of the question, the step and the code. Only new or changed pairs are sent, so most runs send nothing. CI recomputes the keys and checks the report without a key or network access. The report says what was judged, not who judged it, so a reviewer must still look at changes to it.
 
@@ -34,6 +34,26 @@ Jev gets the step, the generated call, the function with its helpers, and what h
 - All 22 correct steps scored above 0.7, the lowest 0.73.
 - Of 8 functions broken on purpose, 7 were caught. The miss was `haemo.equal("items", w.cart.total(), want)`, which scored 0.85: a right label can hide a wrong value.
 - One unchanged step scored 0.75 in one run and 0.63 in another, so scores near the limit are not stable.
+
+**What bDownloader's own steps showed** (queue and file names, the same day, 25 functions broken on purpose):
+
+| Jev also gets | Correct steps above 0.7 | Broken ones caught |
+|---|---|---|
+| Nothing more | 21 of 29 | 23 |
+| Documentation of the app's functions that the step calls | 26 of 31 | 22 |
+| That, and the constants and types of the test | 25 of 31 | 22 |
+| That, and the steps before it | 25 of 31 | 21 |
+
+We send the documentation and not the rest. Six other ways to ask, with the code as the state and with simpler questions, were not clearly better.
+
+**The limit was 0.7 and is now 0.5**, by the owner's decision. Measured on 69 correct steps and 43 broken ones from four suites:
+
+| Limit | Correct steps that pass | Broken ones caught |
+|---|---|---|
+| 0.7 | 55 | 38 |
+| 0.5 | 62 | 32 |
+
+So a pass from Jev is weak evidence: at 0.5 it missed 11 of 43 broken steps. Reviews and failing first matter more. One broken step, a Then that looked at waiting downloads instead of running ones, passed every time.
 
 So Jev adds to the rule that a scenario must be seen to fail first, and does not replace it. Nobody may run the check again just to get a better score.
 

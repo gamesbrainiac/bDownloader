@@ -1,0 +1,112 @@
+namespace bd.engine
+
+/// The status and headers of the final response. Interim (1xx) and proxy responses are not shown.
+@derive(Eq, Show)
+pub struct Transfer.Head {
+    pub status: u16
+    /// In the server's order, as it wrote them.
+    pub headers: Vec<bd.consent.Header> = []
+}
+
+/// The first header with this name, in any letter case.
+pub fn Transfer.Head.header(head: Transfer.Head, name: str) -> Option<str> {
+    for h in head.headers {
+        if std.text.eq_ignore_ascii_case(h.name, name) {
+            return .Some(h.value.trim())
+        }
+    }
+    .None
+}
+
+/// The bytes of the file that a 206 response holds. `.None` for every other status: a 200 holds the
+/// whole file, whatever range was asked for.
+pub fn Transfer.Head.range(head: Transfer.Head) -> Option<bd.model.Range> {
+    if head.status != 206 {
+        return .None
+    }
+    let (range, _) = head.content_range()?
+    range
+}
+
+/// The size of the whole file, if the server says it: from `Content-Range` in a 206 or 416 response,
+/// and from `Content-Length` in a 200. Some servers answer 416 with size 0 for an empty file.
+pub fn Transfer.Head.size(head: Transfer.Head) -> Option<u64> {
+    match head.status {
+        206 | 416 => {
+            let (_, size) = head.content_range()?
+            size
+        },
+        200 => digits(head.header("Content-Length")?),
+        _ => .None,
+    }
+}
+
+/// What tells this version of the file from another: a strong `ETag`, or else `Last-Modified`.
+/// A weak `ETag` is left out, because it can stay the same when bytes change.
+pub fn Transfer.Head.validator(head: Transfer.Head) -> Option<bd.model.Validator> {
+    if head.header("ETag") is .Some(tag) {
+        if tag.len() >= 2 && tag.starts_with("\"") && tag.ends_with("\"") {
+            return .Some(.ETag(tag))
+        }
+    }
+    if head.header("Last-Modified") is .Some(date) {
+        if !date.is_empty() {
+            return .Some(.LastModified(date))
+        }
+    }
+    .None
+}
+
+/// Where a redirect from `url` leads, as a full URL. `.None` if this is not a usable redirect.
+/// The next request needs a new permit, from `bd.consent.Gate.redirect`. The caller limits the
+/// number of redirects, and decides about a login or a step from `https` to `http`.
+pub fn Transfer.Head.redirect(head: Transfer.Head, url: str) -> Option<str> {
+    match head.status {
+        301 | 302 | 303 | 307 | 308 => {},
+        _ => return .None,
+    }
+    let target = std.url.resolve(url, head.header("Location")?) catch { std.Malformed { .. } => return .None }
+    if (target.scheme != "http" && target.scheme != "https") || target.host.is_empty() {
+        return .None
+    }
+    .Some(target.href())
+}
+
+/// `bytes 0-9/100`, `bytes 0-9/*` or `bytes */100`, as the range and the size. `.None` if it is
+/// missing or makes no sense.
+fn Transfer.Head.content_range(head: Transfer.Head) -> Option<(Option<bd.model.Range>, Option<u64>)> {
+    let value = head.header("Content-Range")?
+    let words = value.split(" ")
+    if words.len() != 2 || !std.text.eq_ignore_ascii_case(words[0], "bytes") {
+        return .None
+    }
+    let halves = words[1].split("/")
+    if halves.len() != 2 {
+        return .None
+    }
+    let size: Option<u64> = if halves[1] == "*" { .None } else { .Some(digits(halves[1])?) }
+    if halves[0] == "*" {
+        return .Some((.None, size))
+    }
+    let ends = halves[0].split("-")
+    if ends.len() != 2 {
+        return .None
+    }
+    let start = digits(ends[0])?
+    let last = digits(ends[1])?
+    if last < start || last >= (size ?? std.u64.MAX) {
+        return .None
+    }
+    .Some((.Some(bd.model.Range { start, end: last + 1 }), size))
+}
+
+/// A number of digits only, without a sign or spaces.
+fn digits(text: str) -> Option<u64> {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' {
+            return .None
+        }
+    }
+    let n: Option<u64> = try std.num.parse_u64(text)
+    n
+}

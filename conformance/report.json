@@ -1,3 +1,556 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "key": "f87fff35b2e44f34ed728298c84ec5ec68047284ca19e7d7b7df178c1e71553e",
+      "step": "a new consent is added to the app",
+      "function": "acceptance.steps.privacy.add_consent",
+      "keyword": "when",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "fc60980e22b91f6b9e13881c0fda8827807cb1baea8dadf10399525af474d7bf",
+      "step": "a link that the user added",
+      "function": "acceptance.steps.privacy.added_link",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f7f37b9c52482497f46accd488643254c40deb8b875b626166f3ef8a7493a297",
+      "step": "a user who agreed to an earlier text",
+      "function": "acceptance.steps.privacy.agreed_earlier",
+      "keyword": "given",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "cb19e5547eadd4355c3e9456c1d11597efeaf693d776c2e09c219fd5139b9ee0",
+      "step": "the request is allowed, and the activity list shows the host and the link it was for",
+      "function": "acceptance.steps.privacy.allowed_and_listed",
+      "keyword": "then",
+      "score": 0.58,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d9f74277c3c7f06013510ae627f94bf728df159fff25f767df381f941a9aa0ff",
+      "step": "the user closes it without choosing",
+      "function": "acceptance.steps.privacy.close_question",
+      "keyword": "when",
+      "score": 0.67,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "2865b28c8992dc34a45fbdccf8c151357c100d173a378b38b638d25968a7668a",
+      "step": "a consent that is on",
+      "function": "acceptance.steps.privacy.consent_on",
+      "keyword": "given",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "076d465f73ba1a9e2e5943c1de5867b4ae6c19b96de20c7c903b5f67dfd3dac1",
+      "step": "it counts as no",
+      "function": "acceptance.steps.privacy.counts_as_no",
+      "keyword": "then",
+      "score": 0.54,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "29b82388c0a57394f788e57cbb1fee967c95726c114e17b456a96d625cd74c62",
+      "step": "app data and downloaded files on disk, one of them inside the data folder",
+      "function": "acceptance.steps.privacy.data_on_disk",
+      "keyword": "given",
+      "score": 0.97,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "19491baa5cbcc3a6b7aba9deaeee09edbdcdcffd72651e64ba7cc75fe34f4680",
+      "step": "settings, history, logs, accounts and consents are removed, and downloaded files are kept",
+      "function": "acceptance.steps.privacy.data_removed",
+      "keyword": "then",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "652df4158b3398b6af2afbeb9c06142e95417f08493926df16f1fa241eb8cb88",
+      "step": "the user chooses to delete all app data",
+      "function": "acceptance.steps.privacy.delete_all",
+      "keyword": "when",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "39f0f892dd0193fc343209f875979ab0f86676878bbcb5ceb9c86e641ef53a69",
+      "step": "a download of \"https://files.test/a.zip?token=abc\" is logged",
+      "function": "acceptance.steps.privacy.log_download",
+      "keyword": "when",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "dc3f1e88c8b4c43ee3c62c3ae8ccdff509f2346f6919bed2d3d27052150a1c93",
+      "step": "the log has \"https://files.test/a.zip\" and not \"abc\"",
+      "function": "acceptance.steps.privacy.log_has",
+      "keyword": "then",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8acd280d50aef7d8a217f583617f473d5e68d01a72189e19e059636b3e80ff12",
+      "step": "a request that needs a consent that is off",
+      "function": "acceptance.steps.privacy.needs_consent_that_is_off",
+      "keyword": "given",
+      "score": 0.66,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "dc5cdcc6d51fa47a0ba0869cd10a86bac0f96ce7641c5a97c49f0c2c09183c0a",
+      "step": "a new version changes what is sent",
+      "function": "acceptance.steps.privacy.new_version",
+      "keyword": "when",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8851560edb910eb16627f7439fb51d88e6330faa397d7d941cb0ec9304a547e7",
+      "step": "the next request that needs it is refused",
+      "function": "acceptance.steps.privacy.next_request_refused",
+      "keyword": "then",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3236b537cf2b11ef84ed7af1957082fb27e246aad73665cce251c7439e332f18",
+      "step": "the request has no device name, user name or installation ID",
+      "function": "acceptance.steps.privacy.no_identifying_headers",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "78a8d10712c1cedea80dcb6f21c006bf042f4588df7bd64c4b92283af5a87048",
+      "step": "the consent is off again until the user agrees to the new text",
+      "function": "acceptance.steps.privacy.off_until_agreed_again",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "26b2b48595ad5d9db4f65327364f0d2df89d747d2c8fdfaa63030183019114ef",
+      "step": "it is off until the user turns it on",
+      "function": "acceptance.steps.privacy.off_until_turned_on",
+      "keyword": "then",
+      "score": 0.7,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "b500753e16819bc9d251e8fc21f62938020ebe90c6553035b90fb32664fe3e3a",
+      "step": "a consent question on screen",
+      "function": "acceptance.steps.privacy.question_on_screen",
+      "keyword": "given",
+      "score": 0.65,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c478a28ade57408ca35f901ca32b73192926abfbe888fa12786a03c618c6df37",
+      "step": "it is refused before any connection is opened",
+      "function": "acceptance.steps.privacy.refused_before_connecting",
+      "keyword": "then",
+      "score": 0.6,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "06538e1120a35ffafb0d70e3ef7b211b2477a723426782322476a0c85113b942",
+      "step": "the app requests a link",
+      "function": "acceptance.steps.privacy.request_a_link",
+      "keyword": "when",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "10eb72456c1ef526f2ae0912c9c3a14c9d3f5f0be26402da8833dbc3f3eda723",
+      "step": "the app gives it as the reason for a request to another host",
+      "function": "acceptance.steps.privacy.request_another_host",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "28de906c0fd4d91dc3f2d0dd103327c57ddcd960c8ec8c5768f2e637ba26670e",
+      "step": "the app requests it",
+      "function": "acceptance.steps.privacy.request_it",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3b8f5053107e5dee2c45d5b185de3bca7132e1a9d0c30401d46083a8985214eb",
+      "step": "the app tries to send it",
+      "function": "acceptance.steps.privacy.try_to_send",
+      "keyword": "when",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "cb6af15d6eaff446723f2a46d74de0589c2bd71276a0c5fae16c336cb6ca021a",
+      "step": "the user turns it off",
+      "function": "acceptance.steps.privacy.turn_off",
+      "keyword": "when",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "12563ee78618a3d628d13018a82b35e2d2e0ffc0aadc61566a1f1e87696748f6",
+      "step": "a download fails for good",
+      "function": "acceptance.steps.queue.fails_for_good",
+      "keyword": "when",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d654058c315334817bf7c12311831c0799533c26420a1be18fba51424edb91a9",
+      "step": "the user forces a download to start",
+      "function": "acceptance.steps.queue.force_a_download",
+      "keyword": "when",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "01eb93a5e2fc75266f3720e45c323282c3d83ad591dc41b7b2ff1118a4eacfdd",
+      "step": "a full queue",
+      "function": "acceptance.steps.queue.full_queue",
+      "keyword": "given",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c02ca745cbf3b9f278368cce20645993529319d1077267c181d31122d67558ce",
+      "step": "a waiting download with high priority at the end of the list",
+      "function": "acceptance.steps.queue.high_at_the_end",
+      "keyword": "given",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "9caa124f9fee566adf7a85b365066c6a22890676c5fe7d8fbbf8283ea9d82afd",
+      "step": "the one with high priority starts next",
+      "function": "acceptance.steps.queue.high_starts_next",
+      "keyword": "then",
+      "score": 0.7,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7cae020352ba5767cb5f00717c6208c1e453c41914218c1079215a7877781d7d",
+      "step": "a limit of 3 downloads at once and 5 waiting",
+      "function": "acceptance.steps.queue.limit_and_waiting",
+      "keyword": "given",
+      "score": 0.73,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a1bf45cff4d01684e2d278b86c7990fac880dd5fcac806724faf57f7990c737f",
+      "step": "a limit of 1 for `files.test`",
+      "function": "acceptance.steps.queue.limit_for_host",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "909293e1354c893befa70a058fb5fe4840c24f728d2a928033f2f42f4a5d5724",
+      "step": "the user moves a waiting download to the top",
+      "function": "acceptance.steps.queue.move_to_the_top",
+      "keyword": "when",
+      "score": 0.85,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "5ae540ad8282523e5aec0dd0aad947ccc8b1ac0e268d83916c310719d7215f42",
+      "step": "it starts next among those with the same priority",
+      "function": "acceptance.steps.queue.next_among_equals",
+      "keyword": "then",
+      "score": 0.75,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "271a02dbdbe3e429010879846da47f6e9b5089c9c02ddfd819f8492fec8a62d8",
+      "step": "the next download in the list starts",
+      "function": "acceptance.steps.queue.next_one_starts",
+      "keyword": "then",
+      "score": 0.62,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7863055e62974665078f06901b876a9c14bda7ab2fba8f2f309d5859db11122f",
+      "step": "the next waiting one starts",
+      "function": "acceptance.steps.queue.next_waiting_starts",
+      "keyword": "then",
+      "score": 0.69,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "cf72f63aac4872783ebb757084942709fc0dcf6bb8ae58e9380f3e84e496c2b8",
+      "step": "one finishes",
+      "function": "acceptance.steps.queue.one_finishes",
+      "keyword": "when",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1e06e8268dc561876583662d39374c6d44cbfeff09a44c260dc850486e58a1da",
+      "step": "one from each host runs",
+      "function": "acceptance.steps.queue.one_from_each",
+      "keyword": "then",
+      "score": 0.8,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "fc129662aff8d2b623766477750328e005216c5a6987e0673427d82b6e297279",
+      "step": "the queue starts",
+      "function": "acceptance.steps.queue.queue_starts",
+      "keyword": "when",
+      "score": 0.75,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ea76deda879817d25d65b761e8041ef1bbb33e7e4dafecbc3f1a13dd895579ba",
+      "step": "3 run and 2 wait",
+      "function": "acceptance.steps.queue.run_and_wait",
+      "keyword": "then",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "97d7077d97b48757a8a10b1da6533e23db16e0dbfac37e889d940d31b2e02a94",
+      "step": "3 running downloads and 2 waiting",
+      "function": "acceptance.steps.queue.running_and_waiting",
+      "keyword": "given",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "caa0d21914c59b9d3cecfff43eee4d991698c22e885ecd01fe46ba15a08de4fc",
+      "step": "the running download finishes",
+      "function": "acceptance.steps.queue.running_one_finishes",
+      "keyword": "when",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "461a96d63ce3b1138f22fc685102b497f434ae75e9e2271be97d37f0347d4313",
+      "step": "it starts at once, in addition to the limit",
+      "function": "acceptance.steps.queue.starts_in_addition",
+      "keyword": "then",
+      "score": 0.84,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a34ebe06c4b6e3ab430bed04b02efd6a243ee5680790a62ee0d594341d273128",
+      "step": "the queue has two files from `files.test` and one from `other.test`",
+      "function": "acceptance.steps.queue.two_and_one",
+      "keyword": "when",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3cdb9bbd09480d9bf26516c1e72ddffb02f27cd37c89574e7060307b8e5503eb",
+      "step": "a state file that is cut off",
+      "function": "acceptance.steps.saved_state.a_cut_off_file",
+      "keyword": "given",
+      "score": 0.87,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "9d76cc90c9f496f471e3fba1f62905379307f0380e5f40e57811ee547beadbe1",
+      "step": "a list with finished, paused and waiting downloads",
+      "function": "acceptance.steps.saved_state.a_mixed_list",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d166aec83de7e0cf9d173e87d99b7ad2bc994b57a77365e5eb838c954fb25948",
+      "step": "a running download",
+      "function": "acceptance.steps.saved_state.a_running_download",
+      "keyword": "given",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a831a7be34b73e3037cd590c2d8b6742cf5762b08cfbd97dffc2a0eb5fbfb816",
+      "step": "a state file and a previous copy that are both damaged",
+      "function": "acceptance.steps.saved_state.both_damaged",
+      "keyword": "given",
+      "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "10f8aeaa9a7e310c6be6a59de8632c8c37ed5d6b554b05e3795eab5d4db27bd1",
+      "step": "the download continues, and the finished file is identical to the server's",
+      "function": "acceptance.steps.saved_state.continues_to_the_same_file",
+      "keyword": "then",
+      "score": 0.58,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "bdbd5bf04e1fb3441264ae3a9bf4c57d4e5d8f5b54c82c4d2f4697914526ab60",
+      "step": "it starts with an empty list, keeps the damaged files and says where they are",
+      "function": "acceptance.steps.saved_state.empty_and_kept",
+      "keyword": "then",
+      "score": 0.85,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f76bbf7147eca301dbf8cbc1ecc466764d169e0bdddfa3579878afb107024450",
+      "step": "the app is killed and starts again",
+      "function": "acceptance.steps.saved_state.killed_and_started",
+      "keyword": "when",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d8b0ba5d2b8c73f703f32dbf5705d4c7ad81e531eb1f2869bf92b0029d385767",
+      "step": "the app is killed at any moment",
+      "function": "acceptance.steps.saved_state.killed_at_any_moment",
+      "keyword": "when",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3bfcec449fb129bb5264b6dbdd7e890762fc9bffcd1474e9db9531c695cd2a77",
+      "step": "state written by a newer version of the app",
+      "function": "acceptance.steps.saved_state.newer_state",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1cc62391fa08db1faed8e912d0200a641a154bbbd0239f1761cc0ff6ee27dbb8",
+      "step": "the saved progress covers only data that is on the disk",
+      "function": "acceptance.steps.saved_state.only_data_on_disk",
+      "keyword": "then",
+      "score": 0.69,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d0d95f0539eeb1494857a51a753c4498205645908ade4e2590bbdc2d7defae5c",
+      "step": "it uses the previous copy and tells the user",
+      "function": "acceptance.steps.saved_state.previous_copy_and_notice",
+      "keyword": "then",
+      "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "fe3d43dc155a1b57b5dc300c3628728e0e5ed1a701951d5a59c719b96dd00201",
+      "step": "it refuses to change it and says which version is needed",
+      "function": "acceptance.steps.saved_state.refuses_newer",
+      "keyword": "then",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "775be88b487070dfc564188064e673d7f9468f9076aa029a9cea7cceb79fdc75",
+      "step": "the app restarts",
+      "function": "acceptance.steps.saved_state.restart",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "df128c0fbabe7957859fc7258c381f34a96a87e86feb500bae465f43160ba1a8",
+      "step": "each has the same place, state and progress",
+      "function": "acceptance.steps.saved_state.same_as_before",
+      "keyword": "then",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d5e6bdbdd25106ad3bb972eb9f110f6fcdb4e1fff52544aa13d1e35a64f807e9",
+      "step": "the app starts",
+      "function": "acceptance.steps.saved_state.start",
+      "keyword": "when",
+      "score": 0.85,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c8c54cdc73cd3c9f4996d3b03e1b6169faf1f915fc191f4c8fd0f39f4268fa52",
+      "step": "another `a.zip` is downloaded",
+      "function": "acceptance.steps.transfers.another_downloaded",
+      "keyword": "when",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "fa7134e513acdbfa4ab4643a80de614970d83823ab3e773deb2db5ef03d18660",
+      "step": "the file is saved",
+      "function": "acceptance.steps.transfers.file_saved",
+      "keyword": "when",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "83420457da37b67babd8482393a6be39064dda00fc72b3442eae7fbc3d45fd92",
+      "step": "a folder that has `a.zip`",
+      "function": "acceptance.steps.transfers.folder_has",
+      "keyword": "given",
+      "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "9b81913bccf500785121d4e95f77f42747eb711a9428f1c49b451c451c051c2c",
+      "step": "it is in the chosen folder as `config`",
+      "function": "acceptance.steps.transfers.in_folder_as",
+      "keyword": "then",
+      "score": 0.84,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "333e15c4e8ce9663dd6db69de5633ad27ce43023070c86ef35ed76dd1eb15599",
+      "step": "a suggested name of 400 characters that ends in `.zip`",
+      "function": "acceptance.steps.transfers.long_name",
+      "keyword": "given",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c951ca0f603aeb4d48426686a54bb77f1e27f98bcdc50e0edcf14b5a6b32a890",
+      "step": "its name fits the file system and still ends in `.zip`",
+      "function": "acceptance.steps.transfers.name_fits",
+      "keyword": "then",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "af0d1b1c57e02ef3ecb2254ee1bb3744b87e3394e56e014a321884ff749d2773",
+      "step": "its name is `café.zip`",
+      "function": "acceptance.steps.transfers.name_is",
+      "keyword": "then",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "cd974bcce97a22c9c3ccb5ff048236ab9cba5e85ccbed737be19aa75aa9f4da1",
+      "step": "it is saved as `a (2).zip`, unless the user chose to replace or skip",
+      "function": "acceptance.steps.transfers.saved_as_unless",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "5528b7213e2b112d1b4f243eaab0bd527230276e1a211478e4b6bd38cd35fe4f",
+      "step": "the header `Content-Disposition: attachment; filename*=UTF-8''caf%C3%A9.zip`",
+      "function": "acceptance.steps.transfers.server_header",
+      "keyword": "given",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ad5760108fed663a37991c74a09fcefc60ee0647af312d0ed214b28fe5040105",
+      "step": "a server that suggests the name `../../.ssh/config`",
+      "function": "acceptance.steps.transfers.server_suggests",
+      "keyword": "given",
+      "score": 0.62,
+      "model": "jev-1.14.0"
+    }
+  ]
 }

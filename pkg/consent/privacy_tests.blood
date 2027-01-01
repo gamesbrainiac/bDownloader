@@ -1,0 +1,27 @@
+namespace bd.consent
+
+test "redact removes user names, passwords, queries and fragments" {
+    assert redact("get https://ann:pw@files.test:8080/a?t=1#x now") == "get https://files.test:8080/a now"
+    assert redact("https://a.test?t=1 and http://b.test/c#secret") == "https://a.test and http://b.test/c"
+    assert redact("ftp://ann:p@ss@files.test/a") == "ftp://files.test/a"
+    assert redact("http://[::1]:80/a?t=1") == "http://[::1]:80/a"
+    assert redact("no link here? yes#1") == "no link here? yes#1"
+}
+
+test "redact hides a password that holds a URL delimiter" {
+    assert redact("http://ann:pa?ss@files.test/a") == "http://"
+    assert redact("http://ann:pa/ss@files.test/a") == "http://"
+}
+
+test "a consent only covers its own recipient" {
+    let gate = Gate.new()
+    gate.declare(Consent { id: "c", purpose: "p", recipient: "a.test", version: 1 })
+    try { gate.answer("c", .Yes, 1)? } catch { _ => assert false }
+    let refused = try {
+        let _ = gate.permit(.Consented { consent: "c" }, "https://b.test/")?
+        false
+    } catch {
+        why => why == .WrongRecipient
+    }
+    assert refused
+}

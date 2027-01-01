@@ -1,0 +1,124 @@
+namespace bd.store
+
+fn listing(url: str, move source: bd.model.Source) -> List {
+    let d = bd.model.Download.new(bd.model.DownloadId { n: 1 }, bd.model.Link { url: url.clone(), size: .Some(10), source })
+    d.file_name = .Some("a")
+    List {
+        packages: [
+            bd.model.Package { id: .{ n: 1 }, name: "p", folder: "/dl", password: .None, downloads: [d.id] },
+        ],
+        downloads: [d],
+    }
+}
+
+fn urls(list: List) -> str {
+    std.text.join([d.link.url.clone() for d in list.downloads], ",")
+}
+
+test "a kill after any step of a save leaves a readable copy" {
+    provide { std.sys.MemFs } {
+        for stop in 0..=SAVE_STEPS {
+            let folder = "/state$stop"
+            save(folder, listing("old", .User))?
+            save_steps(folder, listing("new", .User), stop)?
+            let loaded = load(folder)?
+            // The new copy is in place from the fourth step, the rename.
+            assert urls(loaded.list) == if stop < 4 { "old" } else { "new" }
+            // Only a kill between the two renames is something to tell the user.
+            assert loaded.notices.len() == if stop == 3 { 1 } else { 0 }
+            save(folder, listing("next", .User))?
+            assert urls(load(folder)?.list) == "next"
+        }
+    }
+}
+
+test "the first save can be killed at any step" {
+    provide { std.sys.MemFs } {
+        for stop in 0..=SAVE_STEPS {
+            let folder = "/first$stop"
+            save_steps(folder, listing("new", .User), stop)?
+            let loaded = load(folder)?
+            assert urls(loaded.list) == if stop < 4 { "" } else { "new" }
+            assert loaded.notices.is_empty()
+        }
+    }
+}
+
+test "half a temporary file is ignored and replaced" {
+    provide { std.sys.MemFs } {
+        save("/state", listing("old", .User))?
+        std.sys.write_text("/state/downloads.tmp", "{\"vers")?
+        assert urls(load("/state")?.list) == "old"
+        save("/state", listing("new", .User))?
+        assert urls(load("/state")?.list) == "new"
+    }
+}
+
+test "a file that became damaged does not replace the previous copy" {
+    provide { std.sys.MemFs } {
+        save("/state", listing("one", .User))?
+        save("/state", listing("two", .User))?
+        std.sys.write_text("/state/downloads.json", "x")?
+        save_steps("/state", listing("three", .User), 3)?
+        assert urls(load("/state")?.list) == "one"
+        assert std.sys.Fs.read_text("/state/downloads.json.damaged")? == "x"
+    }
+}
+
+test "an earlier damaged file is not written over" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        for text in ["first", "second"] {
+            std.sys.write_text("/state/downloads.json", text)?
+            let _ = load("/state")?
+        }
+        assert std.sys.Fs.read_text("/state/downloads.json.damaged")? == "first"
+        assert std.sys.Fs.read_text("/state/downloads.json.damaged2")? == "second"
+    }
+}
+
+test "a newer previous copy is not touched either" {
+    provide { std.sys.MemFs } {
+        save("/state", listing("one", .User))?
+        let newer = "{\"version\":2,\"app\":\"9.0.0\"}"
+        std.sys.write_text("/state/downloads.previous.json", newer)?
+        let refused = false
+        try { save("/state", listing("two", .User))? } catch {
+            Newer { .. } => refused = true,
+            e => fail e,
+        }
+        assert refused
+        assert std.sys.Fs.read_text("/state/downloads.previous.json")? == newer
+    }
+}
+
+test "only the site of the page that sent a link is saved" {
+    provide { std.sys.MemFs } {
+        let list = listing("u", .Page { address: "https://me:pw@files.test/private/page?q=secret#part" })
+        save("/state", list)?
+        let text = std.sys.Fs.read_text("/state/downloads.json")?
+        assert text.contains("https://files.test/")
+        assert !text.contains("private") && !text.contains("secret") && !text.contains("pw@")
+    }
+}
+
+test "progress without a partial file is forgotten, but not that of a finished download" {
+    provide { std.sys.MemFs } {
+        let list = listing("u", .User)
+        for d in mut list.downloads {
+            d.apply(.Run)?
+            d.progress.add(0, 10)
+        }
+        save("/state", list)?
+        for d in load("/state")?.list.downloads {
+            assert d.progress.total() == 0
+        }
+        for d in mut list.downloads {
+            d.apply(.Finish { checked: false })?
+        }
+        save("/state", list)?
+        for d in load("/state")?.list.downloads {
+            assert d.progress.total() == 10
+        }
+    }
+}

@@ -1,0 +1,36 @@
+namespace acceptance.steps.saved_state
+
+/// The file on the server.
+fn server() -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for i in 0..1000 {
+        bytes.push(((i * 7 + 3) % 251).to_u8())
+    }
+    bytes
+}
+
+/// A waiting download of the server's 1000 bytes.
+fn download(id: u64, name: str) -> bd.model.Download {
+    let d = bd.model.Download.new(
+        bd.model.DownloadId { n: id },
+        bd.model.Link { url: "https://files.test/$name", size: .Some(1000), source: .User },
+    )
+    d.file_name = .Some(name.clone())
+    d
+}
+
+fn package(id: u64, folder: str, downloads: Vec<u64>) -> bd.model.Package {
+    let ids: Vec<bd.model.DownloadId> = []
+    for n in downloads {
+        ids.push(bd.model.DownloadId { n })
+    }
+    bd.model.Package { id: .{ n: id }, name: "package $id", folder: folder.clone(), password: .None, downloads: ids }
+}
+
+/// Writes the server's bytes from `start` to `end` into `path`, as a connection does.
+fn receive(path: str, start: u64, end: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let bytes = server()
+    let _ = std.sys.Fs.write_at(fd, start, bytes.slice(start, end))?
+}

@@ -3,6 +3,22 @@
 ## Building
 Linux archives are built in Docker, on both architectures. macOS is built by the release job, which runs only for a tag. Archives have the program, licences and a desktop entry for Linux. libcurl is linked in from a pinned, checksummed source, built with only HTTP, HTTPS and proxy support. That keeps the part that needs security updates small.
 
+## Installers
+| Platform | Files | Built on |
+|---|---|---|
+| Linux x86-64, arm64 | `.deb`, `.rpm`, AppImage, `.tar.gz` | Docker |
+| macOS arm64 | `.dmg` | GitHub runner |
+| Windows x86-64, experimental | `.msi` | GitHub runner |
+
+The packaging scripts take a built program, so they can be tested with a small stand-in before the app exists. `installers.yml` runs for a release tag or by hand, and stores the installers as artifacts of the run. It does not publish them: the owner does.
+
+**Windows is experimental.** Haemoglobin does not run there, and Blood calls its own support experimental. Unit tests run on the GitHub runner. The installer's name, the website and the app say "experimental". A trial comes first, because storing credentials, the command line's socket, libcurl and the worker process all need their own Windows version. If the trial shows that something cannot work, the owner decides.
+
+## Website
+A static page in `site/`, without a build step, on GitHub Pages. It keeps the app's promise: no cookies, no analytics, and nothing loaded from other hosts. Its structure is inspired by product pages such as PyCharm's: a clear opening, then features one by one with a picture of each, then downloads. It uses none of their text, pictures or trademarks.
+
+It says what works now and what is planned. Until there is a release, it offers no download and pictures of the app are marked as design previews.
+
 ## macOS signing
 Without a Developer ID, macOS blocks the app until the user allows it in the system settings. The release script signs and notarises if credentials are there, and otherwise marks the archive as unsigned. The owner decides.
 
@@ -29,4 +45,5 @@ The report says where JDownloader is better. The numbers hold for Linux in a con
 It needs JDownloader's own servers to install, so the environment has to allow them.
 
 ## Test layers
+- `website`: Node tests, because these test a page and not Blood code.
 `distribution` is tested with container tests that install the archive in an empty system.

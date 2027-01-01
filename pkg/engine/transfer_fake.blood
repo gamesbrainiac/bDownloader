@@ -1,0 +1,226 @@
+namespace bd.engine
+
+/// A file on the fake server.
+pub struct Transfer.File {
+    pub bytes: Vec<u8>
+    /// Whether the server answers ranges. Otherwise it sends the whole file with 200.
+    pub ranges: bool = true
+    /// Whether the server says how long the file is. Without it, it does not answer ranges either.
+    pub sized: bool = true
+    pub validator: Option<bd.model.Validator> = .None
+}
+
+/// How the fake answers one request.
+pub enum Transfer.Reply {
+    /// With the file at the URL, as a server would: 200, 206, 416, or 404 if there is none.
+    File
+    /// The same, but the body fails once `after` bytes of it have been read.
+    CutFile { after: u64, error: Transfer.Error }
+    /// With exactly this, whatever was asked for.
+    Answer { head: Transfer.Head, body: Vec<u8> = [] }
+    /// With no response at all.
+    Fail { error: Transfer.Error }
+}
+
+/// What the fake remembers of a request.
+@derive(Eq, Show)
+pub struct Transfer.Seen {
+    pub url: str
+    pub reason: bd.consent.Reason
+    pub range: Option<Transfer.Range>
+    /// All that a server would get, with `Range`.
+    pub headers: Vec<bd.consent.Header>
+    /// The proxy as `host:port`.
+    pub proxy: Option<str>
+}
+
+/// Sets up [[Transfer.Fake]], and tells what happened.
+pub shareable service Transfer.FakeControl {
+    /// Puts a file at this URL, or replaces it, as when the file changes on the server.
+    fn serve(url: str, move file: Transfer.File)
+    /// Plans the answer to one request for this URL. Plans are used in order, and then every
+    /// request is answered with `File`.
+    fn plan(url: str, move reply: Transfer.Reply)
+    /// The requests so far, oldest first.
+    fn seen() -> Vec<Transfer.Seen>
+    /// How many bodies are open. It is 0 once every transfer has been closed.
+    fn open_bodies() -> u64
+    /// How many body bytes have been read, in all transfers.
+    fn bytes_read() -> u64
+}
+
+struct FakePlan {
+    url: str
+    reply: Transfer.Reply
+}
+
+struct FakeBody {
+    bytes: Vec<u8>
+    at: u64
+    /// Comes after the last byte, in place of the end.
+    error: Option<Transfer.Error>
+}
+
+struct FakeState {
+    files: Map<str, Transfer.File>
+    plans: Vec<FakePlan>
+    seen: Vec<Transfer.Seen>
+    bodies: Map<u64, FakeBody>
+    bytes_read: u64
+}
+
+fn FakeState.new() -> FakeState {
+    FakeState { files: Map.new(), plans: [], seen: [], bodies: Map.new(), bytes_read: 0 }
+}
+
+/// A server in memory, for tests. It never waits. In a cancelled scope, `open` and `read` fail with
+/// `Cancelled`, as in the real layers.
+pub layer Transfer.Fake: Transfer, Transfer.FakeControl {
+    let state: std.sync.Shared<std.sync.Mutex<FakeState>> = std.sync.Shared.new_mutex<FakeState>(FakeState.new())
+
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error } {
+        if std.tasks.scope_cancelled() {
+            fail .Cancelled
+        }
+        let body = Transfer.Body.new()
+        let id = body.id()
+        let answer: Result<Transfer.Head, Transfer.Error> =
+            std.sync.Shared.with_mutex(state, |mut s: FakeState| { s.open(id, request) })
+        match move answer {
+            .Ok(head) => (head, move body),
+            .Err(error) => {
+                let _ = Transfer.Body.into_id(move body)
+                fail error
+            },
+        }
+    }
+
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error } {
+        if std.tasks.scope_cancelled() {
+            fail .Cancelled
+        }
+        let id = body.id()
+        let part: Result<Option<Vec<u8>>, Transfer.Error> =
+            std.sync.Shared.with_mutex(state, |mut s: FakeState| { s.read(id, max_bytes) })
+        part?
+    }
+
+    fn close(move body: Transfer.Body) {
+        let id = Transfer.Body.into_id(move body)
+        std.sync.Shared.with_mutex(state, |mut s: FakeState| {
+            let _ = s.bodies.remove(id)
+        })
+    }
+
+    fn serve(url: str, move file: Transfer.File) {
+        std.sync.Shared.with_mutex(state, |mut s: FakeState| { s.files.insert(url.clone(), file.clone()) })
+    }
+
+    fn plan(url: str, move reply: Transfer.Reply) {
+        std.sync.Shared.with_mutex(state, |mut s: FakeState| {
+            s.plans.push(FakePlan { url: url.clone(), reply: reply.clone() })
+        })
+    }
+
+    fn seen() -> Vec<Transfer.Seen> {
+        std.sync.Shared.with_mutex(state, |mut s: FakeState| { s.seen.clone() })
+    }
+
+    fn open_bodies() -> u64 {
+        std.sync.Shared.with_mutex(state, |mut s: FakeState| { s.bodies.len() })
+    }
+
+    fn bytes_read() -> u64 {
+        std.sync.Shared.with_mutex(state, |mut s: FakeState| { s.bytes_read })
+    }
+}
+
+fn FakeState.open(mut s: FakeState, id: u64, request: Transfer.Request) -> Result<Transfer.Head, Transfer.Error> {
+    let url = request.permit.url()
+    s.seen.push(Transfer.Seen {
+        url: url.clone(),
+        reason: request.permit.reason(),
+        range: request.range,
+        headers: request.all_headers(),
+        proxy: match request.proxy {
+            .Some(proxy) => .Some("${proxy.host}:${proxy.port}"),
+            .None => .None,
+        },
+    })
+    let (head, bytes, error): (Transfer.Head, Vec<u8>, Option<Transfer.Error>) = match s.next_reply(url) {
+        .File => {
+            let (head, bytes) = s.answer(url, request.range)
+            (head, bytes, .None)
+        },
+        .CutFile { after, error } => {
+            let (head, bytes) = s.answer(url, request.range)
+            (head, bytes.slice(0, std.num.min(after, bytes.len())), .Some(error))
+        },
+        .Answer { head, body } => (head, body, .None),
+        .Fail { error } => return .Err(error),
+    }
+    s.bodies.insert(id, FakeBody { bytes, at: 0, error })
+    .Ok(head)
+}
+
+fn FakeState.next_reply(mut s: FakeState, url: str) -> Transfer.Reply {
+    for i in 0..s.plans.len() {
+        if s.plans[i].url == url {
+            let planned = s.plans.remove(i) catch { NotFound {} => return .File }
+            return planned.reply
+        }
+    }
+    .File
+}
+
+/// What a server with the file at `url` answers.
+fn FakeState.answer(s: FakeState, url: str, range: Option<Transfer.Range>) -> (Transfer.Head, Vec<u8>) {
+    let .Some(file) = s.files.lookup(url) else { return (Transfer.Head { status: 404 }, []) }
+    let size = file.bytes.len()
+    let headers: Vec<bd.consent.Header> = []
+    match file.validator {
+        .Some(.ETag(tag)) => headers.push(bd.consent.Header { name: "ETag", value: tag.clone() }),
+        .Some(.LastModified(date)) => headers.push(bd.consent.Header { name: "Last-Modified", value: date.clone() }),
+        .None => {},
+    }
+    if !file.sized {
+        return (Transfer.Head { status: 200, headers }, file.bytes.clone())
+    }
+    let wanted: Option<Transfer.Range> = if file.ranges { range } else { .None }
+    let (status, bytes): (u16, Vec<u8>) = match wanted {
+        .None => (200, file.bytes.clone()),
+        .Some(r) => {
+            let end = std.num.min(r.end ?? size, size)
+            if r.start >= end {
+                headers.push(bd.consent.Header { name: "Content-Range", value: "bytes */$size" })
+                (416, [])
+            } else {
+                headers.push(bd.consent.Header { name: "Content-Range", value: "bytes ${r.start}-${end - 1}/$size" })
+                (206, file.bytes.slice(r.start, end))
+            }
+        },
+    }
+    headers.push(bd.consent.Header { name: "Content-Length", value: "${bytes.len()}" })
+    (Transfer.Head { status, headers }, bytes)
+}
+
+fn FakeState.read(mut s: FakeState, id: u64, max_bytes: u64) -> Result<Option<Vec<u8>>, Transfer.Error> {
+    // Taken out and put back, because `lookup` would copy all its bytes.
+    let .Some(body) = s.bodies.remove(id) else {
+        return .Err(.Invalid { detail: "this body is not open here" })
+    }
+    let end = body.at + std.num.min(max_bytes, body.bytes.len() - body.at)
+    let part = body.bytes.slice(body.at, end)
+    let result: Result<Option<Vec<u8>>, Transfer.Error> = if body.at < body.bytes.len() {
+        .Ok(.Some(part))
+    } else {
+        match body.error {
+            .Some(error) => .Err(error.clone()),
+            .None => .Ok(.None),
+        }
+    }
+    s.bytes_read += end - body.at
+    body.at = end
+    s.bodies.insert(id, body)
+    result
+}

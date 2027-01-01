@@ -1,0 +1,60 @@
+namespace bd.consent
+
+/// Where the app keeps its data, and the folders that hold downloaded files.
+pub struct AppData {
+    pub settings: str
+    pub history: str
+    pub logs: str
+    pub accounts: str
+    pub consents: str
+    pub downloads: Vec<str>
+}
+
+/// What "delete all app data" removes and what it leaves alone.
+pub struct DeletionPlan {
+    pub remove: Vec<str>
+    pub keep: Vec<str>
+}
+
+pub fn deletion_plan(data: AppData) -> DeletionPlan {
+    DeletionPlan {
+        remove: [
+            std.path.normalize(data.settings),
+            std.path.normalize(data.history),
+            std.path.normalize(data.logs),
+            std.path.normalize(data.accounts),
+            std.path.normalize(data.consents),
+        ],
+        keep: [std.path.normalize(folder) for folder in data.downloads],
+    }
+}
+
+fn inside(path: str, folder: str) -> bool {
+    path == folder || std.text.starts_with(path, "$folder/")
+}
+
+/// Removes `path`, but nothing in a folder that is kept.
+fn remove_except(path: str, keep: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in keep {
+        if inside(path, folder) { return }
+    }
+    if !std.sys.Fs.exists(path)? { return }
+    let holds_kept = false
+    for folder in keep {
+        if inside(folder, path) { holds_kept = true }
+    }
+    if !holds_kept {
+        std.sys.Fs.remove_tree(path)?
+        return
+    }
+    for entry in std.sys.Fs.list(path)? {
+        remove_except("$path/${entry.name}", keep)?
+    }
+}
+
+/// Carries out a deletion plan.
+pub fn delete(plan: DeletionPlan) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in plan.remove {
+        remove_except(path, plan.keep)?
+    }
+}

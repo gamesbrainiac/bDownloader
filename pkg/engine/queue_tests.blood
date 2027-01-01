@@ -1,0 +1,102 @@
+namespace bd.engine
+
+fn waiting(n: u64, host: str, priority: bd.model.Priority) -> bd.model.Download {
+    let d = bd.model.Download.new(
+        bd.model.DownloadId { n },
+        bd.model.Link { url: "https://$host/f", source: .User },
+    )
+    d.priority = priority
+    d
+}
+
+fn numbers(ids: Vec<bd.model.DownloadId>) -> str {
+    let parts: Vec<str> = []
+    for id in ids {
+        parts.push("${id.n}")
+    }
+    std.text.join(parts, " ")
+}
+
+fn list_of(q: Queue) -> str {
+    let ids: Vec<bd.model.DownloadId> = []
+    for d in q.downloads() {
+        ids.push(d.id)
+    }
+    numbers(ids)
+}
+
+test "priority comes first, then the order of the list" {
+    let q = Queue.new(Limits.at_once(9))
+    q.add(waiting(1, "a.test", .Low))
+    q.add(waiting(2, "a.test", .Normal))
+    q.add(waiting(3, "a.test", .High))
+    q.add(waiting(4, "a.test", .Normal))
+    q.add(waiting(5, "a.test", .High))
+    assert numbers(q.fill()) == "3 5 2 4 1"
+}
+
+test "the limit of a host wins over the limit for every host" {
+    let limits = Limits.at_once(9)
+    limits.per_host = .Some(1)
+    limits.hosts.insert("b.test", 2)
+    let q = Queue.new(move limits)
+    q.add(waiting(1, "a.test", .Normal))
+    q.add(waiting(2, "A.test", .Normal))
+    q.add(waiting(3, "b.test", .Normal))
+    q.add(waiting(4, "b.test", .Normal))
+    q.add(waiting(5, "b.test", .Normal))
+    assert numbers(q.fill()) == "1 3 4"
+    assert numbers(q.fill()) == ""
+}
+
+test "a forced download takes up no place" {
+    let limits = Limits.at_once(1)
+    limits.per_host = .Some(1)
+    let q = Queue.new(move limits)
+    q.add(waiting(1, "a.test", .Normal))
+    q.add(waiting(2, "a.test", .Normal))
+    q.add(waiting(3, "a.test", .Normal))
+    q.force(.{ n: 2 })?
+    assert numbers(q.fill()) == "1"
+    assert numbers(q.apply(.{ n: 1 }, .Finish { checked: false })?) == "3"
+}
+
+test "a forced download that stopped takes up a place when it runs again" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(waiting(1, "a.test", .Normal))
+    q.add(waiting(2, "a.test", .Normal))
+    q.force(.{ n: 1 })?
+    assert numbers(q.apply(.{ n: 1 }, .Fail { reason: .Connection })?) == "2"
+    assert numbers(q.apply(.{ n: 1 }, .Start)?) == ""
+    assert numbers(q.apply(.{ n: 2 }, .Finish { checked: false })?) == "1"
+    q.add(waiting(3, "a.test", .Normal))
+    assert numbers(q.fill()) == ""
+}
+
+test "a disabled download is passed over and cannot be forced" {
+    let q = Queue.new(Limits.at_once(1))
+    q.add(waiting(1, "a.test", .High))
+    q.add(waiting(2, "a.test", .Normal))
+    assert numbers(q.apply(.{ n: 1 }, .Disable)?) == "2"
+    let forced: Option<()> = try q.force(.{ n: 1 })
+    assert forced.is_none()
+    assert q.get(.{ n: 1 })?.state.phase == .Waiting
+}
+
+test "a limit of 0 starts nothing" {
+    let q = Queue.new(Limits.at_once(0))
+    q.add(waiting(1, "a.test", .Normal))
+    assert numbers(q.fill()) == ""
+}
+
+test "moving to the top keeps the order of the others" {
+    let q = Queue.new(Limits.at_once(0))
+    for n in 1..=4 {
+        q.add(waiting(n, "a.test", .Normal))
+    }
+    q.move_to_top(.{ n: 3 })?
+    assert list_of(q) == "3 1 2 4"
+    q.move_to_top(.{ n: 3 })?
+    assert list_of(q) == "3 1 2 4"
+    assert (try q.move_to_top(.{ n: 9 })).is_err()
+}

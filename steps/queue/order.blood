@@ -1,0 +1,84 @@
+namespace acceptance.steps.queue
+
+/// @given a waiting download with high priority at the end of the list
+pub fn high_at_the_end(mut w: World) fails { haemo.Mismatch, NotFound } {
+    w.queue.limits = bd.engine.Limits.at_once(1)
+    w.add("files.test", .Normal)
+    w.queue.fill()
+    w.add("files.test", .Normal)
+    w.add("files.test", .Low)
+    let high = w.add("files.test", .High)
+    w.subject = .Some(high)
+    let list = w.queue.downloads()
+    haemo.is_true("the high one is last", list[list.len() - 1].id == high)?
+    haemo.is_true("it is waiting", w.queue.get(high)?.state.phase == .Waiting)?
+}
+
+/// @when the running download finishes
+pub fn running_one_finishes(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.finish_one()?
+}
+
+/// @then the one with high priority starts next
+pub fn high_starts_next(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let high = haemo.some("the high priority download", w.subject)?
+    haemo.is_true("its priority is high", w.queue.get(high)?.priority == .High)?
+    haemo.is_true("it is the one that is running now", w.ids_in(.Running) == [high])?
+}
+
+/// @when the user moves a waiting download to the top
+pub fn move_to_the_top(mut w: World) fails { haemo.Mismatch, NotFound } {
+    w.queue.limits = bd.engine.Limits.at_once(1)
+    w.add("files.test", .Normal)
+    w.queue.fill()
+    w.add("files.test", .Normal)
+    w.add("files.test", .High)
+    let moved = w.add("files.test", .Normal)
+    w.subject = .Some(moved)
+    haemo.is_true("it is waiting", w.queue.get(moved)?.state.phase == .Waiting)?
+    w.queue.move_to_top(moved)?
+    let list = w.queue.downloads()
+    haemo.is_true("it is at the top", list[0].id == moved)?
+}
+
+/// @then it starts next among those with the same priority
+pub fn next_among_equals(mut w: World) fails { haemo.Mismatch, NotFound } {
+    haemo.is_true("a download was moved", w.subject.is_some())?
+    let moved = w.subject ?? .{ n: 0 }
+    let priority = w.queue.get(moved)?.priority
+    let equals: Vec<bd.model.DownloadId> = []
+    for id in w.start_order() {
+        if w.queue.get(id)?.priority == priority {
+            equals.push(id)
+        }
+    }
+    haemo.is_true("others of its priority are waiting", equals.len() > 1)?
+    haemo.is_true("it is the first of them to start", equals.get(0)? == moved)?
+}
+
+/// @given a full queue
+pub fn full_queue(mut w: World) fails { haemo.Mismatch } {
+    w.queue.limits = bd.engine.Limits.at_once(2)
+    for _ in 0..3 {
+        w.add("files.test", .Normal)
+    }
+    let _ = w.queue.fill()
+    haemo.equal("running, which is the limit", w.ids_in(.Running).len(), 2)?
+    haemo.equal("waiting for a place", w.ids_in(.Waiting).len(), 1)?
+}
+
+/// @when the user forces a download to start
+pub fn force_a_download(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let waiting = w.ids_in(.Waiting)
+    haemo.is_false("nothing is waiting", waiting.is_empty())?
+    let id = waiting.get(0)?
+    w.subject = .Some(id)
+    w.queue.force(id)?
+}
+
+/// @then it starts at once, in addition to the limit
+pub fn starts_in_addition(mut w: World) fails { haemo.Mismatch } {
+    let running = w.ids_in(.Running)
+    haemo.is_true("the forced one is running", running.contains(w.subject ?? .{ n: 0 }))?
+    haemo.equal("running", running.len(), w.queue.limits.total + 1)?
+}

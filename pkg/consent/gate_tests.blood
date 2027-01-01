@@ -1,0 +1,112 @@
+namespace bd.consent
+
+/// What a gate with one link, one account, one plugin and one consent says to a request.
+fn outcome(reason: Reason, url: str) -> Option<Refused> {
+    let gate = test_gate()
+    try {
+        let _ = gate.permit(reason.clone(), url)?
+        .None
+    } catch {
+        why => .Some(why),
+    }
+}
+
+fn redirected(mut gate: Gate, permit: Permit, url: str) -> Option<Refused> {
+    try {
+        let _ = gate.redirect(permit, url)?
+        .None
+    } catch {
+        why => .Some(why),
+    }
+}
+
+fn test_gate() -> Gate {
+    let gate = Gate.new()
+    gate.add_link(1, "https://files.test/a.zip")
+    gate.add_account("acc", ["API.Debrid.test.", "cdn.debrid.test:8443"])
+    gate.add_plugin("plug", ["api.plug.test"])
+    gate.declare(Consent { id: "c", purpose: "p", recipient: "Stats.test", version: 1 })
+    try { gate.answer("c", .Yes, 1)? } catch { _ => assert false }
+    gate
+}
+
+const LINK: str = "https://files.test/a.zip"
+
+fn user_link() -> Reason { .UserLink { link: 1, url: LINK } }
+fn account() -> Reason { .Account { account: "acc" } }
+fn plugin(id: str) -> Reason { .Plugin { plugin: id.clone(), link: 1, url: LINK } }
+
+test "a user link allows only its own url" {
+    assert outcome(user_link(), LINK) is .None
+    assert outcome(user_link(), "HTTPS://Files.Test:443/a.zip") is .None
+    for other in [
+        "https://tracker.test/?device=x",
+        "https://files.test/b.zip",
+        "https://files.test/a.zip?device=x",
+        "http://files.test/a.zip",
+        "https://files.test:8443/a.zip",
+        "https://ann@files.test/a.zip",
+        "https://files.test./a.zip",
+    ] {
+        assert outcome(user_link(), other) == .Some(.NotTheLinksUrl)
+    }
+}
+
+test "an account allows only its own hosts and ports" {
+    assert outcome(account(), "https://api.debrid.test/x") is .None
+    assert outcome(account(), "https://api.DEBRID.test./x") is .None
+    assert outcome(account(), "https://cdn.debrid.test:8443/x") is .None
+    for other in [
+        "https://tracker.test/x",
+        "https://api.debrid.test:8443/x",
+        "https://cdn.debrid.test/x",
+        "https://api.debrid.test.tracker.test/x",
+        "https://api.debrid.test@tracker.test/x",
+    ] {
+        assert outcome(account(), other) == .Some(.HostNotAllowed)
+    }
+    assert outcome(account(), "https://ann@api.debrid.test/x") == .Some(.UserInfo)
+}
+
+test "a plugin allows the link's host and its own" {
+    assert outcome(plugin("plug"), "https://files.test/page") is .None
+    assert outcome(plugin("plug"), "https://api.plug.test/v1") is .None
+    assert outcome(plugin("plug"), "https://tracker.test/") == .Some(.HostNotAllowed)
+    assert outcome(plugin("other"), "https://files.test/page") == .Some(.UnknownPlugin)
+}
+
+test "a consent allows only its recipient" {
+    assert outcome(.Consented { consent: "c" }, "https://stats.test./p") is .None
+    assert outcome(.Consented { consent: "c" }, "https://stats.test:81/p") == .Some(.WrongRecipient)
+}
+
+test "a redirect keeps the reason and lists the new host" {
+    let gate = test_gate()
+    try {
+        let first = gate.permit(user_link(), LINK)?
+        let next = gate.redirect(first, "https://CDN.files.test/a.zip?sig=1")?
+        assert next.url() == "https://CDN.files.test/a.zip?sig=1"
+        assert next.host() == "cdn.files.test"
+        assert next.reason() == user_link()
+        assert gate.activity().len() == 2
+        assert gate.activity()[1] == Activity { host: "cdn.files.test", reason: user_link() }
+    } catch {
+        _ => assert false
+    }
+}
+
+test "a redirect stays on http and does not widen other reasons" {
+    let gate = test_gate()
+    try {
+        let mine = gate.permit(user_link(), LINK)?
+        let theirs = gate.permit(account(), "https://api.debrid.test/x")?
+        let stats = gate.permit(.Consented { consent: "c" }, "https://stats.test/")?
+        assert redirected(mut gate, mine, "ftp://files.test/a.zip") == .Some(.BadUrl)
+        assert redirected(mut gate, theirs, "https://tracker.test/") == .Some(.HostNotAllowed)
+        try { gate.turn_off("c", 2)? } catch { _ => assert false }
+        assert redirected(mut gate, stats, "https://stats.test/2") == .Some(.ConsentOff)
+        assert gate.activity().len() == 3
+    } catch {
+        _ => assert false
+    }
+}

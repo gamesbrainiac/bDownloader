@@ -75,11 +75,11 @@ Git hooks SHALL block commits that contain secrets, badly formatted code or a ma
 - **THEN** the commit is refused and the file is named
 
 ### Requirement: Sparing CI
-CI SHALL run one Linux job for a pull request to `main`, and macOS only for release tags or by hand.
+CI SHALL run one Linux job for a pull request to `main`. macOS, Windows and installers SHALL run only for release tags or by hand. The one workflow for a push to `main` SHALL be the website's, and only when the website changed.
 
 #### Scenario: Branch push
 - **WHEN** the workflow's triggers are checked
-- **THEN** a push to a branch starts nothing
+- **THEN** a push to a branch starts nothing, except that a change in `site/` on `main` publishes the website
 
 #### Scenario: Pinned actions
 - **WHEN** a workflow uses an action without a 40-character commit

@@ -1,0 +1,84 @@
+namespace acceptance.steps.queue
+
+/// @given a limit of {int} downloads at once and {int} waiting
+pub fn limit_and_waiting(mut w: World, limit: u64, waiting: u64) fails { haemo.Mismatch } {
+    w.queue.limits = bd.engine.Limits.at_once(limit)
+    for _ in 0..waiting {
+        w.add("files.test", .Normal)
+    }
+    haemo.equal("limit of downloads at once", w.queue.limits.total, limit)?
+    haemo.equal("waiting", w.ids_in(.Waiting).len(), waiting)?
+}
+
+/// @when the queue starts
+pub fn queue_starts(mut w: World) {
+    let _ = w.queue.fill()
+}
+
+/// @then {int} run and {int} wait
+pub fn run_and_wait(mut w: World, running: u64, waiting: u64) fails { haemo.Mismatch } {
+    haemo.equal("running", w.ids_in(.Running).len(), running)?
+    haemo.equal("waiting", w.ids_in(.Waiting).len(), waiting)?
+}
+
+/// @given a limit of {int} for `{word}`
+pub fn limit_for_host(mut w: World, limit: u64, host: str) {
+    w.queue.limits.hosts.insert(host.clone(), limit)
+}
+
+/// @when the queue has two files from `{word}` and one from `{word}`
+pub fn two_and_one(mut w: World, twice: str, once: str) {
+    w.add(twice, .Normal)
+    w.add(twice, .Normal)
+    w.add(once, .Normal)
+    let _ = w.queue.fill()
+}
+
+/// @then one from each host runs
+pub fn one_from_each(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("running from files.test", w.running_from("files.test"), 1)?
+    haemo.equal("running from other.test", w.running_from("other.test"), 1)?
+}
+
+/// @given {int} running downloads and {int} waiting
+pub fn running_and_waiting(mut w: World, running: u64, waiting: u64) fails { haemo.Mismatch } {
+    w.run_and_queue(running, waiting)
+    haemo.equal("running", w.ids_in(.Running).len(), running)?
+    haemo.equal("waiting", w.ids_in(.Waiting).len(), waiting)?
+}
+
+/// @when one finishes
+pub fn one_finishes(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.finish_one()?
+}
+
+/// @then the next waiting one starts
+pub fn next_waiting_starts(mut w: World) fails { haemo.Mismatch } {
+    // One has finished, so the places now reach one further down the list.
+    let list = w.queue.downloads()
+    let next = w.queue.limits.total
+    haemo.equal("running", w.ids_in(.Running).len(), w.queue.limits.total)?
+    haemo.is_true("the next in the list is running", list[next].state.phase == .Running)?
+    for i in next + 1..list.len() {
+        haemo.is_true("those after it still wait", list[i].state.phase == .Waiting)?
+    }
+}
+
+/// @when a download fails for good
+pub fn fails_for_good(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.queue.limits = bd.engine.Limits.at_once(1)
+    let failing = w.add("files.test", .Normal)
+    w.add("files.test", .Normal)
+    w.queue.fill()
+    haemo.is_true("the first one runs", w.ids_in(.Running) == [failing])?
+    w.queue.apply(failing, .Fail { reason: .NotFound })?
+    haemo.is_true("it stays failed", w.queue.get(failing)?.state.phase == (bd.model.Phase.Failed { reason: .NotFound }))?
+}
+
+/// @then the next download in the list starts
+pub fn next_one_starts(mut w: World) fails { haemo.Mismatch } {
+    let list = w.queue.downloads()
+    haemo.equal("downloads", list.len(), 2)?
+    haemo.is_true("the first one has failed", list[0].state.phase is .Failed)?
+    haemo.is_true("the next one is running", list[1].state.phase == .Running)?
+}

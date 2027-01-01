@@ -9,7 +9,7 @@ The first request asks for bytes from 0 and learns the size, the validator (`ETa
 Data goes to `<name>.part` in the target folder, and progress to the state folder. Progress is recorded only after the data is flushed, so after a crash we repeat some bytes but never skip any. The finished file is renamed into place.
 
 ## Backends
-`bd.net` has one service, `Transfer`, with two layers:
+`bd.engine` defines one service, `Transfer`, because a package without host access cannot depend on one that has it. `bd.net` and `bd.curl` give it two layers:
 1. **Native**: `http.Client.Reactor` with `tls.awslc`. TLS 1.3 only.
 2. **Curl**: `bd.curl`. TLS 1.2 and later, and proxies.
 

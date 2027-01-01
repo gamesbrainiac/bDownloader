@@ -101,10 +101,10 @@ test('[step-conformance] Step that does not match', async (t) => {
 });
 
 test('[step-conformance] Score on the limit', async (t) => {
-  const s = await setup(t, (q) => (remove(q) ? 0.7 : 0.7000001));
+  const s = await setup(t, (q) => (remove(q) ? 0.5 : 0.5000001));
   const { code, output } = await s.run();
   assert.equal(code, 1, output);
-  assert.match(output, /1 at or below 0\.7/);
+  assert.match(output, /1 at or below 0\.5/);
 });
 
 test('[step-conformance] All failures are shown', async (t) => {

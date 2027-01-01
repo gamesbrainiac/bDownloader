@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  bDownloader is a desktop download manager for macOS and Linux, written in Blood, that JDownloader 2
+  bDownloader is a desktop download manager for macOS, Linux and, as an experiment, Windows, written in Blood, that JDownloader 2
   users can switch to. It is built from JDownloader's observable behaviour. Never copy or translate
   JDownloader source code: it is GPL, and this project is MIT.
 
@@ -10,14 +10,14 @@ context: |
     resume, Click'n'Load, watch folder, extraction, JDownloader import, premium accounts, and
     captchas that the user solves.
   - Native desktop app using Blood's `ui` package.
-  - Platforms: macOS arm64, Linux x86-64 and Linux arm64. No Windows build.
+  - Platforms: macOS arm64, Linux x86-64 and Linux arm64. Windows x86-64 is experimental: its installer is built, but our BDD tests cannot run there.
   - Networking is pure Blood over TLS 1.3. libcurl is used ONLY for servers that do not support
     TLS 1.3 or that refuse its handshake before showing a certificate, and for connections through
     a proxy.
   - Site plugins are compiled Blood packages.
   - First services: a fake host for tests, Real-Debrid, TorBox and Premiumize.
   - bDownloader collects no user information unless the user explicitly agrees to it.
-  - Every Gherkin step and its code must score above 0.7 with Jev.
+  - Every Gherkin step and its code must score above 0.5 with Jev (first 0.7; the owner lowered it on 1 January 2027).
   - Most testing runs in Docker. CI is used sparingly.
 
   Toolchain: Blood 0.0.30, OpenSpec 2.5.0, Boardy CLI 1.0.1, and Haemoglobin 0.1.0 from its `main` at

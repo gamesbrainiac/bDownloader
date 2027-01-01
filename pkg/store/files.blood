@@ -1,0 +1,170 @@
+namespace bd.store
+
+// Versioned JSON files with a previous copy. Each kind of state has its own `name`; for `x` the
+// files are `x.json`, `x.previous.json` and, while writing, `x.tmp`.
+
+/// The number of steps in [[write_state]].
+pub const SAVE_STEPS: u64 = 5
+
+/// Something about the saved state that the user has to be told.
+@derive(Eq)
+pub enum Notice {
+    /// The last save could not be read, so the one before it is used. `damaged` says where the
+    /// unreadable file is kept, if there was one.
+    UsedPrevious { damaged: Option<str> }
+    /// No copy could be read, so the app starts empty. The damaged files are kept.
+    Lost { kept: Vec<str> }
+}
+
+/// The words that the user sees.
+pub fn Notice.words(n: Notice) -> str {
+    match n {
+        .UsedPrevious { damaged } => {
+            let text = "The last saved state could not be read, so the previous copy is used."
+            if damaged is .Some(path) {
+                text.push(" The damaged file is kept at $path")
+            }
+            text
+        },
+        .Lost { kept } => {
+            let places = std.text.join(kept, ", ")
+            "The saved state could not be read, so it starts empty. The damaged files are kept at $places"
+        },
+    }
+}
+
+/// A state file was written by a newer version of the app, so it is not touched.
+@derive(Eq)
+pub struct Newer {
+    pub file: str
+    /// The app version that wrote it.
+    pub needs_version: str
+}
+
+/// The words that the user sees.
+pub fn Newer.words(n: Newer) -> str {
+    "${n.file} was saved by a newer version. Use bDownloader ${n.needs_version} or newer."
+}
+
+@derive(std.Json)
+struct Envelope<T> {
+    version: u64
+    app: str
+    data: T
+}
+
+/// One file as it is on disk.
+enum OnDisk<T> {
+    Missing
+    /// Holds the path of the file.
+    Damaged(str)
+    Good(T)
+}
+
+struct Found<T> {
+    data: Option<T>
+    notices: Vec<Notice>
+}
+
+/// Fails if `text` says that a newer format wrote it. The rest of such a file may have any shape.
+fn refuse_newer(path: str, text: str) fails { Newer } {
+    let bytes = std.bytes.of_str(text)
+    let top = std.json.Cursor.new(bytes)
+    let version = try { top.field("version")?.as_u64()? } catch { std.json.Bad { .. } => return }
+    if version > FORMAT {
+        let app = try { top.field("app")?.as_str()? } catch { std.json.Bad { .. } => "unknown" }
+        fail Newer { file: path.clone(), needs_version: app }
+    }
+}
+
+fn read_copy<T: std.Json>(path: str) -> OnDisk<T> needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    if !std.sys.Fs.exists(path)? { return .Missing }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => return .Damaged(path.clone()),
+        e => fail e,
+    }
+    refuse_newer(path, text)?
+    let envelope = try { std.json.decode<Envelope<T>>(text)? } catch { std.json.Bad { .. } => return .Damaged(path.clone()) }
+    if envelope.version != FORMAT { return .Damaged(path.clone()) }
+    match move envelope {
+        Envelope { data, .. } => .Good(data),
+    }
+}
+
+/// Moves a damaged file out of the way, never over an earlier one, and says where it is now.
+fn set_aside(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let kept = "$path.damaged"
+    let n: u64 = 1
+    while std.sys.Fs.exists(kept)? {
+        n += 1
+        kept = "$path.damaged$n"
+    }
+    std.sys.Fs.rename(path, kept)?
+    kept
+}
+
+/// Reads the current copy, or the previous one if the current cannot be read. Damaged files are
+/// moved aside, so that a later save does not write over them. A file from a newer version stops
+/// this before anything is moved.
+fn read_state<T: std.Json>(folder: str, name: str) -> Found<T> needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    let current_path = std.path.join(folder, "$name.json")
+    let previous_path = std.path.join(folder, "$name.previous.json")
+    let current = read_copy<T>(current_path)?
+    let previous = read_copy<T>(previous_path)?
+    match move current {
+        .Good(data) => Found { data: .Some(data), notices: [] },
+        .Missing => match move previous {
+            .Good(data) => Found { data: .Some(data), notices: [.UsedPrevious { damaged: .None }] },
+            .Missing => Found { data: .None, notices: [] },
+            .Damaged(path) => Found { data: .None, notices: [.Lost { kept: [set_aside(path)?] }] },
+        },
+        .Damaged(path) => {
+            let kept = set_aside(path)?
+            match move previous {
+                .Good(data) => Found { data: .Some(data), notices: [.UsedPrevious { damaged: .Some(kept) }] },
+                .Missing => Found { data: .None, notices: [.Lost { kept: [kept] }] },
+                .Damaged(other) => Found { data: .None, notices: [.Lost { kept: [kept, set_aside(other)?] }] },
+            }
+        },
+    }
+}
+
+/// Replaces the current copy: write a temporary file, flush it, keep the current copy as the
+/// previous one, rename the temporary file into place, flush the folder. Stopping after any of
+/// these leaves a copy that can be read. Only the first `steps` of them are done.
+fn write_state<T: std.Json>(folder: str, name: str, move data: T, steps: u64) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    let current_path = std.path.join(folder, "$name.json")
+    let previous_path = std.path.join(folder, "$name.previous.json")
+    let temp_path = std.path.join(folder, "$name.tmp")
+    // Read before writing anything: a newer file is not touched, and a damaged one must not
+    // replace a good previous copy.
+    let current = read_copy<T>(current_path)?
+    let _ = read_copy<T>(previous_path)?
+    if steps == 0 { return }
+
+    std.sys.Fs.make_dir_all(folder)?
+    if std.sys.Fs.exists(temp_path)? { std.sys.Fs.remove(temp_path)? }
+    // Only the user may read it: links and passwords are in it. 0o600.
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp_path), .CreateNew, 384)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let text = std.json.encode(Envelope { version: FORMAT, app: APP_VERSION.clone(), data })
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+    if steps == 1 { return }
+
+    std.sys.Fs.sync(fd, .Stable)?
+    if steps == 2 { return }
+
+    match current {
+        .Good(_) => std.sys.Fs.rename(current_path, previous_path)?,
+        .Damaged(path) => {
+            let _ = set_aside(path)?
+        },
+        .Missing => {},
+    }
+    if steps == 3 { return }
+
+    std.sys.Fs.rename(temp_path, current_path)?
+    if steps == 4 { return }
+
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
+}

@@ -20,15 +20,15 @@ The queue SHALL keep to the limits for downloads at once, in total and for each 
 
 #### Scenario: Failure does not block the queue
 - **WHEN** a download fails for good
-- **THEN** the next one starts
+- **THEN** the next download in the list starts
 
 ### Requirement: Order
 Downloads SHALL start by priority, and then in the order of the list.
 
 #### Scenario: Higher priority first
 - **GIVEN** a waiting download with high priority at the end of the list
-- **WHEN** a place is free
-- **THEN** it starts next
+- **WHEN** the running download finishes
+- **THEN** the one with high priority starts next
 
 #### Scenario: User moves an item
 - **WHEN** the user moves a waiting download to the top

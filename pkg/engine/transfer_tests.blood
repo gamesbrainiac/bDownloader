@@ -1,0 +1,287 @@
+namespace bd.engine
+
+const FILE: str = "https://files.test/a.bin"
+
+/// A permit for a link that the user added.
+fn permit_for(url: str) -> bd.consent.Permit fails { bd.consent.Refused } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(7, url)
+    gate.permit(.UserLink { link: 7, url: url.clone() }, url)?
+}
+
+fn request_for(url: str) -> Transfer.Request fails { bd.consent.Refused } {
+    Transfer.Request.new(permit_for(url)?)
+}
+
+fn ten_bytes() -> Vec<u8> { std.bytes.of_str("0123456789") }
+
+/// Opens, reads to the end in parts of at most `max_bytes`, and closes. The parts are joined with `|`.
+fn fetch(request: Transfer.Request, max_bytes: u64) -> (Transfer.Head, str)
+    needs { Transfer } fails { Transfer.Error, std.Malformed } {
+    let (head, body) = Transfer.open(request)?
+    defer Transfer.close(move body)
+    let parts: Vec<str> = []
+    while Transfer.read(mut body, max_bytes)? is .Some(data) {
+        parts.push(std.text.from_utf8(data)?)
+    }
+    (head, std.text.join(parts, "|"))
+}
+
+/// The error that `fetch` ends with.
+fn failure(request: Transfer.Request) -> Option<Transfer.Error> needs { Transfer } {
+    try {
+        let _ = fetch(request, 4)?
+        .None
+    } catch {
+        std.Malformed { .. } => .None
+        error => .Some(error)
+    }
+}
+
+test "the fake streams a file in parts, and says why it was asked" {
+    provide { Transfer.Fake } {
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes(), validator: .Some(.ETag("\"v1\"")) })
+        let (head, text) = fetch(request_for(FILE)?, 4)?
+        assert text == "0123|4567|89"
+        assert head.status == 200
+        assert head.size() == .Some(10)
+        assert head.range() is .None
+        assert head.validator() is .Some(.ETag("\"v1\""))
+
+        let seen = Transfer.FakeControl.seen()
+        assert seen.len() == 1
+        assert seen[0].url == FILE
+        assert seen[0].reason == (bd.consent.Reason.UserLink { link: 7, url: FILE })
+        assert seen[0].proxy is .None
+        assert seen[0].headers == bd.consent.default_headers(permit_for(FILE)?)
+        assert Transfer.FakeControl.bytes_read() == 10
+        assert Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
+test "the fake answers ranges as a server does" {
+    provide { Transfer.Fake } {
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes() })
+        let request = request_for(FILE)?
+        request.range = .Some(.{ start: 2, end: .Some(6) })
+        let (head, text) = fetch(request, 100)?
+        assert text == "2345"
+        assert head.status == 206
+        assert head.range() == .Some(bd.model.Range { start: 2, end: 6 })
+        assert head.size() == .Some(10)
+        assert Transfer.FakeControl.seen()[0].headers.contains(bd.consent.Header { name: "Range", value: "bytes=2-5" })
+
+        request.range = .Some(.{ start: 7 })
+        let (_, rest) = fetch(request, 100)?
+        assert rest == "789"
+
+        request.range = .Some(.{ start: 10 })
+        let (past, none) = fetch(request, 100)?
+        assert past.status == 416
+        assert past.size() == .Some(10)
+        assert none == ""
+
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes(), ranges: false })
+        request.range = .Some(.{ start: 2 })
+        let (whole, all) = fetch(request, 100)?
+        assert whole.status == 200
+        assert all == "0123456789"
+
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes(), sized: false })
+        let (unsized, _) = fetch(request, 100)?
+        assert unsized.status == 200
+        assert unsized.size() is .None
+    }
+}
+
+test "the fake fails before the response, and in the middle of the body" {
+    provide { Transfer.Fake } {
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes() })
+        Transfer.FakeControl.plan(FILE, .Fail { error: .Certificate { detail: "expired" } })
+        Transfer.FakeControl.plan(FILE, .CutFile { after: 6, error: .Incomplete })
+        let request = request_for(FILE)?
+        assert failure(request) == .Some(.Certificate { detail: "expired" })
+        assert Transfer.FakeControl.bytes_read() == 0
+        assert failure(request) == .Some(.Incomplete)
+        assert Transfer.FakeControl.bytes_read() == 6
+        // The plans are used up, so the file is answered again.
+        assert failure(request) is .None
+        assert Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
+test "statuses are answers, and redirects are not followed" {
+    provide { Transfer.Fake } {
+        let (missing, _) = fetch(request_for(FILE)?, 4)?
+        assert missing.status == 404
+
+        let moved = bd.consent.Header { name: "location", value: "../b.bin?x=1" }
+        Transfer.FakeControl.plan(FILE, .Answer { head: .{ status: 302, headers: [moved] }, body: [] })
+        let (head, _) = fetch(request_for(FILE)?, 4)?
+        assert head.status == 302
+        assert head.redirect("https://files.test/d/a.bin") == .Some("https://files.test/b.bin?x=1")
+        assert Transfer.FakeControl.seen().len() == 2
+    }
+}
+
+test "the fake remembers the proxy, but not its password" {
+    provide { Transfer.Fake } {
+        let request = request_for(FILE)?
+        let login = Transfer.Login { user: "me", password: std.Redacted.new("secret") }
+        request.proxy = .Some(.{ kind: .Socks5, host: "proxy.test", port: 1080, login: .Some(login) })
+        let _ = fetch(request, 4)?
+        assert Transfer.FakeControl.seen()[0].proxy == .Some("proxy.test:1080")
+        assert !std.text.show(Transfer.FakeControl.seen()).contains("secret")
+    }
+}
+
+/// What happened when a scope was cancelled after the first part: that part, the error of the next
+/// read, and the error of another `open`.
+fn cancelled_half_way() -> (Option<Vec<u8>>, Option<Transfer.Error>, Option<Transfer.Error>)
+    needs { Transfer, std.tasks.Tasks } fails { Transfer.Error, bd.consent.Refused } {
+    let request = request_for(FILE)?
+    scope {
+        let (_, body) = Transfer.open(request)?
+        defer Transfer.close(move body)
+        let first = Transfer.read(mut body, 4)?
+        std.tasks.scope_token().cancel()
+        let next: Option<Transfer.Error> = try {
+            let _ = Transfer.read(mut body, 4)?
+            .None
+        } catch { error => .Some(error) }
+        (first, next, failure(request))
+    }
+}
+
+test "a cancelled scope ends the transfer, and the body can still be closed" {
+    provide { std.tasks.Tasks.Deterministic, Transfer.Fake } {
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes() })
+        let (first, next, again) = cancelled_half_way()?
+        assert first == .Some(std.bytes.of_str("0123"))
+        assert next == .Some(.Cancelled)
+        assert again == .Some(.Cancelled)
+        assert Transfer.FakeControl.bytes_read() == 4
+        assert Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
+test "a body that another layer opened is refused" {
+    provide { Transfer.Fake } {
+        let stranger = Transfer.Body.new()
+        let error: Option<Transfer.Error> = try {
+            let _ = Transfer.read(mut stranger, 4)?
+            .None
+        } catch { error => .Some(error) }
+        assert error is .Some(.Invalid { .. })
+        Transfer.close(move stranger)
+    }
+}
+
+/// A second place for a `Transfer`, as a router needs.
+shareable service SecondTransfer {
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error }
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error }
+    fn close(move body: Transfer.Body)
+}
+
+layer SecondTransfer.From: SecondTransfer needs { Transfer } {
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error } { Transfer.open(request)? }
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error } { Transfer.read(mut body, max_bytes)? }
+    fn close(move body: Transfer.Body) { Transfer.close(move body) }
+}
+
+fn open_either(request: Transfer.Request) -> (Transfer.Head, Transfer.Body, bool)
+    needs { Transfer, SecondTransfer } fails { Transfer.Error } {
+    try {
+        let (head, body) = Transfer.open(request)?
+        (head, move body, false)
+    } catch { error => {
+        if !error.allows_curl() {
+            fail error
+        }
+        let (head, body) = SecondTransfer.open(request)?
+        (head, move body, true)
+    } }
+}
+
+test "two fakes can stand for the two backends" {
+    provide { Transfer.Fake } {
+        Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes() })
+        provide { SecondTransfer.From } {
+            provide { Transfer.Fake } {
+                Transfer.FakeControl.plan(FILE, .Fail { error: .NoTls13 })
+                let (head, body, second) = open_either(request_for(FILE)?)?
+                defer SecondTransfer.close(move body)
+                assert second
+                assert head.status == 200
+                assert SecondTransfer.read(mut body, 3)? == .Some(std.bytes.of_str("012"))
+                assert Transfer.FakeControl.bytes_read() == 0
+            }
+        }
+        assert Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
+test "only a server without TLS 1.3 and a refused handshake allow curl" {
+    assert Transfer.Error.NoTls13.allows_curl()
+    assert Transfer.Error.HandshakeRefused.allows_curl()
+    let final: Vec<Transfer.Error> = [
+        .Cancelled
+        .Invalid { detail: "" }
+        .Connect { detail: "" }
+        .TimedOut
+        .Lost { detail: "" }
+        .Incomplete
+        .BadResponse { detail: "" }
+        .Proxy { detail: "" }
+        .Certificate { detail: "" }
+        .NotSecure
+        .Tls { detail: "" }
+    ]
+    for error in final {
+        assert !error.allows_curl()
+    }
+}
+
+fn head_with(status: u16, name: str, value: str) -> Transfer.Head {
+    Transfer.Head { status, headers: [bd.consent.Header { name: name.clone(), value: value.clone() }] }
+}
+
+test "a Content-Range that makes no sense is ignored" {
+    let cases: Vec<str> = [
+        "", "bytes", "bytes 0-9", "items 0-9/10", "bytes 5-4/10", "bytes 0-10/10", "bytes 0-9/x", "bytes /10",
+        "bytes -9/10", "bytes 0-/10", "bytes 0-9/", "bytes 0-9/10/10", "bytes +0-9/10",
+        "bytes 0-18446744073709551615/*", "bytes 0-99999999999999999999/*",
+    ]
+    for value in cases {
+        let head = head_with(206, "Content-Range", value)
+        assert head.range() is .None
+        assert head.size() is .None
+    }
+    let open = head_with(206, "content-range", "bytes 0-9/*")
+    assert open.range() == .Some(bd.model.Range { start: 0, end: 10 })
+    assert open.size() is .None
+    assert head_with(416, "Content-Range", "bytes */0").size() == .Some(0)
+    assert head_with(200, "Content-Range", "bytes 0-9/10").range() is .None
+}
+
+fn date_of(head: Transfer.Head) -> Option<str> {
+    if head.validator() is .Some(.LastModified(date)) { .Some(date) } else { .None }
+}
+
+test "validators are strong tags or dates" {
+    let date = "Fri, 01 Jan 2027 00:00:00 GMT"
+    assert date_of(head_with(200, "Last-Modified", date)) == .Some(date.clone())
+    assert head_with(200, "ETag", "W/\"v1\"").validator() is .None
+    assert head_with(200, "ETag", "").validator() is .None
+    let both = head_with(200, "ETag", "W/\"v1\"")
+    both.headers.push(bd.consent.Header { name: "Last-Modified", value: date.clone() })
+    assert date_of(both) == .Some(date)
+}
+
+test "only web addresses are redirects" {
+    assert head_with(301, "Location", "//cdn.test/a").redirect(FILE) == .Some("https://cdn.test/a")
+    assert head_with(301, "Location", "file:///etc/passwd").redirect(FILE) is .None
+    assert head_with(301, "Other", "/a").redirect(FILE) is .None
+    assert head_with(300, "Location", "/a").redirect(FILE) is .None
+}

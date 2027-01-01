@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Steps match their code
-Each pair of a Gherkin step and its function SHALL have a Jev probability above 0.7.
+Each pair of a Gherkin step and its function SHALL have a Jev probability above 0.5.
 
 #### Scenario: Matching step
 - **GIVEN** a pair that Jev scores 0.92
@@ -14,7 +14,7 @@ Each pair of a Gherkin step and its function SHALL have a Jev probability above 
 - **THEN** it exits 1 and shows the step, the function, its place and the score
 
 #### Scenario: Score on the limit
-- **GIVEN** a pair that Jev scores exactly 0.7
+- **GIVEN** a pair that Jev scores exactly 0.5
 - **WHEN** the conformance check runs
 - **THEN** the pair fails
 

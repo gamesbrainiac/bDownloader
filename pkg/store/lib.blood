@@ -1,6 +1,95 @@
 namespace bd.store
 
-/// Placeholder for saved state: versioned JSON files with a previous copy. Real items arrive with their tasks.
-pub fn placeholder() -> bool {
-    true
+/// The state format that this app writes. A file with a higher number is left alone.
+pub const FORMAT: u64 = 1
+
+/// The app version that is written into state files.
+pub const APP_VERSION: str = "0.1.0"
+
+/// The download list, in the order that the user sees.
+@derive(std.Json)
+pub struct List {
+    pub packages: Vec<bd.model.Package>
+    pub downloads: Vec<bd.model.Download>
+}
+
+pub fn List.new() -> List {
+    List { packages: [], downloads: [] }
+}
+
+/// What [[load]] found, and what the user has to be told about it.
+pub struct Loaded {
+    pub list: List
+    pub notices: Vec<Notice>
+}
+
+/// Where an unfinished download is written until it is complete.
+pub fn part_path(folder: str, file_name: str) -> str {
+    std.path.join(folder, "$file_name.part")
+}
+
+/// Reads the saved list, and empty if there is none. Nothing is running afterwards, and no download
+/// claims more bytes than its partial file holds.
+pub fn load(folder: str) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    let found = read_state<List>(folder, "downloads")?
+    let notices = found.notices.clone()
+    let list = match move found.data {
+        .Some(list) => list,
+        .None => List.new(),
+    }
+    for d in mut list.downloads {
+        // `Restart` is allowed in every state, so there is no refusal to act on.
+        d.apply(.Restart) catch {
+            bd.model.Refused { .. } => {
+                assert false
+            },
+        }
+        if d.state.phase is .Finished {
+            continue
+        }
+        if d.progress.total() > 0 {
+            d.progress.truncate(on_disk(list.packages, d)?)
+        }
+    }
+    Loaded { list, notices }
+}
+
+/// The length of the partial file of `d`, or 0 if there is none.
+fn on_disk(packages: Vec<bd.model.Package>, d: bd.model.Download) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(name) = d.file_name else { return 0 }
+    for package in packages {
+        if package.downloads.contains(d.id) {
+            let path = part_path(package.folder, name)
+            if !std.sys.Fs.exists(path)? { return 0 }
+            return std.sys.Fs.stat(path)?.len
+        }
+    }
+    0
+}
+
+/// Writes the list, and keeps what was saved before as the previous copy.
+pub fn save(folder: str, list: List) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    save_steps(folder, list, SAVE_STEPS)?
+}
+
+/// [[save]], stopped after its first `steps` steps as a kill would stop it. For tests.
+pub fn save_steps(folder: str, list: List, steps: u64) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    write_state(folder, "downloads", without_page_details(list), steps)?
+}
+
+/// A copy of the list that keeps only the site of a page that sent a link: the rest of the address
+/// says what the user was reading, and no download needs it.
+fn without_page_details(list: List) -> List {
+    let downloads = list.downloads.clone()
+    for d in mut downloads {
+        if d.link.source is .Page { address } {
+            d.link.source = .Page { address: site(address) }
+        }
+    }
+    List { packages: list.packages.clone(), downloads }
+}
+
+fn site(address: str) -> str {
+    let url = std.url.parse(address) catch { std.Malformed { .. } => return "" }
+    if url.host.is_empty() { "" } else { "${url.scheme}://${url.host}/" }
 }

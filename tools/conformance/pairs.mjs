@@ -12,12 +12,14 @@
 //     helpers:  [{ name, source }]          sorted by name: functions of any file under steps/
 //                                           that it calls, transitively, and the {param} parsers
 //                                           that the generated call uses
+//     uses:     [str]                       doc comment and signature of each public function of the
+//                                           app (pkg/) that the function or a helper calls
 //     call:     str                         the generated call, as written: how values reach the function
 //     argument?: str                        doc string, or data table as | a | b | lines
 //   }
 //
 //   canonical(pair) -> str              stable text to hash: keyword, step, argument, call, function and
-//                                       the tokens of source and helpers. It does not change with
+//                                       the tokens of source, helpers and uses. It does not change with
 //                                       line numbers, layout or the files' places.
 //
 // There is one pair for each distinct keyword, step text and function, in the order first seen.
@@ -199,6 +201,7 @@ function functionsOf(text, file) {
       file,
       line: t.line,
       source: text.slice(all[first].start, code[end].end),
+      head: text.slice(all[first].start, code[body].start).trimEnd(),
       body: code.slice(body, end + 1),
       kind: docs.map((d) => /^@(given|when|then)(\s|$)/.exec(d)?.[1]).find(Boolean),
     });
@@ -252,9 +255,14 @@ function helpersOf(fn, all, parsers) {
   for (const p of parsers) {
     if (p !== fn && !found.has(p.name)) { found.set(p.name, p); visit(p); }
   }
-  return [...found.values()]
-    .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map(({ name, source }) => ({ name, source }));
+  return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+// What the app says about the functions that `fns` call. Their bodies are left out: a step is judged
+// by what it asks the app to do, not by how the app does it.
+function usesOf(fns, app) {
+  const found = new Set(fns.flatMap((f) => calls(f.body).flatMap((c) => targets(c, f, app))));
+  return [...found].sort((a, b) => (a.name < b.name ? -1 : 1)).map((f) => f.head);
 }
 
 function unquote(literal) {
@@ -331,6 +339,10 @@ export function collectPairs(root) {
   }
 
   const every = [...functions.values()].flat();
+  const app = filesUnder(root, 'pkg', '.blood')
+    .filter((file) => !file.endsWith('_tests.blood'))
+    .flatMap((file) => functionsOf(read(root, file), file))
+    .filter((f) => /\bpub\s+fn\b/.test(f.head));
   const pairs = new Map();
   for (const file of generated) {
     const text = read(root, file);
@@ -395,6 +407,7 @@ export function collectPairs(root) {
         if (argument !== undefined && argument < old.argument) old.argument = argument;
         continue;
       }
+      const helpers = helpersOf(fn, every, parsers);
       pairs.set(key, {
         keyword,
         step,
@@ -404,7 +417,8 @@ export function collectPairs(root) {
         file: fn.file,
         fnLine: fn.line,
         source: fn.source,
-        helpers: helpersOf(fn, every, parsers),
+        helpers: helpers.map(({ name, source }) => ({ name, source })),
+        uses: usesOf([fn, ...helpers], app),
         call,
         ...(argument === undefined ? {} : { argument }),
       });
@@ -431,5 +445,6 @@ export function canonical(pair) {
     pair.function,
     normal(pair.source),
     pair.helpers.map((h) => [h.name, normal(h.source)]),
+    pair.uses.map(normal),
   ]);
 }

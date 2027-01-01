@@ -1,0 +1,35 @@
+namespace bd.consent
+
+/// One optional use of data. The purpose, the recipient and the version are the text the user agrees to.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Consent {
+    pub id: str
+    /// What is sent, and why.
+    pub purpose: str
+    /// The host the data goes to. The gate refuses this consent for any other host.
+    pub recipient: str
+    pub version: u64
+}
+
+/// What the user last chose for a consent, with the text they were shown.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Record {
+    pub granted: bool
+    pub shown: Consent
+    /// When the user chose, as the caller's clock counts it.
+    pub at: i64
+}
+
+/// The answer to a consent question.
+@derive(std.Eq, std.Show, Copy)
+pub enum Choice {
+    Yes
+    No
+    /// The question was closed without a choice. It counts as no.
+    Dismissed
+}
+
+@derive(std.Eq, std.Show)
+pub struct UnknownConsent {
+    pub id: str
+}

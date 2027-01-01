@@ -1,0 +1,176 @@
+/// The one way to get bytes from a server. `bd.net` implements [[Transfer]] with Blood's own HTTP
+/// client and with curl; tests use [[Transfer.Fake]].
+///
+/// It is in `bd.engine` because every package can depend on this one: it needs no host access.
+namespace bd.engine
+
+/// Streams responses to GET requests.
+///
+/// Use it like this, and read only when there is room for the data:
+///
+///     let (head, body) = Transfer.open(request)?
+///     defer Transfer.close(move body)
+///     while Transfer.read(mut body, 65_536)? is .Some(data) { .. }
+///
+/// Several tasks may use it at once, each with its own bodies. To cancel, cancel the task scope that
+/// makes the calls: a waiting `open` or `read` then fails with `Cancelled`. Cancelling a task
+/// cancels its whole scope, so each transfer needs a scope of its own.
+///
+/// Every layer keeps these rules:
+/// - It requests the permit's URL, with the headers of [[Transfer.Request.all_headers]], and adds
+///   only those that HTTP needs.
+/// - It never follows a redirect, never retries and never answers a login request.
+/// - It uses the request's proxy or fails. It never connects directly instead, and never takes a
+///   proxy from the environment.
+/// - It has time limits for connecting and for silence, but none for the whole transfer.
+pub shareable service Transfer {
+    /// Sends the request and waits for the final response's head. Every HTTP status is a success
+    /// here, including 404, 429 and redirects.
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error }
+    /// Waits for the next part of the body, of at most `max_bytes`. It is `.None` only once the whole
+    /// promised body has been read. A body that ends early fails with `Incomplete` or `Lost`.
+    ///
+    /// The layer holds back the server while nobody reads, so unread data does not fill the memory.
+    /// After a failure, only `close` is of use.
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error }
+    /// Ends the transfer, whether or not all of it was read. It also works in a cancelled scope.
+    fn close(move body: Transfer.Body)
+}
+
+/// One GET request. Its URL is the permit's, so there is no request without a reason.
+///
+/// A permit is for one request: get a new one for each segment, retry and redirect. Only the
+/// router may open a request twice, when the first backend could not agree on TLS.
+pub struct Transfer.Request {
+    pub permit: bd.consent.Permit
+    /// Headers other than `Range`. They may hold a login, so never log them.
+    pub headers: Vec<bd.consent.Header>
+    pub range: Option<Transfer.Range> = .None
+    pub proxy: Option<Transfer.Proxy> = .None
+}
+
+/// A direct request for the whole file, with the headers that `bd.consent` allows by default.
+pub fn Transfer.Request.new(move permit: bd.consent.Permit) -> Transfer.Request {
+    let headers = bd.consent.default_headers(permit)
+    Transfer.Request { permit, headers }
+}
+
+/// What a layer sends: the request's headers, and `Range` if it asks for one.
+pub fn Transfer.Request.all_headers(request: Transfer.Request) -> Vec<bd.consent.Header> {
+    let all = request.headers.clone()
+    if request.range is .Some(range) {
+        all.push(bd.consent.Header { name: "Range", value: range.header() })
+    }
+    all
+}
+
+/// The bytes from `start` up to, but without, `end`, or to the end of the file. `end` must be more
+/// than `start`.
+@derive(Copy, Eq, Show)
+pub struct Transfer.Range {
+    pub start: u64
+    pub end: Option<u64> = .None
+}
+
+/// The value of the `Range` header, which counts the last byte and not the one after it.
+pub fn Transfer.Range.header(range: Transfer.Range) -> str requires range.start < (range.end ?? std.u64.MAX) {
+    match range.end {
+        .Some(end) => "bytes=${range.start}-${end - 1}",
+        .None => "bytes=${range.start}-",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Transfer.ProxyKind {
+    Http
+    /// The proxy looks up the host names, never this device.
+    Socks5
+}
+
+pub struct Transfer.Login {
+    pub user: str
+    pub password: std.Redacted<str>
+}
+
+pub struct Transfer.Proxy {
+    pub kind: Transfer.ProxyKind
+    pub host: str
+    pub port: u16
+    pub login: Option<Transfer.Login> = .None
+}
+
+/// An open response body. Only the layer that opened it can read it.
+pub linear struct Transfer.Body {
+    priv id: u64
+}
+
+/// For layers: a body with an id that nothing else in this process has.
+pub fn Transfer.Body.new() -> Transfer.Body {
+    Transfer.Body { id: std.sync.next_unique_id() }
+}
+
+/// For layers: the key for what the layer knows about this body.
+pub fn Transfer.Body.id(body: Transfer.Body) -> u64 {
+    body.id
+}
+
+/// For layers: takes the body back in `close`.
+pub fn Transfer.Body.into_id(move body: Transfer.Body) -> u64 {
+    let Transfer.Body { id } = move body
+    id
+}
+
+/// Why there is no response, or no more of it. An HTTP status is never one of these.
+///
+/// A `detail` is for the log: it says what the backend said, without URLs, headers or logins.
+@derive(Eq, Show)
+pub enum Transfer.Error {
+    /// The task scope was cancelled.
+    Cancelled
+    /// The request cannot be sent: a bad URL or header, or a place that the layer may not connect to.
+    /// A body that the layer does not know gives this too.
+    Invalid { detail: str }
+    /// The host was not found or did not accept a connection. With a proxy, see `Proxy`.
+    Connect { detail: str }
+    /// Nothing happened for too long, while connecting or later.
+    TimedOut
+    /// The connection broke: reset, or closed before the response's head was complete.
+    Lost { detail: str }
+    /// The server closed the connection properly, but before the promised end of the body.
+    Incomplete
+    /// The answer is not valid HTTP.
+    BadResponse { detail: str }
+    /// The proxy could not be reached, or refused the login or the connection.
+    Proxy { detail: str }
+    /// The server's certificate was refused. Final: never try another backend.
+    Certificate { detail: str }
+    /// The server has no TLS 1.3. Only from the native layer, for alert 70 or `VersionDowngrade`, both
+    /// at `ServerHello`.
+    NoTls13
+    /// The server refused the handshake without a clear reason, before it showed a certificate.
+    /// Only from the native layer, for alert 40 at `ServerHello`.
+    HandshakeRefused
+    /// The server has nothing newer than TLS 1.1. Only from the curl layer.
+    NotSecure
+    /// Any other TLS failure. Final: never try another backend.
+    Tls { detail: str }
+}
+
+/// Whether curl may try a request that failed like this in the native layer. Nothing else may
+/// lead to curl, because that could accept a connection that was rightly refused.
+pub fn Transfer.Error.allows_curl(error: Transfer.Error) -> bool {
+    match error {
+        .NoTls13 | .HandshakeRefused => true,
+        .Cancelled
+        | .Invalid { .. }
+        | .Connect { .. }
+        | .TimedOut
+        | .Lost { .. }
+        | .Incomplete
+        | .BadResponse { .. }
+        | .Proxy { .. }
+        | .Certificate { .. }
+        | .NotSecure
+        | .Tls { .. } => false,
+    }
+}

@@ -1,0 +1,60 @@
+namespace bd.consent
+
+/// Removes what a URL may keep secret: its user name and password, query and fragment.
+fn redact_url(token: str) -> str {
+    if !std.text.contains(token, "://") { return token.clone() }
+    let start = (std.text.find(token, "://") ?? 0) + 3
+    let end = start
+    while end < token.len() && token.byte(end) != '/' && token.byte(end) != '?' && token.byte(end) != '#' { end += 1 }
+    let host_from = start
+    let colon = false
+    let odd_port = false
+    for i in start..end {
+        if token.byte(i) == '@' {
+            host_from = i + 1
+            colon = false
+            odd_port = false
+        } else if token.byte(i) == ':' {
+            colon = true
+        } else if colon && (token.byte(i) < '0' || token.byte(i) > '9') && token.byte(i) != ']' {
+            odd_port = true
+        }
+    }
+    // A password with `/`, `?` or `#` in it would end the host early. Keep only the scheme then.
+    if odd_port {
+        for i in end..token.len() {
+            if token.byte(i) == '@' { return "${token[0..start]}" }
+        }
+    }
+    let cut = end
+    while cut < token.len() && token.byte(cut) != '?' && token.byte(cut) != '#' { cut += 1 }
+    "${token[0..start]}${token[host_from..cut]}"
+}
+
+/// Redacts every URL in a piece of log text. A URL ends at white space.
+pub fn redact(text: str) -> str {
+    let out = ""
+    let from = 0
+    for i in 0..text.len() + 1 {
+        if i < text.len() && text.byte(i) != ' ' && text.byte(i) != '\n' && text.byte(i) != '\t' && text.byte(i) != '\r' { continue }
+        out = "$out${redact_url("${text[from..i]}")}"
+        if i < text.len() { out = "$out${text[i..i + 1]}" }
+        from = i + 1
+    }
+    out
+}
+
+/// A log that stays in memory on this device. Every line is redacted as it is written.
+pub struct Log {
+    priv written: Vec<str>
+}
+
+pub fn Log.new() -> Log { Log { written: [] } }
+
+pub fn Log.write(mut log: Log, text: str) {
+    log.written.push(redact(text))
+}
+
+pub fn Log.lines(log: Log) -> [str] from { log } {
+    log.written[..]
+}

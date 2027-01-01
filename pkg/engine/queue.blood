@@ -1,0 +1,149 @@
+namespace bd.engine
+
+/// How many downloads may run at once. Forced downloads are in addition to these.
+pub struct Limits {
+    /// In total. 0 lets nothing start.
+    pub total: u64
+    /// For each host that has no limit of its own in [[Limits.hosts]].
+    pub per_host: Option<u64> = .None
+    /// Limits of single hosts, by name in lower case, as [[bd.model.Link.host]] gives it.
+    pub hosts: Map<str, u64>
+}
+
+/// Only a limit on the total.
+pub fn Limits.at_once(total: u64) -> Limits {
+    Limits { total, hosts: Map.new() }
+}
+
+/// The limit for this host, if it has one.
+pub fn Limits.for_host(limits: Limits, host: str) -> Option<u64> {
+    match limits.hosts.lookup(host) {
+        .Some(max) => .Some(max),
+        .None => limits.per_host,
+    }
+}
+
+/// Which waiting downloads start now, in the order in which they start: by priority, and then
+/// in the order of `list`. Disabled ones are passed over. What is running is what `list` says
+/// is running; those in `forced` take up no place, neither in total nor for their host.
+pub fn next_to_run(list: [bd.model.Download], limits: Limits, forced: Set<bd.model.DownloadId>) -> Vec<bd.model.DownloadId> {
+    let active: u64 = 0
+    let busy: Map<str, u64> = Map.new()
+    for d in list {
+        if d.state.phase == .Running && !forced.contains(d.id) {
+            active += 1
+            if d.link.host() is .Some(host) {
+                let n = busy.lookup(host) ?? 0
+                busy.insert(host.clone(), n + 1)
+            }
+        }
+    }
+    let starts: Vec<bd.model.DownloadId> = []
+    let priorities: [bd.model.Priority; 3] = [.High, .Normal, .Low]
+    for priority in priorities {
+        for d in list {
+            if active >= limits.total {
+                return starts
+            }
+            if d.priority != priority || d.state.phase != .Waiting || d.state.disabled {
+                continue
+            }
+            if d.link.host() is .Some(host) {
+                let n = busy.lookup(host) ?? 0
+                if limits.for_host(host) is .Some(max) {
+                    if n >= max {
+                        continue
+                    }
+                }
+                busy.insert(host.clone(), n + 1)
+            }
+            active += 1
+            starts.push(d.id)
+        }
+    }
+    starts
+}
+
+/// The download list with its limits. It starts downloads by changing their state to running,
+/// and returns their ids so that the caller can do the transfers.
+pub struct Queue {
+    /// Call [[Queue.fill]] after changing them. Lowering a limit stops nothing that runs.
+    pub limits: Limits
+    priv list: Vec<bd.model.Download>
+    /// The running downloads that the user forced.
+    priv forced: Set<bd.model.DownloadId>
+}
+
+/// An empty list.
+pub fn Queue.new(move limits: Limits) -> Queue {
+    Queue { limits, list: [], forced: Set.new() }
+}
+
+/// The downloads, in the order of the list.
+pub fn Queue.downloads(q: Queue) -> [bd.model.Download] {
+    q.list.view_of()
+}
+
+/// The download with this id.
+pub fn Queue.get(q: Queue, id: bd.model.DownloadId) -> view bd.model.Download fails { NotFound } {
+    let i = q.position(id)?
+    q.list[i]
+}
+
+/// Puts a download at the end of the list. It starts at the next [[Queue.fill]] that has a
+/// place for it. The id must not be in the list already.
+pub fn Queue.add(mut q: Queue, move d: bd.model.Download) {
+    q.list.push(move d)
+}
+
+/// Starts what may start now, and returns what it started, in that order.
+pub fn Queue.fill(mut q: Queue) -> Vec<bd.model.DownloadId> {
+    let started: Vec<bd.model.DownloadId> = []
+    for id in next_to_run(q.list.view_of(), q.limits, q.forced) {
+        for i in 0..q.list.len() {
+            if q.list[i].id == id {
+                let ran: Option<()> = try q.list[i].apply(.Run)
+                if ran.is_some() {
+                    started.push(id)
+                }
+            }
+        }
+    }
+    started
+}
+
+/// Applies an event to one download, such as that it finished or failed, and then fills the
+/// places that are free. Returns what that started. A refused event changes nothing.
+pub fn Queue.apply(mut q: Queue, id: bd.model.DownloadId, event: bd.model.Event) -> Vec<bd.model.DownloadId> fails { NotFound, bd.model.Refused } {
+    let i = q.position(id)?
+    q.list[i].apply(event)?
+    if q.list[i].state.phase != .Running {
+        let _ = q.forced.remove(id)
+    }
+    q.fill()
+}
+
+/// Starts a waiting download at once, whatever the limits say. It takes up no place while it
+/// runs. Refused unless it is waiting and not disabled.
+pub fn Queue.force(mut q: Queue, id: bd.model.DownloadId) fails { NotFound, bd.model.Refused } {
+    let i = q.position(id)?
+    q.list[i].apply(.Run)?
+    let _ = q.forced.insert(id)
+}
+
+/// Moves a download to the top of the list. The others keep their order.
+pub fn Queue.move_to_top(mut q: Queue, id: bd.model.DownloadId) fails { NotFound } {
+    let at = q.position(id)?
+    for i in 0..at {
+        q.list.swap(i, at)
+    }
+}
+
+fn Queue.position(q: Queue, id: bd.model.DownloadId) -> u64 fails { NotFound } {
+    for i in 0..q.list.len() {
+        if q.list[i].id == id {
+            return i
+        }
+    }
+    fail NotFound {}
+}

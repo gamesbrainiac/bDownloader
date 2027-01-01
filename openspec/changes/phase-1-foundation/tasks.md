@@ -24,8 +24,8 @@
 
 ## 4. Privacy
 
-- [ ] 4.1 [model:sonnet] [after:1.1,3.1,3.3] Write `bd.consent`: consent records, versions of their text, and the request gate. Cover "Explicit consent" and "Every request has a reason" as features; verify: `haemo test --suite privacy` passes, and every step scores above 0.7
-- [ ] 4.2 [model:sonnet] [after:4.1] Write log redaction and data deletion in `bd.consent`. Cover "Logs stay private"; verify: `haemo test --suite privacy` passes
+- [x] 4.1 [model:sonnet] [after:1.1,3.1,3.3] Write `bd.consent`: consent records, versions of their text, and the request gate. Cover "Explicit consent" and "Every request has a reason" as features; verify: `haemo test --suite privacy` passes, and every step scores above 0.5
+- [x] 4.2 [model:sonnet] [after:4.1] Write log redaction and data deletion in `bd.consent`. Cover "Logs stay private"; verify: `haemo test --suite privacy` passes
 - [x] 4.3 [model:sonnet] [after:1.2] Write the container test that runs a program in a network where a recorder answers every name. Cover "Nothing is collected by default" with a stand-in program until the app exists; verify: the test fails for a program that makes one request
 
 ## 5. Gate

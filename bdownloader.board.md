@@ -251,12 +251,11 @@ Log:
 - 2027-01-01T13:35:42Z haiku-2: done
 
 ### P1F-401 Write `bd.consent`: consent records, versions of their text, and the request…
-status: doing
+status: done
 agent: sonnet-6
-lease: 2027-01-01T14:34:04Z
 depends: P1F-101, P1F-301, P1F-303
 group: phase-1-foundation
-updated: 2027-01-01T13:49:04Z
+updated: 2027-01-01T13:53:32Z
 x-model: sonnet
 x-openspec: phase-1-foundation#4.1
 
@@ -268,17 +267,24 @@ Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 - 2027-01-01T13:48:05Z sonnet-6: claimed
 - 2027-01-01T13:49:04Z sonnet-6: claimed
+- 2027-01-01T13:53:32Z sonnet-6: done
 
 ### P1F-402 Write log redaction and data deletion in `bd.consent`
-status: ready
+status: done
+agent: sonnet-6
 depends: P1F-401
 group: phase-1-foundation
+updated: 2027-01-01T13:53:32Z
 x-model: sonnet
 x-openspec: phase-1-foundation#4.2
 
 Write log redaction and data deletion in `bd.consent`. Cover "Logs stay private"
 
 verify: `haemo test --suite privacy` passes
+
+Log:
+- 2027-01-01T13:53:32Z sonnet-6: claimed
+- 2027-01-01T13:53:32Z sonnet-6: done
 
 ### P1F-403 Write the container test that runs a program in a network where a recorder…
 status: done
@@ -363,12 +369,11 @@ Log:
 - 2027-01-01T13:52:18Z sonnet-2: done
 
 ### P2E-104 Define the `Transfer` service, its errors, and a scripted fake layer for…
-status: doing
+status: done
 agent: opus-1
-lease: 2027-01-01T14:37:00Z
 depends: P2E-101, P2E-102
 group: phase-2-engine
-updated: 2027-01-01T13:52:00Z
+updated: 2027-01-01T13:57:21Z
 x-model: opus
 x-openspec: phase-2-engine#1.4
 
@@ -378,6 +383,7 @@ verify: a test streams, cancels and fails through the fake
 
 Log:
 - 2027-01-01T13:52:00Z opus-1: claimed
+- 2027-01-01T13:57:21Z opus-1: done
 
 ### P2E-201 Write the download state machine for one connection
 status: ready
@@ -424,12 +430,11 @@ Add retries and waits. Cover "Retries"
 verify: those scenarios pass with a fixed clock
 
 ### P2E-205 Choose file names in their own module
-status: doing
+status: done
 agent: sonnet-3
-lease: 2027-01-01T14:36:58Z
 depends: P2E-101
 group: phase-2-engine
-updated: 2027-01-01T13:51:58Z
+updated: 2027-01-01T13:55:45Z
 x-model: sonnet
 x-openspec: phase-2-engine#2.5
 
@@ -439,6 +444,8 @@ verify: those scenarios pass, and a property test shows that no name leaves the 
 
 Log:
 - 2027-01-01T13:51:58Z sonnet-3: claimed
+- 2027-01-01T13:53:48Z sonnet-3: heartbeat
+- 2027-01-01T13:55:45Z sonnet-3: done
 
 ### P2E-206 Check checksums
 status: ready
@@ -485,12 +492,11 @@ Route between the backends. Cover "Backend choice"
 verify: those scenarios pass, and a container test confirms each against real servers
 
 ### P2E-401 Choose what runs next
-status: doing
+status: done
 agent: sonnet-4
-lease: 2027-01-01T14:37:02Z
 depends: P2E-101, P2E-102
 group: phase-2-engine
-updated: 2027-01-01T13:52:02Z
+updated: 2027-01-01T13:53:44Z
 x-model: sonnet
 x-openspec: phase-2-engine#4.1
 
@@ -500,6 +506,7 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T13:52:02Z sonnet-4: claimed
+- 2027-01-01T13:53:44Z sonnet-4: done
 
 ### P2E-402 Add control of downloads, packages and the queue
 status: ready
@@ -524,12 +531,11 @@ Write the shared speed limiter. Cover "Speed limit"
 verify: those scenarios pass with a fixed clock
 
 ### P2E-501 Write versioned files with a previous copy
-status: doing
+status: done
 agent: sonnet-5
-lease: 2027-01-01T14:36:57Z
 depends: P2E-101, P2E-102
 group: phase-2-engine
-updated: 2027-01-01T13:51:57Z
+updated: 2027-01-01T13:57:30Z
 x-model: sonnet
 x-openspec: phase-2-engine#5.1
 
@@ -539,6 +545,8 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T13:51:57Z sonnet-5: claimed
+- 2027-01-01T13:56:17Z sonnet-5: heartbeat
+- 2027-01-01T13:57:30Z sonnet-5: done
 
 ### P2E-502 Add the lock and hand-over to a running app
 status: ready
@@ -1215,14 +1223,18 @@ verify: every command in it runs in the container
 
 ### P7R-106 Write `scripts/prepare-release`
 status: ready
-depends: P7R-102, P7R-103
+depends: P7R-102, P7R-103, P7R-113
 group: phase-7-release
+updated: 2027-01-01T14:02:56Z
 x-model: sonnet
 x-openspec: phase-7-release#1.6
 
 Write `scripts/prepare-release`. Cover "Released by a person"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:02:56Z architect: dependencies changed to match tasks.md
 
 ### P7R-107 Review the whole app against the privacy and security specs, and list what the…
 status: ready
@@ -1293,10 +1305,10 @@ verify: a release build without that record has no TorBox plugin, and a test bui
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
 status: doing
 agent: opus-3
-lease: 2027-01-01T14:37:01Z
+lease: 2027-01-01T14:47:13Z
 depends: P1F-203
 group: phase-6-desktop-app
-updated: 2027-01-01T13:52:01Z
+updated: 2027-01-01T14:02:13Z
 x-model: opus
 x-openspec: phase-6-desktop-app#3.3
 
@@ -1306,4 +1318,48 @@ verify: those scenarios pass in a container on Weston, and the patch applies cle
 
 Log:
 - 2027-01-01T13:52:01Z opus-3: claimed
+- 2027-01-01T13:58:37Z opus-3: heartbeat
+- 2027-01-01T14:02:13Z opus-3: heartbeat
+
+### P7R-110 Write the website in `site/`
+status: ready
+group: phase-7-release
+x-model: opus
+x-openspec: phase-7-release#1.10
+
+Write the website in `site/`. Cover "Feature showcase", "Private website" and "Usable by everyone" with Node tests in a real browser
+
+verify: those scenarios pass
+
+### P7R-111 Write the packaging scripts for every installer in `packaging/` with a…
+status: ready
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.11
+
+Write the packaging scripts for every installer in `packaging/` with a stand-in program, `installers.yml` and `pages.yml`, and extend `tools/workflows.mjs` to check them. Cover "Installers are not published by CI"
+
+verify: that scenario passes, and the `.deb`, `.rpm` and AppImage of the stand-in install, start and go away in empty containers
+
+### P7R-112 Try Windows on a GitHub runner: build and unit test every package, and open a…
+status: ready
+depends: P7R-111, P2E-302
+group: phase-7-release
+x-model: opus
+x-openspec: phase-7-release#1.12
+
+Try Windows on a GitHub runner: build and unit test every package, and open a window. Record what each part needs in `docs/findings/windows.md`
+
+verify: every claim links to a run
+
+### P7R-113 Write the Windows versions of the parts that need one, and build the…
+status: ready
+depends: P7R-112, P6DA-402
+group: phase-7-release
+x-model: opus
+x-openspec: phase-7-release#1.13
+
+Write the Windows versions of the parts that need one, and build the experimental installer. Cover "Experimental platform"
+
+verify: that scenario passes, and the installed app downloads a file on the runner
 

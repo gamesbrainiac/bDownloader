@@ -18,6 +18,10 @@ Read `openspec/config.yaml` first. It has the owner's decisions and the workspac
 - **Never weaken a check** to get it to pass: no lower limits, skips, wider lists or removed scenarios.
   Fix the code or report the blocker.
 - **Never reword a step until Jev likes it.** Change the code, or make the step say what is checked.
+- **A step does what it says, all of it, and nothing else.** A Given sets up and checks that state, a When
+  does one thing the user or the world does, and a Then checks every part of its sentence. Do not prepare the
+  next step's comparison in a When. Write this for a reader who sees only the step, its function and the
+  helpers it calls: Jev is such a reader. No comment or name only to raise a score.
 - **Do not guess Blood.** Follow `.claude/skills/blood`, and use `blood guide`, `blood show --docs`
   and `blood map --sig`. Finish with `blood check` and `blood lint`.
 - **Never copy or read JDownloader's source code.** It is GPL, and this project is MIT.

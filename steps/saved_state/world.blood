@@ -1,10 +1,20 @@
 namespace acceptance.steps.saved_state
 
-/// The state shared by the steps of the saved_state suite. Empty until the first scenario needs it.
+/// The state shared by the steps of the saved_state suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    /// The list that the app holds before it closes, is killed, or saves again.
+    pub list: bd.store.List
+    /// What a start of the app read.
+    pub loaded: Option<bd.store.Loaded>
+    /// Why a start of the app refused the state.
+    pub refusal: Option<bd.store.Newer>
+    /// The texts of the damaged or newer files.
+    pub written: Vec<str>
+    /// One folder for each moment that the app was killed at.
+    pub killed: Vec<str>
+}
 
 pub fn World.new() -> World {
-    World {}
+    World { list: bd.store.List.new(), loaded: .None, refusal: .None, written: [], killed: [] }
 }

@@ -1,10 +1,11 @@
 namespace acceptance.steps.transfers
 
-/// The state shared by the steps of the transfers suite. Empty until the first scenario needs it.
+/// The state shared by the steps of the transfers suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub names: NamesWorld
+}
 
 pub fn World.new() -> World {
-    World {}
+    World { names: NamesWorld.new() }
 }

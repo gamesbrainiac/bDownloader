@@ -1,10 +1,79 @@
 namespace acceptance.steps.queue
 
-/// The state shared by the steps of the queue suite. Empty until the first scenario needs it.
+/// The state shared by the steps of the queue suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub queue: bd.engine.Queue
+    /// The download that the scenario is about.
+    pub subject: Option<bd.model.DownloadId>
+    /// How many downloads were added, which gives each its id.
+    pub added: u64
+}
 
 pub fn World.new() -> World {
-    World {}
+    World {
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(10)),
+        subject: .None,
+        added: 0,
+    }
+}
+
+/// Puts a new waiting download at the end of the list, without starting it.
+pub fn World.add(mut w: World, host: str, priority: bd.model.Priority) -> bd.model.DownloadId {
+    w.added += 1
+    let id = bd.model.DownloadId { n: w.added }
+    let d = bd.model.Download.new(id, bd.model.Link { url: "https://$host/file-${w.added}", source: .User })
+    d.priority = priority
+    w.queue.add(move d)
+    id
+}
+
+/// The ids of the downloads in this phase, in the order of the list.
+pub fn World.ids_in(w: World, phase: bd.model.Phase) -> Vec<bd.model.DownloadId> {
+    let ids: Vec<bd.model.DownloadId> = []
+    for d in w.queue.downloads() {
+        if d.state.phase == phase {
+            ids.push(d.id)
+        }
+    }
+    ids
+}
+
+/// How many downloads from this host are running.
+pub fn World.running_from(w: World, host: str) -> u64 {
+    let n: u64 = 0
+    for d in w.queue.downloads() {
+        if d.state.phase == .Running && (d.link.host() ?? "") == host {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Limits the queue to `running` downloads at once, fills those places with new downloads, and
+/// then puts `waiting` more at the end of the list.
+pub fn World.run_and_queue(mut w: World, running: u64, waiting: u64) {
+    w.queue.limits = bd.engine.Limits.at_once(running)
+    for _ in 0..running {
+        w.add("files.test", .Normal)
+    }
+    w.queue.fill()
+    for _ in 0..waiting {
+        w.add("files.test", .Normal)
+    }
+}
+
+/// Ends the first running download of the list as finished, which frees its place.
+pub fn World.finish_one(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let running = w.ids_in(.Running)
+    haemo.is_false("nothing is running", running.is_empty())?
+    let ended = running.get(0)?
+    w.queue.apply(ended, .Finish { checked: false })?
+    haemo.is_true("it has finished", w.queue.get(ended)?.state.phase == (bd.model.Phase.Finished { checked: false }))?
+}
+
+/// The waiting downloads in the order in which the queue would start them, given places for all.
+pub fn World.start_order(w: World) -> Vec<bd.model.DownloadId> {
+    let list = w.queue.downloads()
+    bd.engine.next_to_run(list, bd.engine.Limits.at_once(list.len()), Set.new())
 }

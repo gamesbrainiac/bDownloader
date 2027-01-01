@@ -53,6 +53,11 @@ Each outbound request SHALL be tied to a link the user added, an account the use
 - **WHEN** the app tries to send it
 - **THEN** it is refused before any connection is opened
 
+#### Scenario: Reason that does not fit the address
+- **GIVEN** a link that the user added
+- **WHEN** the app gives it as the reason for a request to another host
+- **THEN** it is refused before any connection is opened
+
 #### Scenario: No identifying headers
 - **WHEN** the app requests a link
 - **THEN** the request has no device name, user name or installation ID
@@ -65,5 +70,6 @@ Logs SHALL stay on the device, and SHALL NOT contain passwords, tokens or the qu
 - **THEN** the log has `https://files.test/a.zip` and not `abc`
 
 #### Scenario: Delete everything
+- **GIVEN** app data and downloaded files on disk, one of them inside the data folder
 - **WHEN** the user chooses to delete all app data
 - **THEN** settings, history, logs, accounts and consents are removed, and downloaded files are kept

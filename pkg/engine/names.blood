@@ -1,0 +1,274 @@
+/// File names for downloads. The names come from servers, which may be hostile, so every name
+/// that leaves this module is a single component of a folder.
+namespace bd.engine
+
+/// The most bytes a name may have. File systems allow 255, and `.part` is added while the file is
+/// downloaded.
+pub const MAX_NAME_BYTES: u64 = 250
+
+/// The name of a file when nobody suggests a usable one.
+pub const FALLBACK_NAME: str = "download"
+
+/// An extension longer than this many bytes is not kept when a name is shortened.
+const MAX_EXTENSION_BYTES: u64 = 32
+
+/// What to do when the folder already has a file of the name.
+@derive(Copy, Eq)
+pub enum IfTaken {
+    /// Save next to it, with a number in the name.
+    Number
+    /// The user chose to replace it.
+    Replace
+    /// The user chose not to download it.
+    Skip
+}
+
+/// Where a finished download goes.
+@derive(Eq)
+pub enum Placement {
+    Save { name: str }
+    Skip
+}
+
+/// The name to use: from the `Content-Disposition` header, else the one suggested with the link,
+/// else the last part of the address. It is made safe as by [[safe_name]].
+pub fn choose_name(header: Option<str>, link_name: Option<str>, url: str) -> str {
+    if header is .Some(value) {
+        if name_from_header(value) is .Some(name) {
+            if clean(name) is .Some(safe) { return safe.clone() }
+        }
+    }
+    if link_name is .Some(name) {
+        if clean(name) is .Some(safe) { return safe.clone() }
+    }
+    if name_from_url(url) is .Some(name) {
+        if clean(name) is .Some(safe) { return safe.clone() }
+    }
+    FALLBACK_NAME.clone()
+}
+
+/// The name in the value of a `Content-Disposition` header, decoded but not yet safe.
+/// `filename*` (UTF-8 or ISO-8859-1) wins over `filename`.
+pub fn name_from_header(value: str) -> Option<str> {
+    let plain: Option<str> = .None
+    for part in parameters(value) {
+        let equals = part.find("=") catch { NotFound {} => continue }
+        let key = std.text.ascii_lower_str(part[0..equals].trim())
+        let text = part[equals + 1..part.len()].trim()
+        if key == "filename*" {
+            if extended_value(unquote(text)) is .Some(name) { return .Some(name.clone()) }
+        } else if key == "filename" && plain.is_none() {
+            plain = .Some(unquote(text))
+        }
+    }
+    plain
+}
+
+/// The parts of a header value between semicolons. A semicolon in quotes does not split.
+fn parameters(value: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    let quoted = false
+    let escaped = false
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if escaped {
+            escaped = false
+        } else if quoted && b == '\\' {
+            escaped = true
+        } else if b == '"' {
+            quoted = !quoted
+        } else if b == ';' && !quoted {
+            parts.push(value[start..i].clone())
+            start = i + 1
+        }
+    }
+    parts.push(value[start..value.len()].clone())
+    parts
+}
+
+/// The text without its quotes. Only `\"` and `\\` are escapes: other backslashes are kept, since
+/// some servers send Windows paths.
+fn unquote(text: str) -> str {
+    if !text.starts_with("\"") { return text.clone() }
+    let out = ""
+    let start: u64 = 1
+    let i: u64 = 1
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '"' { break }
+        if b == '\\' && i + 1 < text.len() && (text.byte(i + 1) == '"' || text.byte(i + 1) == '\\') {
+            out.push(text[start..i])
+            start = i + 1
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    out.push(text[start..i])
+    out
+}
+
+/// An RFC 5987 value, `charset'language'percent-encoded`.
+fn extended_value(text: str) -> Option<str> {
+    let first = text.find("'") catch { NotFound {} => return .None }
+    let second = text.find_from("'", first + 1) catch { NotFound {} => return .None }
+    let charset = std.text.ascii_lower_str(text[0..first].clone())
+    let encoded = std.bytes.of_str(text[second + 1..text.len()])
+    let bytes = std.enc.percent_decode_bytes(encoded) catch { std.Malformed { .. } => return .None }
+    if charset == "utf-8" {
+        let name = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return .None }
+        .Some(name)
+    } else if charset == "iso-8859-1" {
+        let name = ""
+        for b in bytes { std.text.push_scalar(mut name, b.to_u32()) }
+        .Some(name)
+    } else {
+        .None
+    }
+}
+
+/// The last part of the address's path, decoded.
+fn name_from_url(url: str) -> Option<str> {
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    let name = ""
+    std.enc.push_percent_decode_lossy(mut name, last_component(parsed.path))
+    .Some(name)
+}
+
+/// What follows the last `/` or `\`.
+fn last_component(path: str) -> str {
+    let start: u64 = 0
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == '/' || b == '\\' { start = i + 1 }
+    }
+    path[start..path.len()].clone()
+}
+
+/// A single file name made from a suggested one, which is already decoded. It has no path, no
+/// control or direction characters and none that other systems refuse, it is not `.`, `..`,
+/// hidden or a device name, and it has at most [[MAX_NAME_BYTES]] bytes.
+pub fn safe_name(suggested: str) -> str {
+    clean(suggested) ?? FALLBACK_NAME.clone()
+}
+
+/// [[safe_name]], or `.None` if nothing of the suggestion is left.
+fn clean(suggested: str) -> Option<str> {
+    let kept = ""
+    for c in last_component(suggested).chars() {
+        let u: u32 = c
+        if is_unseen(u) { continue }
+        if u == '<' || u == '>' || u == ':' || u == '"' || u == '|' || u == '?' || u == '*' {
+            kept.push("_")
+        } else {
+            std.text.push_char(mut kept, c)
+        }
+    }
+    // Dots at the start hide a file. Dots and spaces at the end are lost on Windows file systems.
+    let name = trim_dots_and_spaces(kept)
+    if name.is_empty() { return .None }
+    let usable = if is_device_name(name) { "_$name" } else { name.clone() }
+    .Some(numbered(usable, 1))
+}
+
+/// Control characters, and those that hide or reorder the text around them.
+fn is_unseen(u: u32) -> bool {
+    u < 32
+        || (u >= 127 && u < 160)
+        || u == 0x061C
+        || u == 0x200B
+        || u == 0x200E
+        || u == 0x200F
+        || (u >= 0x2028 && u <= 0x202E)
+        || (u >= 0x2066 && u <= 0x2069)
+        || u == 0xFEFF
+}
+
+fn trim_dots_and_spaces(name: str) -> str {
+    let from: u64 = 0
+    let to = name.len()
+    while from < to && (name.byte(from) == '.' || name.byte(from) == ' ') { from += 1 }
+    while to > from && (name.byte(to - 1) == '.' || name.byte(to - 1) == ' ') { to -= 1 }
+    name[from..to].clone()
+}
+
+/// Whether Windows would open a device instead of a file, whatever the extension.
+fn is_device_name(name: str) -> bool {
+    let dot = name.find(".") catch { NotFound {} => name.len() }
+    let stem = std.text.ascii_lower_str(name[0..dot].trim())
+    match stem {
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" => true,
+        _ => {
+            if !(stem.starts_with("com") || stem.starts_with("lpt")) { return false }
+            match stem[3..stem.len()] {
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³" => true,
+                _ => false,
+            }
+        },
+    }
+}
+
+/// Where the extension starts, or the length of the name if it has none. `.tar.gz` and the like
+/// count as one.
+fn extension_start(name: str) -> u64 {
+    let dot = name.len()
+    for i in 1..name.len() {
+        if name.byte(i) == '.' { dot = i }
+    }
+    if name.len() - dot > MAX_EXTENSION_BYTES { return name.len() }
+    if dot > 4 && dot < name.len() {
+        if std.text.ascii_lower_str(name[0..dot].clone()).ends_with(".tar") { return dot - 4 }
+    }
+    dot
+}
+
+/// The name with ` (n)` before its extension if `n` is above 1, shortened to fit in
+/// [[MAX_NAME_BYTES]] without cutting a character or losing the extension.
+fn numbered(name: str, n: u64) -> str {
+    let mark = if n > 1 { " ($n)" } else { "" }
+    let split = extension_start(name)
+    let extension = name[split..name.len()].clone()
+    let room = MAX_NAME_BYTES - extension.len() - mark.len()
+    let end = if split > room { name.floor_char_boundary(room) } else { split }
+    let out = name[0..end].clone()
+    out.push(mark)
+    out.push(extension)
+    out
+}
+
+/// The path of the file `name` in `folder`. The name has to come from this module.
+pub fn path_in(folder: str, name: str) -> str {
+    std.path.join(folder, name)
+}
+
+/// Decides where a file goes without replacing another one unless the user chose that. `exists`
+/// says whether anything is at a path. A name whose `.part` file is there belongs to another
+/// download, so it is never used.
+pub fn place(
+    folder: str,
+    wanted: str,
+    choice: IfTaken,
+    exists: |str| -> bool fails E,
+) -> Placement fails E {
+    let name = safe_name(wanted)
+    let path = path_in(folder, name)
+    let finished = exists(path)?
+    let started = exists("$path.part")?
+    match choice {
+        .Replace => {
+            if !started { return .Save { name } }
+        },
+        .Skip => {
+            if finished { return .Skip }
+        },
+        .Number => {},
+    }
+    if !finished && !started { return .Save { name } }
+    loop (n: u64 = 2) {
+        let next = numbered(name, n)
+        let candidate = path_in(folder, next)
+        if !exists(candidate)? && !exists("$candidate.part")? { break .Save { name: next.clone() } }
+        continue(n + 1)
+    }
+}

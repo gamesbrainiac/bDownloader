@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Archives
-Each release SHALL have an archive for each platform, with checksums and the licences of everything in it.
+Each release SHALL have an archive or installer for each platform, with checksums and the licences of everything in it.
 
 #### Scenario: Runs on an empty system
 - **GIVEN** a Linux container with only the documented requirements
@@ -20,6 +20,22 @@ Each release SHALL have an archive for each platform, with checksums and the lic
 - **GIVEN** a libcurl version with a known serious security problem
 - **WHEN** a release is prepared
 - **THEN** it is refused, and the problem is named
+
+### Requirement: Installers
+Each release SHALL have an installer for macOS, Linux and Windows that installs, starts and removes the app with the platform's own tools.
+
+#### Scenario: Linux package
+- **GIVEN** an empty container of a supported distribution
+- **WHEN** the `.deb` or `.rpm` is installed and removed again
+- **THEN** the app starts after the first step, and nothing of it but the user's own files is left after the second
+
+#### Scenario: Experimental platform
+- **WHEN** the Windows installer is built
+- **THEN** its file name and the app's window title say that it is experimental
+
+#### Scenario: Installers are not published by CI
+- **WHEN** the installer workflow's settings are checked
+- **THEN** it runs only for a release tag or by hand, and has no right to write to the repository
 
 ### Requirement: Update check by choice
 The app SHALL look for a new version only if the user agreed, and SHALL never install one by itself.
