@@ -82,6 +82,10 @@ function haemoTest() {
   run('haemo', ['test', '--locked']);
 }
 
+// The changes whose phase is closed: trace fails for any of their scenarios that has no test. The
+// gate task of each phase adds its change here.
+const STRICT = ['phase-1-foundation'];
+
 const CHECKS = [
   { name: 'toolchain', run: toolchain },
   // Keep this before every check that builds or runs Blood code (check, lint, tests, haemo).
@@ -95,7 +99,7 @@ const CHECKS = [
   { name: 'tool tests', run: toolTests },
   command('haemo check', 'haemo', 'check'),
   { name: 'haemo test', run: haemoTest },
-  command('trace', 'node', 'tools/trace.mjs'),
+  command('trace', 'node', 'tools/trace.mjs', ...STRICT.flatMap((change) => ['--strict', change])),
   command('conformance', 'scripts/conformance', '--offline'),
   command('workflows', 'node', 'tools/workflows.mjs'),
   command('image pins', 'node', 'tools/image.mjs'),

@@ -1,8 +1,23 @@
 #!/bin/sh
-# Runs every check in the pinned image before anything leaves this machine.
+# Runs every check in the pinned image before anything leaves this machine, and the container
+# privacy test, which needs Docker on the host and so cannot run inside that image. The two do not
+# depend on each other, so they run at the same time. The privacy result is shown after verify's.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 # Git's variables would point verify's own Git calls at this repository.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
-exec ./scripts/verify --docker </dev/null
+
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+./scripts/privacy-test </dev/null >"$log" 2>&1 &
+privacy_pid=$!
+verify=0
+./scripts/verify --docker </dev/null || verify=$?
+privacy=0
+wait "$privacy_pid" || privacy=$?
+
+echo "==> privacy test"
+cat "$log"
+[ "$verify" = 0 ] || { echo "pre-push: scripts/verify --docker failed (exit $verify)" >&2; exit "$verify"; }
+[ "$privacy" = 0 ] || { echo "pre-push: scripts/privacy-test failed (exit $privacy)" >&2; exit "$privacy"; }

@@ -20,6 +20,8 @@ agents:
   sonnet-8: { model: sonnet, role: features }
   sonnet-9: { model: sonnet, role: features }
   sonnet-10: { model: sonnet, role: features }
+  opus-5: { model: opus, role: website }
+  opus-4: { model: opus, role: hard parts }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -305,15 +307,21 @@ Log:
 - 2027-01-01T13:49:12Z sonnet-7: done
 
 ### P1F-501 Add every check to `scripts/verify`, join the findings in `docs/findings.md`…
-status: ready
+status: done
+agent: sonnet-1
 depends: P1F-201, P1F-202, P1F-203, P1F-204, P1F-304, P1F-305, P1F-306, P1F-402, P1F-403
 group: phase-1-foundation
+updated: 2027-01-01T14:08:39Z
 x-model: sonnet
 x-openspec: phase-1-foundation#5.1
 
 Add every check to `scripts/verify`, join the findings in `docs/findings.md`, and write AGENTS.md and CONTRIBUTING.md
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T14:05:11Z sonnet-1: claimed
+- 2027-01-01T14:08:39Z sonnet-1: done
 
 ### P2E-101 Define links, packages, download states and their allowed changes in `pkg/model`
 status: done
@@ -386,15 +394,21 @@ Log:
 - 2027-01-01T13:57:21Z opus-1: done
 
 ### P2E-201 Write the download state machine for one connection
-status: ready
+status: doing
+agent: opus-1
+lease: 2027-01-01T14:50:06Z
 depends: P2E-104
 group: phase-2-engine
+updated: 2027-01-01T14:05:06Z
 x-model: opus
 x-openspec: phase-2-engine#2.1
 
 Write the download state machine for one connection. Cover "Correct files"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:05:06Z opus-1: claimed
 
 ### P2E-202 Plan segments and split them while running
 status: ready
@@ -459,9 +473,12 @@ Check checksums (MD5, SHA-1, SHA-256) as a stream. Cover "Checksums"
 verify: those scenarios pass
 
 ### P2E-301 Write the native layer over `http.Client.Reactor` and `tls.awslc`
-status: ready
+status: doing
+agent: opus-4
+lease: 2027-01-01T14:50:18Z
 depends: P2E-103, P2E-104
 group: phase-2-engine
+updated: 2027-01-01T14:05:18Z
 x-model: opus
 x-openspec: phase-2-engine#3.1
 
@@ -469,16 +486,25 @@ Write the native layer over `http.Client.Reactor` and `tls.awslc`
 
 verify: container tests download from the TLS 1.3 port with 4 connections
 
+Log:
+- 2027-01-01T14:05:18Z opus-4: claimed
+
 ### P2E-302 Write `bd.curl` and its layer, from the phase 1 spike
-status: ready
+status: doing
+agent: opus-2
+lease: 2027-01-01T14:50:11Z
 depends: P2E-103, P2E-104
 group: phase-2-engine
+updated: 2027-01-01T14:05:11Z
 x-model: opus
 x-openspec: phase-2-engine#3.2
 
 Write `bd.curl` and its layer, from the phase 1 spike
 
 verify: container tests pass for TLS 1.2, HTTP proxy and SOCKS5, under AddressSanitizer
+
+Log:
+- 2027-01-01T14:05:11Z opus-2: claimed
 
 ### P2E-303 Route between the backends
 status: ready
@@ -509,9 +535,12 @@ Log:
 - 2027-01-01T13:53:44Z sonnet-4: done
 
 ### P2E-402 Add control of downloads, packages and the queue
-status: ready
+status: doing
+agent: sonnet-4
+lease: 2027-01-01T14:50:06Z
 depends: P2E-401
 group: phase-2-engine
+updated: 2027-01-01T14:05:06Z
 x-model: sonnet
 x-openspec: phase-2-engine#4.2
 
@@ -519,16 +548,25 @@ Add control of downloads, packages and the queue. Cover "Control"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:05:06Z sonnet-4: claimed
+
 ### P2E-403 Write the shared speed limiter
-status: ready
+status: doing
+agent: sonnet-6
+lease: 2027-01-01T14:50:05Z
 depends: P2E-104
 group: phase-2-engine
+updated: 2027-01-01T14:05:05Z
 x-model: sonnet
 x-openspec: phase-2-engine#4.3
 
 Write the shared speed limiter. Cover "Speed limit"
 
 verify: those scenarios pass with a fixed clock
+
+Log:
+- 2027-01-01T14:05:05Z sonnet-6: claimed
 
 ### P2E-501 Write versioned files with a previous copy
 status: done
@@ -1281,15 +1319,21 @@ Run the benchmark in full, check the numbers for unfair setups, and write `docs/
 verify: a second full run gives medians within 10%, or the report says which do not
 
 ### P2E-503 Define the settings in `bd.model` with first values and allowed ranges, and…
-status: ready
+status: doing
+agent: sonnet-5
+lease: 2027-01-01T14:50:11Z
 depends: P2E-501
 group: phase-2-engine
+updated: 2027-01-01T14:05:11Z
 x-model: sonnet
 x-openspec: phase-2-engine#5.3
 
 Define the settings in `bd.model` with first values and allowed ranges, and save them in `bd.store`. Cover "Settings after a restart"
 
 verify: that scenario passes, and a unit test shows that clipboard watching, the watch folder and every consent are off at first
+
+Log:
+- 2027-01-01T14:05:11Z sonnet-5: claimed
 
 ### P4AP-505 Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md`…
 status: ready
@@ -1305,10 +1349,10 @@ verify: a release build without that record has no TorBox plugin, and a test bui
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
 status: doing
 agent: opus-3
-lease: 2027-01-01T14:47:13Z
+lease: 2027-01-01T14:52:32Z
 depends: P1F-203
 group: phase-6-desktop-app
-updated: 2027-01-01T14:02:13Z
+updated: 2027-01-01T14:07:32Z
 x-model: opus
 x-openspec: phase-6-desktop-app#3.3
 
@@ -1320,10 +1364,14 @@ Log:
 - 2027-01-01T13:52:01Z opus-3: claimed
 - 2027-01-01T13:58:37Z opus-3: heartbeat
 - 2027-01-01T14:02:13Z opus-3: heartbeat
+- 2027-01-01T14:07:32Z opus-3: heartbeat
 
 ### P7R-110 Write the website in `site/`
-status: ready
+status: doing
+agent: opus-5
+lease: 2027-01-01T14:50:05Z
 group: phase-7-release
+updated: 2027-01-01T14:05:05Z
 x-model: opus
 x-openspec: phase-7-release#1.10
 
@@ -1331,15 +1379,24 @@ Write the website in `site/`. Cover "Feature showcase", "Private website" and "U
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T14:05:05Z opus-5: claimed
+
 ### P7R-111 Write the packaging scripts for every installer in `packaging/` with a…
-status: ready
+status: doing
+agent: sonnet-7
+lease: 2027-01-01T14:50:06Z
 group: phase-7-release
+updated: 2027-01-01T14:05:06Z
 x-model: sonnet
 x-openspec: phase-7-release#1.11
 
 Write the packaging scripts for every installer in `packaging/` with a stand-in program, `installers.yml` and `pages.yml`, and extend `tools/workflows.mjs` to check them. Cover "Installers are not published by CI"
 
 verify: that scenario passes, and the `.deb`, `.rpm` and AppImage of the stand-in install, start and go away in empty containers
+
+Log:
+- 2027-01-01T14:05:06Z sonnet-7: claimed
 
 ### P7R-112 Try Windows on a GitHub runner: build and unit test every package, and open a…
 status: ready

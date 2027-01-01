@@ -1,0 +1,37 @@
+# Findings
+
+What the spikes found about Blood 0.0.30 and the platforms. All of it was checked on Linux x86-64 only;
+macOS and Linux arm64 were not tried. Each page says how to run it again and what else it did not check.
+
+## TLS fallback ([full](findings/tls.md))
+- Blood's client speaks TLS 1.3 only. A server without it shows up as a handshake alert 70 or a
+  version downgrade, both certain, or as alert 40, which is unclear. Compare the error's `detail`;
+  the error kind alone also covers other failures.
+- All three come before any certificate, so curl cannot be used to hide a certificate that Blood
+  refused. curl must do its own certificate checks, and `bd.curl` needs tests for them.
+- The owner chose to try curl on alert 40 too
+  ([phase 2 design](../openspec/changes/phase-2-engine/design.md)).
+- Downloads need `total_ms: 0`: Blood's client otherwise limits a whole request to 60 s.
+
+## libcurl through FFI ([full](findings/curl.md))
+- A ranged, streamed GET over TLS 1.2 with cancellation works with six C functions and no callbacks
+  into Blood. Drive `curl_multi` from Blood; a blocking handle occupies a pool thread.
+- The loop must check for cancellation itself, and set the proxy even when there is none.
+- For release, the recommendation is a static libcurl against the AWS-LC that `tls.awslc` uses. It
+  has not been built.
+
+## Native UI on Linux ([full](findings/ui.md))
+- `ui` runs in headless tests and in real windows under X11 and Wayland, with a software Vulkan driver.
+- A user needs a display, a Vulkan driver and some system libraries, even for the command line.
+- No screen reader support, and on Linux no file dialogs or notifications.
+- Blood draws no title bar, so some Wayland desktops give the window none. The owner decided that
+  bDownloader draws its own ([phase 6 design](../openspec/changes/phase-6-desktop-app/design.md)).
+
+## Plugin isolation ([full](findings/plugins.md))
+- `caps: []` stops a plugin's normal code from reaching the machine, but a package can widen its own
+  access with `test_caps` or by leaving `caps` out, and `blood test` then runs it. So the manifest
+  check runs before anything that builds or runs Blood code.
+- Nothing inside one process stops an endless loop or survives a trap. Plugins run in a worker process.
+
+## Blood itself
+- `blood fmt` is not implemented, so the format check covers whitespace only.

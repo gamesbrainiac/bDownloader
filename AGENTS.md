@@ -11,6 +11,12 @@ Read `openspec/config.yaml` first. It has the owner's decisions and the workspac
 5. Run the task's `verify` line, and the checks that exist so far.
 6. `boardy done <ID>`. Run `boardy heartbeat <ID>` at least every 20 minutes before that.
 
+## Checks
+
+`scripts/verify --docker` runs every check; `scripts/verify` uses your own tools. `scripts/privacy-test`
+runs on the host, and pre-push runs it with verify. `CONTRIBUTING.md` says how to add a scenario and what
+a Jev score does not show. Verified platform facts are in `docs/findings.md`.
+
 ## Rules
 
 - **Stay in your files.** Other agents work in this checkout at the same time. If you need a file

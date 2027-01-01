@@ -126,6 +126,25 @@ test('[dev-workflow] Docker is not running', (t) => {
   assert.deepEqual(calls(), ['info']);
 });
 
+// Each finished phase stays strict: from its gate on, a scenario of it without a test fails verify.
+test('trace runs strict for the finished phases', (t) => {
+  const dir = scratch(t);
+  const log = join(dir, 'node.log');
+  const pinned = /toolchain:\s*"([^"]+)"/.exec(readFileSync(join(root, 'workspace.blood'), 'utf8'))[1];
+  // Every tool is a fake, so that the real list of checks runs without building or testing anything.
+  fake(dir, 'blood', `case $1 in --version) echo "blood ${pinned}" ;; test) echo '{"ok":true,"refusals":[],"choices":[]}' ;; esac`);
+  for (const name of ['haemo', 'openspec', 'boardy']) fake(dir, name, 'exit 0');
+  fake(
+    dir,
+    'node',
+    `case $1 in */verify-checks.mjs) exec '${process.execPath}' "$@" ;; esac
+printf '%s\\n' "$*" >>'${log}'`,
+  );
+  const r = verify([], { bin: dir });
+  assert.equal(r.status, 0, r.err);
+  assert.match(readFileSync(log, 'utf8'), /^tools\/trace\.mjs --strict phase-1-foundation$/m);
+});
+
 test('[dev-workflow] Image inputs are pinned', (t) => {
   assert.deepEqual(checkImage(root), []);
 

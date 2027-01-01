@@ -30,4 +30,4 @@
 
 ## 5. Gate
 
-- [ ] 5.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,3.4,3.5,3.6,4.2,4.3] Add every check to `scripts/verify`, join the findings in `docs/findings.md`, and write AGENTS.md and CONTRIBUTING.md; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [x] 5.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,3.4,3.5,3.6,4.2,4.3] Add every check to `scripts/verify`, join the findings in `docs/findings.md`, and write AGENTS.md and CONTRIBUTING.md; verify: `scripts/verify --docker` exits 0 with trace strict for this change
