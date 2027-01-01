@@ -4,7 +4,7 @@
 // image that has no browser. Checks that need none are in tools/tests/website.test.mjs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
@@ -12,7 +12,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const site = fileURLToPath(new URL('../../site', import.meta.url));
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 const INSTALLER = /\.(dmg|deb|rpm|appimage|msi|exe|zip|gz|tgz|xz)([?#]|$)|\/releases?\b/i;
 
 let server;
@@ -98,7 +98,7 @@ test('[website] Before the first release', async (t) => {
   assert.deepEqual(links.filter((a) => a.download || INSTALLER.test(a.href)), []);
   const features = page.locator('.feature, .private');
   assert.ok((await features.count()) >= 8);
-  for (const feature of await features.all()) assert.equal(await feature.locator('p.tag').innerText(), 'Planned');
+  for (const feature of await features.all()) assert.match(await feature.locator('p.tag').innerText(), /^(Planned|Built, not released yet)$/);
 });
 
 test('[website] Pictures that are not the app', async (t) => {
@@ -110,7 +110,33 @@ test('[website] Pictures that are not the app', async (t) => {
     assert.equal(await figure.count(), 1, 'a picture is outside a figure');
     const mark = figure.locator('figcaption b');
     assert.ok(await mark.isVisible());
-    assert.equal(await mark.innerText(), 'Design preview');
+    // Only what is in shots/ is the app, which the next test checks. No figure has both kinds.
+    const others = await figure.locator('[role=img], svg, video, canvas, img:not([src^="shots/"]), source:not([srcset^="shots/"])').count();
+    assert.equal(await mark.innerText(), others ? 'Design preview' : 'Screenshot');
+  }
+});
+
+test('the screenshots are the pictures of the app in docs/findings/ui/views, pixel by pixel', async (t) => {
+  const { page } = await open(t, {}, 'about:blank');
+  const names = await readdir(join(site, 'shots'));
+  assert.ok(names.length >= 2);
+  for (const name of names) {
+    const view = name.replace(/\.webp$/, '.png');
+    const of = async (path, type) => `data:${type};base64,${(await readFile(path)).toString('base64')}`;
+    const same = await page.evaluate(async (pair) => {
+      const pixels = async (address) => {
+        const image = new Image();
+        image.src = address;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height).data;
+      };
+      const [a, b] = await Promise.all(pair.map(pixels));
+      return a.length === b.length && a.every((value, i) => value === b[i]);
+    }, [await of(join(site, 'shots', name), 'image/webp'), await of(join(site, '../docs/findings/ui/views', view), 'image/png')]);
+    assert.ok(same, `${name} is out of date: make it again with cwebp -lossless -z 9 docs/findings/ui/views/${view} -o site/shots/${name}`);
   }
 });
 

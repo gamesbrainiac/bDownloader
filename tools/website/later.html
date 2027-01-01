@@ -1,0 +1,40 @@
+<!-- Sections for site/index.html that are not on the page yet. Nothing in this folder is published.
+
+PLUGINS: put it after the section "Your accounts, in your order", and turn the sections after it around (class "flip"),
+so that the sides still alternate. Check first that docs/plugins/tutorial.md is on main. -->
+<section class="feature wrap">
+  <div class="text">
+    <h3>Teach it another site</h3>
+    <p class="tag">Built, not released yet</p>
+    <p>A plugin is one file. Add one that you trust, or <a href="https://github.com/gamesbrainiac/bDownloader/blob/main/docs/plugins/tutorial.md">write your own</a>.</p>
+    <ul>
+      <li>It reaches only the hosts that it names, and you agree to them first.</li>
+      <li>It cannot open your files or see your password.</li>
+      <li>Nobody checks who wrote it. Plugin files will not work on Windows at first.</li>
+    </ul>
+  </div>
+  <figure>
+    <div class="plate ke" role="img" aria-label="A new plugin called Sample may contact sample.test and cdn.test. With the buttons Cancel and Agree and add.">
+      <div class="card ask">
+        <p><strong>Sample 1.0</strong></p>
+        <p>May contact: sample.test, cdn.test</p>
+        <p class="btns"><span>Cancel</span><span>Agree and add</span></p>
+      </div>
+    </div>
+    <figcaption><b>Design preview</b> You see the hosts before anything is saved.</figcaption>
+  </figure>
+</section>
+
+<!-- BENCHMARK: put it at the end of the section "Compared with JDownloader 2", in place of its last paragraph, "We have not
+compared speed yet". Each NUMBER comes from docs/benchmarks.md. Add a row wherever JDownloader is better, and never leave one
+out. If the report calls neither faster, say "No clear difference". -->
+<table>
+  <thead><tr><th scope="col">Measured on Linux</th><th scope="col">JDownloader 2</th><th scope="col">bDownloader</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">One large file, slow network</th><td>NUMBER</td><td>NUMBER</td></tr>
+    <tr><th scope="row">1,000 small files</th><td>NUMBER</td><td>NUMBER</td></tr>
+    <tr><th scope="row">Most memory</th><td>NUMBER</td><td>NUMBER</td></tr>
+    <tr><th scope="row">Downloaded twice after a kill</th><td>NUMBER</td><td>NUMBER</td></tr>
+  </tbody>
+</table>
+<p class="small">Medians of NUMBER rounds, direct links only, the same machine and connections for both. <a href="https://github.com/gamesbrainiac/bDownloader/blob/main/docs/benchmarks.md">All results and how we measured</a></p>
