@@ -6,8 +6,8 @@ fn site() -> Manifest {
 
 /// The cookies after an answer from `url` with these `Set-Cookie` headers.
 fn after_answer(mut cookies: Cookies, url: str, set: Vec<str>) fails { std.Malformed } {
-    let headers: Vec<bd.consent.Header> = []
-    for value in set { headers.push(bd.consent.Header { name: "set-cookie", value: value.clone() }) }
+    let headers: Vec<Header> = []
+    for value in set { headers.push(Header { name: "set-cookie", value: value.clone() }) }
     cookies.take(std.url.parse(url)?, headers)
 }
 

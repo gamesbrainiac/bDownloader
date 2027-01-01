@@ -1,8 +1,8 @@
-namespace bd.plugin
+namespace bd.worker
 
 /// What a plugin in [[Programs.Pretend]] does with a call.
 pub enum Behaviour {
-    Answers { step: Step }
+    Answers { step: bd.plugin.Step }
     /// It runs in an endless loop.
     Hangs
     /// Its process ends before it answers.
@@ -11,7 +11,7 @@ pub enum Behaviour {
 
 /// The plugins that [[Programs.Pretend]] runs. A test writes the layer.
 pub shareable service Pretended {
-    fn answer(plugin: str, call: Call) -> Behaviour
+    fn answer(plugin: str, call: bd.plugin.Call) -> Behaviour
 }
 
 struct Pretence {

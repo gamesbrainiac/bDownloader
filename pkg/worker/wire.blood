@@ -1,27 +1,24 @@
 /// How calls and steps cross the pipes: one JSON object on each line. JSON has no line breaks inside
 /// strings, so a line is always a whole message.
-namespace bd.plugin
-
-/// The longest step that the app reads. Steps are small; a plugin never sends a page back.
-pub const STEP_LIMIT: u64 = 262_144
+namespace bd.worker
 
 @derive(std.Json)
 struct Question {
     id: u64
     plugin: str
-    call: Call
+    call: bd.plugin.Call
 }
 
 @derive(std.Json)
 struct Reply {
     id: u64
-    step: Step
+    step: bd.plugin.Step
 }
 
 /// The program of the worker process: answers each call until the input ends.
 ///
 /// It has no way to report a bad call, and needs none: it ends, and the app sees that.
-pub fn serve(plugins: Vec<Plugin>) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+pub fn serve(plugins: Vec<bd.plugin.Plugin>) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let input = std.bytes.Bytes.new()
     // Where to go on looking for the end of the line, so that a long one is not read twice.
     let seen: u64 = 0
@@ -49,7 +46,7 @@ pub fn serve(plugins: Vec<Plugin>) needs { std.sys.Stdio } fails { std.sys.IoErr
     }
 }
 
-fn ask(plugins: Vec<Plugin>, move question: Question) -> Option<Step> {
+fn ask(plugins: Vec<bd.plugin.Plugin>, move question: Question) -> Option<bd.plugin.Step> {
     for plugin in plugins {
         if plugin.manifest.id == question.plugin {
             let step = plugin.step

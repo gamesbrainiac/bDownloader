@@ -2,20 +2,21 @@
 # Runs the sample plugin in a real worker process, breaks a worker in several ways, and measures it.
 # It builds a small app in a temporary directory, because this package may not start processes itself.
 #
-#   pkg/plugin/worker_check.sh       needs blood on PATH; exit 1 if a case differs
+#   pkg/worker/worker_check.sh       needs blood on PATH; exit 1 if a case differs
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/app" "$tmp/sample"
-cp -r "$here" "$tmp/plugin"
+cp -r "$here" "$tmp/worker"
+cp -r "$here/../plugin" "$tmp/plugin"
 cp -r "$here/../consent" "$tmp/consent"
 # The sample becomes a package of its own, as real plugins are.
 mv "$tmp/plugin/sample_tests.blood" "$tmp/sample/lib.blood"
-rm "$tmp"/plugin/*_tests.blood "$tmp"/consent/*_tests.blood
+rm "$tmp"/worker/*_tests.blood "$tmp"/plugin/*_tests.blood "$tmp"/consent/*_tests.blood
 
 cat >"$tmp/workspace.blood" <<'W'
-Workspace { toolchain: "0.0.30", members: ["app", "consent", "plugin", "sample"] }
+Workspace { toolchain: "0.0.30", members: ["app", "consent", "plugin", "sample", "worker"] }
 W
 cat >"$tmp/sample/package.blood" <<'P'
 Package { name: "bd.plugin.sample", caps: [], deps: [Dep { name: "bd.plugin", caps: [] }] }
@@ -29,6 +30,7 @@ Package {
         Dep { name: "bd.consent", caps: [] }
         Dep { name: "bd.plugin", caps: [] }
         Dep { name: "bd.plugin.sample", caps: [] }
+        Dep { name: "bd.worker", caps: [] }
     ]
 }
 P
@@ -85,7 +87,7 @@ fn bad(url: str) -> bd.plugin.Call {
 }
 
 /// How long a call with a page of `size` bytes takes, in microseconds.
-fn page(mut w: bd.plugin.Worker, size: u64) -> u64 needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock } {
+fn page(mut w: bd.worker.Worker, size: u64) -> u64 needs { bd.worker.Programs, bd.worker.Pace, std.sys.Clock } {
     let answer = bd.plugin.Answer { status: 200, url: LINK, body: letters(size) }
     let call = bd.plugin.Call { task: .Download { url: LINK }, event: .Answered { answer }, then: "page" }
     let from = std.sys.Clock.now()
@@ -97,22 +99,22 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 1 {
-            try { bd.plugin.serve(registry())? } catch {
+            try { bd.worker.serve(registry())? } catch {
                 std.sys.IoError { .. } | std.json.Bad { .. } => return 1
             }
             return 0
         }
-        provide { bd.plugin.Programs.Live, bd.plugin.Pace.Live } { check(args[0]) }
+        provide { bd.worker.Programs.Live, bd.worker.Pace.Live } { check(args[0]) }
     }
 }
 
-fn check(program: str) -> u8 needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock, std.sys.Stdio } {
+fn check(program: str) -> u8 needs { bd.worker.Programs, bd.worker.Pace, std.sys.Clock, std.sys.Stdio } {
     let failed = false
-    let command = bd.plugin.WorkerCommand { program: program.clone(), args: ["worker", "plugins"], memory: MEMORY }
-    let sample = bd.plugin.Worker.new(command, "sample")
-    defer bd.plugin.Worker.stop(move sample)
-    let broken = bd.plugin.Worker.new(command, "bad")
-    defer bd.plugin.Worker.stop(move broken)
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", "plugins"], memory: MEMORY }
+    let sample = bd.worker.Worker.new(command, "sample")
+    defer bd.worker.Worker.stop(move sample)
+    let broken = bd.worker.Worker.new(command, "bad")
+    defer bd.worker.Worker.stop(move broken)
 
     let script = bd.plugin.Script {
         replies: [
@@ -167,7 +169,7 @@ fn check(program: str) -> u8 needs { bd.plugin.Programs, bd.plugin.Pace, std.sys
 
     let starts: u64 = 0
     for _ in 0..20 {
-        let fresh = bd.plugin.Worker.new(command, "bad")
+        let fresh = bd.worker.Worker.new(command, "bad")
         let from = std.sys.Clock.now()
         let _ = fresh.step(bad(""))
         starts += since(from)

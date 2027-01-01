@@ -38,7 +38,7 @@ esac
 
 # A workspace of its own, because only the app may link native code.
 mkdir -p "$work/ws/pkg"
-cp -r "$root"/pkg/{model,consent,secrets,engine,net,curl,plugin,accounts,pluginhost} "$work/ws/pkg/"
+cp -r "$root"/pkg/{model,consent,secrets,engine,net,curl,plugin,worker,accounts,pluginhost} "$work/ws/pkg/"
 cp -r "$here" "$work/ws/check"
 cp "$here/package.lock" "$work/ws/"
 libcurl=$("$root/packaging/libcurl/build") || exit 2

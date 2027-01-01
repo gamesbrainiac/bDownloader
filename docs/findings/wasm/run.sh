@@ -35,12 +35,13 @@ rm -rf "$app"
 mkdir -p "$app/sample" "$app/engine/wamr/core" "$work/hostile"
 cp -r "$root/pkg/plugin" "$app/bdplugin"
 cp -r "$root/pkg/consent" "$app/consent"
+cp -r "$root/pkg/worker" "$app/worker"
 cp -r "$here/plugin" "$here/host" "$app"
 cp "$here"/engine/* "$app/engine/" 2>/dev/null || [ -f "$app/engine/shim.c" ]
 cp -r "$work/wamr/core/iwasm" "$work/wamr/core/shared" "$work"/wamr/core/*.h "$app/engine/wamr/core/"
 mv "$app/bdplugin/sample_tests.blood" "$app/sample/lib.blood"
-rm "$app"/bdplugin/*_tests.blood "$app"/consent/*_tests.blood
-echo 'Workspace { toolchain: "0.0.30", members: ["bdplugin", "consent", "engine", "host", "plugin", "sample"] }' >"$app/workspace.blood"
+rm "$app"/bdplugin/*_tests.blood "$app"/consent/*_tests.blood "$app"/worker/*_tests.blood
+echo 'Workspace { toolchain: "0.0.30", members: ["bdplugin", "consent", "engine", "host", "plugin", "sample", "worker"] }' >"$app/workspace.blood"
 echo 'Package { name: "bd.plugin.sample", caps: [], deps: [Dep { name: "bd.plugin", caps: [] }] }' >"$app/sample/package.blood"
 
 cd "$app"

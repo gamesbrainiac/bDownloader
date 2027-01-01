@@ -188,10 +188,10 @@ fn cookies(mut r: Report) needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.C
     r.check("the other host does not", file.len() == 1 && file[0].contains("\"host\":\"cdn.test:8080\"") && !file[0].contains("session="), log)
 }
 
-fn measure(program: str) needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock, std.sys.Stdio } {
+fn measure(program: str) needs { bd.worker.Programs, bd.worker.Pace, std.sys.Clock, std.sys.Stdio } {
     let all: Vec<u64> = []
     for _ in 0..20 {
-        let worker = bd.plugin.Worker.new(command(program), "good")
+        let worker = bd.worker.Worker.new(command(program), "good")
         let from = std.sys.Clock.now()
         let step = worker.step(bd.plugin.Call { task: .Download { url: "$SITE/f/1" }, event: .Start })
         if step.is_ok() { all.push((std.sys.Clock.now() - from) / 1_000) }
@@ -200,23 +200,23 @@ fn measure(program: str) needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clo
     std.sys.Stdio.write_out("start and first call, in microseconds: $all\n") ?? ()
 }
 
-fn command(program: str) -> bd.plugin.WorkerCommand {
-    bd.plugin.WorkerCommand { program: program.clone(), args: ["worker"], memory: MEMORY }
+fn command(program: str) -> bd.worker.WorkerCommand {
+    bd.worker.WorkerCommand { program: program.clone(), args: ["worker"], memory: MEMORY }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "worker" {
-            bd.plugin.serve(registry())?
+            bd.worker.serve(registry())?
             return 0
         }
         let program = args[0]
         let r = Report { failed: 0 }
         provide { std.tasks.PoolTasks, bd.curl.Sys, bd.curl.Live(.{ roots: [] }), bd.engine.CurlTransfer.Over, Progress.Memory } {
             provide { tls.Disabled, http.DnsLookup, http.Client.Reactor(bd.net.reactor_config()), bd.net.OwnNetwork.Over, bd.net.Native(.{}) } {
-                provide { bd.engine.Transfer.Routed, bd.plugin.Programs.Live, bd.plugin.Pace.Live } {
-                    provide { bd.plugin.Steps.InWorkers(command(program)) } {
+                provide { bd.engine.Transfer.Routed, bd.worker.Programs.Live, bd.worker.Pace.Live } {
+                    provide { bd.worker.InWorkers(command(program)) } {
                         killed_during_a_download(mut r, program)
                         one_hangs(mut r)
                         cookies(mut r)

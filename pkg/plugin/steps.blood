@@ -1,0 +1,17 @@
+namespace bd.plugin
+
+/// How long a plugin may take for one step.
+pub const STEP_SECONDS: u64 = 5
+
+/// The longest step that the app reads, in bytes of JSON. Steps are small; a plugin never sends a page back.
+pub const STEP_LIMIT: u64 = 262_144
+
+/// Runs the steps of plugins. A test that needs no process writes a layer that calls the plugins:
+///
+///     layer Mine: bd.plugin.Steps {
+///         fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { .Ok(step(call).clone()) }
+///     }
+pub shareable service Steps {
+    /// Asks the plugin with this id.
+    fn step(plugin: str, call: Call) -> Result<Step, Fault>
+}

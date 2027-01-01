@@ -2,7 +2,7 @@
 
 **Answer:** it works. A plugin written with `bd.plugin` builds to one WebAssembly file without any import,
 and WAMR 2.4.6's classic interpreter runs it from Blood. Every hostile file that we tried is stopped. Two
-things must change for it: the SDK must be a package without the app's half of `bd.plugin`, and
+things had to change for it: the SDK became a package without the app's half of `bd.plugin`, and
 plugin files must be built without SIMD.
 
 Checked on Linux x86-64 only. To run it again:
@@ -10,7 +10,7 @@ Checked on Linux x86-64 only. To run it again:
 ```sh
 export PATH=$HOME/.blood/toolchains/v0.0.30:$PATH
 docs/findings/wasm/run.sh DIR                 # build, measure, attack; exit 1 if a file is not stopped
-docs/findings/wasm/author.sh                  # the SDK as a package from Git
+pkg/plugin/file_check.sh                      # the SDK as a package from Git
 docs/findings/wasm/mutate.sh DIR              # changed files under AddressSanitizer, after run.sh
 docs/findings/wasm/compare/compare.sh DIR     # the other engines, after run.sh
 ```
@@ -83,7 +83,7 @@ later does not change plugin files.
 
 ## Measured from Blood
 
-`native` is `pkg/plugin/worker_check.sh` on the same machine, 4 cores. `file` is the same worker protocol with the
+`native` is `pkg/worker/worker_check.sh` on the same machine, 4 cores. `file` is the same worker protocol with the
 engine inside the worker.
 
 | | native | file |
@@ -132,14 +132,14 @@ AddressSanitizer and UBSan reported nothing. That is a short test, not a fuzzing
 
 ## The SDK as a package from Git
 
-An author's package with `Dep { name: "bd.plugin", source: .Git { url, rev, path: "pkg/plugin" }, caps: [] }` locks, passes
-`blood test` and builds. `bd.consent` comes along by itself. But **`blood check` and `blood lint` refuse it**:
-`bd.plugin.Programs.Live`, `Pace.Live`, `serve` and three others need `.Process`, `.Clock`, `.Stdio` and `.Fs`, and
-granting these at the author's `Dep` does not help, since our manifests say `caps: []`.
+At the trial, an author's package with `Dep { name: "bd.plugin", source: .Git { url, rev, path: "pkg/plugin" }, caps: [] }` locked, passed
+`blood test` and built. `bd.consent` came along by itself. But **`blood check` and `blood lint` refused it**:
+`bd.plugin.Programs.Live`, `Pace.Live`, `serve` and three others needed `.Process`, `.Clock`, `.Stdio` and `.Fs`, and
+granting these at the author's `Dep` did not help, since our manifests say `caps: []`.
 
-With only `lib.blood` and `step.blood` in a package, all four commands pass, and `bd.consent` is not needed. So task
-1.2 should split `bd.plugin`: the authors' half, and the app's half with the worker. `play` for tests uses
-`Run` and so `bd.consent`, which has functions that need `.Fs` as well. It needs a split too, or a package of its own.
+So task 1.2 split them: `bd.worker` has the process, and `bd.store` deletes the app's data. What is left in `bd.plugin` and
+`bd.consent` needs no access, and all commands pass. Keep it so: `pkg/plugin/file_check.sh` fails if one function there
+needs access. An author gets both packages, and `play` runs a plugin with the app's own rules.
 
 ## Not checked
 
@@ -149,4 +149,4 @@ With only `lib.blood` and `step.blood` in a package, all four commands pass, and
 - The hostile files in the other engines.
 - Advisories in a database: `api.osv.dev` is not reachable from here. Look again before the release, and at each new WAMR release.
 - The worker in the app's real binary.
-- A real repository on GitHub as the SDK's source; `author.sh` uses `file://` with Blood's switch for local tests.
+- A real repository on GitHub as the SDK's source; `file_check.sh` uses `file://` with Blood's switch for local tests.

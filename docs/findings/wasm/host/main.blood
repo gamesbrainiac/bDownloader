@@ -91,22 +91,22 @@ fn measure(program: str, path: str) needs { trial_engine.Sys, std.sys.Clock, std
         for _ in 0..10 { let _ = module.step(call)? }
         std.sys.Stdio.eprintln("engine: page of $size bytes: ${since(from) / 10} us")
     }
-    provide { bd.plugin.Programs.Live, bd.plugin.Pace.Live } { through_worker(program, path) }
+    provide { bd.worker.Programs.Live, bd.worker.Pace.Live } { through_worker(program, path) }
 }
 
-fn through_worker(program: str, path: str) needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock, std.sys.Stdio } {
-    let command = bd.plugin.WorkerCommand { program: program.clone(), args: ["worker", path.clone(), "-1"], memory: MEMORY }
+fn through_worker(program: str, path: str) needs { bd.worker.Programs, bd.worker.Pace, std.sys.Clock, std.sys.Stdio } {
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", path.clone(), "-1"], memory: MEMORY }
     let starts: u64 = 0
     for _ in 0..20 {
-        let fresh = bd.plugin.Worker.new(command, "file")
+        let fresh = bd.worker.Worker.new(command, "file")
         let from = std.sys.Clock.now()
         let _ = fresh.step(start())
         starts += since(from)
         fresh.stop()
     }
     std.sys.Stdio.eprintln("worker: start and first call ${starts / 20} us")
-    let worker = bd.plugin.Worker.new(command, "file")
-    defer bd.plugin.Worker.stop(move worker)
+    let worker = bd.worker.Worker.new(command, "file")
+    defer bd.worker.Worker.stop(move worker)
     let sizes: Vec<u64> = [100, 100_000, 2_000_000]
     for size in sizes {
         let call = page(size)
@@ -121,10 +121,10 @@ fn through_worker(program: str, path: str) needs { bd.plugin.Programs, bd.plugin
 /// What the app sees of a hostile file, and then what the engine says about it. The engine runs in this
 /// process for that and without a limit of time, so it needs a limit of steps.
 fn attack(program: str, path: str, steps: str) needs { trial_engine.Sys, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, trial_engine.Refused } {
-    let command = bd.plugin.WorkerCommand { program: program.clone(), args: ["worker", path.clone(), steps.clone()], memory: MEMORY }
-    provide { bd.plugin.Programs.Live, bd.plugin.Pace.Live } {
-        let worker = bd.plugin.Worker.new(command, "file")
-        defer bd.plugin.Worker.stop(move worker)
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", path.clone(), steps.clone()], memory: MEMORY }
+    provide { bd.worker.Programs.Live, bd.worker.Pace.Live } {
+        let worker = bd.worker.Worker.new(command, "file")
+        defer bd.worker.Worker.stop(move worker)
         let from = std.sys.Clock.now()
         let what = match worker.step(start()) {
             .Err(fault) => "$fault",

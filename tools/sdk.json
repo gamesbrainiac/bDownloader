@@ -1,5 +1,5 @@
 {
-  "_comment": "The public parts of pkg/plugin that a plugin author uses, in the order of docs/plugins/reference.md. A first proposal: task 1.2 settles it. Every other public item must be under internal; a method of an internal type is internal too. Read by tools/sdk-reference.mjs.",
+  "_comment": "The public parts of pkg/plugin that a plugin author uses, in the order of docs/plugins/reference.md. Every other public item must be under internal; a method of an internal type is internal too. Read by tools/sdk-reference.mjs.",
   "package": "pkg/plugin",
   "namespace": "bd.plugin",
   "groups": [
@@ -46,12 +46,16 @@
     {
       "title": "Testing",
       "intro": "[[play]] runs a plugin in a test against a [[Script]] of requests and answers, without a network, a clock or a user. It returns what happened, as [[Played]].",
-      "items": ["play", "Job", "Secret", "Script", "Scripted", "reply", "reply_redirect", "Response", "UserDoes", "Played", "Played.secret", "Outcome", "Download", "Fault", "Sent", "Sent.header", "ScriptError"]
+      "items": ["play", "Job", "Secret", "Script", "Cookies", "Cookies.new", "Scripted", "reply", "reply_redirect", "Response", "UserDoes", "Played", "Played.secret", "Outcome", "Download", "Fault", "Sent", "Sent.header", "ScriptError"]
+    },
+    {
+      "title": "The plugin file",
+      "intro": "Users install a plugin as one WebAssembly file, which exports `bd_sdk`, `bd_manifest` and `bd_step`. The functions here are their whole bodies. The exports must be in your own package, and its `package.blood` must name them: `ffi: Ffi { symbols: [\"bd_sdk\", \"bd_manifest\", \"bd_step\"] }`.",
+      "items": ["file_sdk", "file_manifest", "file_step", "SDK_VERSION", "SdkVersion", "BAD_CALL", "NO_ROOM"]
     }
   ],
   "internal": [
-    "Behaviour", "Cookies", "Manifest.declares", "Manifest.trusts", "Next", "Pace", "Pace.Live", "Pretended", "Program",
-    "Programs", "Programs.Live", "Programs.Pretend", "Run", "Send", "Steps", "Steps.InWorkers", "Why", "Worker",
-    "WorkerCommand", "play_with", "same_origin", "serve"
+    "Cookies.header", "Cookies.is_empty", "Cookies.take", "FileDetails", "FileRefused", "Manifest.declares", "Manifest.trusts",
+    "Next", "Run", "SdkVersion.number", "Send", "Steps", "Why", "play_with", "read_file", "same_origin"
   ]
 }

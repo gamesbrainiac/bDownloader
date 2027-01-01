@@ -67,8 +67,8 @@ fn play(mut c: Client, move task: bd.plugin.Task, move secrets: Vec<bd.plugin.Se
                     body: send.body ?? "",
                 }
                 let answered = respond(mut c.site, ask, c.now)
-                let headers: Vec<bd.consent.Header> = []
-                for (name, value) in answered.headers { headers.push(bd.consent.Header { name: name.clone(), value: value.clone() }) }
+                let headers: Vec<bd.plugin.Header> = []
+                for (name, value) in answered.headers { headers.push(bd.plugin.Header { name: name.clone(), value: value.clone() }) }
                 c.cookies.take(to, headers)
                 run.received(mut gate, bd.plugin.Response { status: answered.status, headers, body: answered.body.clone() })
             }

@@ -1,7 +1,7 @@
-namespace bd.plugin
+namespace bd.worker
 
 layer Actors: Pretended {
-    fn answer(plugin: str, call: Call) -> Behaviour {
+    fn answer(plugin: str, call: bd.plugin.Call) -> Behaviour {
         match call.then {
             "hang" => .Hangs,
             "crash" => .Crashes,
@@ -10,11 +10,11 @@ layer Actors: Pretended {
     }
 }
 
-fn one_step(mut w: Worker, then: str) -> Result<Step, Fault> needs { Programs, Pace } {
-    w.step(Call { task: .SignIn, event: .Start, then: then.clone() })
+fn one_step(mut w: Worker, then: str) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { Programs, Pace } {
+    w.step(bd.plugin.Call { task: .SignIn, event: .Start, then: then.clone() })
 }
 
-fn said(text: str) -> Result<Step, Fault> {
+fn said(text: str) -> Result<bd.plugin.Step, bd.plugin.Fault> {
     .Ok(.Failed { reason: .OutOfDate { missing: text.clone() } })
 }
 
@@ -92,14 +92,14 @@ layer Counted: Programs needs { Programs, Count } {
     ..
 }
 
-fn ask_plugin(plugin: str, then: str) -> Result<Step, Fault> needs { Steps } {
-    Steps.step(plugin, Call { task: .SignIn, event: .Start, then: then.clone() })
+fn ask_plugin(plugin: str, then: str) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { bd.plugin.Steps } {
+    bd.plugin.Steps.step(plugin, bd.plugin.Call { task: .SignIn, event: .Start, then: then.clone() })
 }
 
 test "each plugin keeps a process of its own, and all of them end" {
     provide { Actors, Count.Memory, Programs.Pretend } {
         provide { Counted } {
-            provide { Steps.InWorkers(command()) } {
+            provide { InWorkers(command()) } {
                 for _ in 0..3 {
                     assert ask_plugin("a", "1") == said("a 1")
                     assert ask_plugin("b", "1") == said("b 1")
