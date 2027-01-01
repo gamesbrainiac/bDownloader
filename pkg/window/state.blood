@@ -5,7 +5,7 @@ namespace bd.window
 /// What the engine sent last, for each view.
 pub struct Shown {
     pub status: Status = Status {}
-    pub downloads: bd.window.downloads.Shown = bd.window.downloads.Shown {}
+    pub downloads: bd.window.downloads.Shown = bd.window.downloads.Shown.new()
     pub grabber: bd.window.grabber.Shown = bd.window.grabber.Shown {}
     pub accounts: bd.window.accounts.Shown = bd.window.accounts.Shown {}
     pub plugins: bd.window.plugins.Shown = bd.window.plugins.Shown {}
@@ -86,7 +86,7 @@ pub fn State.theme(s: State) -> ui.tokens.Theme {
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
     let Snapshot { status, downloads, grabber, accounts, plugins, settings, privacy, questions, importing } = move snapshot
     if status is .Some(part) { s.shown.status = part }
-    if move downloads is .Some(part) { s.shown.downloads = move part }
+    if move downloads is .Some(part) { s.shown.downloads.take(move part) }
     if move grabber is .Some(part) { s.shown.grabber = move part }
     if move accounts is .Some(part) { s.shown.accounts = move part }
     if move plugins is .Some(part) { s.shown.plugins = move part }

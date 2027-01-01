@@ -155,7 +155,7 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 Every action SHALL be possible with the keyboard, and state SHALL NOT be shown by colour alone.
 
 #### Scenario: Keyboard only
-- **WHEN** the user opens every view in turn, and in each presses the Tab key once for each control and once more
+- **WHEN** the user opens every view, and goes round its controls with the Tab key
 - **THEN** each control gets the focus once, in reading order, and the focus is visible
 
 #### Scenario: State without colour

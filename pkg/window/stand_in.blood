@@ -219,7 +219,7 @@ pub fn StandIn.snapshot(mut e: StandIn) -> Option<Snapshot> {
     .Some(e.everything())
 }
 
-/// All that there is to show.
+/// All that there is to show. The links of the grabber are only there if they are new.
 pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
     let status = Status {}
     for d in e.queue.downloads() {
@@ -232,7 +232,7 @@ pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
     Snapshot {
         status: .Some(status),
         downloads: .Some(bd.window.downloads.show(e)),
-        grabber: .Some(bd.window.grabber.show(e)),
+        grabber: bd.window.grabber.show_new(mut e),
         accounts: .Some(bd.window.accounts.show(e)),
         plugins: .Some(bd.window.plugins.show(e)),
         settings: .Some(bd.window.settings.show(e)),

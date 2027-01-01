@@ -6,7 +6,7 @@ priv fn check_runtime() { haemo.interface_1() }
 
 priv fn case_4() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 5: When the user opens every view in turn, and in each presses the Tab key once for each control and once more
+    // 5: When the user opens every view, and goes round its controls with the Tab key
     try { acceptance.steps.desktop_app.goes_through_every_view_with_the_tab_key(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/keyboard.feature:5", 0, "$e")
     }
