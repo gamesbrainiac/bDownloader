@@ -255,7 +255,7 @@ function ownMethod(call, fn, all) {
   return all.find((f) => f.name === `${fn.space}.${type}.${method}`);
 }
 
-// The namespaces in steps/ that a value in each of them can come from: itself, those that its files
+// The namespaces that a value in each of these can come from: itself, those that its files
 // name, and those that these name.
 function reachable(texts) {
   const names = [...texts.keys()];
@@ -358,6 +358,15 @@ export function collectPairs(root) {
       if (!texts.get(f.space)?.includes(text)) texts.set(f.space, `${texts.get(f.space) ?? ''}${text}\n`);
     }
   }
+  const appFiles = filesUnder(root, 'pkg', '.blood').filter((file) => !file.endsWith('_tests.blood'));
+  const app = [];
+  for (const file of appFiles) {
+    const text = read(root, file);
+    for (const f of functionsOf(text, file)) {
+      if (/\bpub\s+fn\b/.test(f.head)) app.push(f);
+      if (!texts.get(f.space)?.includes(text)) texts.set(f.space, `${texts.get(f.space) ?? ''}${text}\n`);
+    }
+  }
   const from = reachable(texts);
   const lookup = (name, place) => {
     const found = functions.get(name) ?? [];
@@ -372,10 +381,6 @@ export function collectPairs(root) {
   }
 
   const every = [...functions.values()].flat();
-  const app = filesUnder(root, 'pkg', '.blood')
-    .filter((file) => !file.endsWith('_tests.blood'))
-    .flatMap((file) => functionsOf(read(root, file), file))
-    .filter((f) => /\bpub\s+fn\b/.test(f.head));
   const pairs = new Map();
   for (const file of generated) {
     const text = read(root, file);
@@ -452,7 +457,7 @@ export function collectPairs(root) {
         fnLine: fn.line,
         source: fn.source,
         helpers: helpers.map(({ name, source }) => ({ name, source })),
-        uses: usesOf([fn, ...helpers], app, every),
+        uses: usesOf([fn, ...helpers], app.filter((f) => near.has(f.space)), every),
         call,
         ...(argument === undefined ? {} : { argument }),
       });

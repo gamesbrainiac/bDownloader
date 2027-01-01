@@ -200,6 +200,8 @@ test('a method is looked up where its value can come from', (t) => {
 /// @then it says:
 pub fn says(mut w: World, want: str) { ${body} }
 
+pub struct Basket { pub cart: app.Cart }
+
 pub fn World.check(mut w: World, want: str) {}
 ${extra}`;
   const files = (own) => ({
@@ -210,7 +212,10 @@ pub fn World.check(mut w: World, want: str) {}
 
 pub fn World.only_there(mut w: World) {}
 `,
-    'pkg/app/a.blood': 'namespace app\n\n/// Of the app.\npub fn Cart.check(c: Cart, want: str) {}\n',
+    'pkg/app/a.blood': 'namespace app\n\n/// Of the app.\npub fn Cart.check(c: Cart, want: str) {}\npub fn Cart.price(c: Cart) -> tax.Rate {}\n',
+    // Only `app` names this one, and nothing names the last.
+    'pkg/tax/a.blood': 'namespace tax\n\npub fn Rate.round(r: Rate) {}\n',
+    'pkg/mail/a.blood': 'namespace mail\n\npub fn Letter.check(l: Letter, want: str) {}\npub fn Letter.round(l: Letter) {}\n',
   });
   const names = (own) => {
     const [pair] = collectPairs(temp(t, files(own)));
@@ -221,6 +226,9 @@ pub fn World.only_there(mut w: World) {}
   // The type of `w.cart` is not known. It can be one of the app, but not one of a suite that is not named.
   assert.deepEqual(names(steps('w.cart.check(want)')), [['p.steps.World.check'], 1]);
   assert.deepEqual(names(steps('w.only_there()')), [[], 0]);
+  // Nor one of the app's packages that this suite does not reach, as `mail` above. It reaches `tax` through `app`.
+  const [taxed] = collectPairs(temp(t, files(steps('w.cart.price().round()'))));
+  assert.deepEqual(taxed.uses.map((u) => u.split('(')[0]), ['pub fn Cart.price', 'pub fn Rate.round']);
   // This suite names the other one, so its values can come from there, through a field too.
   const named = 'pub struct World { pub far: p.other.World }\n';
   assert.deepEqual(names(steps('w.far.only_there()', named)), [['p.other.World.only_there'], 0]);

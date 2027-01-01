@@ -11,7 +11,7 @@ Feature: The user decides
 
   Scenario: Damaged list
     Given the newest list is damaged and an older one is not
-    When the folder is read
+    When the import reads the JDownloader folder
     Then the older one is used, and the preview says so
 
   Scenario: Imported twice

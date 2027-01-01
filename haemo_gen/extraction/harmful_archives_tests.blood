@@ -32,22 +32,27 @@ test "Harmful archives > Path that leaves the folder" {
 }
 
 // acceptance.steps.extraction.unpacked needs bd.extract.SevenZip.
-// acceptance.steps.extraction.archive_with_link needs std.sys.Fs.
+// acceptance.steps.extraction.a_system_file needs std.sys.Fs.
 priv fn case_9() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
-    // 10: Given an archive with a link to `/etc` and a file inside that link
-    try { acceptance.steps.extraction.archive_with_link(mut w)? } catch {
+    // 10: Given a system file `/etc/passwd`
+    try { acceptance.steps.extraction.a_system_file(mut w, "/etc/passwd")? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/extraction/harmful_archives.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/extraction/harmful_archives.feature:10", 0, "failed with std.sys.IoError or tar.Error")
+        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:10", 0, "$e")
     }
-    // 11: When it is unpacked
+    // 11: And an archive with a link to `/etc` and a file inside that link
+    try { acceptance.steps.extraction.archive_with_link(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/extraction/harmful_archives.feature:11", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/extraction/harmful_archives.feature:11", 1, "failed with std.sys.IoError or tar.Error")
+    }
+    // 12: When it is unpacked
     try { acceptance.steps.extraction.unpacked(mut w)? } catch {
-        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:11", 1, "$e")
-    }
-    // 12: Then it is refused, and nothing is written outside the folder
-    try { acceptance.steps.extraction.refused(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/extraction/harmful_archives.feature:12", 2, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/extraction/harmful_archives.feature:12", 2, "$e")
+    }
+    // 13: Then it is refused, and nothing is written outside the folder
+    try { acceptance.steps.extraction.refused(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/extraction/harmful_archives.feature:13", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:13", 3, "$e")
     }
 }
 
@@ -60,26 +65,26 @@ test "Harmful archives > Link that leaves the folder" {
 
 // acceptance.steps.extraction.unpacked needs bd.extract.SevenZip.
 // acceptance.steps.extraction.archive_that_grows needs std.sys.Fs.
-priv fn case_14() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+priv fn case_15() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
-    // 15: Given a 1 MiB archive that unpacks to 100 GiB
+    // 16: Given a 1 MiB archive of a file of 100 GiB
     try { acceptance.steps.extraction.archive_that_grows(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/extraction/harmful_archives.feature:15", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/extraction/harmful_archives.feature:15", 0, "failed with std.sys.IoError or tar.Error")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/extraction/harmful_archives.feature:16", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/extraction/harmful_archives.feature:16", 0, "failed with std.sys.IoError or tar.Error")
     }
-    // 16: When it is unpacked
+    // 17: When it is unpacked
     try { acceptance.steps.extraction.unpacked(mut w)? } catch {
-        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:16", 1, "$e")
+        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:17", 1, "$e")
     }
-    // 17: Then it stops at the limit, and the user can choose to go on
+    // 18: Then it stops at the limit, and the user can choose to go on
     try { acceptance.steps.extraction.stopped_at_limit(mut w)? } catch {
-        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:17", 2, "$e")
+        e => fail haemo.step_failure("features/extraction/harmful_archives.feature:18", 2, "$e")
     }
 }
 
 @tag("extraction")
 test "Harmful archives > Archive that grows too much" {
     provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
-        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/extraction/harmful_archives.feature:14")) }
+        try { case_15()? } catch { e => std.test.fail_msg(e.report("features/extraction/harmful_archives.feature:15")) }
     }
 }

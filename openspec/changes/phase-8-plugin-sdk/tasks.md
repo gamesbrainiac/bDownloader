@@ -2,14 +2,15 @@
 
 ## 1. Base
 
-- [ ] 1.1 [model:opus] [after:phase-4-accounts-plugins#2.2] Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare engines by licence, upkeep, known problems, limits and platforms, and run the plugin in the best one from Blood. Record it in `docs/findings/wasm.md`; verify: a module that loops, one that fills memory and one that imports file access are each stopped, and start, call and size are measured
-- [ ] 1.2 [model:opus] [after:1.1,phase-4-accounts-plugins#3.3] Settle the SDK: what belongs to it and what stays private, its version, the exports of a plugin file, and how authors get it. Add doc comments to every public item; verify: the sample plugin builds as a file outside this repository, and a unit test refuses an unknown version
+- [x] 1.1 [model:opus] [after:phase-4-accounts-plugins#2.2] Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare engines by licence, upkeep, known problems, limits and platforms, and run the plugin in the best one from Blood. Record it in `docs/findings/wasm.md`; verify: a module that loops, one that fills memory and one that imports file access are each stopped, and start, call and size are measured
+- [x] 1.2 [model:opus] [after:1.1,phase-4-accounts-plugins#3.3] Settle the SDK: what belongs to it and what stays private, its version, the exports of a plugin file, and how authors get it. Add doc comments to every public item; verify: the sample plugin builds as a file outside this repository, and a unit test refuses an unknown version
 
 ## 2. Running installed plugins
 
 - [ ] 2.1 [model:opus] [after:1.2] Write `pkg/wasm` with the engine from pinned source, and run plugin files in the worker. Cover "Same limits as built-in plugins", apart from the changed file; verify: those scenarios pass, and a container test runs hostile files
 - [ ] 2.2 [model:sonnet] [after:1.2] Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. Cover "Adding a plugin", "Plugin file was changed" and "Managing plugins", apart from the two about choosing and requests; verify: those scenarios pass
 - [ ] 2.3 [model:sonnet] [after:2.1,2.2] Choose between built-in and installed plugins. Cover "Same host as a built-in plugin" and "No plugin is fetched"; verify: those scenarios pass
+- [ ] 2.4 [model:opus] [after:2.1] Take from the worker what it does not need before it loads a plugin file, after a trial of what Linux, macOS and Windows allow; verify: a worker that tries to open a file, connect or start a process is stopped, on each platform where that is possible, and `docs/findings/wasm.md` says where it is not
 
 ## 3. For authors
 
@@ -26,4 +27,4 @@
 
 ## 5. Gate
 
-- [ ] 5.1 [model:opus] [after:1.2,3.5,3.6,4.1,phase-6-desktop-app#4.2] Attack the sandbox and the checks of plugin files, fix what is found, and run a plugin file on macOS and Windows on a runner; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [ ] 5.1 [model:opus] [after:1.2,2.4,3.5,3.6,4.1,phase-6-desktop-app#4.2] Attack the sandbox and the checks of plugin files, fix what is found, and run a plugin file on macOS and Windows on a runner; verify: `scripts/verify --docker` exits 0 with trace strict for this change

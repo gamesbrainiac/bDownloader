@@ -326,11 +326,15 @@ pub fn request_follows(mut w: World) needs { std.sys.Clock } fails { haemo.Misma
     haemo.equal("requests to where the redirect leads", requests_to(w.limits, "https://tracker.test/file").len(), 1)?
 }
 
-/// @then the declared host got the password and the cookie, and the undeclared host got neither
-pub fn nothing_secret_is_sent_on(mut w: World) fails { haemo.Mismatch } {
+/// @then the declared host got the password and the cookie
+pub fn declared_host_got_both(mut w: World) fails { haemo.Mismatch } {
     own_host_got_password(w.limits)?
     let page = everything_sent(haemo.some("the page that redirects", requests_to(w.limits, PLUGIN_LINK).get_cloned(0))?)
     haemo.is_true("the declared host got the cookie", page.contains(COOKIE))?
+}
+
+/// @then the undeclared host got neither the password nor the cookie
+pub fn undeclared_host_got_neither(mut w: World) fails { haemo.Mismatch } {
     host_got_neither(w.limits, "tracker.test")?
 }
 

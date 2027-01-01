@@ -16,7 +16,8 @@ Feature: Limited plugins
   Scenario: Redirect to another host
     Given a page on a declared host that redirects to an undeclared host
     When the plugin's request follows it
-    Then the declared host got the password and the cookie, and the undeclared host got neither
+    Then the declared host got the password and the cookie
+    And the undeclared host got neither the password nor the cookie
 
   Scenario: Endless plugin
     When a plugin asks for a 51st request for one link

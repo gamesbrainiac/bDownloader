@@ -69,8 +69,8 @@ pub fn the_newest_list_is_damaged(mut w: World) needs { std.sys.Fs } fails { hae
     haemo.equal("entries that the older one has", zip.Archive.from_bytes(std.sys.Fs.read("$JD/cfg/downloadList2.zip")?.view_of())?.entries().len(), 8)?
 }
 
-/// @when the folder is read
-pub fn the_folder_is_read(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// @when the import reads the JDownloader folder
+pub fn the_import_reads_the_folder(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
     w.open(JD)?
 }
 

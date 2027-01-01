@@ -4,21 +4,26 @@ namespace acceptance.haemo_gen.premium_services.limits
 // If this does not compile, the `haemo` package does not fit the command that wrote this file.
 priv fn check_runtime() { haemo.interface_1() }
 
-// acceptance.steps.premium_services.too_many_requests_with_wait needs bd.secrets.SystemStore.
-// acceptance.steps.premium_services.too_many_requests_with_wait needs crypto.Crypto.
+// acceptance.steps.premium_services.account_of_one_service needs bd.secrets.SystemStore.
+// acceptance.steps.premium_services.account_of_one_service needs crypto.Crypto.
 // acceptance.steps.premium_services.too_many_requests_with_wait needs std.sys.Clock.
-// acceptance.steps.premium_services.too_many_requests_with_wait needs std.sys.Fs.
-// acceptance.steps.premium_services.too_many_requests_with_wait needs std.sys.Random.
+// acceptance.steps.premium_services.account_of_one_service needs std.sys.Fs.
+// acceptance.steps.premium_services.account_of_one_service needs std.sys.Random.
 priv fn case_5() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
     let w = acceptance.steps.premium_services.World.new()
-    // 6: When a service answers that there were too many requests and names a wait of 30 seconds
-    try { acceptance.steps.premium_services.too_many_requests_with_wait(mut w, 30)? } catch {
+    // 6: Given an account of one service
+    try { acceptance.steps.premium_services.account_of_one_service(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:6", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/premium_services/limits.feature:6", 0, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:6", 0, "failed with bd.accounts.Error or bd.secrets.Error")
     }
-    // 7: Then the app sends it nothing for 30 seconds, and the download shows why it waits
+    // 7: When the service answers that there were too many requests and names a wait of 30 seconds
+    try { acceptance.steps.premium_services.too_many_requests_with_wait(mut w, 30)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:7", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:7", 1, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+    }
+    // 8: Then the app sends it nothing for 30 seconds, and the download shows why it waits
     try { acceptance.steps.premium_services.sends_nothing_and_shows_why(mut w, 30)? } catch {
-        e => fail haemo.step_failure("features/premium_services/limits.feature:7", 1, "$e")
+        e => fail haemo.step_failure("features/premium_services/limits.feature:8", 2, "$e")
     }
 }
 
@@ -29,28 +34,33 @@ test "Service limits > Too many requests" {
     }
 }
 
-// acceptance.steps.premium_services.too_many_requests_without_wait needs bd.secrets.SystemStore.
-// acceptance.steps.premium_services.too_many_requests_without_wait needs crypto.Crypto.
+// acceptance.steps.premium_services.account_of_one_service needs bd.secrets.SystemStore.
+// acceptance.steps.premium_services.account_of_one_service needs crypto.Crypto.
 // acceptance.steps.premium_services.too_many_requests_without_wait needs std.sys.Clock.
-// acceptance.steps.premium_services.too_many_requests_without_wait needs std.sys.Fs.
-// acceptance.steps.premium_services.too_many_requests_without_wait needs std.sys.Random.
-priv fn case_9() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+// acceptance.steps.premium_services.account_of_one_service needs std.sys.Fs.
+// acceptance.steps.premium_services.account_of_one_service needs std.sys.Random.
+priv fn case_10() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
     let w = acceptance.steps.premium_services.World.new()
-    // 10: When a service answers that there were too many requests and names no wait
-    try { acceptance.steps.premium_services.too_many_requests_without_wait(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/premium_services/limits.feature:10", 0, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+    // 11: Given an account of one service
+    try { acceptance.steps.premium_services.account_of_one_service(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:11", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:11", 0, "failed with bd.accounts.Error or bd.secrets.Error")
     }
-    // 11: Then the app sends it nothing for 60 seconds, and for twice as long after each repeat, up to 15 minutes
+    // 12: When the service answers that there were too many requests and names no wait
+    try { acceptance.steps.premium_services.too_many_requests_without_wait(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:12", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:12", 1, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+    }
+    // 13: Then the app sends it nothing for 60 seconds, and for twice as long after each repeat, up to 15 minutes
     try { acceptance.steps.premium_services.waits_twice_as_long(mut w, 60, 15)? } catch {
-        e => fail haemo.step_failure("features/premium_services/limits.feature:11", 1, "$e")
+        e => fail haemo.step_failure("features/premium_services/limits.feature:13", 2, "$e")
     }
 }
 
 @tag("premium-services")
 test "Service limits > Too many requests without a wait time" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
-        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/premium_services/limits.feature:9")) }
+        try { case_10()? } catch { e => std.test.fail_msg(e.report("features/premium_services/limits.feature:10")) }
     }
 }
 
@@ -59,22 +69,22 @@ test "Service limits > Too many requests without a wait time" {
 // acceptance.steps.premium_services.traffic_used_up needs std.sys.Clock.
 // acceptance.steps.premium_services.traffic_used_up needs std.sys.Fs.
 // acceptance.steps.premium_services.traffic_used_up needs std.sys.Random.
-priv fn case_13() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+priv fn case_15() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
     let w = acceptance.steps.premium_services.World.new()
-    // 14: When a service reports that the account's traffic is used up
+    // 16: When a service reports that the account's traffic is used up
     try { acceptance.steps.premium_services.traffic_used_up(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:14", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/premium_services/limits.feature:14", 0, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:16", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:16", 0, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
     }
-    // 15: Then the next service in the order is used, or the download waits with that reason
+    // 17: Then the next service in the order is used, or the download waits with that reason
     try { acceptance.steps.premium_services.next_service_or_waits(mut w)? } catch {
-        e => fail haemo.step_failure("features/premium_services/limits.feature:15", 1, "$e")
+        e => fail haemo.step_failure("features/premium_services/limits.feature:17", 1, "$e")
     }
 }
 
 @tag("premium-services")
 test "Service limits > Traffic used up" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
-        try { case_13()? } catch { e => std.test.fail_msg(e.report("features/premium_services/limits.feature:13")) }
+        try { case_15()? } catch { e => std.test.fail_msg(e.report("features/premium_services/limits.feature:15")) }
     }
 }
