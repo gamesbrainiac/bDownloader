@@ -19,7 +19,7 @@ To work without Docker, install the versions named in [openspec/config.yaml](ope
 | `scripts/verify --list` | Names the checks |
 | `scripts/privacy-test` | Runs programs in containers with no route out and records what they try to send. Runs on your machine, not in the image. |
 | `scripts/website-test` | The website's scenarios in a real browser, in a pinned image. Needs npm. |
-| `scripts/side-test` | Plugins made from the template, plugins that misbehave, and deleting all app data on a real disk. Runs on your machine, in containers. |
+| `scripts/side-test` | Plugins made from the template, plugins that misbehave, deleting all app data on a real disk, and the command line's socket with two users. Runs on your machine, in containers. |
 
 The hooks run them for you. A commit checks secrets, formatting, lint (if `blood` is installed) and the
 message, which is a [Conventional Commit](https://www.conventionalcommits.org/). A push runs

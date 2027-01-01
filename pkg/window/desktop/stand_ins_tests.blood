@@ -1,0 +1,65 @@
+/// A system that has none of the desktop's services, and our own, made up.
+namespace bd.window.desktop
+
+/// Every operation answers that the platform cannot do it.
+pub layer None: ui.desktop.Host {
+    fn open_files(opts: ui.desktop.OpenFileOptions) -> Option<Vec<str>> fails { ui.desktop.Error } { fail .Unsupported }
+    fn save_file(opts: ui.desktop.SaveFileOptions) -> Option<str> fails { ui.desktop.Error } { fail .Unsupported }
+    fn set_dock_badge(label: Option<str>) fails { ui.desktop.Error } { fail .Unsupported }
+    fn open_url(url: str) fails { ui.desktop.Error } { fail .Unsupported }
+    fn reveal_file(path: str) fails { ui.desktop.Error } { fail .Unsupported }
+    fn notify(note: ui.desktop.Notification) fails { ui.desktop.Error } { fail .Unsupported }
+    fn dismiss_notification(identifier: str) fails { ui.desktop.Error } { fail .Unsupported }
+    fn poll_notification_click() -> Option<str> fails { ui.desktop.Error } { fail .Unsupported }
+    fn clipboard_read_files() -> Vec<str> fails { ui.desktop.Error } { fail .Unsupported }
+    fn clipboard_write_files(paths: [str]) fails { ui.desktop.Error } { fail .Unsupported }
+    fn clipboard_read_png() -> Option<Vec<u8>> fails { ui.desktop.Error } { fail .Unsupported }
+    fn clipboard_write_png(png: [u8]) fails { ui.desktop.Error } { fail .Unsupported }
+}
+
+/// What the made-up system was asked, and what it is to do.
+pub service Made {
+    fn add_folder(path: str)
+    /// The opener does not start from now on.
+    fn break_opener()
+    /// The opener of this target ends in an error.
+    fn end_badly(target: str)
+    fn started() -> Vec<str>
+}
+
+struct Fake {
+    folders: Vec<str> = []
+    broken: bool = false
+    started: Vec<str> = []
+    failed: Vec<str> = []
+}
+
+pub layer FakeSystem: System, Made {
+    let fake: Shared<Mutex<Fake>> = Shared.new_mutex(Fake {})
+
+    fn has_dialogs() -> bool { true }
+    fn is_folder(path: str) -> bool {
+        fake.with_mutex { mut f => f.folders.contains(path) }
+    }
+    fn start(target: str) -> bool {
+        fake.with_mutex { mut f =>
+            if !f.broken { f.started.push(target.clone()) }
+            !f.broken
+        }
+    }
+    fn failed() -> Vec<str> {
+        fake.with_mutex { mut f => std.mem.take(mut f.failed) }
+    }
+    fn add_folder(path: str) {
+        fake.with_mutex { mut f => f.folders.push(path.clone()) }
+    }
+    fn break_opener() {
+        fake.with_mutex { mut f => f.broken = true }
+    }
+    fn end_badly(target: str) {
+        fake.with_mutex { mut f => f.failed.push(target.clone()) }
+    }
+    fn started() -> Vec<str> {
+        fake.with_mutex { mut f => f.started.clone() }
+    }
+}

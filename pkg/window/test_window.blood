@@ -13,6 +13,13 @@ pub struct TestWindow {
     pub closed: bool = false
     priv scene: ui.Scene<Msg>
     priv now_ns: u64 = 0
+    /// The messages that wait for their time.
+    priv later: Vec<Later> = []
+}
+
+struct Later {
+    at_ns: u64
+    msg: Msg
 }
 
 /// A piece of the window, as a screen reader would say it.
@@ -84,6 +91,7 @@ pub fn TestWindow.send(mut w: TestWindow, move sent: Msg) {
         match move effect {
             .Send { msg } => on(mut w.state, move msg, mut cmds),
             .Quit => w.closed = true,
+            .After { delay_ns, msg } => w.later.push(Later { at_ns: w.now_ns + delay_ns, msg }),
             _ => {},
         }
     }
@@ -98,8 +106,22 @@ pub fn TestWindow.pass(mut w: TestWindow, ms: u64) {
         w.engine.pass(step)
         w.now_ns += step * 1_000_000
         left -= step
+        w.send_due()
     }
     w.refresh()
+}
+
+fn TestWindow.send_due(mut w: TestWindow) {
+    let i: u64 = 0
+    while i < w.later.len() {
+        if w.later[i].at_ns > w.now_ns {
+            i += 1
+            continue
+        }
+        let due = w.later.remove(i) catch { std.NotFound {} => break }
+        let Later { msg, .. } = move due
+        w.send(move msg)
+    }
 }
 
 /// Gives the engine what the user asked, and shows what it then has.

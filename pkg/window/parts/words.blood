@@ -58,3 +58,13 @@ pub fn shorten(text: str, most: u64) -> str {
     let head = most - tail - 1
     "${text[0..starts[head]]}…${text[starts[starts.len() - tail]..text.len()]}"
 }
+
+/// The text without control characters, and without those that hide or reorder what is around them. For
+/// names that come from a server.
+pub fn plain(text: str) -> str {
+    let kept = ""
+    for c in text.chars() {
+        if !bd.engine.is_unseen(c) { std.text.push_char(mut kept, c) }
+    }
+    kept
+}

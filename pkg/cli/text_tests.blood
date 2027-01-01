@@ -1,0 +1,28 @@
+namespace bd.cli
+
+test "control characters, escape sequences and direction marks are removed" {
+    assert printable("a\u{1b}[31mred\u{1b}[0m.zip") == "ared.zip"
+    assert printable("t\u{1b}]0;title\u{7}x\u{1b}]8;;http://e.test\u{1b}\\y") == "txy"
+    assert printable("\u{1b}cz\u{9b}31m") == "z31m"
+    assert printable("a\r\n\tb\0c\u{7f}\u{85}") == "abc"
+    assert printable("evil\u{202e}gpj.exe\u{2066}\u{200f}\u{feff}") == "evilgpj.exe"
+    assert printable("plain ünï.zip") == "plain ünï.zip"
+    // A sequence that never ends takes the rest with it, and does not trap.
+    assert printable("a\u{1b}[12") == "a"
+    assert printable("a\u{1b}") == "a"
+}
+
+test "the user and password of a link are never printed" {
+    assert printable("https://user:pass@a.test/x") == "https://…@a.test/x"
+    assert printable("cannot take ftp://u@a.test, and http://a:b@c@d.test?q=1") == "cannot take ftp://…@a.test, and http://…@d.test?q=1"
+    assert printable("https://a.test/x@y?m=a@b") == "https://a.test/x@y?m=a@b"
+    // A mark inside the address does not hide it.
+    assert printable("https:/\u{200b}/user:pass@a.test") == "https://…@a.test"
+}
+
+test "JSON keeps a name as it is, and escapes what a terminal would act on" {
+    let out = json_for_terminal("\"a\u{202e}b\u{7f}\u{9b}ü\"")
+    assert out == "\"a\\u202eb\\u007f\\u009bü\""
+    let back = try std.json.decode<str>(out)
+    assert back is .Ok(name) && name == "a\u{202e}b\u{7f}\u{9b}ü"
+}

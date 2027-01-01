@@ -3,8 +3,8 @@
 ///     preview dark|light NAME [WORDS]...
 ///
 /// NAME is the picture, for the sample that is shown. WORDS are the controls to use before the window
-/// opens, such as `Settings, button`. The time of the engine stands still. With the name `live` it goes on,
-/// and each change of what is shown is said on standard error.
+/// opens, such as `Settings, button`, or `Down` for that key. The time of the engine stands still. With the name `live` it goes on,
+/// and each change of what is shown is said on standard error. So is each message in the window.
 namespace bd.preview
 
 @derive(Copy, Eq)
@@ -13,7 +13,7 @@ enum Win { Main }
 const EVERY_MS: u64 = 100
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, ui.WaylandHost } {
+    provide { std.sys.Host, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
         let args = std.os.args()
         if args.len() < 2 || (args[0] != "dark" && args[0] != "light") {
             std.sys.Stdio.eprintln("usage: preview dark|light NAME [WORDS]...")
@@ -27,6 +27,11 @@ pub fn main() -> u8 {
             // As the title bar's button does, which is only there on some desktops.
             if args[i] == "Close window" {
                 used.send(.CloseAsked)
+                continue
+            }
+            // A list's row is picked with the keys.
+            if args[i] == "Down" {
+                used.key(.Down)
                 continue
             }
             used.press(args[i]) catch {
@@ -46,15 +51,25 @@ fn run(
     move state: bd.window.State,
     move asked: Vec<bd.window.Desktop>,
     live: bool,
-) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Stdio } {
+) -> u8 needs { ui.WindowHost, ui.WaylandHost, ui.desktop.Host, bd.window.desktop.System, std.sys.Stdio } {
     let r = ui.app.Runner.open<Win, bd.window.Msg>()
     defer r.close()
     let window: u64 = 0
-    let said = ""
+    let summary = ""
     let image = ui.ImageId.none()
     let pictures: Vec<bd.window.Picture> = []
+    let watch = bd.window.desktop.Watch.new()
+    let message = ""
+    state.dialogs = bd.window.desktop.has_dialogs()
+    // What was asked before the window opened.
     for ask in move asked {
-        if move ask is .LoadPicture { picture } { pictures.push(move picture) }
+        match bd.window.desktop.serve(move ask) {
+            .Send { msgs } => {
+                let cmds = ui.Cmds.new<bd.window.Msg>()
+                for msg in move msgs { bd.window.on(mut state, move msg, mut cmds) }
+            },
+            .Yours { ask: own } => if move own is .LoadPicture { picture } { pictures.push(move picture) },
+        }
     }
     while r.next(
         mut state,
@@ -62,28 +77,38 @@ fn run(
             let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
             sh.window_with(.Main, "bDownloader", ui.app.WindowSpec { kind, theme: s.theme() })
             sh.on_close(.CloseAsked)
-            if live { sh.every("engine", std.time.millis(EVERY_MS.to_i64()), .Woken) }
+            sh.every("engine", std.time.millis(EVERY_MS.to_i64()), .Woken)
         },
         { _w, s, mut v => bd.window.draw(s, mut v) },
         { mut s, move msg, mut cmds =>
-            if msg is .Woken { engine.pass(EVERY_MS) }
+            if msg is .Woken {
+                if live { engine.pass(EVERY_MS) }
+                for m in move bd.window.desktop.ended() { cmds.send(move m) }
+                for m in move bd.window.desktop.clicked() { cmds.send(move m) }
+            }
             bd.window.on(mut s, move msg, mut cmds)
             for request in move s.take_requests() { engine.serve(move request) }
             for ask in move s.take_desktop() {
-                match move ask {
-                    .Bar { act } => {
-                        let _ = ui.WaylandFrame.ask(window, act)
+                match bd.window.desktop.serve(move ask) {
+                    .Send { msgs } => for m in move msgs { cmds.send(move m) },
+                    .Yours { ask: own } => match move own {
+                        .Bar { act } => {
+                            let _ = ui.WaylandFrame.ask(window, act)
+                        },
+                        .ReadClipboard => {
+                            for m in move bd.window.desktop.pasted(ui.engine.host_clipboard_read(window)) { cmds.send(move m) }
+                        },
+                        .LoadPicture { picture } => pictures.push(move picture),
+                        // The part has served these.
+                        .OpenPage { .. } | .OpenFolder { .. } | .Choose { .. } => {},
                     },
-                    .ReadClipboard => {
-                        if ui.engine.host_clipboard_read(window) is .Some(text) { cmds.send(.Pasted { text }) }
-                    },
-                    .LoadPicture { picture } => pictures.push(move picture),
-                    .OpenPage { url } => std.sys.Stdio.eprintln("open $url"),
-                    .OpenFolder { path } => std.sys.Stdio.eprintln("open $path"),
                 }
             }
             if live {
-                if engine.snapshot() is .Some(snapshot) { s.arrive(move snapshot) }
+                if engine.snapshot() is .Some(snapshot) {
+                    for m in move bd.window.desktop.notify(watch.see(snapshot).view_of(), false) { cmds.send(move m) }
+                    s.arrive(move snapshot)
+                }
             } else {
                 s.arrive(engine.everything())
             }
@@ -104,12 +129,17 @@ fn run(
                 bd.window.on(mut s, move msg, mut cmds)
             }
         }
+        let said = state.message ?? ""
+        if said != message {
+            if !said.is_empty() { std.sys.Stdio.eprintln("message: $said") }
+            message = said.clone()
+        }
         if live {
             let status = state.shown.status
             let now = "${state.tab.title()}: ${state.shown.grabber.packages.len()} in the grabber, ${status.running} running"
-            if now != said {
+            if now != summary {
                 std.sys.Stdio.eprintln(now)
-                said = now
+                summary = now
             }
         }
     }

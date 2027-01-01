@@ -1,0 +1,98 @@
+/// What goes through the socket: one request and one answer for each connection, as JSON with a
+/// version number. Each side accepts only exactly what the other writes: unknown fields and
+/// commands, repeated fields, other spellings and anything after the document are refused.
+namespace bd.cli
+
+/// Raise it when a message changes.
+pub const VERSION: u64 = 1
+
+/// 1 MiB.
+pub const MAX_REQUEST: u64 = 1_048_576
+
+/// 192 MiB. The link grabber and the import take in at most 100,000 links. A download in the list
+/// takes at most 1,800 bytes, with a name of [[MAX_NAME]] bytes that all need escapes, so 100,000
+/// fit with room to spare. Only the user's own app can send this much.
+pub const MAX_ANSWER: u64 = 201_326_592
+
+/// A longer name is cut. The names that the app makes are no longer.
+const MAX_NAME: u64 = 250
+
+/// A request nests 4 deep and an answer 10.
+const MAX_DEPTH: u64 = 12
+
+@derive(std.Json)
+struct Request {
+    v: u64
+    ask: Command
+}
+
+@derive(std.Json)
+struct Answer {
+    v: u64
+    reply: Reply
+}
+
+@derive(std.Json)
+enum Reply {
+    Added { links: u64 }
+    List { downloads: Vec<Entry> }
+    Changed { downloads: u64 }
+    Status { status: Status }
+    Refused { why: str }
+}
+
+@derive(Copy, std.Eq)
+enum BadMessage {
+    TooLarge
+    /// Another version of the app wrote it.
+    Version
+    Malformed
+}
+
+fn encode_request(command: Command) -> Vec<u8> {
+    std.bytes.of_str(std.json.encode(Request { v: VERSION, ask: command.clone() }))
+}
+
+fn encode_answer(move reply: Reply) -> Vec<u8> {
+    let sent: Reply = match move reply {
+        .List { downloads } => .List { downloads: [cut(entry) for entry in downloads] },
+        other => other,
+    }
+    std.bytes.of_str(std.json.encode(Answer { v: VERSION, reply: sent }))
+}
+
+fn cut(entry: Entry) -> Entry {
+    let short = entry.clone()
+    if entry.name.len() > MAX_NAME { short.name = entry.name[0..entry.name.floor_char_boundary(MAX_NAME)].clone() }
+    short
+}
+
+fn decode_request(bytes: [u8]) -> Result<Command, BadMessage> {
+    if bytes.len() > MAX_REQUEST { return .Err(.TooLarge) }
+    let doc = parsed(bytes) catch { std.json.Bad { .. } => return .Err(.Malformed) }
+    if other_version(doc) { return .Err(.Version) }
+    let request = doc.decode<Request>() catch { std.json.Bad { .. } => return .Err(.Malformed) }
+    if std.bytes.of_str(std.json.encode(request)).view_of() != bytes { return .Err(.Malformed) }
+    .Ok(request.ask.clone())
+}
+
+fn decode_answer(bytes: [u8]) -> Result<Reply, BadMessage> {
+    if bytes.len() > MAX_ANSWER { return .Err(.TooLarge) }
+    let doc = parsed(bytes) catch { std.json.Bad { .. } => return .Err(.Malformed) }
+    if other_version(doc) { return .Err(.Version) }
+    let answer = doc.decode<Answer>() catch { std.json.Bad { .. } => return .Err(.Malformed) }
+    if std.bytes.of_str(std.json.encode(answer)).view_of() != bytes { return .Err(.Malformed) }
+    .Ok(answer.reply.clone())
+}
+
+/// Reads the text as JSON without building what it says, and stops at [[MAX_DEPTH]].
+fn parsed(bytes: [u8]) -> std.json.Doc fails { std.json.Bad } {
+    std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: MAX_DEPTH, surrogates: .Reject })?
+}
+
+fn other_version(doc: std.json.Doc) -> bool {
+    if doc.root().get("v") is .Some(v) {
+        if v.as_u64() is .Some(n) { return n != VERSION }
+    }
+    false
+}

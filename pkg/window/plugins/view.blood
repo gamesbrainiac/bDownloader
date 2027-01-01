@@ -34,6 +34,9 @@ pub enum Msg {
     /// `Add a plugin`.
     Add
     Typed { change: ui.FieldChange }
+    /// The user wants the system's file window, and what they chose with it.
+    ChooseFile
+    Chosen { path: str }
     Read
     Agree
     Enable { enabled: bool }
@@ -261,8 +264,10 @@ fn path_dialog(shown: Shown, step: Option<AddStep>, s: State, look: bd.window.pa
         mut v, "add", "Add a plugin", look, .Close,
         { mut v =>
             bd.window.parts.soft(mut v, "what", "Give the path of the plugin's file. Nothing is saved before you agree.", look)
-            let enter: Option<Msg> = if working { .None } else { .Some(.Read) }
-            bd.window.parts.field(mut v, "path", "Plugin file", field, note, look, move enter) { move change => .Typed { change } }
+            bd.window.parts.choosable(mut v, "Choose plugin file", !working, look, .ChooseFile) { mut v =>
+                let enter: Option<Msg> = if working { .None } else { .Some(.Read) }
+                bd.window.parts.field(mut v, "path", "Plugin file", field, note, look, move enter) { move change => .Typed { change } }
+            }
             if step is .Some(.Refused { why, .. }) && !why.is_empty() {
                 let line = "For the plugin's author: ${bd.window.parts.shorten(why, 200)}"
                 bd.window.parts.soft(mut v, "why", line, look)
@@ -463,7 +468,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             s.dialog = .Some(.Add { sent: false })
             s.path = ui.TextField {}
             s.typed = false
-            out.cmds.focus(dialog_id("add", ["path", "input"]))
+            out.cmds.focus(dialog_id("add", ["choosable", "what", "path", "input"]))
         },
         .Typed { change } => {
             let field = path_now(shown, s)
@@ -471,6 +476,15 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             let _ = field.apply_change(change)
             if field.value != before { s.typed = true }
             s.path = move field
+        },
+        .ChooseFile => out.desktop.push(.Choose { into: .PluginFile, start: path_now(shown, s).value.clone() }),
+        .Chosen { path } => {
+            let .Some(.Add { sent }) = s.dialog.clone() else { return }
+            if progress(shown, s, sent) is .Some(.Working) { return }
+            let field = path_now(shown, s)
+            field.set(path)
+            s.path = move field
+            s.typed = true
         },
         .Read => {
             let .Some(.Add { sent }) = s.dialog.clone() else { return }

@@ -1,0 +1,199 @@
+namespace bd.window.desktop
+
+/// The window after it has these messages.
+fn window_after(move msgs: Vec<bd.window.Msg>) -> bd.window.TestWindow {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    for msg in move msgs { w.send(move msg) }
+    w
+}
+
+/// What the part answers itself.
+fn sent(move ask: bd.window.Desktop) -> Vec<bd.window.Msg> needs { ui.desktop.Host, System } {
+    match serve(move ask) {
+        .Send { msgs } => msgs,
+        .Yours { .. } => {
+            assert false
+            []
+        },
+    }
+}
+
+fn says(move msgs: Vec<bd.window.Msg>, words: str) -> bool {
+    window_after(move msgs).says(words)
+}
+
+test "a web page opens in the browser" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        assert sent(.OpenPage { url: "https://box.test/link" }).is_empty()
+        assert ui.desktop.MemoryDesktopCtrl.opened_urls() == ["https://box.test/link"]
+        assert Made.started().is_empty()
+    }
+}
+
+test "only web pages are opened" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        for url in ["mailto:a@box.test", "file:///etc/passwd", "javascript:alert(1)", "https://box.test/a b", ""] {
+            assert says(sent(.OpenPage { url: url.clone() }), "This page cannot be opened")
+        }
+        assert ui.desktop.MemoryDesktopCtrl.opened_urls().is_empty()
+        assert Made.started().is_empty()
+    }
+}
+
+test "without the system's way a page is handed to xdg-open" {
+    provide { None, FakeSystem } {
+        assert sent(.OpenPage { url: "http://box.test/link" }).is_empty()
+        assert Made.started() == ["http://box.test/link"]
+    }
+}
+
+test "if xdg-open does not start, the window has the address" {
+    provide { None, FakeSystem } {
+        Made.break_opener()
+        assert says(sent(.OpenPage { url: "https://box.test/link" }), "Open this page yourself: https://box.test/link")
+    }
+}
+
+test "if xdg-open ends in an error, the window has the folder" {
+    provide { None, FakeSystem } {
+        Made.add_folder("/films")
+        assert sent(.OpenFolder { path: "/films" }).is_empty()
+        assert ended().is_empty()
+        Made.end_badly("/films")
+        assert says(ended(), "Open this folder yourself: /films")
+        assert ended().is_empty()
+    }
+}
+
+test "a folder is shown in the file manager" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        Made.add_folder("/films")
+        assert sent(.OpenFolder { path: "/films" }).is_empty()
+        assert ui.desktop.MemoryDesktopCtrl.revealed_files() == ["/films"]
+        assert Made.started().is_empty()
+    }
+}
+
+test "a file, a missing folder or a relative one is never opened" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        Made.add_folder("films")
+        for path in ["/films/setup.sh", "films", "", "--help"] {
+            assert says(sent(.OpenFolder { path: path.clone() }), "This folder cannot be opened")
+        }
+        assert ui.desktop.MemoryDesktopCtrl.revealed_files().is_empty()
+        assert Made.started().is_empty()
+    }
+}
+
+test "a long address or folder is shortened, and loses its control characters" {
+    provide { None, FakeSystem } {
+        Made.break_opener()
+        let url = "https://box.test/${"a".repeat(300)}/end"
+        let w = window_after(sent(.OpenPage { url }))
+        assert w.says("…")
+        assert w.says("/end")
+        assert !w.says("a".repeat(100))
+        assert says(sent(.OpenFolder { path: "/fi\nlms" }), "This folder cannot be opened: /films")
+    }
+}
+
+/// The picker for a folder, with what it is to answer.
+fn picked(into: bd.window.Chooser, start: str) -> Vec<bd.window.Msg> needs { ui.desktop.Host, System } {
+    sent(.Choose { into, start: start.clone() })
+}
+
+test "a folder is chosen from the folder that the field has" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/new"]))
+        let msgs = picked(.DownloadFolder, " /old ")
+        assert msgs.len() == 1
+        let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert calls.len() == 1
+        assert calls[0].directory == .Some("/old")
+        assert calls[0].can_choose_directories && !calls[0].can_choose_files && !calls[0].allows_multiple
+    }
+}
+
+test "a picker without a full path to start in starts where the system likes" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        let _ = picked(.WatchFolder, "films")
+        let _ = picked(.UnpackFolder, "")
+        for call in ui.desktop.MemoryDesktopCtrl.open_calls() { assert call.directory == .None }
+    }
+}
+
+test "a plugin is chosen as a file, next to the one in the field" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        let _ = picked(.PluginFile, "/home/you/old.wasm")
+        let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert calls[0].can_choose_files && !calls[0].can_choose_directories
+        assert calls[0].allowed_extensions == ["wasm"]
+        assert calls[0].directory == .Some("/home/you")
+    }
+}
+
+test "a picker that was cancelled says nothing" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        assert picked(.DownloadFolder, "").is_empty()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([]))
+        assert picked(.DownloadFolder, "").is_empty()
+    }
+}
+
+test "without file windows the window says to type the folder, and drops the buttons" {
+    provide { None, FakeSystem } {
+        let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+        w.state.dialogs = true
+        for msg in move picked(.DownloadFolder, "") { w.send(move msg) }
+        assert w.says("Type the folder instead")
+        assert !w.state.dialogs
+    }
+}
+
+test "a picker that fails says to type, and stays" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "no" }))
+        let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+        w.state.dialogs = true
+        for msg in move picked(.PluginFile, "") { w.send(move msg) }
+        assert w.says("Type the path instead")
+        assert w.state.dialogs
+    }
+}
+
+test "what is about the window itself goes back to the caller" {
+    provide { ui.desktop.Host.Memory, FakeSystem } {
+        for ask in [bd.window.Desktop.ReadClipboard, .Bar { act: .Minimize }, .LoadPicture { picture: bd.window.Picture { width: 1, height: 1, rgba: [0, 0, 0, 0] } }] {
+            let same = ask.clone()
+            let .Yours { ask: back } = serve(ask.clone()) else {
+                assert false
+                continue
+            }
+            assert back == same
+        }
+    }
+}
+
+test "has_dialogs is what the system says" {
+    provide { FakeSystem } { assert has_dialogs() }
+}
+
+test "the text of the clipboard goes to the window" {
+    let msgs = pasted(.Some("https://files.test/a.bin"))
+    assert msgs.len() == 1
+    let w = window_after(move msgs)
+    assert w.state.tab == .Grabber
+    assert w.says("a.bin")
+}
+
+test "an empty clipboard, or one without text, does nothing" {
+    assert pasted(.None).is_empty()
+    assert pasted(.Some("")).is_empty()
+}
+
+test "a very long clipboard is not pasted, and the window says why" {
+    assert pasted(.Some("a".repeat(PASTE_MOST))).len() == 1
+    let w = window_after(pasted(.Some("a".repeat(PASTE_MOST + 1))))
+    assert w.state.tab == .Downloads
+    assert w.says("too much text to paste")
+}

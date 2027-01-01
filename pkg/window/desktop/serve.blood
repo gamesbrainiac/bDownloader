@@ -1,0 +1,128 @@
+/// Serves what the window asks of the desktop ([[bd.window.Desktop]]) and needs the system. The app and the
+/// preview call it and send the window what it returns:
+///
+/// - [[serve]] for each request of [[bd.window.State.take_desktop]].
+/// - [[pasted]] with what the window's host read from the clipboard.
+/// - [[ended]] and [[clicked]] from time to time, such as with each snapshot.
+/// - [[has_dialogs]] once, for [[bd.window.State.dialogs]].
+///
+/// [[Watch.see]] and [[notify]] are for the engine's snapshots.
+namespace bd.window.desktop
+
+/// The most text of the clipboard that is taken for links, in bytes.
+pub const PASTE_MOST: u64 = 1048576
+
+/// The longest address or folder in a message, in characters.
+const TARGET_CHARS: u64 = 90
+
+pub enum Served {
+    /// For [[bd.window.on]], in this order.
+    Send { msgs: Vec<bd.window.Msg> }
+    /// This is about the window itself: the caller does it.
+    Yours { ask: bd.window.Desktop }
+}
+
+pub fn serve(move ask: bd.window.Desktop) -> Served needs { ui.desktop.Host, System } {
+    let msgs = match move ask {
+        .OpenPage { url } => open_page(url),
+        .OpenFolder { path } => open_folder(path),
+        .Choose { into, start } => choose(into, start),
+        .ReadClipboard => return .Yours { ask: .ReadClipboard },
+        .Bar { act } => return .Yours { ask: .Bar { act } },
+        .LoadPicture { picture } => return .Yours { ask: .LoadPicture { picture } },
+    }
+    .Send { msgs }
+}
+
+pub fn has_dialogs() -> bool needs { System } {
+    System.has_dialogs()
+}
+
+/// The text of the clipboard, if the host could read one, as the window takes it.
+pub fn pasted(read: Option<str>) -> Vec<bd.window.Msg> {
+    let .Some(text) = read else { return [] }
+    if text.is_empty() { return [] }
+    if text.len() > PASTE_MOST { return say("The clipboard has too much text to paste.") }
+    [.Pasted { text: text.clone() }]
+}
+
+/// What to tell the user of the pages and folders that `xdg-open` could not open.
+pub fn ended() -> Vec<bd.window.Msg> needs { System } {
+    let msgs: Vec<bd.window.Msg> = []
+    for target in System.failed() {
+        msgs.push(by_hand(if is_web(target) { "page" } else { "folder" }, target))
+    }
+    msgs
+}
+
+fn say(text: str) -> Vec<bd.window.Msg> {
+    [.Say { text: text.clone() }]
+}
+
+/// A message that ends in an address or a folder.
+fn about(words: str, target: str) -> bd.window.Msg {
+    .Say { text: "$words: ${bd.window.parts.shorten(bd.window.parts.plain(target), TARGET_CHARS)}" }
+}
+
+fn by_hand(what: str, target: str) -> bd.window.Msg {
+    about("Open this $what yourself", target)
+}
+
+fn is_web(url: str) -> bool {
+    let lower = std.text.ascii_lower_str(url)
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn open_page(url: str) -> Vec<bd.window.Msg> needs { ui.desktop.Host, System } {
+    if !is_web(url) || (try ui.desktop.validate_open_url(url)) is .Err(_) { return [about("This page cannot be opened", url)] }
+    if (try ui.desktop.open_url(url)) is .Ok(_) || System.start(url) { return [] }
+    [by_hand("page", url)]
+}
+
+/// Only a folder is ever opened: opening a file could run what was downloaded.
+fn open_folder(path: str) -> Vec<bd.window.Msg> needs { ui.desktop.Host, System } {
+    if !is_full(path) || !System.is_folder(path) { return [about("This folder cannot be opened", path)] }
+    if (try ui.desktop.reveal_file(path)) is .Ok(_) || System.start(path) { return [] }
+    [by_hand("folder", path)]
+}
+
+/// Whether the path starts at a root, such as `/films` or `C:\films`.
+fn is_full(path: str) -> bool {
+    if path.starts_with("/") { return true }
+    path.len() > 2 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && (path.byte(2) == '\\' || path.byte(2) == '/')
+}
+
+/// The folder that a path is in, or nothing if it has none.
+fn parent(path: str) -> str {
+    let end: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' || path.byte(i) == '\\' { end = i }
+    }
+    if end == 0 && path.starts_with("/") { return "/" }
+    path[0..end].clone()
+}
+
+fn choose(into: bd.window.Chooser, start: str) -> Vec<bd.window.Msg> needs { ui.desktop.Host } {
+    let file = into == .PluginFile
+    let from = if file { parent(start.trim()) } else { start.trim().clone() }
+    let options = ui.desktop.OpenFileOptions {
+        directory: if is_full(from) { .Some(move from) } else { .None },
+        can_choose_files: file,
+        can_choose_directories: !file,
+        allowed_extensions: if file { ["wasm"] } else { [] },
+    }
+    let instead = if file { "Type the path instead." } else { "Type the folder instead." }
+    try {
+        let chosen = ui.desktop.open_files(options)?
+        let .Some(paths) = chosen else { return [] }
+        if paths.is_empty() { return [] }
+        [bd.window.Msg.Chosen { into, path: paths[0].clone() }]
+    } catch {
+        ui.desktop.Error.Unsupported => [
+            .NoDialogs,
+            .Say { text: "This computer has no file window. $instead" },
+        ],
+        ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } =>
+            say("The file window could not be opened. $instead"),
+    }
+}

@@ -1,0 +1,87 @@
+/// A stand-in for the running app, which keeps its lists itself: for tests, and for the program of
+/// `docker/cli`.
+namespace bd.cli
+
+/// Looks into the stand-in [[App]].
+pub service Made {
+    /// The links that wait in its link grabber.
+    fn grabbed() -> Vec<str>
+}
+
+struct Kept {
+    downloads: Vec<Entry>
+    grabbed: Vec<str>
+}
+
+fn made_entry(n: u64, name: str, phase: bd.model.Phase, done: u64, size: Option<u64>) -> Entry {
+    Entry { id: bd.model.DownloadId { n }, name: name.clone(), state: bd.model.State { phase, disabled: false }, done, size }
+}
+
+/// Starts with two made-up downloads, one running and one paused, and an empty link grabber.
+pub layer App.Made: App, Made {
+    let state: std.sync.Shared<std.sync.Mutex<Kept>> = std.sync.Shared.new_mutex<Kept>(Kept {
+        downloads: [
+            made_entry(1, "ubuntu.iso", .Running, 250, .Some(1000)),
+            made_entry(2, "notes.pdf", .Paused { reason: .User }, 0, .None),
+        ],
+        grabbed: [],
+    })
+
+    fn grabbed() -> Vec<str> {
+        std.sync.Shared.with_mutex(state, |mut k: Kept| { k.grabbed.clone() })
+    }
+
+    fn add(links: Vec<str>) -> u64 fails { Refusal } {
+        std.sync.Shared.with_mutex(state, |mut k: Kept| {
+            for link in links { k.grabbed.push(link.clone()) }
+        })
+        links.len()
+    }
+
+    fn list() -> Vec<Entry> fails { Refusal } {
+        std.sync.Shared.with_mutex(state, |mut k: Kept| { k.downloads.clone() })
+    }
+
+    fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } {
+        let changed: Result<u64, Refusal> = std.sync.Shared.with_mutex(state, |mut k: Kept| { try k.change(ids, .Start) })
+        changed?
+    }
+
+    fn pause(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } {
+        let changed: Result<u64, Refusal> = std.sync.Shared.with_mutex(state, |mut k: Kept| { try k.change(ids, .Pause { reason: .User }) })
+        changed?
+    }
+
+    fn status() -> Status fails { Refusal } {
+        std.sync.Shared.with_mutex(state, |mut k: Kept| { k.status() })
+    }
+}
+
+/// Applies the event to the named downloads, or to all, where their state allows it.
+fn Kept.change(mut k: Kept, ids: Vec<bd.model.DownloadId>, event: bd.model.Event) -> u64 fails { Refusal } {
+    for id in ids {
+        if !k.downloads.any({ d => d.id == id }) { fail Refusal { words: "There is no download ${id.n}." } }
+    }
+    let changed: u64 = 0
+    for i in 0..k.downloads.len() {
+        if !ids.is_empty() && !ids.contains(k.downloads[i].id) { continue }
+        let next = bd.model.next(k.downloads[i].state, event) catch { bd.model.Refused { .. } => continue }
+        k.downloads[i].state = next
+        changed += 1
+    }
+    changed
+}
+
+fn Kept.status(k: Kept) -> Status {
+    let s = Status { running: 0, waiting: 0, paused: 0, finished: 0, failed: 0, speed: 0, grabbed: k.grabbed.len() }
+    for d in k.downloads {
+        match d.state.phase {
+            .Running => s.running += 1,
+            .Waiting | .WaitingFor { .. } => s.waiting += 1,
+            .Paused { .. } => s.paused += 1,
+            .Finished { .. } => s.finished += 1,
+            .Failed { .. } => s.failed += 1,
+        }
+    }
+    s
+}

@@ -1,0 +1,114 @@
+/// What a command line asks for.
+namespace bd.cli
+
+/// A longer argument is refused. A link that the app takes is shorter.
+pub const MAX_ARGUMENT: u64 = 8192
+
+/// The most links, or download ids, in one command.
+pub const MAX_ITEMS: u64 = 1000
+
+@derive(std.Eq)
+pub enum Asked {
+    /// Open the window, with this link or file if one is named. The app does that itself.
+    Window { open: Option<str> }
+    /// A command for the running app.
+    Send { command: Command, json: bool }
+    Help
+    /// `plugin new` and `plugin check`, which are not there yet.
+    Plugin { json: bool }
+    /// A usage error. `why` never repeats what could hold a password.
+    Wrong { why: str, json: bool }
+}
+
+/// The words of a command line, without its options.
+struct Words {
+    words: Vec<str> = []
+    json: bool = false
+    help: bool = false
+    /// A word that starts with `-` and is not an option that there is.
+    dashed: bool = false
+}
+
+/// Reads the arguments, without the program's name. `--` ends the options.
+pub fn read(args: [str]) -> Asked {
+    // The command and its options, besides the items.
+    if args.len() > MAX_ITEMS + 8 { return .Wrong { why: "There are too many arguments.", json: false } }
+    let line = Words {}
+    let options = true
+    for arg in args {
+        if arg.len() > MAX_ARGUMENT { return .Wrong { why: "An argument is too long.", json: false } }
+        if options && arg == "--" {
+            options = false
+        } else if options && arg == "--json" {
+            line.json = true
+        } else if options && arg == "--help" {
+            line.help = true
+        } else {
+            if options && arg.starts_with("-") { line.dashed = true }
+            line.words.push(arg.clone())
+        }
+    }
+    if line.help { return .Help }
+    asked(line)
+}
+
+fn wrong(why: str, json: bool) -> Asked {
+    .Wrong { why: why.clone(), json }
+}
+
+fn asked(line: Words) -> Asked {
+    let json = line.json
+    if line.words.is_empty() {
+        return if json { wrong("`--json` needs a command.", json) } else { .Window { open: .None } }
+    }
+    let first = line.words[0].clone()
+    let rest = line.words.slice(1, line.words.len())
+    if rest.len() > MAX_ITEMS { return wrong("There are too many arguments.", json) }
+    // After `add`, everything is a link.
+    if first == "add" {
+        if rest.is_empty() { return wrong("`add` needs a link.", json) }
+        return .Send { command: .Add { links: rest.clone() }, json }
+    }
+    if line.dashed { return wrong("There is no such option.", json) }
+    match first {
+        "list" | "status" => {
+            if !rest.is_empty() { return wrong("`$first` takes no arguments.", json) }
+            let command: Command = if first == "list" { .List } else { .Status }
+            .Send { command, json }
+        },
+        "start" | "pause" => {
+            let ids: Vec<bd.model.DownloadId> = []
+            for word in rest {
+                let n = std.num.parse_u64(word) catch {
+                    std.Malformed { .. } | std.Overflow { .. } => return wrong("`$first` takes the IDs that `list` shows.", json)
+                }
+                ids.push(bd.model.DownloadId { n })
+            }
+            let command: Command = if first == "start" { .Start { ids } } else { .Pause { ids } }
+            .Send { command, json }
+        },
+        "plugin" => {
+            let known = !rest.is_empty() && (rest[0] == "new" || rest[0] == "check")
+            if known { .Plugin { json } } else { wrong("`plugin` takes `new` or `check`.", json) }
+        },
+        _ => {
+            if rest.is_empty() && !json && is_link_or_file(first) { return .Window { open: .Some(first.clone()) } }
+            wrong(no_command(first), json)
+        },
+    }
+}
+
+/// A command has no dot, slash or colon.
+fn is_link_or_file(word: str) -> bool {
+    word.contains("://") || word.contains("/") || word.contains("\\") || word.contains(".")
+}
+
+/// The word is repeated only if it looks like a command, so that no password is.
+fn no_command(word: str) -> str {
+    let plain = !word.is_empty() && word.len() <= 20
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if !((b >= 'a' && b <= 'z') || b == '-') { plain = false }
+    }
+    if plain { "There is no command `$word`." } else { "That is not a command." }
+}

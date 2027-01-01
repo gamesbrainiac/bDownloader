@@ -681,6 +681,110 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "ebb7ba9891103b5a52acffb26b01d44401ac32100a067a11effd488446b21421",
+      "step": "the app is not running",
+      "function": "acceptance.steps.command_line.app_not_running",
+      "keyword": "given",
+      "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "e0837e55b0dd3a8002a03f62abcbb05f22037cdf6d01a277b39e8a350893b686",
+      "step": "it gets nothing from that app",
+      "function": "acceptance.steps.command_line.gets_nothing",
+      "keyword": "then",
+      "score": 0.71,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c61dafba9ef6e507e9e6be64f609898b5e954f388d85c54a96c539b71ef6f061",
+      "step": "the output is one JSON document with each download's ID, name, state and progress",
+      "function": "acceptance.steps.command_line.json_list",
+      "keyword": "then",
+      "score": 0.68,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6c297ff7fdfd44a43f8415e2a004116bc3e04987e361a89732b63275ac099c4b",
+      "step": "the link is in the grabber, and the command exits 0",
+      "function": "acceptance.steps.command_line.link_in_grabber",
+      "keyword": "then",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a4b29b4ec60695df184462053c466d299786d9527cd35598deb5ae1752414851",
+      "step": "an app that one user runs",
+      "function": "acceptance.steps.command_line.one_users_app",
+      "keyword": "given",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "0dba53c43c5ddc4b6b969928a99c650c829e08084c50e24b81838e4580fffa7b",
+      "step": "another user of the device runs `bdownloader list`",
+      "function": "acceptance.steps.command_line.other_user_lists",
+      "keyword": "when",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "53b5eec9986dfc8944a99470026b240af85d8cac7da7f0a018e768824daf6a33",
+      "step": "a running app",
+      "function": "acceptance.steps.command_line.running_app",
+      "keyword": "given",
+      "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1cc41356866008294abf0f22402d93a4644c5f2501d48180ef5f7a1e9cf4e750",
+      "step": "the user runs `bdownloader add https://files.test/a.zip`",
+      "function": "acceptance.steps.command_line.runs_add",
+      "keyword": "when",
+      "score": 0.97,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a93023be7c46dd291548d78378ce21f22b008c6c172207359362967e71425189",
+      "step": "the user runs `bdownloader fly`",
+      "function": "acceptance.steps.command_line.runs_fly",
+      "keyword": "when",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1864713cba632d7752739415a5bff84cf11926eb924d92b7efb382d6aabea8c6",
+      "step": "the user runs `bdownloader list --json`",
+      "function": "acceptance.steps.command_line.runs_list_json",
+      "keyword": "when",
+      "score": 0.97,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "89ddce6ed6329617569abf117fd2721d356bec6d36fc71eced8533eaf8296e9a",
+      "step": "the user runs `bdownloader pause`",
+      "function": "acceptance.steps.command_line.runs_pause",
+      "keyword": "when",
+      "score": 0.65,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "349dc0ab7f23eba514dc30e5e7493447d2b277abaa41d3483000416533728954",
+      "step": "it exits 3 and says that the app is not running",
+      "function": "acceptance.steps.command_line.says_not_running",
+      "keyword": "then",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8ad2e8f3e9a186b949ba1bbfe262b1108529deee39460bbac0c8cbbc34768fbe",
+      "step": "it exits 2 and shows the commands",
+      "function": "acceptance.steps.command_line.shows_commands",
+      "keyword": "then",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "54898b2c649c2167db9a23c6ebc06f7aff3b01fbb27f7a6f57462d122fe051d4",
       "step": "a view is drawn",
       "function": "acceptance.steps.desktop_app.a_view_is_drawn",
@@ -1302,6 +1406,70 @@
       "function": "acceptance.steps.desktop_app.window_opens",
       "keyword": "when",
       "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "875cdbea0233e6c06e4bde7f1bd3d4a9f7c7ebcb59f55ad95cd4fca222472ff7",
+      "step": "the app checks for a new version",
+      "function": "acceptance.steps.distribution.app_checks",
+      "keyword": "when",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "5cb35e7d895336e95b6d3ee3a90b206ffc5501c4c09615bc78bda43e08321978",
+      "step": "the consent for update checks is off",
+      "function": "acceptance.steps.distribution.consent_off",
+      "keyword": "given",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c35c995063d5ad662af977fc84e36ad601890267bedc6f0b42b7befda8bd77ef",
+      "step": "the consent for update checks is on",
+      "function": "acceptance.steps.distribution.consent_on",
+      "keyword": "given",
+      "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "731836dbc1900d57d3ef61516d81b536e22f4f6ddde089dd7b7820b4557bdbb4",
+      "step": "a newer version exists",
+      "function": "acceptance.steps.distribution.newer_version",
+      "keyword": "when",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "e0471a503bf476e230141967077befa8e657ceb8d66fd0628f4b1b985fdb871e",
+      "step": "one check is made, and the consent stays off",
+      "function": "acceptance.steps.distribution.one_check",
+      "keyword": "then",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "32a47fe1fb0075640374206588e7c5aeb8ccde86a5e86c46a62eca4f01426152",
+      "step": "the user presses the button to check now",
+      "function": "acceptance.steps.distribution.press_check_now",
+      "keyword": "when",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "66b83e9122aadfd96ad2eeca105dd299efb16d297c12ffcca31309fadabd9891",
+      "step": "the request has no version, platform, ID or other detail about the user",
+      "function": "acceptance.steps.distribution.request_says_nothing",
+      "keyword": "then",
+      "score": 0.54,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c89b8b7f51c21f13384f104fd62ab6bebb2ac9fc52e0f4039f4c476aa54090f2",
+      "step": "the app shows its number and a link",
+      "function": "acceptance.steps.distribution.shows_number_and_link",
+      "keyword": "then",
+      "score": 0.76,
       "model": "jev-1.14.0"
     },
     {

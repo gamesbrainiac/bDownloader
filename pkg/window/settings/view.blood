@@ -6,6 +6,9 @@ pub enum Msg {
     Typed { field: Field, change: ui.FieldChange }
     /// Enter in a field, or the field lost the focus.
     Apply { field: Field }
+    /// The user wants the system's file window for a folder field, and what they chose with it.
+    Choose { field: Field }
+    Chosen { field: Field, path: str }
     /// A switch was used.
     Flip { setting: Setting }
     /// What to do when a file exists, by its place in the choice.
@@ -116,21 +119,36 @@ fn input(mut v: ui.View<Msg>, f: Field, label: str, hint: str, shown: Shown, s: 
     } else {
         .Hint { text: hint.clone() }
     }
+    let (choose, choosable) = match f {
+        .DownloadFolder => ("Choose download folder", true),
+        .UnpackFolder => ("Choose unpack folder", true),
+        .WatchFolder => ("Choose watch folder", true),
+        _ => ("", false),
+    }
+    if choosable {
+        bd.window.parts.choosable(mut v, choose, true, look, .Choose { field: f }) { mut v =>
+            one_line(mut v, f, label, text, note, s, look)
+        }
+        return
+    }
+    v.col(label, ui.Box {}) { mut v => one_line(mut v, f, label, text, note, s, look) }
+}
+
+/// The field itself, with what its keys and leaving it do.
+fn one_line(mut v: ui.View<Msg>, f: Field, label: str, text: ui.TextField, note: bd.window.parts.Note, s: State, look: bd.window.parts.Look) {
     let enter: Msg = match f {
         .ProxyHost | .ProxyPort | .ProxyUser | .ProxyPassword => .UseProxy,
         .NewPassword => .AddPassword,
         _ => .Apply { field: f },
     }
     let leave: Option<Msg> = if f.applies_alone() { .Some(.Apply { field: f }) } else { .None }
-    v.col(label, ui.Box {}) { mut v =>
-        if f == .ProxyPassword || (f == .NewPassword && !s.revealed) {
-            bd.window.parts.password_field(mut v, "field", label, text, note, look, .Some(move enter)) { move change =>
-                .Typed { field: f, change }
-            }
-        } else {
-            bd.window.parts.leaving_field(mut v, "field", label, text, note, look, .Some(move enter), move leave) { move change =>
-                .Typed { field: f, change }
-            }
+    if f == .ProxyPassword || (f == .NewPassword && !s.revealed) {
+        bd.window.parts.password_field(mut v, "field", label, text, note, look, .Some(move enter)) { move change =>
+            .Typed { field: f, change }
+        }
+    } else {
+        bd.window.parts.leaving_field(mut v, "field", label, text, note, look, .Some(move enter), move leave) { move change =>
+            .Typed { field: f, change }
         }
     }
 }
@@ -300,6 +318,24 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             s.fields.insert(field, move typed)
         }
         .Apply { field } => s.apply(field, shown, mut out),
+        .Choose { field } => {
+            let into: bd.window.Chooser = match field {
+                .DownloadFolder => .DownloadFolder,
+                .UnpackFolder => .UnpackFolder,
+                .WatchFolder => .WatchFolder,
+                _ => return,
+            }
+            out.desktop.push(.Choose { into, start: s.field(field, shown).value.clone() })
+        }
+        // As if the user had typed it and left the field.
+        .Chosen { field, path } => {
+            let typed = s.take(field, shown)
+            typed.text.set(path)
+            typed.edited = true
+            typed.wrong = .None
+            s.fields.insert(field, move typed)
+            s.apply(field, shown, mut out)
+        }
         .Flip { setting } => {
             let values = s.base(shown)
             match setting {

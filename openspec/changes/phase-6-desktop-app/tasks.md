@@ -20,8 +20,8 @@
 
 ## 3. System
 
-- [ ] 3.1 [model:sonnet] [after:1.3] Use dialogs, notifications and the clipboard on macOS, with replacements on Linux; verify: tests pass with `Host.Memory` and with `Unsupported`
-- [ ] 3.2 [model:sonnet] [after:1.3] Write the command line. Cover "Commands" and "Only the same user"; verify: those scenarios pass, and a container test uses two users
+- [x] 3.1 [model:sonnet] [after:1.3] Use dialogs, notifications and the clipboard on macOS, with replacements on Linux; verify: tests pass with `Host.Memory` and with `Unsupported`
+- [x] 3.2 [model:sonnet] [after:1.3] Write the command line. Cover "Commands" and "Only the same user"; verify: those scenarios pass, and a container test uses two users
 - [x] 3.3 [model:opus] [after:phase-1-foundation#2.3] Patch a pinned copy of Blood's `ui` so that the window has a title bar on Wayland desktops that draw none. Cover "Title bar"; verify: those scenarios pass in a container on Weston, and the patch applies cleanly to the official source
 
 ## 4. Gate

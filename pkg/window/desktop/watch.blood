@@ -1,0 +1,113 @@
+/// What has happened between two snapshots that is worth telling the user.
+namespace bd.window.desktop
+
+/// The longest name in a notification, in characters.
+const NAME_CHARS: u64 = 48
+
+/// Something that is worth a notification. The names come from servers, without control characters and shortened.
+@derive(Eq, Show)
+pub enum Event {
+    /// A file of a package finished. Also the only file of one.
+    Finished { name: str }
+    PackageFinished { name: str }
+    /// Every download that is not disabled has finished. It stands for the two above.
+    AllFinished
+    /// A download failed, and is not tried again.
+    Failed { name: str }
+    Captcha { host: str }
+    Password { archive: str }
+}
+
+/// What the last snapshots showed. A part of a snapshot that has not changed is left out, so each part is
+/// compared with the last one that came.
+pub struct Watch {
+    priv downloads: Option<Seen> = .None
+    priv asked: Option<Asked> = .None
+}
+
+struct Seen {
+    files: Map<bd.model.DownloadId, Was>
+    /// Whether each package was finished.
+    packages: Map<bd.model.PackageId, bool>
+}
+
+@derive(Copy)
+struct Was {
+    finished: bool
+    failed: bool
+}
+
+struct Asked {
+    captcha: bool
+    passwords: Set<u64>
+}
+
+/// What has happened since the last snapshot. Nothing at the first one.
+pub fn Watch.see(mut w: Watch, snapshot: bd.window.Snapshot) -> Vec<Event> {
+    let events: Vec<Event> = []
+    if snapshot.downloads is .Some(downloads) {
+        w.see_downloads(downloads, mut events)
+    }
+    if snapshot.questions is .Some(questions) {
+        w.see_questions(questions, mut events)
+    }
+    events
+}
+
+fn Watch.see_downloads(mut w: Watch, shown: bd.window.downloads.Shown, mut events: Vec<Event>) {
+    let now = Seen { files: Map.new(), packages: Map.new() }
+    let before = std.mem.take(mut w.downloads)
+    let done: Vec<Event> = []
+    let open = false
+    for p in shown.packages {
+        let all = true
+        let newly: Vec<str> = []
+        for f in p.files {
+            let was = Was { finished: f.finished, failed: f.retry.is_some() }
+            now.files.insert(f.id, was)
+            if !f.finished {
+                all = false
+                if f.cells.mark != .Off { open = true }
+            }
+            let .Some(seen) = before else { continue }
+            let .Some(then) = seen.files.lookup(f.id) else { continue }
+            if was.finished && !then.finished { newly.push(name(f.cells.name)) }
+            if was.failed && !then.failed { events.push(.Failed { name: name(f.cells.name) }) }
+        }
+        now.packages.insert(p.id, all)
+        if newly.is_empty() { continue }
+        let whole = all && p.files.len() > 1 && before is .Some(seen) && seen.packages.lookup(p.id) == .Some(false)
+        if whole {
+            done.push(.PackageFinished { name: name(p.cells.name) })
+        } else {
+            for n in move newly { done.push(.Finished { name: n }) }
+        }
+    }
+    w.downloads = .Some(move now)
+    if !done.is_empty() && !open {
+        events.push(.AllFinished)
+    } else {
+        for e in move done { events.push(move e) }
+    }
+}
+
+fn Watch.see_questions(mut w: Watch, shown: bd.window.questions.Shown, mut events: Vec<Event>) {
+    let before = std.mem.take(mut w.asked)
+    let now = Asked { captcha: shown.captcha.is_some(), passwords: Set.new() }
+    for p in shown.passwords {
+        let _ = now.passwords.insert(p.id)
+        if before is .Some(asked) && !asked.passwords.contains(p.id) { events.push(.Password { archive: name(p.archive) }) }
+    }
+    // Another captcha in the place of the last is one that the user knows of.
+    if shown.captcha is .Some(c) && before is .Some(asked) && !asked.captcha {
+        events.push(.Captcha { host: name(c.host) })
+    }
+    w.asked = .Some(move now)
+}
+
+fn name(text: str) -> str {
+    bd.window.parts.shorten(bd.window.parts.plain(text), NAME_CHARS)
+}
+
+/// Nothing seen yet, as when the app starts.
+pub fn Watch.new() -> Watch { Watch {} }

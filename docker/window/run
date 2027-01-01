@@ -46,10 +46,12 @@ build() {
 }
 build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 2; }
 
+# The folder of the made-up downloads, for opening it.
+mkdir "$work/downloads"
 chmod -R a+rX "$work"
 desktop() {
     docker run --rm --init --user "$(id -u):$(id -g)" --network none -e HOME=/tmp \
-        -v "$work/ws/window:/window:ro" -v "$here/inside:/inside:ro" "$@"
+        -v "$work/ws/window:/window:ro" -v "$work/downloads:/downloads:ro" -v "$here/inside:/inside:ro" "$@"
 }
 if [ -z "$pictures" ]; then
     desktop bd-window-desktop sh /inside check

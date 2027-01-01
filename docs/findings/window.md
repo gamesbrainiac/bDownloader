@@ -11,6 +11,7 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 | Running, finished, failed, paused and waiting files | ![Running, finished, failed, paused and waiting files, light](ui/views/downloads-light.png) | ![Running, finished, failed, paused and waiting files, dark](ui/views/downloads-dark.png) |
 | After clearing finished files | ![After clearing finished files, light](ui/views/downloads-cleared-light.png) | ![After clearing finished files, dark](ui/views/downloads-cleared-dark.png) |
 | An empty list | ![An empty list, light](ui/views/downloads-empty-light.png) | ![An empty list, dark](ui/views/downloads-empty-dark.png) |
+| The message when the system cannot open a folder | ![The message when the system cannot open a folder, light](ui/views/downloads-open-folder-light.png) | ![The message when the system cannot open a folder, dark](ui/views/downloads-open-folder-dark.png) |
 
 ## Link grabber
 
