@@ -67,3 +67,7 @@ world = "acceptance.steps.plugin_sdk.World"
 [suites.installed_plugins]
 world = "acceptance.steps.installed_plugins.World"
 layers = ["std.sys.Clock.Test", "std.sys.MemFs", "std.tasks.PoolTasks", "bd.secrets.FileModes.Memory", "bd.secrets.FakeModes", "bd.secrets.FakeRandom", "crypto.Unaudited", "bd.secrets.SystemStore.Fake"]
+
+[suites.distribution]
+world = "acceptance.steps.distribution.World"
+layers = ["bd.engine.Transfer.Fake"]

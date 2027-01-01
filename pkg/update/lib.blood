@@ -1,0 +1,101 @@
+/// Looks for a newer version of the app, if the user agreed or asks for it. It installs nothing.
+///
+/// The app declares [[consent]] at its gate. It calls [[daily]] at each start and then every hour, and [[by_hand]] for the
+/// button "Check now". Each gives the request to send, if there is one. The app sends it with [[ask]], without holding
+/// the gate's lock, and shows [[found_words]]. It saves when it last asked, also if there was no answer.
+namespace bd.update
+
+/// The id of the consent.
+pub const ID: str = "update-check"
+
+/// GitHub's public API. It gives the newest release that is finished and published.
+const URL: str = "https://api.github.com/repos/gamesbrainiac/bDownloader/releases/latest"
+const RELEASES: str = "https://github.com/gamesbrainiac/bDownloader/releases/tag/"
+const DAY_MS: i64 = 86_400_000
+const ANSWER_LIMIT: u64 = 1_048_576
+
+/// What the user is asked. It is off at first, like every consent.
+pub fn consent() -> bd.consent.Consent {
+    bd.consent.Consent {
+        id: ID,
+        purpose: "Once a day, asks GitHub for the number of the newest version. It sends nothing about you, your device or your version. GitHub sees the address of your internet connection, as every server does.",
+        recipient: "api.github.com",
+        version: 1,
+    }
+}
+
+/// The request of the daily check, or none if the user has not agreed or a day has not passed. `last_ms` is when the app last
+/// asked, by this clock.
+pub fn daily(mut gate: bd.consent.Gate, last_ms: Option<i64>, now_ms: i64) -> Option<bd.engine.Transfer.Request> {
+    if last_ms is .Some(last) {
+        // A clock that was set back must not stop the checks.
+        if last <= now_ms && now_ms - last < DAY_MS { return .None }
+    }
+    try request(mut gate)
+}
+
+/// The request for the button "Check now". It is for one check, and the consent stays as it is.
+pub fn by_hand(mut gate: bd.consent.Gate) -> bd.engine.Transfer.Request fails { bd.consent.UnknownConsent, bd.consent.Refused } {
+    gate.allow_once(ID)?
+    request(mut gate)?
+}
+
+/// It is the same for every user.
+fn request(mut gate: bd.consent.Gate) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    bd.engine.Transfer.Request.new(gate.permit(.Consented { consent: ID }, URL)?)
+}
+
+/// What a check found.
+@derive(std.Eq, std.Show)
+pub enum Found {
+    /// `link` is the page of the release, for the user's browser.
+    Newer { version: str, link: str }
+    /// There is none after the one that runs.
+    Nothing
+    /// GitHub did not answer, or not with a version.
+    NoAnswer
+}
+
+/// The words that the user sees.
+pub fn found_words(found: Found) -> str {
+    match found {
+        .Newer { version, .. } => "bDownloader $version is out.",
+        .Nothing => "You have the newest version.",
+        .NoAnswer => "GitHub did not say which version is the newest. Try again later.",
+    }
+}
+
+@derive(std.Json)
+struct Release { tag_name: str }
+
+/// Sends the request, and compares the answer with the version that runs.
+pub fn ask(request: bd.engine.Transfer.Request, running: str) -> Found needs { bd.engine.Transfer } {
+    let answer: Option<Found> = try { compare(answer_to(request)?, running) }
+    answer ?? .NoAnswer
+}
+
+fn answer_to(request: bd.engine.Transfer.Request) -> Option<str> needs { bd.engine.Transfer } fails { bd.engine.Transfer.Error } {
+    let (head, body) = bd.engine.Transfer.open(request)?
+    defer bd.engine.Transfer.close(move body)
+    // GitHub's answer for a project without a release.
+    if head.status == 404 { return .None }
+    // A redirect is not followed: it would be another request than the one that was agreed to.
+    if head.status != 200 { fail .Lost { detail: "GitHub answered with ${head.status}" } }
+    let all: Vec<u8> = []
+    while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) {
+        if all.len() + part.len() > ANSWER_LIMIT { fail .Lost { detail: "the answer is too long" } }
+        all.push_bytes(part)
+    }
+    .Some(std.text.from_utf8_lossy(all))
+}
+
+/// Only the version is taken from the answer. The link is made here, so that no answer leads the user elsewhere.
+fn compare(answer: Option<str>, running: str) -> Found {
+    let .Some(text) = answer else { return .Nothing }
+    let decoded: Option<Release> = try std.json.decode<Release>(text)
+    let .Some(release) = decoded else { return .NoAnswer }
+    if !release.tag_name.starts_with("v") { return .NoAnswer }
+    let newest = release.tag_name[1..release.tag_name.len()].clone()
+    let (.Some(there), .Some(here)) = (Version.parse(newest), Version.parse(running)) else { return .NoAnswer }
+    if there.is_after(here) { .Newer { version: newest, link: "${RELEASES}v$newest" } } else { .Nothing }
+}

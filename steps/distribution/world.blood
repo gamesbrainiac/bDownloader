@@ -1,0 +1,16 @@
+namespace acceptance.steps.distribution
+
+/// The state shared by the steps of the distribution suite.
+/// @world
+pub struct World {
+    /// The app's gate, which every request goes through.
+    pub gate: bd.consent.Gate
+    /// What the app shows after a check.
+    pub shown: Option<bd.update.Found>
+}
+
+pub fn World.new() -> World {
+    let gate = bd.consent.Gate.new()
+    gate.declare(bd.update.consent())
+    World { gate, shown: .None }
+}

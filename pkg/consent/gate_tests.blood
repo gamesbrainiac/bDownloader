@@ -110,3 +110,34 @@ test "a redirect stays on http and does not widen other reasons" {
         _ => assert false
     }
 }
+
+/// Why this gate refuses a request for a consent, or none.
+fn refusal(mut gate: Gate, id: str, url: str) -> Option<Refused> {
+    try {
+        let _ = gate.permit(.Consented { consent: id.clone() }, url)?
+        .None
+    } catch {
+        why => .Some(why),
+    }
+}
+
+test "a request that the user asks for once needs no consent, and only that one" {
+    let gate = Gate.new()
+    gate.declare(Consent { id: "c", purpose: "p", recipient: "stats.test", version: 1 })
+    gate.declare(Consent { id: "d", purpose: "p", recipient: "stats.test", version: 1 })
+    gate.allow_once("c")?
+    // It is for this consent, and for its recipient.
+    assert refusal(mut gate, "d", "https://stats.test/") == .Some(.ConsentOff)
+    assert refusal(mut gate, "c", "https://stats.test/") is .None
+    assert !gate.is_on("c") && gate.recorded("c") is .None && gate.activity().len() == 1
+    assert refusal(mut gate, "c", "https://stats.test/") == .Some(.ConsentOff)
+    // A refused request uses it up too, and so does a redirect need the consent.
+    gate.allow_once("c")?
+    assert refusal(mut gate, "c", "https://other.test/") == .Some(.WrongRecipient)
+    assert refusal(mut gate, "c", "https://stats.test/") == .Some(.ConsentOff)
+    gate.allow_once("c")?
+    let permit = gate.permit(.Consented { consent: "c" }, "https://stats.test/")?
+    assert redirected(mut gate, permit, "https://stats.test/next") == .Some(.ConsentOff)
+    let unknown: Option<UnknownConsent> = try { gate.allow_once("nothing")?; .None } catch { why => .Some(why) }
+    assert unknown is .Some(_)
+}

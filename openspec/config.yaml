@@ -48,6 +48,7 @@ context: |
   - pkg/secrets      bd.secrets      [Fs, Random]    Keychain and protected file
   - pkg/extract      bd.extract      [Fs, Process]   unpacking
   - pkg/consent      bd.consent      []              consent records and the outbound request gate
+  - pkg/update       bd.update       []              looks for a newer version, if the user agreed or asks
   - pkg/window       bd.window       []              the views, and the snapshot that they draw
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
   - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
