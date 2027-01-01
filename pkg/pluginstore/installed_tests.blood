@@ -129,3 +129,28 @@ test "answers that go round in a circle leave the link with the first plugin" {
         assert handler(plugins, [], "https://videos.test/") == "installed:two"
     }
 }
+
+test "a changed file shows also while its plugin is turned off, and turning it on does not help" {
+    provide { std.sys.MemFs } {
+        let plugins = nothing()
+        add(mut plugins, "videos", "videos.test", "1.0")?
+        let id = "installed:videos"
+        plugins.set_enabled(id, false)?
+        assert !load(STATE, [])?.plugins.file_has_changed(id)
+        std.sys.Fs.write(path_of(STATE, plugins.list()[0].hash), std.bytes.of_str("other"))?
+        let after = load(STATE, [])?.plugins
+        assert after.file_has_changed(id) && !after.is_used(id)
+        after.set_enabled(id, true)?
+        assert after.file_has_changed(id) && !after.is_used(id)
+        add(mut after, "videos", "videos.test", "1.0")?
+        assert !after.file_has_changed(id) && after.is_used(id)
+    }
+}
+
+test "the user is told why a plugin was not removed" {
+    assert not_removed_words(.Account { error: .NotFound { id: "a/1" } }) == "The plugin was not removed. There is no account a/1."
+    assert not_removed_words(.Storage { error: std.sys.IoError { kind: .Denied, path: "/state/plugins.json" } })
+        == "The plugin was not removed. The app's data folder could not be written."
+    assert not_removed_words(.Newer { newer: bd.store.Newer { file: "plugins.json", needs_version: "9.0" } })
+        == "The plugin was not removed. plugins.json was saved by a newer version. Use bDownloader 9.0 or newer."
+}
