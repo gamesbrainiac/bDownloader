@@ -1,0 +1,361 @@
+/// Keyboard use and names in every view, dialog and question. Every tab comes from [[TABS]], so that a new
+/// view is checked by itself.
+namespace bd.window
+
+/// An engine with something in every view, and with more consents than fit into the window.
+fn full() -> bd.window.StandIn {
+    let e = bd.window.StandIn.sample("")
+    bd.window.privacy.sample(mut e, "privacy")
+    bd.window.settings.sample(mut e, "settings")
+    // A message about a plugin whose file is gone, besides the choice between two plugins.
+    bd.window.plugins.restart_without_file(mut e, "installed:archive")
+    // Files that can be added: one with more hosts than a dialog shows, and one that takes taken links.
+    let hosts = ["new$i.test" for i in 0..9]
+    e.for_plugins.files.insert("/home/you/new.wasm", bd.window.plugins.plugin_file(
+        bd.plugin.Manifest { id: "new", name: "New", links: hosts.clone(), hosts }, "1.0", "Ann"))
+    e.for_plugins.files.insert("/home/you/taken.wasm", bd.window.plugins.plugin_file(
+        bd.plugin.Manifest { id: "taken", name: "Taken", links: ["fakehost.test"], hosts: ["fakehost.test"] }, "1.0", "Ann"))
+    for id in ["usage-counts", "error-list", "captcha-help", "link-titles"] {
+        e.gate.declare(bd.consent.Consent {
+            id: id.clone(),
+            purpose: "Once a day, sends what is needed for this, and nothing else about you or your files.",
+            recipient: "$id.bdownloader.test",
+            version: 1,
+        })
+    }
+    e
+}
+
+/// Opens a window and does these things in it: a key's name, `fill LABEL|TEXT`, `wait`, or else the words of
+/// a control to use.
+fn go(move engine: bd.window.StandIn, steps: [str]) -> bd.window.TestWindow fails { bd.window.NotShown } {
+    let w = bd.window.TestWindow.open(move engine)
+    for step in steps { act(mut w, step)? }
+    w
+}
+
+fn act(mut w: bd.window.TestWindow, step: str) fails { bd.window.NotShown } {
+    match step {
+        "Down" => w.key(.Down),
+        "Delete" => w.key(.Delete),
+        "wait" => w.pass(4000),
+        _ => {
+            if !step.starts_with("fill ") {
+                w.press(step)?
+                return
+            }
+            let parts = step[5..step.len()].clone().split("|")
+            w.fill(parts[0], parts[1])?
+        },
+    }
+}
+
+/// What is done after opening the window to see each part of each view: every tab as it first looks, and its
+/// parts. Each is one line, with `;` between the steps.
+fn places() -> Vec<str> {
+    let all: Vec<str> = ["${tab.title()}, button" for tab in bd.window.TABS]
+    let settings = "Settings, button"
+    for g in bd.window.settings.GROUPS { all.push("$settings;${g.title()}, button") }
+    for more in [
+        "Downloads, button;Down",
+        "Downloads, button;Down;Down",
+        "Downloads, button;Clear finished, button",
+        "Link grabber, button;Down",
+        "Accounts, button;Down",
+        "Plugins, button;Down",
+        "Privacy, button;Activity, button",
+        "Privacy, button;Your data, button",
+        "Settings, button;Limits, button;fill Downloads at once|none",
+        "Settings, button;Connection, button;fill Proxy port|none;Use this proxy, button",
+        "Settings, button;Passwords, button;Down",
+        "Import, button;Read folder, button",
+        "Import, button;Read folder, button;Import now, button",
+    ] {
+        all.push(more.clone())
+    }
+    all
+}
+
+/// The places of the views that have nothing to show.
+fn empty_places() -> Vec<str> {
+    let all: Vec<str> = ["${tab.title()}, button" for tab in bd.window.TABS]
+    for g in bd.window.settings.GROUPS { all.push("Settings, button;${g.title()}, button") }
+    all.push("Privacy, button;Activity, button")
+    all.push("Privacy, button;Your data, button")
+    all
+}
+
+/// What is wrong with the keyboard or the names in the window as it is.
+fn problems(mut w: bd.window.TestWindow) -> Vec<str> {
+    let found: Vec<str> = []
+    let names: Set<str> = Set.new()
+    for c in w.controls() {
+        if c.name.is_empty() { found.push("no name: ${c.words}") }
+        if !names.insert(c.name.clone()) { found.push("two are named ${c.name}") }
+    }
+    let unmarked: Set<str> = Set.new()
+    for back in [false, true] {
+        let round = w.tab_round(back)
+        let key = if back { "Shift+Tab" } else { "Tab" }
+        if !round.in_order { found.push("$key: ${std.text.join(round.stops, " / ")} AMONG ${std.text.join(round.controls, " / ")}") }
+        for words in round.unmarked {
+            if unmarked.insert(words.clone()) { found.push("no focus ring: $words") }
+        }
+    }
+    found
+}
+
+/// The problems of each place, each with where it is. The engine is [[full]] with this question, or has
+/// nothing to show.
+fn check_places(places: Vec<str>, filled: bool, question: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for place in places {
+        let e = if filled { full() } else { bd.window.StandIn.new() }
+        ask(mut e, question)
+        let w = try go(move e, place.split(";").view_of())
+        match move w {
+            .Ok(window) => {
+                let window = window
+                for p in problems(mut window) { found.push("$place: $p") }
+            },
+            .Err(e) => found.push("$place: nothing says ${e.words}"),
+        }
+    }
+    found
+}
+
+fn none(found: Vec<str>) {
+    for line in found { let _ = dbg(line.clone()) }
+    assert found.is_empty()
+}
+
+test "Tab reaches every control of every view once, in reading order, and each has a name of its own" {
+    none(check_places(places(), true, ""))
+}
+
+test "the same holds after all app data is deleted" {
+    // A new installation, which asks about web pages.
+    let deleted = "Privacy, button;Your data, button;Delete all app data, button;Delete the data, button"
+    let w = go(full(), deleted.split(";").view_of())?
+    assert w.says("All app data was deleted")
+    none(problems(mut w))
+}
+
+test "the same holds where a view has nothing to show" {
+    none(check_places(empty_places(), false, ""))
+}
+
+test "the same holds with our own title bar" {
+    let w = bd.window.TestWindow.open_framed(full(), ui.WaylandFrame { app_draws: true })
+    none(problems(mut w))
+}
+
+/// Puts a question of this kind into the engine.
+fn ask(mut e: bd.window.StandIn, kind: str) {
+    match kind {
+        "web pages" => {
+            let values = e.settings.values()
+            values.click_n_load = .NotAsked
+            e.settings.change(move values) ?? ()
+        },
+        "captcha to type" | "captcha to click" => {
+            let ids = e.put("Concert", ["https://files.test/concert.mkv"])
+            bd.window.questions.need_captcha(mut e, ids[0], "4821", if kind == "captcha to type" { .Text } else { .Click })
+        },
+        "password" => bd.window.questions.need_password(mut e, "Manuals", "camera.rar"),
+        _ => {},
+    }
+}
+
+/// The controls of each question, and the one of them that puts it off.
+struct Asked {
+    kind: str
+    controls: Vec<str>
+    later: str
+}
+
+/// The problems of each place with a question open. Where not everything is within reach of Tab then, the
+/// question's own controls have to be, and the keyboard has to be able to put the question off, after which
+/// the place has to be right.
+fn with_question(asked: Asked) -> Vec<str> {
+    let found: Vec<str> = []
+    for place in places() {
+        let e = full()
+        ask(mut e, asked.kind)
+        let w = try go(move e, place.split(";").view_of())
+        match move w {
+            .Ok(window) => {
+                let window = window
+                for words in asked.controls {
+                    if !window.tab_to(words) { found.push("$place: Tab does not reach the question's $words") }
+                }
+                if problems(mut window).is_empty() { continue }
+                if !window.tab_to(asked.later) {
+                    found.push("$place: Tab does not reach ${asked.later}")
+                    continue
+                }
+                window.key(.Enter)
+                if !window.focus_is_visible() { found.push("$place: after ${asked.later} the focus is not seen") }
+                for p in problems(mut window) { found.push("$place, question put off: $p") }
+            },
+            .Err(e) => found.push("$place: nothing says ${e.words}"),
+        }
+    }
+    found
+}
+
+test "with the question about web pages open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "web pages",
+        controls: ["Allow, button", "Do not allow, button", "Ask me later, button"],
+        later: "Ask me later, button",
+    }))
+}
+
+test "with a captcha to type open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "captcha to type",
+        controls: ["Characters in the picture, text field", "Skip captcha, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
+test "with a captcha to click open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "captcha to click",
+        controls: ["Place in the picture", "Skip captcha, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
+test "with a question for a password open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "password",
+        controls: ["Password, text field", "Skip archive, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
+test "a question that was put off comes back when a view is opened" {
+    let e = full()
+    ask(mut e, "password")
+    let w = bd.window.TestWindow.open(move e)
+    w.press("Answer later, button")?
+    assert !w.says("Skip archive")
+    assert w.says("1 question put off")
+    w.refresh()
+    assert !w.says("Skip archive")
+    w.press("Settings, button")?
+    assert w.says("Skip archive, button")
+    assert !w.says("put off")
+}
+
+/// A dialog: how it is opened, and what has the focus once Escape has closed it.
+struct Opened {
+    steps: str
+    after: str
+}
+
+/// Opens the dialog for adding a plugin and has this made-up file read.
+fn read(file: str) -> str {
+    "Plugins, button;Add a plugin, button;fill Plugin file|/home/you/$file.wasm;Read file, button;wait"
+}
+
+fn every_dialog() -> Vec<Opened> {
+    let plug = "Plugins, button;Add a plugin, button"
+    let add = "Accounts, button;Add account, button"
+    let cloud = "$add;Example Cloud, button;Agree and continue, button"
+    [
+        Opened { steps: "Downloads, button;Down;Remove, button", after: "Download list, list" },
+        Opened { steps: "Downloads, button;Down;Start over, button", after: "Download list, list" },
+        Opened { steps: "Privacy, button;Your data, button;Delete all app data, button", after: "Delete all app data, button" },
+        Opened { steps: "Link grabber, button;Add links, button", after: "Add links, button" },
+        Opened { steps: "Link grabber, button;Add links, button;fill Links|none;Add, button", after: "Add links, button" },
+        Opened { steps: plug, after: "Add a plugin, button" },
+        Opened { steps: read("videos-2"), after: "Add a plugin, button" },
+        Opened { steps: read("greedy"), after: "Add a plugin, button" },
+        Opened { steps: read("simd"), after: "Add a plugin, button" },
+        Opened { steps: read("new"), after: "Add a plugin, button" },
+        Opened { steps: "${read("new")};Agree and add, button", after: "Add a plugin, button" },
+        Opened { steps: "${read("taken")};Agree and add, button", after: "Add a plugin, button" },
+        Opened { steps: "Plugins, button;Details, button", after: "Details, button" },
+        Opened { steps: "Plugins, button;Remove, button", after: "Remove, button" },
+        Opened { steps: "Plugins, button;Choose a plugin for fakehost.test, button", after: "Add a plugin, button" },
+        Opened { steps: add.clone(), after: "Add account, button" },
+        Opened { steps: "$add;Example Cloud, button", after: "Add account, button" },
+        Opened { steps: cloud.clone(), after: "Add account, button" },
+        Opened { steps: "$add;Example Files, button", after: "Add account, button" },
+        Opened { steps: "$cloud;fill API key|wrong;Sign in, button;wait", after: "Add account, button" },
+        Opened { steps: "$cloud;fill API key|cloud-key;Sign in, button;wait", after: "Add account, button" },
+        Opened { steps: "$add;Example Box, button;Agree and continue, button", after: "Add account, button" },
+        Opened { steps: "$add;Example Box, button;Agree and continue, button;wait", after: "Add account, button" },
+        Opened { steps: "Accounts, button;Remove, button", after: "Remove, button" },
+    ]
+}
+
+fn dialog_open(w: bd.window.TestWindow) -> bool {
+    for s in w.spoken() {
+        if s.words.ends_with("dialog") { return true }
+    }
+    false
+}
+
+/// Tab stays in the dialog and reaches all of it, Escape closes it, and the focus is where it came from.
+fn dialog_problems(mut w: bd.window.TestWindow, after: str) -> Vec<str> {
+    if !dialog_open(w) { return ["no dialog is open"] }
+    let found = problems(mut w)
+    w.key(.Escape)
+    if dialog_open(w) { found.push("Escape leaves it open") }
+    if w.focused() != after { found.push("after Escape the focus is on `${w.focused()}`, not `$after`") }
+    if !w.focus_is_visible() { found.push("after Escape the focus is not seen") }
+    found
+}
+
+test "in every dialog Tab stays inside, reaches everything, and Escape closes it" {
+    let found: Vec<str> = []
+    for d in every_dialog() {
+        let w = try go(full(), d.steps.split(";").view_of())
+        match move w {
+            .Ok(window) => {
+                let window = window
+                for p in dialog_problems(mut window, d.after) { found.push("${d.steps}: $p") }
+            },
+            .Err(e) => found.push("${d.steps}: nothing says ${e.words}"),
+        }
+    }
+    none(found)
+}
+
+test "the question before closing is a dialog like the others" {
+    let found: Vec<str> = []
+    for place in places() {
+        let w = go(full(), place.split(";").view_of())?
+        w.send(.CloseAsked)
+        for p in dialog_problems(mut w, "${w.state.tab.title()}, button, selected") { found.push("$place: $p") }
+    }
+    none(found)
+}
+
+test "a list that is as tall as its rows shows the last one whole" {
+    let w = go(full(), "Plugins, button;Add a plugin, button;fill Plugin file|/home/you/videos-2.wasm;Read file, button;wait".split(";").view_of())?
+    let list = w.place("Hosts, list") ?? ui.Rect.zero()
+    let last = w.place("list item, 2 of 2") ?? ui.Rect.zero()
+    assert last.h > 0.0 && last.y + last.h <= list.y + list.h
+}
+
+test "after a question is answered or skipped for good, the focus is on the open tab" {
+    for (kind, answer) in [
+        ("web pages", "Allow, button"),
+        ("web pages", "Do not allow, button"),
+        ("captcha to type", "Skip captcha, button"),
+        ("password", "Skip archive, button"),
+    ] {
+        let e = full()
+        ask(mut e, kind)
+        let w = bd.window.TestWindow.open(move e)
+        assert w.tab_to(answer)
+        w.key(.Enter)
+        assert !w.says(answer)
+        assert w.focused() == "Downloads, button, selected" && w.focus_is_visible()
+    }
+}

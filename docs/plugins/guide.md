@@ -136,7 +136,9 @@ sign_in: [.Form {
 ```
 
 **Your plugin never sees a secret.** It knows only names, such as `password`. The app puts the value in when it sends the
-request, and only to a host of your manifest over `https`. In an answer, the plugin gets `(secret)` in its place.
+request, and only to a host of your manifest over `https`. In an answer, the plugin gets `(secret)` in its place,
+also where a page writes it as HTML, in an address, in JSON or as base64. A password of 3 characters or more is hidden
+wherever it stands, so one such as `name` can take away words that you look for. With a shorter one the plugin does not run.
 
 An account brings two more tasks. `SignIn` turns what the user typed into secrets that work, such as a token. Name every
 secret that the answer has in `keep`, and the app takes it out and stores it:
@@ -411,6 +413,9 @@ network, read the clock or start programs. A plugin file that imports any functi
 
 A redirect to a host that is not in your manifest is not followed. You get the answer, with the address in its header
 `Location`. That is often the file.
+
+A redirect from `https` to `http` fails the link with `connection is not secure enough`. To look at such a redirect yourself,
+turn `follow` off in the request.
 
 ## Testing
 

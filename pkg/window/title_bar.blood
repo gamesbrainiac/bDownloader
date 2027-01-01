@@ -7,16 +7,22 @@ const BAR_H: f32 = 36.0
 /// second press of a double click would not count as one.
 const DRAG_FROM: f32 = 3.0
 
+/// The part of the bar that is dragged. It is lower than the bar, so that the focus ring around it is seen.
+const GRIP_H: f32 = 28.0
+
 /// Draws the bar, or nothing when the desktop draws its own.
 fn title_bar(mut v: ui.View<Msg>, title: str, frame: ui.WaylandFrame, look: bd.window.parts.Look) {
     if !frame.app_draws { return }
     let bar = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)) })
-    let grip = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
-    v.row("titlebar", ui.Box { h: .Fixed(BAR_H), align: .Center, style: bar }) { mut v =>
+    v.row("titlebar", ui.Box { h: .Fixed(BAR_H), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: bar }) { mut v =>
         // Beside the buttons, not around them, so that a press on a button never moves the window.
-        v.row("grip", ui.Box { h: .Fill, align: .Center, style: grip }) { mut v =>
+        let grip = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), radius: 6.0, focus_for: v.scope_id().child("grip") })
+        v.row("grip", ui.Box { h: .Fixed(GRIP_H), align: .Center, style: grip }) { mut v =>
             v.text("title", title, ui.StyleId.none())
         }
+        // What `ui` drags is a stop for Tab, so it has a name, and Enter does what a double click does.
+        v.describe_label("Title bar")
+        v.on_key(.Enter, ui.Mods {}, .Bar { act: .ToggleMaximized })
         v.on_drag { e =>
             let far = std.f32.abs(e.x - e.start_x) + std.f32.abs(e.y - e.start_y) >= DRAG_FROM
             if e.kind is .Move && far { .Some(Msg.Bar { act: .Move }) } else { .None }

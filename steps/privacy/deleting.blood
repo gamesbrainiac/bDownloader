@@ -126,14 +126,12 @@ pub fn link_out_of_the_data_folder(mut w: World) needs { std.sys.Fs } fails { ha
     haemo.equal("where the link leads", std.sys.Fs.resolve("$DATA/pictures")?, "$HOME/Pictures")?
 }
 
-const LOST: str = "/media/disk/films"
-
-/// @given a download folder on a disk that is not connected
-pub fn disk_is_not_connected(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+/// @given the download folder `{}` on a disk that is not connected
+pub fn disk_is_not_connected(mut w: World, folder: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.NotFound } {
     run_once(w)?
     app_data(w)?
-    w.downloads = [LOST]
-    haemo.is_false("the disk is there", std.sys.Fs.exists("/media/disk")?)?
+    w.downloads = [folder.clone()]
+    haemo.is_false("the disk is there", std.sys.Fs.exists(std.path.parent(folder))?)?
 }
 
 /// @given an app whose data folder is set to the user's home folder
@@ -196,7 +194,7 @@ fn only_the_users_file_is_left(w: World) needs { std.sys.Fs } fails { haemo.Mism
     haemo.equal("what is left in the data folder", everything_in(DATA)?, ["$DATA/logs", "$DATA/logs/saved", "$DATA/logs/saved/b.zip"])?
 }
 
-/// @then everything in the app's folders is removed, and downloaded files are kept
+/// @then only the downloaded file is left in the data folder, and all downloaded files are kept
 pub fn data_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
     only_the_users_file_is_left(w)?
     users_files_are_there(w)?
@@ -228,10 +226,14 @@ fn words(w: World) -> str fails { haemo.Mismatch } {
     why.clone()
 }
 
-/// @then nothing is deleted, and the message names that folder
-pub fn nothing_deleted_names_folder(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+/// @then nothing is deleted
+pub fn no_file_deleted(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
     haemo.equal("all files and folders", everything_in("/")?, w.before)?
-    haemo.contains_text("the message", words(w)?, LOST)?
+}
+
+/// @then the message names the folder `{}`
+pub fn message_names_folder(mut w: World, folder: str) fails { haemo.Mismatch } {
+    haemo.contains_text("the message", words(w)?, folder)?
 }
 
 /// @then nothing is deleted, and the user is told so

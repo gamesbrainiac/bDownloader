@@ -23,7 +23,7 @@
 
 ## 4. In the app
 
-- [ ] 4.1 [model:sonnet] [after:2.3,phase-6-desktop-app#1.2] Write the plugins view: add, agree, update, turn off, remove; verify: tests go through each with `ui.FakeShell`, and every part has a name for a screen reader
+- [x] 4.1 [model:sonnet] [after:2.3,phase-6-desktop-app#1.2] Write the plugins view: add, agree, update, turn off, remove; verify: tests go through each with `ui.FakeShell`, and every part has a name for a screen reader
 
 ## 5. Gate
 

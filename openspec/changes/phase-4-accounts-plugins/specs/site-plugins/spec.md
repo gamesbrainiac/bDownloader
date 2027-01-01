@@ -42,6 +42,31 @@ A plugin SHALL have no access to files, network, processes, other plugins' data 
 - **THEN** the declared host got the password and the cookie
 - **AND** the undeclared host got neither the password nor the cookie
 
+#### Scenario: Page that redirects to http
+- **GIVEN** a page at `https://fakehost.test/f/1` that redirects to `http://fakehost.test/f/1`
+- **WHEN** the plugin asks for the page
+- **THEN** no server gets a request over `http`
+- **AND** the link fails with `connection is not secure enough`
+
+#### Scenario: File that redirects to http
+- **GIVEN** a plugin's file at an `https` address that redirects to the same address over `http`
+- **WHEN** the app downloads the file
+- **THEN** no server gets a request over `http`
+- **AND** the link fails with `connection is not secure enough`
+
+#### Scenario: Page that shows the password
+- **GIVEN** an account with the password `one&two "3"`
+- **AND** a page that shows it as HTML, in two addresses, in a script and as base64
+- **WHEN** the plugin gets the page
+- **THEN** each of the 5 places has `(secret)` instead
+
+#### Scenario: One secret inside another
+- **GIVEN** an account with the password `blue`
+- **AND** the account also has the token `sky-blue-77`
+- **AND** a page with the text `Token: sky-blue-77.`
+- **WHEN** the plugin gets the page
+- **THEN** the page's text is `Token: (secret).`
+
 #### Scenario: Endless plugin
 - **WHEN** a plugin asks for a 51st request for one link
 - **THEN** it is stopped, and other downloads go on

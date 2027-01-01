@@ -1,0 +1,67 @@
+namespace acceptance.steps.desktop_app
+
+/// @given an app with a download, which asks whether to delete all app data
+pub fn app_asks_about_deleting(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    let _ = w.window.engine.put("Films", ["https://files.test/film.mkv"])
+    w.window.refresh()
+    haemo.equal("the downloads", w.window.engine.downloads().len(), 1)?
+    w.window.press("Privacy, button")?
+    w.window.press("Your data, button")?
+    w.window.press("Delete all app data, button")?
+    haemo.is_true("the question is open", w.window.words().contains("Delete all app data?, dialog"))?
+}
+
+/// @when the user presses `Delete all app data`
+pub fn presses_delete_all(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Privacy, button")?
+    w.window.press("Your data, button")?
+    w.window.press("Delete all app data, button")?
+}
+
+/// @when the user presses `Keep my data`
+pub fn presses_keep(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Keep my data, button")?
+}
+
+/// @when the user presses `Delete the data`
+pub fn presses_delete(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Delete the data, button")?
+}
+
+/// @then the app asks whether to delete it, with the focus on `Keep my data`
+pub fn asks_with_focus_on_keeping(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the question is open", w.window.words().contains("Delete all app data?, dialog"))?
+    haemo.equal("what has the focus", w.window.focused(), "Keep my data, button")?
+}
+
+/// @then the question names the settings, the download list, the accounts, the plugins and the log
+pub fn question_names_what_goes(mut w: World) fails { haemo.Mismatch } {
+    let question = ""
+    for words in dialog_words(w.window) { question = "$question\n$words" }
+    for part in ["settings", "download list", "accounts", "plugins", "log"] {
+        haemo.is_true("the question names: $part", question.contains(part))?
+    }
+}
+
+/// @then the question says that downloaded files stay
+pub fn question_says_files_stay(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the question", dialog_words(w.window), "The files that you downloaded stay where they are., text")?
+}
+
+/// @then the question is gone, and the download is still in the list
+pub fn download_is_still_listed(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    haemo.is_true("no question is open", dialog_words(w.window).is_empty())?
+    w.window.press("Downloads, button")?
+    haemo.is_true("the list shows film.mkv", w.window.says("film.mkv, text"))?
+}
+
+/// @then the download list is empty
+pub fn download_list_is_empty(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the downloads", w.window.engine.downloads().len(), 0)?
+    haemo.equal("the packages", w.window.engine.packages.len(), 0)?
+}
+
+/// @then the app says that downloaded files are still there
+pub fn says_files_are_still_there(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the window says so", w.window.says("Note: All app data was deleted. The files that you downloaded are still there."))?
+}

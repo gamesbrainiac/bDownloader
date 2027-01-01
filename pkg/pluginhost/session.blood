@@ -157,6 +157,10 @@ pub fn Session.file_request(
     s.request_to(download.url.expose().to_owned(), download.headers.expose().to_owned(), gate, cookies)?
 }
 
+/// A server redirected a file from `https` to `http`.
+@derive(Copy)
+pub struct NotSecure {}
+
 /// The request after the server redirected `last`, which has to be from this session, to `to`. Another
 /// server gets none of the headers.
 pub fn Session.file_redirect(
@@ -166,7 +170,8 @@ pub fn Session.file_redirect(
     to: str,
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
     cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
-) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+) -> bd.engine.Transfer.Request fails { bd.consent.Refused, NotSecure } {
+    if bd.plugin.loses_security(last.permit.url(), to) { fail NotSecure {} }
     let url = std.url.parse(to) catch { std.Malformed { .. } => fail bd.consent.Refused.BadUrl }
     let first = download.url.expose().to_owned()
     let same = bd.plugin.same_origin(last.permit.url(), url) && bd.plugin.same_origin(first, url)

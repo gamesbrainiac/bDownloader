@@ -22,6 +22,10 @@ pub const LINKS_LIMIT: u64 = 500
 ///
 /// A longer one is taken out of answers wherever it stands, also inside a word. So a user's password such as
 /// `name` can take away the words that a plugin looks for. Then report `OutOfDate`, as for any missing part.
+///
+/// It is found as it is, in HTML (`&amp;`, `&#38;`, `&#x26;`), in an address or a form (`%26`, and `+` for a
+/// space), in JSON and scripts (`\u0026`, `\"`), and as base64 of the secret alone. It is not found in two of
+/// these at once, in other forms, in base64 together with other text, or if the page changes or shortens it.
 pub const SHORTEST_SECRET: u64 = 3
 /// Services do not make tokens this short, so a shorter one is a mistake in the plugin's `keep`.
 const SHORTEST_KEPT: u64 = 6
@@ -111,7 +115,7 @@ pub enum Outcome {
     CaptchaWrong
     /// A server did not answer. This says nothing about the link or the account.
     Unreachable
-    /// Show `plugin error`. What happened is for the log.
+    /// Show `plugin error`, except for [[Fault.NotSecure]]. What happened is for the log.
     Broken { fault: Fault }
 }
 
@@ -145,6 +149,9 @@ impl std.Eq for Download {
 pub enum Fault {
     /// A request to a host that the plugin may not use, or not with a secret.
     NotAllowed { host: str }
+    /// A server redirected from `https` to `http`. This is the site's doing, so show that the connection is
+    /// not secure enough.
+    NotSecure
     /// More requests than [[REQUEST_LIMIT]], or [[SIGN_IN_REQUEST_LIMIT]] when signing in.
     TooManyRequests
     /// So many steps that the plugin seems to go on for ever.
@@ -512,6 +519,7 @@ fn Run.answered(mut run: Run, mut gate: bd.consent.Gate, move response: Response
     let redirects: Vec<u16> = [301, 302, 303, 307, 308]
     if request.follow && redirects.contains(response.status) {
         if answer.header("Location") is .Some(to) {
+            if loses_security(answer.url, to) { fail .NotSecure }
             if redirected(request, response.status, to) is .Some(again) {
                 let requests = run.requests
                 let next = try { run.send(mut gate, move again, then, captcha)? } catch {
@@ -556,6 +564,17 @@ fn redirected(request: Request, status: u16, to: str) -> Option<Request> {
     }
     if same_body && request.body != .None { return .None }
     .Some(again)
+}
+
+/// Whether a redirect leads from `https` to `http`. Then somebody on the way could read or change what follows,
+/// so the app does not go there. A plugin may still name an `http` address itself.
+pub fn loses_security(from: str, to: str) -> bool {
+    has_scheme(from, "https") && has_scheme(to, "http")
+}
+
+fn has_scheme(address: str, scheme: str) -> bool {
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    if parsed is .Some(url) { url.scheme == scheme } else { false }
 }
 
 /// Whether two addresses have the same scheme, host and port.
@@ -611,20 +630,9 @@ fn Run.hide(run: Run, mut answer: Answer) {
     answer.body = run.without_secrets(answer.body)
 }
 
+/// See [[SHORTEST_SECRET]] for the forms in which a secret is found.
 fn Run.without_secrets(run: Run, given: str) -> str {
-    let out = given.clone()
-    for known in run.job.secrets {
-        let value = known.value.expose().to_owned()
-        if !known.hidden { continue }
-        let percent = ""
-        std.url.encode_component(mut percent, value)
-        let form = ""
-        std.url.encode_form(mut form, value)
-        for written in [value, percent, form] {
-            if out.contains(written) { out = out.replace(written, "(secret)") }
-        }
-    }
-    out
+    hide_values(given, [known.value.expose().to_owned() for known in run.job.secrets if known.hidden])
 }
 
 fn Run.json_without_secrets(run: Run, json: std.json.Value) -> std.json.Value {

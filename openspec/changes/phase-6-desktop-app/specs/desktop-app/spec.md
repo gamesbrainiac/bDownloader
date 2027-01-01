@@ -48,7 +48,7 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **GIVEN** a finished download
 - **WHEN** the user removes it
 - **THEN** it is gone from the list without a question
-- **AND** the app says that its file stays
+- **AND** the app says that the file stays in `/downloads`
 
 #### Scenario: Remove with the keyboard
 - **GIVEN** a picked download without any bytes
@@ -66,9 +66,9 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **THEN** it has no button to clear finished ones
 
 #### Scenario: Open the folder
-- **GIVEN** a download into `/downloads`
-- **WHEN** the user opens its folder
-- **THEN** the desktop is asked to open `/downloads`
+- **GIVEN** a package whose folder is `/films`
+- **WHEN** the user opens the folder of the package
+- **THEN** the desktop is asked to open `/films`
 
 #### Scenario: Disable a waiting download
 - **GIVEN** a waiting download
@@ -123,7 +123,7 @@ Questions SHALL wait for the user without stopping downloads that do not need an
 - **THEN** the app asks first, and says which downloads cannot resume
 
 ### Requirement: Privacy view
-The app SHALL show its consents, and the hosts it has contacted and why.
+The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.
 
 #### Scenario: Activity list
 - **GIVEN** a download from `files.test`
@@ -134,11 +134,28 @@ The app SHALL show its consents, and the hosts it has contacted and why.
 - **WHEN** the user opens the privacy settings
 - **THEN** every consent is listed with its text and a switch
 
+#### Scenario: Deleting all app data asks first
+- **WHEN** the user presses `Delete all app data`
+- **THEN** the app asks whether to delete it, with the focus on `Keep my data`
+- **AND** the question names the settings, the download list, the accounts, the plugins and the log
+- **AND** the question says that downloaded files stay
+
+#### Scenario: User keeps the app data
+- **GIVEN** an app with a download, which asks whether to delete all app data
+- **WHEN** the user presses `Keep my data`
+- **THEN** the question is gone, and the download is still in the list
+
+#### Scenario: User deletes the app data
+- **GIVEN** an app with a download, which asks whether to delete all app data
+- **WHEN** the user presses `Delete the data`
+- **THEN** the download list is empty
+- **AND** the app says that downloaded files are still there
+
 ### Requirement: Keyboard and readability
 Every action SHALL be possible with the keyboard, and state SHALL NOT be shown by colour alone.
 
 #### Scenario: Keyboard only
-- **WHEN** the user presses Tab repeatedly in any view
+- **WHEN** the user opens every view in turn, and in each presses the Tab key once for each control and once more
 - **THEN** each control gets the focus once, in reading order, and the focus is visible
 
 #### Scenario: State without colour

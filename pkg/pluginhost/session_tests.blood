@@ -65,9 +65,11 @@ test "a session logs in, keeps the cookie, and gives the file without it to anot
         assert file.headers == bd.consent.default_headers(file.permit)
         let back = session.file_redirect(file, download, "https://files.test/own", gate, cookies)?
         assert cookie_of(back.headers) == "sid=abc" && back.permit.reason() == .Account { account: "shop/1" }
-        let gone: Result<bd.engine.Transfer.Request, bd.consent.Refused> =
-            try session.file_redirect(back, download, "http://192.168.1.1/", gate, cookies)
-        assert gone is .Err(.PrivateAddress)
+        let inside = try { session.file_redirect(back, download, "https://192.168.1.1/", gate, cookies)?; "allowed" } catch {
+            NotSecure {} => "not secure"
+            why => "$why"
+        }
+        assert inside == "${bd.consent.Refused.PrivateAddress}"
     }
 }
 

@@ -75,7 +75,7 @@ The app SHALL delete all data that it keeps on the device when the user asks for
 #### Scenario: Delete everything
 - **GIVEN** app data and downloaded files on disk, one of them inside the data folder
 - **WHEN** the user chooses to delete all app data
-- **THEN** everything in the app's folders is removed, and downloaded files are kept
+- **THEN** only the downloaded file is left in the data folder, and all downloaded files are kept
 
 #### Scenario: Plugins are deleted too
 - **GIVEN** an installed plugin
@@ -93,9 +93,10 @@ The app SHALL delete all data that it keeps on the device when the user asks for
 - **THEN** the link is removed, and the files that it leads to are kept
 
 #### Scenario: Download folder that cannot be found
-- **GIVEN** a download folder on a disk that is not connected
+- **GIVEN** the download folder `/media/disk/films` on a disk that is not connected
 - **WHEN** the user chooses to delete all app data
-- **THEN** nothing is deleted, and the message names that folder
+- **THEN** nothing is deleted
+- **AND** the message names the folder `/media/disk/films`
 
 #### Scenario: Wrong data folder
 - **GIVEN** an app whose data folder is set to the user's home folder

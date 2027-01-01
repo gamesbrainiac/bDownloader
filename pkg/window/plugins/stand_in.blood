@@ -1,0 +1,284 @@
+/// The real plugin store with made-up files, which are held in memory. Only the process that says what a file is
+/// is made up.
+namespace bd.window.plugins
+
+const DATA: str = "/data"
+/// How long the stand-in takes to read and check a file.
+const CHECK_MS: i64 = 1000
+
+/// What the stand-in makes up for this view, or holds for it.
+pub struct Made {
+    /// What the field for the file starts with.
+    pub suggested: str = ""
+    pub plugins: bd.pluginstore.Plugins = bd.pluginstore.Plugins.new(DATA)
+    /// What the user has to be told and has not dismissed.
+    pub notices: Vec<bd.pluginstore.Notice> = []
+    /// Files beside the made-up ones, by path.
+    pub files: Map<str, Vec<u8>> = Map.new()
+    /// Whether the app's data folder cannot be written.
+    pub read_only: bool = false
+    /// How long reading a file takes.
+    pub check_ms: i64 = CHECK_MS
+    failed: Option<str> = .None
+    attempt: Option<Attempt> = .None
+    chosen: Option<bd.pluginstore.Chosen> = .None
+    /// The files of what was added, by id.
+    kept: Map<str, Vec<u8>> = Map.new()
+}
+
+/// The last adding that the window asked for.
+struct Attempt {
+    number: u64
+    ready_ms: i64
+    /// What came of it, if it was not a good file that waits for the user.
+    result: Option<AddStep> = .None
+    failed: str = ""
+}
+
+/// The one built-in plugin that is made up.
+fn built_in() -> Vec<bd.plugin.Manifest> {
+    [bd.plugin.Manifest { id: "fakehost", name: "Fake host", links: ["fakehost.test"], hosts: ["fakehost.test"] }]
+}
+
+/// A plugin file with this manifest, as its author would build it.
+pub fn plugin_file(manifest: bd.plugin.Manifest, version: str, author: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(2_000_000, 0)
+    let length = bd.plugin.file_manifest(manifest, version, author, mut out)
+    let said = std.text.from_utf8_lossy(out.slice(0, length.to_u64()))
+    bd.worker.pretend_file(.Plugin { sdk: bd.plugin.file_sdk(), manifest: said })
+}
+
+fn videos(version: str, move hosts: Vec<str>) -> Vec<u8> {
+    let manifest = bd.plugin.Manifest { id: "videos", name: "Videos", links: ["videos.test"], hosts }
+    plugin_file(manifest, version, "Ann Author")
+}
+
+/// The files that are made up, by path.
+fn made_up(path: str) -> Option<Vec<u8>> {
+    match path {
+        "/home/you/videos.wasm" => .Some(videos("1.0", ["videos.test"])),
+        "/home/you/videos-2.wasm" => .Some(videos("2.0", ["videos.test", "cdn-videos.test"])),
+        "/home/you/mirror.wasm" => .Some(plugin_file(
+            bd.plugin.Manifest { id: "mirror", name: "Mirror", links: ["fakehost.test"], hosts: ["fakehost.test"] },
+            "0.3",
+            "Sam",
+        )),
+        "/home/you/greedy.wasm" => .Some(videos("1.0", ["com"])),
+        "/home/you/simd.wasm" => .Some(bd.worker.pretend_file(.NeedsSimd)),
+        "/home/you/notes.txt" => .Some(std.bytes.of_str("Shopping list")),
+        _ => .None,
+    }
+}
+
+layer NoCalls: bd.worker.Pretended {
+    fn answer(_plugin: str, _call: bd.plugin.Call) -> bd.worker.Behaviour { .Crashes }
+}
+
+fn choose(file: [u8]) -> Result<bd.pluginstore.Chosen, bd.pluginstore.Refused> {
+    provide { NoCalls, bd.worker.Programs.Pretend } {
+        provide { bd.worker.DescribeInWorkers(.{ program: "/app", args: [], memory: 0 }) } { try bd.pluginstore.choose(file) }
+    }
+}
+
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    let made = engine.for_plugins
+    let adding: Option<Adding> = .None
+    if made.attempt is .Some(attempt) {
+        let step: AddStep = if engine.now_ms < attempt.ready_ms {
+            .Working
+        } else if attempt.result is .Some(result) {
+            result.clone()
+        } else if made.chosen is .Some(chosen) {
+            AddStep.chosen(made.plugins, chosen, attempt.failed)
+        } else {
+            .Working
+        }
+        adding = .Some(Adding { attempt: attempt.number, step })
+    }
+    Shown.of(made.suggested, made.plugins, built_in(), made.notices, made.failed, move adding)
+}
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .Add { attempt, path } => {
+            engine.for_plugins.chosen = .None
+            let result: Option<AddStep> = .None
+            let file: Option<Vec<u8>> = engine.for_plugins.files.get_cloned(path)
+            if file is .None { file = made_up(path) }
+            match move file {
+                .None => result = .Some(.Refused { words: unreadable(path), why: "" }),
+                .Some(bytes) => match choose(bytes) {
+                    .Ok(chosen) => {
+                        engine.for_plugins.kept.insert(chosen.details.manifest.id.clone(), bytes.clone())
+                        engine.for_plugins.chosen = .Some(move chosen)
+                    },
+                    .Err(refused) => result = .Some(AddStep.refused(refused)),
+                },
+            }
+            engine.for_plugins.attempt = .Some(Attempt { number: attempt, ready_ms: engine.now_ms + engine.for_plugins.check_ms, result })
+        },
+        .Stop { attempt } => {
+            let last = if engine.for_plugins.attempt is .Some(a) { a.number } else { 0 }
+            if last == attempt {
+                engine.for_plugins.attempt = .None
+                engine.for_plugins.chosen = .None
+            }
+        },
+        .Agree { attempt } => agree(mut engine, attempt),
+        .Enable { id, enabled } => {
+            engine.for_plugins.failed = .None
+            provide { std.sys.MemFs } {
+                try {
+                    lay_out(engine.for_plugins.read_only)?
+                    engine.for_plugins.plugins.set_enabled(id, enabled)?
+                } catch {
+                    std.sys.IoError { .. } => engine.for_plugins.failed = .Some(not_saved()),
+                    bd.store.Newer { file, needs_version } => {
+                        engine.for_plugins.failed = .Some(bd.store.Newer { file: file.clone(), needs_version: needs_version.clone() }.words())
+                    },
+                }
+            }
+            admit(mut engine)
+        },
+        .Remove { id } => remove(mut engine, id),
+        .Use { first, second, use } => {
+            for question in engine.for_plugins.plugins.questions(built_in()) {
+                if question.first.id != first || question.second.id != second { continue }
+                engine.for_plugins.failed = .None
+                provide { std.sys.MemFs } {
+                    try {
+                        lay_out(engine.for_plugins.read_only)?
+                        engine.for_plugins.plugins.choose_between(question, use)?
+                    } catch {
+                        std.sys.IoError { .. } => engine.for_plugins.failed = .Some(not_saved()),
+                        bd.store.Newer { file, needs_version } => {
+                            engine.for_plugins.failed = .Some(bd.store.Newer { file: file.clone(), needs_version: needs_version.clone() }.words())
+                        },
+                    }
+                }
+            }
+        },
+        .Dismiss { about } => match about {
+            .Notice { notice } => engine.for_plugins.notices = [n.clone() for n in engine.for_plugins.notices if n != notice],
+            .Failure => engine.for_plugins.failed = .None,
+        },
+    }
+}
+
+/// Makes a data folder that cannot be written, if that is wanted: a file is in its place.
+fn lay_out(read_only: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if read_only { std.sys.Fs.write(DATA, [])? }
+}
+
+fn admit(mut engine: bd.window.StandIn) {
+    engine.for_plugins.plugins.admit(mut engine.gate, bd.accounts.List.new())
+}
+
+fn agree(mut engine: bd.window.StandIn, number: u64) {
+    let .Some(attempt) = engine.for_plugins.attempt.take() else { return }
+    let result = attempt.result.clone()
+    let failed = ""
+    if attempt.number == number && engine.now_ms >= attempt.ready_ms {
+        if engine.for_plugins.chosen.take() is .Some(chosen) {
+            let id = chosen.details.manifest.id.clone()
+            let updated = engine.for_plugins.plugins.installed(id).is_some()
+            provide { std.sys.MemFs } {
+                try {
+                    lay_out(engine.for_plugins.read_only)?
+                    engine.for_plugins.plugins.install(chosen)?
+                } catch {
+                    std.sys.IoError { .. } => failed = not_saved(),
+                    bd.store.Newer { file, needs_version } => {
+                        failed = bd.store.Newer { file: file.clone(), needs_version: needs_version.clone() }.words()
+                    },
+                }
+            }
+            if failed.is_empty() {
+                result = .Some(.Added { id, updated })
+                admit(mut engine)
+            } else {
+                engine.for_plugins.chosen = .Some(move chosen)
+            }
+        }
+    }
+    engine.for_plugins.attempt = .Some(Attempt { number: attempt.number, ready_ms: attempt.ready_ms, result, failed })
+}
+
+/// As the real engine does: the plugin's accounts go with it.
+fn remove(mut engine: bd.window.StandIn, id: str) {
+    engine.for_plugins.failed = .None
+    let accounts = bd.accounts.List.new()
+    provide { std.sys.MemFs, std.sys.Random.Fixed, crypto.Unaudited, bd.secrets.SystemStore.Absent } {
+        lay_out(engine.for_plugins.read_only) catch { std.sys.IoError { .. } => engine.for_plugins.failed = .Some(not_saved()) }
+        let opened = bd.secrets.open(.File, "/secrets") catch {
+            error => {
+                engine.for_plugins.failed = .Some(error.words())
+                return
+            }
+        }
+        engine.for_plugins.plugins.uninstall(id, mut accounts, mut opened.vault, mut engine.gate) catch {
+            error => engine.for_plugins.failed = .Some(not_removed_words(error))
+        }
+    }
+    if engine.for_plugins.plugins.installed(id).is_none() {
+        engine.for_accounts.accounts = [a.clone() for a in engine.for_accounts.accounts if a.service != id]
+    }
+}
+
+/// Starts the app again after the saved file of this plugin has been deleted, with what the real
+/// `bd.pluginstore.load` then finds. What the user chose between two plugins is not kept.
+pub fn restart_without_file(mut engine: bd.window.StandIn, id: str) {
+    let installed = engine.for_plugins.plugins.list()
+    provide { std.sys.MemFs } {
+        try {
+            let plugins = bd.pluginstore.Plugins.new(DATA)
+            for known in installed {
+                let .Some(file) = engine.for_plugins.kept.get_cloned(known.manifest.id) else { continue }
+                let .Ok(chosen) = choose(file) else { continue }
+                plugins.install(chosen)?
+                if !known.enabled { plugins.set_enabled(known.manifest.id, false)? }
+                if known.manifest.id == id { std.sys.Fs.remove("$DATA/plugins/${chosen.hash}.wasm")? }
+            }
+            let loaded = bd.pluginstore.load(DATA, built_in())?
+            engine.for_plugins.plugins = loaded.plugins
+            engine.for_plugins.notices = loaded.notices
+        } catch {
+            std.sys.IoError { .. } => engine.for_plugins.failed = .Some(not_saved()),
+            bd.store.Newer { .. } => engine.for_plugins.failed = .Some(not_saved()),
+        }
+    }
+    admit(mut engine)
+}
+
+/// Adds a made-up file as the user would, for a picture.
+fn install(mut engine: bd.window.StandIn, path: str) {
+    serve(mut engine, .Add { attempt: 0, path: path.clone() })
+    let .Some(chosen) = engine.for_plugins.chosen.take() else { return }
+    provide { std.sys.MemFs } {
+        try { engine.for_plugins.plugins.install(chosen)? } catch {
+            std.sys.IoError { .. } => return,
+            bd.store.Newer { .. } => return,
+        }
+    }
+    engine.for_plugins.attempt = .None
+    admit(mut engine)
+}
+
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    // In a picture time stands still.
+    engine.for_plugins.check_ms = 0
+    install(mut engine, "/home/you/videos.wasm")
+    install(mut engine, "/home/you/mirror.wasm")
+    for (id, name, version, author) in [
+        ("archive", "Archive of the public film collection of the northern libraries", "12.4.1", "Library volunteers"),
+        ("notes", "Lecture notes", "1.2", "Kim"),
+    ] {
+        let manifest = bd.plugin.Manifest { id: id.clone(), name: name.clone(), links: ["$id.test"], hosts: ["$id.test"] }
+        engine.for_plugins.files.insert("/home/you/$id.wasm", plugin_file(manifest, version, author))
+        install(mut engine, "/home/you/$id.wasm")
+    }
+    serve(mut engine, .Enable { id: "installed:notes", enabled: false })
+    if picture == "plugins" { restart_without_file(mut engine, "installed:archive") }
+    if picture == "plugins-update" { engine.for_plugins.suggested = "/home/you/videos-2.wasm" }
+    if picture == "plugins-refused" { engine.for_plugins.suggested = "/home/you/simd.wasm" }
+}

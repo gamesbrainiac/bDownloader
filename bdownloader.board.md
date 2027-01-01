@@ -1564,15 +1564,19 @@ Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 
 ### P6DA-401 Check keyboard use and names in every view
-status: ready
+status: done
 depends: P6DA-201, P6DA-202, P6DA-203, P6DA-204, P6DA-205, P6DA-206, P6DA-207
 group: phase-6-desktop-app
+updated: 2027-01-01T19:37:18Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#4.1
 
 Check keyboard use and names in every view. Cover "Keyboard and readability"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T19:37:18Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-402 Run the whole app in the container, replace the stand-in in the privacy test…
 status: ready
@@ -2037,15 +2041,19 @@ Log:
 - 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-401 Write the plugins view: add, agree, update, turn off, remove
-status: ready
+status: done
 depends: P8PS-203, P6DA-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T19:37:18Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#4.1
 
 Write the plugins view: add, agree, update, turn off, remove
 
 verify: tests go through each with `ui.FakeShell`, and every part has a name for a screen reader
+
+Log:
+- 2027-01-01T19:37:18Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-501 Attack the sandbox and the checks of plugin files, fix what is found, and run…
 status: ready
@@ -2087,4 +2095,26 @@ verify: a worker that tries to open a file, connect or start a process is stoppe
 
 Log:
 - 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
+
+### P6DA-208 Add the missing actions to the downloads view: remove, clear finished, open…
+status: done
+depends: P6DA-201
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.8
+
+Add the missing actions to the downloads view: remove, clear finished, open the folder, enable and disable, and a question before unfinished data is thrown away. Cover the rest of "Downloads view"
+
+verify: those scenarios pass
+
+### P6DA-209 Add "delete all app data" to the privacy view, with a question first
+status: done
+depends: P6DA-205
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#2.9
+
+Add "delete all app data" to the privacy view, with a question first
+
+verify: its scenarios pass, and downloaded files stay
 

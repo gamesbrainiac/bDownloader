@@ -70,7 +70,9 @@ test "the user is sent to add links" {
 
 test "with nothing in the list only links can be added" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
-    for name in ["Pause all", "Start all", "Start", "Pause", "Start over", "Move to top", "Try again", "Close package"] {
+    let names = ["Pause all", "Start all", "Start", "Pause", "Disable", "Start over", "Move to top", "Try again", "Remove"]
+    for name in ["Open folder", "Close package"] { assert w.says("$name, button, dimmed") }
+    for name in names {
         assert w.says("$name, button, dimmed")
     }
 }
@@ -85,7 +87,7 @@ test "the keys pick a row, and close and open its package" {
     assert w.says("a.mkv")
     // Enter does the same once the list has the focus.
     for _ in 0..20 {
-        if w.focused() == "Downloads, list" { break }
+        if w.focused() == "Download list, list" { break }
         w.key(.Tab)
     }
     w.key(.Enter)
@@ -133,6 +135,7 @@ test "the picked file is paused, started and started over" {
     assert w.around("a.mkv").contains("downloading, text")
     assert w.around("a.mkv").contains("10%, text")
     w.press("Start over, button")?
+    w.press("Start over and throw away, button")?
     assert w.around("a.mkv").contains("0%, text")
     assert phase(w, ids[0]) == .Running
 }
@@ -323,7 +326,7 @@ test "a package without files in the list is left out" {
 test "a click on a row gives the list the focus, so that Enter closes the package" {
     let (w, _) = two_packages()
     click(mut w, "books")?
-    assert w.focused() == "Downloads, list"
+    assert w.focused() == "Download list, list"
     w.key(.Enter)
     assert !w.says("c.pdf")
 }

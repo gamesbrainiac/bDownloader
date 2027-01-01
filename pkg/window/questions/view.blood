@@ -91,6 +91,8 @@ pub struct State {
     front: Option<Question> = .None
     /// The user will be asked about web pages at the next start.
     later: bool = false
+    /// The questions that the user answers later: they stay out of the way until [[bring_back]].
+    put_off: Vec<Question> = []
     answer: ui.TextField = ui.TextField {}
     password: ui.TextField = ui.TextField {}
     /// The picture that the desktop was asked to load last.
@@ -121,6 +123,8 @@ pub enum Msg {
     Allow
     DoNotAllow
     Later
+    /// Puts the captcha or password question out of the way, so that the whole view can be used.
+    AnswerLater
     Keep
     Close
 }
@@ -162,6 +166,7 @@ pub fn arrived(mut s: State, shown: Shown, mut desktop: Vec<bd.window.Desktop>) 
         if !order.contains(q) { order.push(q) }
     }
     s.order = order
+    s.put_off = [q for q in s.put_off if waiting.contains(q)]
     s.follow_front()
     let picture: Option<bd.window.Picture> = match shown.captcha {
         .Some(c) => c.picture.clone(),
@@ -179,9 +184,20 @@ pub fn arrived(mut s: State, shown: Shown, mut desktop: Vec<bd.window.Desktop>) 
 /// The question that is shown.
 fn State.first(s: State) -> Option<Question> {
     for q in s.order {
-        if !(q == .ClickNLoad && s.later) { return .Some(q) }
+        if !(q == .ClickNLoad && s.later) && !s.put_off.contains(q) { return .Some(q) }
     }
     .None
+}
+
+/// Shows again what the user has put off.
+pub fn bring_back(mut s: State) {
+    s.put_off = []
+    s.follow_front()
+}
+
+/// How many questions the user has put off.
+pub fn put_off(s: State) -> u64 {
+    s.put_off.len()
 }
 
 /// Empties the fields when another question comes to be shown.
@@ -272,7 +288,7 @@ fn captcha(asked: CaptchaAsked, shown: Shown, s: State, look: bd.window.parts.Lo
                 }
             }
         }
-        v.col("answer", ui.Box { max_w: 320.0, gap: 8.0 }) { mut v =>
+        v.col("answer", ui.Box { max_w: 380.0, gap: 8.0 }) { mut v =>
             if picture is .None {
                 bd.window.parts.soft(mut v, "loading", "A new captcha is on its way.", look)
             } else if asked.kind == .Text {
@@ -285,6 +301,7 @@ fn captcha(asked: CaptchaAsked, shown: Shown, s: State, look: bd.window.parts.Lo
                     bd.window.parts.button_if(mut v, "send", "Send answer", .Main, !s.answer.value.is_empty(), look, .Send)
                 }
                 bd.window.parts.button(mut v, "skip", "Skip captcha", .Plain, look, .SkipCaptcha)
+                bd.window.parts.button(mut v, "later", "Answer later", .Quiet, look, .AnswerLater)
             }
         }
     }
@@ -335,6 +352,7 @@ fn click_picture(host: str, picture: bd.accounts.Size, image: ui.ImageId, s: Sta
             pressed_bg: .Some(ui.Color.clear()),
             border: .Some(look.paint(c.soft)),
             border_w: 1.0,
+            focus_for: v.scope_id().child("place"),
         })
         v.button_box("place", "", .Fill, .Fill, over, .SendCross)
         v.describe_label("Place in the picture from $host, cross at $px, $py")
@@ -380,6 +398,7 @@ fn password(asked: PasswordAsked, shown: Shown, s: State, look: bd.window.parts.
         }
         bd.window.parts.button_if(mut v, "try", "Try password", .Main, !s.password.value.is_empty(), look, .TryPassword)
         bd.window.parts.button(mut v, "skip", "Skip archive", .Plain, look, .SkipArchive)
+        bd.window.parts.button(mut v, "later", "Answer later", .Quiet, look, .AnswerLater)
     }
 }
 
@@ -456,6 +475,10 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
         .DoNotAllow => out.requests.push(.WebLinks { allow: false }),
         .Later => {
             s.later = true
+            s.follow_front()
+        },
+        .AnswerLater => {
+            if s.front is .Some(front) { s.put_off.push(front) }
             s.follow_front()
         },
     }

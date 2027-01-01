@@ -39,6 +39,16 @@ pub fn Rows.visible(r: Rows) -> ui.ListAt {
     ui.ListAt { first, end, anchor: first, top: first.to_f32() * r.row_h - offset, sticky: .None, count: r.count }
 }
 
+/// The room that a list leaves at its sides and below it, so that the focus ring around it can be seen. A list
+/// that is to show a number of rows whole is that much higher than they are.
+pub const RING_ROOM: f32 = 4.0
+const ROW_PAD: f32 = 12.0
+
+/// The rows of the part of the list's place that the list itself takes.
+fn Rows.inside(r: Rows) -> Rows {
+    Rows { h: std.num.max<f32>(r.h - RING_ROOM, 0.0), ..r }
+}
+
 /// Draws the visible rows, each with `row`. The wheel, Page Up, Page Down, Home and End send `scrolled`
 /// with the new offset. See [[pick_list]] for rows to choose.
 pub fn long_list<Msg>(
@@ -50,20 +60,22 @@ pub fn long_list<Msg>(
     scrolled: |f32| -> Msg,
     row: |u64, mut ui.View<Msg>| -> (),
 ) {
-    let at = rows.visible()
-    let list = v.style(ui.Style { clip_children: true })
-    v.list(key, ui.Box { h: .Fixed(rows.h), style: list }, at) { mut v =>
+    let held = rows.inside()
+    let at = held.visible()
+    let list = v.style(ui.Style { clip_children: true, focus_for: v.scope_id().child(key) })
+    v.list(key, ui.Box { h: .Fixed(held.h), style: list }, at) { mut v =>
         for i in at.first..at.end {
-            let box = row_box(mut v, rows, i, false, look)
+            let box = row_box(mut v, held, i, false, look)
             v.row_ix(i, box) { mut v => row(i, mut v) }
         }
     }
     v.describe_label(label)
-    let now = rows.clamp(rows.offset)
+    v.margin_x(RING_ROOM, RING_ROOM)
+    let now = held.clamp(held.offset)
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
-        if e.kind is .Wheel { dy, .. } { .Send(scrolled(rows.clamp(now + dy))) } else { .Pass }
+        if e.kind is .Wheel { dy, .. } { .Send(scrolled(held.clamp(now + dy))) } else { .Pass }
     }
-    scroll_keys(mut v, rows, scrolled)
+    scroll_keys(mut v, held, scrolled)
 }
 
 /// A [[long_list]] of which one row is `picked`. A press on a row sends `pick` of its place, and so do Up and
@@ -80,44 +92,46 @@ pub fn pick_list<Msg: std.Storable>(
     pick: |u64, f32| -> Msg,
     row: |u64, mut ui.View<Msg>| -> (),
 ) {
-    let at = rows.visible()
+    let held = rows.inside()
+    let at = held.visible()
     let list = v.style(ui.Style { clip_children: true, focus_for: v.scope_id().child(key) })
-    v.list(key, ui.Box { h: .Fixed(rows.h), style: list }, at) { mut v =>
+    v.list(key, ui.Box { h: .Fixed(held.h), style: list }, at) { mut v =>
         for i in at.first..at.end {
             let chosen = picked == .Some(i)
-            let box = row_box(mut v, rows, i, chosen, look)
+            let box = row_box(mut v, held, i, chosen, look)
             v.row_ix(i, box) { mut v => row(i, mut v) }
             if chosen { v.describe(ui.SELECTED, "") }
         }
     }
     v.describe_label(label)
-    let now = rows.clamp(rows.offset)
+    v.margin_x(RING_ROOM, RING_ROOM)
+    let now = held.clamp(held.offset)
     v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down)) { move e =>
         match e.kind {
-            .Wheel { dy, .. } => .Send(scrolled(rows.clamp(now + dy))),
+            .Wheel { dy, .. } => .Send(scrolled(held.clamp(now + dy))),
             .Down { button: .Left, .. } => {
-                let i = ((now + e.y) / rows.row_h).to_u64()
-                if i < rows.count { .Send(pick(i, rows.reveal(i))) } else { .Pass }
+                let i = ((now + e.y) / held.row_h).to_u64()
+                if i < held.count { .Send(pick(i, held.reveal(i))) } else { .Pass }
             },
             _ => .Pass,
         }
     }
-    scroll_keys(mut v, rows, scrolled)
-    if rows.count == 0 { return }
+    scroll_keys(mut v, held, scrolled)
+    if held.count == 0 { return }
     let up: u64 = 0
     let down: u64 = 0
     if picked is .Some(i) {
         up = i.saturating_sub(1)
-        down = std.num.min(i + 1, rows.count - 1)
+        down = std.num.min(i + 1, held.count - 1)
     }
-    v.key(.Up, ui.Mods {}, pick(up, rows.reveal(up)))
-    v.key(.Down, ui.Mods {}, pick(down, rows.reveal(down)))
+    v.key(.Up, ui.Mods {}, pick(up, held.reveal(up)))
+    v.key(.Down, ui.Mods {}, pick(down, held.reveal(down)))
 }
 
 fn row_box<Msg>(mut v: ui.View<Msg>, rows: Rows, i: u64, chosen: bool, look: Look) -> ui.Box {
     let c = look.colours
     let back = if chosen { c.chosen } else if i % 2 == 0 { c.back } else { c.surface }
-    let style = v.style(ui.Style { bg: .Some(look.paint(back)), pad: ui.Insets.xy(12.0, 0.0) })
+    let style = v.style(ui.Style { bg: .Some(look.paint(back)), pad: ui.Insets.xy(ROW_PAD - RING_ROOM, 0.0) })
     ui.Box { h: .Fixed(rows.row_h), gap: 12.0, align: .Center, style }
 }
 

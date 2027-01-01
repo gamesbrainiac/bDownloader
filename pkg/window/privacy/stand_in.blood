@@ -1,8 +1,11 @@
 namespace bd.window.privacy
 
 /// What the stand-in makes up for this view, or holds for it.
-@derive(Copy)
-pub struct Made {}
+pub struct Made {
+    pub deletion: Option<Deletion> = .None
+    /// Why the data cannot be deleted. Empty if it can.
+    pub locked: str = ""
+}
 
 /// The two made-up consents of the stand-in's app.
 pub fn declare_consents(mut engine: bd.window.StandIn) {
@@ -21,14 +24,30 @@ pub fn declare_consents(mut engine: bd.window.StandIn) {
 }
 
 pub fn show(engine: bd.window.StandIn) -> Shown {
-    Shown.of(engine.gate)
+    Shown.of(engine.gate, engine.for_privacy.deletion)
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
     match move request {
         .TurnOn { consent } => engine.gate.answer(consent, .Yes, engine.now_ms) catch { bd.consent.UnknownConsent { .. } => return },
         .TurnOff { consent } => engine.gate.turn_off(consent, engine.now_ms) catch { bd.consent.UnknownConsent { .. } => return },
+        .DeleteAll => delete_all(mut engine),
     }
+}
+
+/// Goes on as a new installation, which asks for the same consents.
+fn delete_all(mut engine: bd.window.StandIn) {
+    if !engine.for_privacy.locked.is_empty() {
+        engine.for_privacy.deletion = .Some(.Failed { why: engine.for_privacy.locked.clone() })
+        return
+    }
+    let new = bd.window.StandIn.first_start()
+    for id in engine.gate.declared() {
+        let asked: Option<bd.consent.Consent> = try { engine.gate.question(id)? }
+        if move asked is .Some(consent) { new.gate.declare(move consent) }
+    }
+    new.for_privacy.deletion = .Some(.Done)
+    engine = move new
 }
 
 /// For the pictures of this view: two consents, one of them agreed to before its text changed, and requests

@@ -4,6 +4,7 @@ namespace bd.pluginhost
 /// do first, such as to wait, sign in or try another service.
 pub fn fail_reason(outcome: bd.plugin.Outcome) -> Option<bd.model.FailReason> {
     match outcome {
+        .Broken { fault: .NotSecure } => .Some(.NotSecure),
         .Broken { .. } => .Some(.PluginError),
         .Unreachable => .Some(.Connection),
         .CaptchaWrong => .Some(.WrongCaptcha),

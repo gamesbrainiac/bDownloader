@@ -1,0 +1,74 @@
+namespace acceptance.steps.desktop_app
+
+/// @when the user opens every view in turn, and in each presses the Tab key once for each control and once more
+pub fn goes_through_every_view_with_the_tab_key(mut w: World) fails { bd.window.NotShown } {
+    for view in bd.window.TABS {
+        w.window.press("${view.title()}, button")?
+        let shift = false
+        let round = w.window.tab_round(shift)
+        w.rounds.push((view.title(), round))
+    }
+}
+
+/// @then each control gets the focus once, in reading order, and the focus is visible
+pub fn each_control_gets_the_focus_once(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("views that Tab was pressed in", w.rounds.len(), bd.window.TABS.len())?
+    for (view, round) in w.rounds {
+        let stops = std.text.join(round.stops, " / ")
+        haemo.is_true("in $view Tab gets each control once, in reading order: $stops", round.in_order)?
+        haemo.equal("stops in $view where no focus ring is seen", std.text.join(round.unmarked, " / "), "")?
+    }
+}
+
+/// @when a download is running, paused, finished or failed
+pub fn downloads_in_each_state(mut w: World) {
+    let running = w.window.engine.put("one", ["https://files.test/running.bin"])
+    let paused = w.window.engine.put("two", ["https://files.test/paused.bin"])
+    let finished = w.window.engine.put("three", ["https://files.test/finished.bin"])
+    let failed = w.window.engine.put("four", ["https://files.test/failed.bin"])
+    w.window.engine.write(running[0], 1048576)
+    w.window.engine.apply(paused[0], .Pause { reason: .User })
+    w.window.engine.write(finished[0], 104857600)
+    w.window.engine.apply(failed[0], .Fail { reason: .NotFound })
+    w.window.refresh()
+}
+
+/// @then each has its own word or symbol
+pub fn each_has_its_own_word(mut w: World) fails { haemo.Mismatch } {
+    // The state of each file, as the word that its row says.
+    let states: [(str, str); 4] = [
+        ("running.bin", "downloading"),
+        ("paused.bin", "paused"),
+        ("finished.bin", "finished"),
+        ("failed.bin", "not found"),
+    ]
+    for (file, word) in states {
+        let row = w.window.around(file)
+        haemo.is_true("the row of $file says $word", row.contains("$word, text"))?
+        for (other, not_its_word) in states {
+            if other != file {
+                haemo.is_false("the row of $file says $not_its_word, as $other does", row.contains("$not_its_word, text"))?
+            }
+        }
+    }
+}
+
+/// @when a view is drawn
+pub fn a_view_is_drawn(mut w: World) fails { bd.window.NotShown } {
+    for tab in bd.window.TABS {
+        w.window.press("${tab.title()}, button")?
+        w.drawn.push((tab.title(), w.window.controls()))
+    }
+}
+
+/// @then each control has a name and a role
+pub fn each_control_has_name_and_role(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("views that were drawn", w.drawn.len(), bd.window.TABS.len())?
+    for (view, controls) in w.drawn {
+        haemo.is_true("$view has controls", !controls.is_empty())?
+        for c in controls {
+            haemo.is_true("in $view the control `${c.words}` has a name", !c.name.is_empty())?
+            haemo.is_true("in $view the role of `${c.words}` is said", !c.role.is_empty() && c.words.contains(c.role))?
+        }
+    }
+}

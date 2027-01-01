@@ -1,0 +1,70 @@
+# The app's window in pictures
+
+These are pictures of the real window in a container, at its smallest size, 900 by 600 points. The engine behind it is a stand-in, and all names and links are made up.
+
+To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each view's `pictures` file in `pkg/window` says what is opened for a picture.
+
+## Downloads
+
+| | Light | Dark |
+|---|---|---|
+| Running, finished, failed, paused and waiting files | ![Running, finished, failed, paused and waiting files, light](ui/views/downloads-light.png) | ![Running, finished, failed, paused and waiting files, dark](ui/views/downloads-dark.png) |
+| After clearing finished files | ![After clearing finished files, light](ui/views/downloads-cleared-light.png) | ![After clearing finished files, dark](ui/views/downloads-cleared-dark.png) |
+| An empty list | ![An empty list, light](ui/views/downloads-empty-light.png) | ![An empty list, dark](ui/views/downloads-empty-dark.png) |
+
+## Link grabber
+
+| | Light | Dark |
+|---|---|---|
+| Links that were found and checked | ![Links that were found and checked, light](ui/views/grabber-light.png) | ![Links that were found and checked, dark](ui/views/grabber-dark.png) |
+| The dialog to add links, after a text without links | ![The dialog to add links, after a text without links, light](ui/views/grabber-add-light.png) | ![The dialog to add links, after a text without links, dark](ui/views/grabber-add-dark.png) |
+| No links | ![No links, light](ui/views/grabber-empty-light.png) | ![No links, dark](ui/views/grabber-empty-dark.png) |
+
+## Accounts
+
+| | Light | Dark |
+|---|---|---|
+| The accounts, in the order in which they are tried | ![The accounts, in the order in which they are tried, light](ui/views/accounts-light.png) | ![The accounts, in the order in which they are tried, dark](ui/views/accounts-dark.png) |
+| What a service will see, before its account is added | ![What a service will see, before its account is added, light](ui/views/accounts-notice-light.png) | ![What a service will see, before its account is added, dark](ui/views/accounts-notice-dark.png) |
+| Signing in with a code | ![Signing in with a code, light](ui/views/accounts-code-light.png) | ![Signing in with a code, dark](ui/views/accounts-code-dark.png) |
+
+## Plugins
+
+| | Light | Dark |
+|---|---|---|
+| Installed plugins, with a changed file and two plugins for the same links | ![Installed plugins, with a changed file and two plugins for the same links, light](ui/views/plugins-light.png) | ![Installed plugins, with a changed file and two plugins for the same links, dark](ui/views/plugins-dark.png) |
+| An update that asks for a new host | ![An update that asks for a new host, light](ui/views/plugins-update-light.png) | ![An update that asks for a new host, dark](ui/views/plugins-update-dark.png) |
+| A file that is refused | ![A file that is refused, light](ui/views/plugins-refused-light.png) | ![A file that is refused, dark](ui/views/plugins-refused-dark.png) |
+
+## Privacy
+
+| | Light | Dark |
+|---|---|---|
+| Consents, one of them off again because its text changed | ![Consents, one of them off again because its text changed, light](ui/views/privacy-light.png) | ![Consents, one of them off again because its text changed, dark](ui/views/privacy-dark.png) |
+| Consents as they are at first | ![Consents as they are at first, light](ui/views/privacy-off-light.png) | ![Consents as they are at first, dark](ui/views/privacy-off-dark.png) |
+| The hosts that were contacted, and why | ![The hosts that were contacted, and why, light](ui/views/privacy-activity-light.png) | ![The hosts that were contacted, and why, dark](ui/views/privacy-activity-dark.png) |
+| The question before all app data is deleted | ![The question before all app data is deleted, light](ui/views/privacy-delete-light.png) | ![The question before all app data is deleted, dark](ui/views/privacy-delete-dark.png) |
+
+## Settings
+
+| | Light | Dark |
+|---|---|---|
+| Links | ![Links, light](ui/views/settings-links-light.png) | ![Links, dark](ui/views/settings-links-dark.png) |
+| Connection | ![Connection, light](ui/views/settings-connection-light.png) | ![Connection, dark](ui/views/settings-connection-dark.png) |
+| Archive passwords | ![Archive passwords, light](ui/views/settings-passwords-light.png) | ![Archive passwords, dark](ui/views/settings-passwords-dark.png) |
+
+## Import
+
+| | Light | Dark |
+|---|---|---|
+| JDownloader still runs | ![JDownloader still runs, light](ui/views/import-running-light.png) | ![JDownloader still runs, dark](ui/views/import-running-dark.png) |
+| What the import would change | ![What the import would change, light](ui/views/import-preview-light.png) | ![What the import would change, dark](ui/views/import-preview-dark.png) |
+| The result | ![The result, light](ui/views/import-result-light.png) | ![The result, dark](ui/views/import-result-dark.png) |
+
+## Questions
+
+| | Light | Dark |
+|---|---|---|
+| The question at the first start | ![The question at the first start, light](ui/views/question-click-n-load-light.png) | ![The question at the first start, dark](ui/views/question-click-n-load-dark.png) |
+| A captcha | ![A captcha, light](ui/views/question-captcha-light.png) | ![A captcha, dark](ui/views/question-captcha-dark.png) |
+| Closing while downloads run | ![Closing while downloads run, light](ui/views/question-closing-light.png) | ![Closing while downloads run, dark](ui/views/question-closing-dark.png) |

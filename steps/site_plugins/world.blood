@@ -9,8 +9,9 @@ pub struct World {
     pub queue: bd.engine.Queue
     pub limits: LimitsWorld
     pub results: ResultsWorld
+    pub secrets: SecretsWorld
 }
 
 pub fn World.new() -> World {
-    World { plugins: [], queue: bd.engine.Queue.new(bd.engine.Limits.at_once(1)), limits: LimitsWorld.new(), results: ResultsWorld.new() }
+    World { plugins: [], queue: bd.engine.Queue.new(bd.engine.Limits.at_once(1)), limits: LimitsWorld.new(), results: ResultsWorld.new(), secrets: SecretsWorld.new() }
 }

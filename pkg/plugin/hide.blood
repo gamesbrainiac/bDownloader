@@ -1,0 +1,164 @@
+namespace bd.plugin
+
+/// What stands in the place of a secret.
+const HIDDEN: str = "(secret)"
+/// The names that HTML has for the characters from U+00A0 to U+00FF, in their order.
+const LATIN_NAMES: str = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+/// The longest entity that is read, from `&` to `;`. This leaves room for zeros in front of a number.
+const LONGEST_ENTITY: u64 = 16
+
+/// The ways in which a page writes text. Only one is undone at a time, as the page's writer used only one.
+@derive(Copy, std.Eq)
+enum Writing {
+    /// `&amp;`, `&#38;` and `&#x26;`.
+    Html
+    /// `%26`, with `+` as it is.
+    Percent
+    /// `%26`, and `+` for a space.
+    Form
+    /// `\u0026`, `\"` and `\/`, as in JSON and scripts.
+    Json
+}
+
+/// A text with its characters written plainly, and where each byte of it was in the text before.
+struct Plain {
+    bytes: Vec<u8> = []
+    /// One more than there are bytes: the last is the length of the text before.
+    at: Vec<u64> = []
+}
+
+/// Puts `(secret)` in the place of every value, however the text writes it: as it is, in HTML, in an address,
+/// in a form, in JSON, or as base64 of the value alone. Values that overlap are taken out as one, so that no
+/// part of a longer one is left.
+fn hide_values(given: str, values: Vec<str>) -> str {
+    let bytes = std.bytes.of_str(given)
+    let wanted = wanted(values)
+    let found: Vec<(u64, u64)> = []
+    for value in wanted { find_all(mut found, bytes, value) { at => at } }
+    let encoded = bytes.contains('%')
+    for (writing, used) in [
+        (Writing.Html, bytes.contains('&')),
+        (Writing.Percent, encoded),
+        (Writing.Form, encoded || bytes.contains('+')),
+        (Writing.Json, bytes.contains('\\')),
+    ] {
+        if !used { continue }
+        let plain = plainly(bytes, writing)
+        for value in wanted { find_all(mut found, plain.bytes, value) { at => plain.at[at] } }
+    }
+    replace_all(bytes, move found)
+}
+
+/// What to look for: the values, and the base64 of each, with and without `=` at the end.
+fn wanted(values: Vec<str>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for value in values {
+        let plain = std.bytes.of_str(value)
+        if plain.is_empty() { continue }
+        for alphabet in [std.enc.Base64.Standard, .StandardNoPad, .Url, .UrlNoPad] {
+            let encoded = std.bytes.of_str(std.enc.base64_str(plain, alphabet))
+            if !out.contains(encoded) { out.push(encoded) }
+        }
+        out.push(plain)
+    }
+    out
+}
+
+/// Adds where `value` starts and ends, each time that it is in `bytes`. `origin` says where a byte was in the
+/// text before.
+fn find_all(mut found: Vec<(u64, u64)>, bytes: Vec<u8>, value: Vec<u8>, origin: |u64| -> u64) {
+    let from: u64 = 0
+    while from + value.len() <= bytes.len() {
+        let start = std.bytes.find(bytes, from, bytes.len(), value)
+        if start == bytes.len() { return }
+        from = start + value.len()
+        found.push((origin(start), origin(from)))
+    }
+}
+
+fn replace_all(bytes: Vec<u8>, move found: Vec<(u64, u64)>) -> str {
+    found.sort_by() { a, b => a.0.cmp(b.0) }
+    let out: Vec<u8> = []
+    let done: u64 = 0
+    for (start, end) in found {
+        // One that starts inside the last one only makes it longer.
+        if start >= done {
+            out.push_bytes(bytes[done..start])
+            out.push_bytes(std.bytes.of_str(HIDDEN))
+        }
+        done = std.num.max(done, end)
+    }
+    out.push_bytes(bytes[done..bytes.len()])
+    std.text.from_utf8_lossy(out)
+}
+
+/// Undoes one way of writing. What does not fit it stays.
+fn plainly(bytes: Vec<u8>, writing: Writing) -> Plain {
+    let plain = Plain {}
+    let i: u64 = 0
+    while i < bytes.len() {
+        let (read, next) = match writing {
+            .Html => entity(bytes, i),
+            .Json => escape(bytes, i),
+            .Percent | .Form => percent(bytes, i, writing == .Form),
+        } ?? ([bytes[i]], i + 1)
+        for byte in read {
+            plain.bytes.push(byte)
+            plain.at.push(i)
+        }
+        i = next
+    }
+    plain.at.push(bytes.len())
+    plain
+}
+
+/// The byte that `%26` stands for, or `+` in a form, and where the text goes on.
+fn percent(bytes: Vec<u8>, at: u64, form: bool) -> Option<(Vec<u8>, u64)> {
+    if form && bytes[at] == '+' { return .Some((std.bytes.of_str(" "), at + 1)) }
+    if bytes[at] != '%' || at + 2 >= bytes.len() { return .None }
+    let .Some(high) = std.enc.hex_nibble(bytes[at + 1]) else { return .None }
+    let .Some(low) = std.enc.hex_nibble(bytes[at + 2]) else { return .None }
+    .Some(([high * 16 + low], at + 3))
+}
+
+fn escape(bytes: Vec<u8>, at: u64) -> Option<(Vec<u8>, u64)> {
+    if bytes[at] != '\\' { return .None }
+    let .Some(read) = std.json.decode_escape_at(bytes, at, .Reject) else { return .None }
+    .Some((std.bytes.of_str(std.text.from_scalar(read.cp)), read.next))
+}
+
+fn entity(bytes: Vec<u8>, at: u64) -> Option<(Vec<u8>, u64)> {
+    if bytes[at] != '&' { return .None }
+    let most = std.num.min(at + LONGEST_ENTITY, bytes.len())
+    let end = std.bytes.find_byte(bytes, at, most, ';')
+    if end == most { return .None }
+    let .Some(scalar) = character(std.text.from_utf8_lossy(bytes[at + 1..end])) else { return .None }
+    .Some((std.bytes.of_str(std.text.from_scalar(scalar)), end + 1))
+}
+
+/// The character that HTML means with this, which is the part between `&` and `;`.
+fn character(name: str) -> Option<u32> {
+    if name.starts_with("#") {
+        let hex = name.starts_with("#x") || name.starts_with("#X")
+        let digits = if hex { name[2..name.len()] } else { name[1..name.len()] }
+        let number: Option<u64> = try std.num.parse_u64_radix(digits, if hex { 16 } else { 10 })
+        let .Some(n) = number else { return .None }
+        if n == 0 || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF) { return .None }
+        return .Some(n.to_u32())
+    }
+    match name {
+        "amp" => .Some('&'),
+        "lt" => .Some('<'),
+        "gt" => .Some('>'),
+        "quot" => .Some('"'),
+        "apos" => .Some('\''),
+        _ => {
+            let code: u32 = 0xA0
+            for known in LATIN_NAMES.split(" ") {
+                if known == name { return .Some(code) }
+                code += 1
+            }
+            .None
+        }
+    }
+}

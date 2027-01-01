@@ -160,9 +160,13 @@ for i in $(seq 1 30); do
     mkdir "$data/many"
     (cd "$data/many" && seq 1 20000 | xargs touch)
     "$erase" delete "$home" "$data" "$home/Downloads" "$data/logs/saved" >/dev/null &
-    sleep "0.0$((i % 9 + 1))"
+    # Most kills wait for the note, so that they hit the deletion on a slow machine too. Each third is at any time.
+    if [ $((i % 3)) != 0 ]; then
+        while [ ! -e "$data/deleting.json" ] && kill -0 $! 2>/dev/null; do :; done
+    fi
+    sleep "0.0$((i % 9))"
     kill -KILL $! 2>/dev/null || :
-    wait $! 2>/dev/null || :
+    wait $! || :
     if [ -e "$data/deleting.json" ]; then
         killed=$((killed + 1))
         [ "$("$erase" next "$home" "$data")" = done ] || check "start $i after a kill" failed done

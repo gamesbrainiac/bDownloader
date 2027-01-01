@@ -4,7 +4,7 @@ Feature: Deleting all app data
   Scenario: Delete everything
     Given app data and downloaded files on disk, one of them inside the data folder
     When the user chooses to delete all app data
-    Then everything in the app's folders is removed, and downloaded files are kept
+    Then only the downloaded file is left in the data folder, and all downloaded files are kept
 
   Scenario: Plugins are deleted too
     Given an installed plugin
@@ -22,9 +22,10 @@ Feature: Deleting all app data
     Then the link is removed, and the files that it leads to are kept
 
   Scenario: Download folder that cannot be found
-    Given a download folder on a disk that is not connected
+    Given the download folder `/media/disk/films` on a disk that is not connected
     When the user chooses to delete all app data
-    Then nothing is deleted, and the message names that folder
+    Then nothing is deleted
+    And the message names the folder `/media/disk/films`
 
   Scenario: Wrong data folder
     Given an app whose data folder is set to the user's home folder

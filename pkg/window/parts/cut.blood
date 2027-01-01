@@ -4,23 +4,70 @@ namespace bd.window.parts
 /// `text` on one line that is `w` points wide, in the `font` of `style`. A longer one is cut and ends in `…`,
 /// and a screen reader still says all of it.
 pub fn cut_text<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: f32, style: ui.StyleId, font: ui.Font) {
+    cut(mut v, key, text, w, style, font, { room, widths => "${text[0..head(widths, room)]}…" })
+}
+
+/// The same for the name of a host, which is cut at its start: its end says whose it is.
+pub fn cut_host<Msg>(mut v: ui.View<Msg>, key: str, host: str, w: f32, style: ui.StyleId, font: ui.Font) {
+    cut(mut v, key, host, w, style, font, { room, widths => "…${host[tail(widths, room)..host.len()]}" })
+}
+
+fn cut<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    text: str,
+    w: f32,
+    style: ui.StyleId,
+    font: ui.Font,
+    short: |f32, [Glyph]| -> str,
+) {
     if v.measure_text(text, font) <= w {
         v.text_box(key, text, .Fixed(w), .Hug, style)
         return
     }
     // One character at a time, and all of them, so that all their widths are known after one pass.
     let room = w - v.measure_text("…", font) - 2.0
-    let used: f32 = 0.0
+    let widths: Vec<Glyph> = []
     let start: u64 = 0
-    let keep: u64 = 0
     for end in 1..=text.len() {
         if !text.is_char_boundary(end) { continue }
-        used += v.measure_text(text[start..end], font)
-        if used <= room { keep = end }
+        widths.push(Glyph { start, end, w: v.measure_text(text[start..end], font) })
         start = end
     }
-    let short = text[0..keep].clone()
-    short.push("…")
-    v.text_box(key, short, .Fixed(w), .Hug, style)
+    v.text_box(key, short(room, widths), .Fixed(w), .Hug, style)
     v.describe_label(text)
+}
+
+/// A character of a text: where it is, in bytes, and how wide.
+@derive(Copy)
+struct Glyph {
+    start: u64
+    end: u64
+    w: f32
+}
+
+/// Where to cut so that what is before it fits into `room`.
+fn head(widths: [Glyph], room: f32) -> u64 {
+    let used: f32 = 0.0
+    let at: u64 = 0
+    for g in widths {
+        used += g.w
+        if used > room { break }
+        at = g.end
+    }
+    at
+}
+
+/// Where to cut so that what is after it fits into `room`.
+fn tail(widths: [Glyph], room: f32) -> u64 {
+    if widths.is_empty() { return 0 }
+    let used: f32 = 0.0
+    let at = widths[widths.len() - 1].end
+    for i in 0..widths.len() {
+        let g = widths[widths.len() - 1 - i]
+        used += g.w
+        if used > room { break }
+        at = g.start
+    }
+    at
 }
