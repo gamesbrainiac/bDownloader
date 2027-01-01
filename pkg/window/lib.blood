@@ -46,6 +46,8 @@ pub enum Desktop {
     Bar { act: ui.WaylandFrameAct }
     /// Open a web page that the user asked for, in the browser.
     OpenPage { url: str }
+    /// Open a folder that the user asked for, in the file manager.
+    OpenFolder { path: str }
     /// Give the window this picture in place of the last one, and send it back as [[Msg.PictureLoaded]].
     LoadPicture { picture: Picture }
 }

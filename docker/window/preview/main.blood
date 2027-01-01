@@ -79,6 +79,7 @@ fn run(
                     },
                     .LoadPicture { picture } => pictures.push(move picture),
                     .OpenPage { url } => std.sys.Stdio.eprintln("open $url"),
+                    .OpenFolder { path } => std.sys.Stdio.eprintln("open $path"),
                 }
             }
             if live {

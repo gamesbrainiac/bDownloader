@@ -1,0 +1,215 @@
+namespace acceptance.steps.desktop_app
+
+/// @given a download at 50 of 100 MiB
+pub fn download_at_half(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film(mut w)
+    w.window.engine.write(id, 50 * 1048576)
+    w.window.refresh()
+    let d = w.window.engine.downloads()[0].clone()
+    haemo.equal("its size", d.link.size ?? 0, 100 * 1048576)?
+    haemo.equal("its bytes", d.progress.total(), 50 * 1048576)?
+}
+
+/// @given a paused download without any bytes
+pub fn paused_download_without_bytes(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film(mut w)
+    w.window.engine.apply(id, .Pause { reason: .User })
+    w.window.refresh()
+    let d = w.window.engine.downloads()[0].clone()
+    haemo.is_true("it is paused", d.state.phase == .Paused { reason: .User })?
+    haemo.equal("its bytes", d.progress.total(), 0)?
+}
+
+/// @given a finished download
+pub fn finished_download(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film(mut w)
+    w.window.engine.write(id, 100 * 1048576)
+    w.window.refresh()
+    haemo.is_true("it is finished", w.window.engine.downloads()[0].state.phase is .Finished)?
+}
+
+/// @given a picked download without any bytes
+pub fn picked_download_without_bytes(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    let _ = put_film(mut w)
+    w.window.refresh()
+    pick_row(mut w, "film.mkv")?
+    haemo.equal("its bytes", w.window.engine.downloads()[0].progress.total(), 0)?
+    // The list says which of its rows is picked: the package's row comes first, the file's second.
+    haemo.contains("the rows", w.window.words(), "list item, selected, 2 of 2")?
+}
+
+/// @given a finished and a running download
+pub fn finished_and_running(mut w: World) fails { haemo.Mismatch } {
+    let ids = w.window.engine.put("Films", ["https://files.test/done.mkv", "https://files.test/running.mkv"])
+    w.window.engine.write(ids[0], 100 * 1048576)
+    w.window.refresh()
+    let all = w.window.engine.downloads()
+    haemo.equal("the downloads", all.len(), 2)?
+    haemo.is_true("the first is finished", all[0].state.phase is .Finished)?
+    haemo.is_true("the second runs", all[1].state.phase == .Running)?
+}
+
+/// @given a list without finished downloads
+pub fn list_without_finished(mut w: World) fails { haemo.Mismatch } {
+    let _ = put_film(mut w)
+    w.window.refresh()
+    haemo.equal("the downloads", w.window.engine.downloads().len(), 1)?
+    for d in w.window.engine.downloads() { haemo.is_false("a download is finished", d.state.phase is .Finished)? }
+}
+
+/// @given a download into `\/downloads`
+pub fn download_into_downloads(mut w: World) fails { haemo.Mismatch } {
+    let _ = put_film(mut w)
+    w.window.refresh()
+    haemo.equal("the folder of its package", w.window.engine.packages[0].folder.clone(), "/downloads")?
+}
+
+/// @given a waiting download
+pub fn waiting_download(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film_behind_three(mut w)
+    w.window.refresh()
+    let d = w.window.engine.queue.downloads()[3].clone()
+    haemo.is_true("it is the film", d.id == id)?
+    haemo.is_true("it waits", d.state.phase == .Waiting)?
+    haemo.is_false("it is disabled", d.state.disabled)?
+}
+
+/// @given a disabled download
+pub fn disabled_download(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film_behind_three(mut w)
+    let _ = w.window.engine.queue.control([id], .Disable)
+    w.window.refresh()
+    haemo.is_true("it is disabled", w.window.engine.queue.downloads()[3].state.disabled)?
+    haemo.contains("the row of film.mkv", w.window.around("film.mkv"), "disabled, text")?
+}
+
+/// @when the user starts it over
+pub fn user_starts_over(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+    w.window.press("Start over, button")?
+}
+
+/// @when the user removes it
+pub fn user_removes(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+    w.window.press("Remove, button")?
+}
+
+/// @when the user presses Delete
+pub fn user_presses_delete(mut w: World) {
+    w.window.key(.Delete)
+}
+
+/// @when the user clears the finished ones
+pub fn user_clears_finished(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Clear finished, button")?
+}
+
+/// @when the user opens its folder
+pub fn user_opens_folder(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+    w.window.press("Open folder, button")?
+}
+
+/// @when the user disables it
+pub fn user_disables(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+    w.window.press("Disable, button")?
+}
+
+/// @when the user enables it
+pub fn user_enables(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+    w.window.press("Enable, button")?
+}
+
+/// @then the app asks first
+pub fn app_asks_before_it_does(mut w: World) fails { haemo.Mismatch } {
+    let asked = dialog_words(w.window)
+    haemo.is_false("no question is shown", asked.is_empty())?
+    haemo.contains("the question", asked, "Cancel, button")?
+    // Nothing has happened to the download yet. The question covers the list, so the engine is asked.
+    haemo.equal("the downloads in its package", w.window.engine.packages[0].downloads.len(), 1)?
+    haemo.equal("its bytes", w.window.engine.downloads()[0].progress.total(), 50 * 1048576)?
+}
+
+/// @then it says that 50 MiB would be thrown away
+pub fn says_50_mib_would_be_lost(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the question", dialog_words(w.window), "50 MiB would be thrown away., text")?
+}
+
+/// @then it starts without a question
+pub fn starts_without_question(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("no question is shown", dialog_words(w.window).is_empty())?
+    haemo.contains("the row of film.mkv", w.window.around("film.mkv"), "downloading, text")?
+}
+
+/// @then it is gone from the list without a question
+pub fn gone_without_question(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("no question is shown", dialog_words(w.window).is_empty())?
+    haemo.is_false("the list still shows film.mkv", w.window.says("film.mkv, text"))?
+}
+
+/// @then the app says that its file stays
+pub fn says_file_stays(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the window", w.window.words(), "Removed from the list. The file stays in /downloads., text")?
+}
+
+/// @then only the running one is in the list
+pub fn only_running_listed(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the running one is shown", w.window.says("running.mkv, text"))?
+    haemo.is_false("the finished one is shown", w.window.says("done.mkv, text"))?
+    // The row of the package and the row of the running file.
+    haemo.contains("the rows", w.window.words(), "list item, 2 of 2")?
+}
+
+/// @then it has no button to clear finished ones
+pub fn no_button_to_clear(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the view is shown", w.window.says("film.mkv, text"))?
+    haemo.is_false("there is a button to clear finished ones", w.window.says("Clear finished"))?
+}
+
+/// @then the desktop is asked to open `\/downloads`
+pub fn desktop_opens_downloads(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the desktop is asked", w.window.desktop.contains(.OpenFolder { path: "/downloads" }))?
+}
+
+/// @then its row says that it is disabled
+pub fn row_says_disabled(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the row of film.mkv", w.window.around("film.mkv"), "disabled, text")?
+}
+
+/// @then its row says that it is waiting
+pub fn row_says_waiting(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the row of film.mkv", w.window.around("film.mkv"), "waiting, text")?
+}
+
+/// Puts film.mkv, of 100 MiB, into the list.
+fn put_film(mut w: World) -> bd.model.DownloadId {
+    w.window.engine.put("Films", ["https://files.test/film.mkv"])[0]
+}
+
+/// Puts film.mkv behind three others. Only three downloads run at once, so it waits.
+fn put_film_behind_three(mut w: World) -> bd.model.DownloadId {
+    let _ = w.window.engine.put(
+        "Others",
+        ["https://files.test/a.mkv", "https://files.test/b.mkv", "https://files.test/c.mkv"],
+    )
+    put_film(mut w)
+}
+
+/// Clicks the row of the file with this name, which picks it.
+fn pick_row(mut w: World, name: str) fails { bd.window.NotShown } {
+    let .Some(r) = w.window.place("$name, text") else { fail bd.window.NotShown { words: name.clone() } }
+    w.window.input([.Down { x: r.x + 2.0, y: r.y + 2.0 }, .Up { x: r.x + 2.0, y: r.y + 2.0 }])
+}
+
+/// All that the open dialog says. Nothing if none is open.
+fn dialog_words(window: bd.window.TestWindow) -> Vec<str> {
+    let words = window.words()
+    // A dialog is the last thing on the window, so all after its name is in it.
+    for i in 0..words.len() {
+        if words[i].ends_with(", dialog") { return words.slice(i, words.len()) }
+    }
+    []
+}

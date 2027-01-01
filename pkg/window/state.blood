@@ -124,6 +124,11 @@ fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Ms
 
 /// What the views draw over the whole window: the open one's dialogs, and the questions' above them.
 fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if s.tab == .Downloads {
+        v.scope("downloads-over", |move msg: bd.window.downloads.Msg| -> Msg { .Downloads { msg } }) { mut v =>
+            bd.window.downloads.draw_over(s.shown.downloads, s.downloads, look, mut v)
+        }
+    }
     if s.tab == .Grabber {
         v.scope("grabber-over", |move msg: bd.window.grabber.Msg| -> Msg { .Grabber { msg } }) { mut v =>
             bd.window.grabber.draw_over(s.shown.grabber, s.grabber, look, mut v)

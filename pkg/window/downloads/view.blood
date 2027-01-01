@@ -7,6 +7,10 @@ pub struct State {
     /// The packages that the user has closed.
     pub closed: Set<bd.model.PackageId> = Set.new()
     pub picked: Option<Picked> = .None
+    /// The question that is open before downloaded bytes are thrown away.
+    pub asking: Option<Question> = .None
+    /// Says what has happened to the finished files that were removed. The next action clears it.
+    pub note: str = ""
 }
 
 /// The row that the buttons above the list act on.
@@ -22,6 +26,8 @@ pub enum Act {
     Pause
     StartOver
     ToTop
+    Disable
+    Enable
 }
 
 @derive(Copy)
@@ -42,6 +48,14 @@ pub enum Msg {
     Toggle
     Close
     Open
+    /// Removes the picked row, after a question if that throws bytes away.
+    Remove
+    ClearFinished
+    /// Shows the folder of the picked row.
+    OpenFolder
+    /// The user's answers to the open question.
+    Confirm
+    Cancel
 }
 
 pub enum Request {
@@ -53,10 +67,15 @@ pub enum Request {
     Reset { ids: Vec<bd.model.DownloadId> }
     /// For `bd.runner.Runner.move_to_top`. Several are sent last one first, so that they keep their order.
     MoveToTop { id: bd.model.DownloadId }
+    /// For `bd.runner.Runner.remove`.
+    Remove { ids: Vec<bd.model.DownloadId> }
+    /// For `bd.runner.Runner.remove_finished`.
+    RemoveFinished
 }
 
 const BAR_H: f32 = 44.0
 const ACTIONS_H: f32 = 38.0
+const NOTE_H: f32 = 24.0
 const HEAD_H: f32 = 24.0
 const ROW_H: f32 = 40.0
 const EDGE: f32 = 12.0
@@ -103,22 +122,30 @@ fn line_at(starts: [u64], row: u64) -> Line {
     if row == starts[low] { .Package { package: low } } else { .File { package: low, file: row - starts[low] - 1 } }
 }
 
-/// What the user has picked, if it is still there.
-fn picked_line(shown: Shown, s: State) -> Option<Line> {
-    match s.picked {
-        .Some(.Package { id }) => {
+/// Where a package or file is now, if it is still there.
+fn line_of(shown: Shown, of: Picked) -> Option<Line> {
+    match of {
+        .Package { id } => {
             for p in 0..shown.packages.len() {
                 if shown.packages[p].id == id { return .Some(.Package { package: p }) }
             }
             .None
         },
-        .Some(.File { id }) => {
+        .File { id } => {
             let .Some(at) = shown.places.lookup(id) else { return .None }
-            if s.closed.contains(shown.packages[at.package].id) { return .None }
             .Some(.File { package: at.package, file: at.file })
         },
-        .None => .None,
     }
+}
+
+/// What the user has picked, if it can be seen.
+fn picked_line(shown: Shown, s: State) -> Option<Line> {
+    let .Some(picked) = s.picked else { return .None }
+    let .Some(line) = line_of(shown, picked) else { return .None }
+    if line is .File { package, .. } {
+        if s.closed.contains(shown.packages[package].id) { return .None }
+    }
+    .Some(line)
 }
 
 fn row_of(starts: [u64], line: Line) -> u64 {
@@ -132,6 +159,13 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     let line = picked_line(shown, s)
     toolbar(shown, look, mut v)
     actions(shown, s, line, look, mut v)
+    let note_h: f32 = if s.note.is_empty() { 0.0 } else { NOTE_H }
+    if note_h > 0.0 {
+        let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+        v.row("note", ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+            bd.window.parts.cut_text(mut v, "words", s.note, look.room.w - 2.0 * EDGE, soft, ui.Font {})
+        }
+    }
     if shown.packages.is_empty() {
         let pad = v.style(ui.Style { pad: ui.Insets.all(24.0) })
         v.col("empty", ui.Box { style: pad }) { mut v =>
@@ -145,7 +179,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     )
     header(name_w, look, mut v)
     let at = starts(shown, s.closed)
-    let h = std.num.max<f32>(look.room.h - BAR_H - ACTIONS_H - HEAD_H, 0.0)
+    let h = std.num.max<f32>(look.room.h - BAR_H - ACTIONS_H - note_h - HEAD_H, 0.0)
     let rows = bd.window.parts.Rows { count: at[at.len() - 1], row_h: ROW_H, h, offset: s.offset }
     let picked: Option<u64> = line.map({ move l => row_of(at.view_of(), l) })
     bd.window.parts.pick_list(
@@ -166,6 +200,11 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
             .File { package, file } => file_row(shown.packages[package].files[file], name_w, look, mut v),
         }
     }
+    if line.is_some() {
+        // Only for the list, so that a text field keeps its keys. A Mac's delete key sends Backspace.
+        v.on_key(.Delete, ui.Mods {}, .Remove)
+        v.on_key(.Backspace, ui.Mods {}, .Remove)
+    }
     if line is .Some(.Package { .. }) {
         // Enter only while the list has the focus, so that on a button it presses the button.
         v.on_key(.Enter, ui.Mods {}, .Toggle)
@@ -182,6 +221,9 @@ fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add)
         bd.window.parts.button_if(mut v, "pause-all", "Pause all", .Plain, some && runs, look, .PauseAll)
         bd.window.parts.button_if(mut v, "start-all", "Start all", .Plain, shown.hold != .Open, look, .StartAll)
+        if shown.some_finished() {
+            bd.window.parts.button(mut v, "clear", "Clear finished", .Plain, look, .ClearFinished)
+        }
     }
 }
 
@@ -206,9 +248,13 @@ fn actions(shown: Shown, s: State, line: Option<Line>, look: bd.window.parts.Loo
     v.row("actions", ui.Box { h: .Fixed(ACTIONS_H), gap: 8.0, align: .Center, style: pad }) { mut v =>
         bd.window.parts.button_if(mut v, "start", "Start", .Plain, can.start, look, .Do { act: .Start })
         bd.window.parts.button_if(mut v, "pause", "Pause", .Plain, can.pause, look, .Do { act: .Pause })
+        let (words, act): (str, Act) = if can.enable { ("Enable", .Enable) } else { ("Disable", .Disable) }
+        bd.window.parts.button_if(mut v, "disable", words, .Plain, can.enable || can.disable, look, .Do { act })
         bd.window.parts.button_if(mut v, "over", "Start over", .Plain, can.start_over, look, .Do { act: .StartOver })
         bd.window.parts.button_if(mut v, "top", "Move to top", .Plain, !top, look, .Do { act: .ToTop })
         bd.window.parts.button_if(mut v, "retry", "Try again", .Plain, can.retry, look, .RetryPicked)
+        bd.window.parts.button_if(mut v, "remove", "Remove", .Plain, line.is_some(), look, .Remove)
+        bd.window.parts.button_if(mut v, "folder", "Open folder", .Plain, line.is_some(), look, .OpenFolder)
         bd.window.parts.button_if(mut v, "toggle", toggle, .Plain, package_picked, look, .Toggle)
     }
 }
@@ -284,6 +330,7 @@ fn cell(mut v: ui.View<Msg>, key: str, text: str, w: f32, style: ui.StyleId) {
 }
 
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    if !(msg is .Scrolled { .. }) { s.note = "" }
     match move msg {
         .Scrolled { offset } => s.offset = offset,
         .Add => out.go = .Some(.AddLinks),
@@ -308,7 +355,15 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                     let ids = picked_ids(shown, s, { can => can.pause })
                     out.requests.push(.Control { ids, action: .Pause })
                 },
-                .StartOver => out.requests.push(.Reset { ids: picked_ids(shown, s, { can => can.start_over }) }),
+                .StartOver => start_over(mut s, shown, mut out),
+                .Disable => {
+                    let ids = picked_ids(shown, s, { can => can.disable })
+                    out.requests.push(.Control { ids, action: .Disable })
+                },
+                .Enable => {
+                    let ids = picked_ids(shown, s, { can => can.enable })
+                    out.requests.push(.Control { ids, action: .Enable })
+                },
                 .ToTop => {
                     let ids = picked_ids(shown, s, { _can => true })
                     for i in 0..ids.len() { out.requests.push(.MoveToTop { id: ids[ids.len() - 1 - i] }) }
@@ -332,6 +387,17 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
         },
         .Open => {
             if s.picked is .Some(.Package { id }) { let _ = s.closed.remove(id) }
+        },
+        .Remove => ask_or_remove(mut s, shown, mut out),
+        .ClearFinished => clear_finished(mut s, shown, mut out),
+        .OpenFolder => {
+            let .Some(line) = picked_line(shown, s) else { return }
+            out.desktop.push(.OpenFolder { path: shown.packages[line.package()].folder.clone() })
+        },
+        .Confirm => confirm(mut s, shown, mut out),
+        .Cancel => {
+            s.asking = .None
+            focus_list(mut out)
         },
     }
 }
