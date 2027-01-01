@@ -72,3 +72,42 @@ pub fn each_control_has_name_and_role(mut w: World) fails { haemo.Mismatch } {
         }
     }
 }
+
+/// @given two packages with one link each
+pub fn two_packages(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    let batch = bd.grabber.Batch { text: "https://files.test/one.bin https://files.test/two.bin", source: .User }
+    let _ = w.window.engine.grabber.add(move batch, [])
+    w.window.refresh()
+    w.window.press("Link grabber, button")?
+    let packages = w.window.engine.grabber.packages()
+    haemo.equal("the packages", packages.len(), 2)?
+    for p in packages { haemo.equal("the links in ${p.name}", p.downloads.len(), 1)? }
+}
+
+/// @when the user moves the first link to the other package with the keyboard alone
+pub fn moves_link_by_keyboard(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("Tab gets to the list", tab_to_start(mut w.window, "Waiting links"))?
+    // From the row of its package down to the link.
+    w.window.key(.Down)
+    haemo.is_true("Tab gets to Move link", w.window.tab_to("Move link, button"))?
+    w.window.key(.Enter)
+    // The only other package is picked in the dialog.
+    w.window.key(.Enter)
+}
+
+/// @then both links are in the other package
+pub fn both_links_in_other(mut w: World) fails { haemo.Mismatch } {
+    let packages = w.window.engine.grabber.packages()
+    haemo.equal("the packages that are left", packages.len(), 1)?
+    haemo.equal("its name", packages[0].name.clone(), "two")?
+    haemo.equal("its links", packages[0].downloads.len(), 2)?
+}
+
+/// Presses Tab until the focus is on a control whose words begin like this.
+fn tab_to_start(mut window: bd.window.TestWindow, start: str) -> bool {
+    for _ in 0..40 {
+        if window.focused().starts_with(start) { return true }
+        window.key(.Tab)
+    }
+    false
+}

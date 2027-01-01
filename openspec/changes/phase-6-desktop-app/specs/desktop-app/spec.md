@@ -122,6 +122,46 @@ Questions SHALL wait for the user without stopping downloads that do not need an
 - **WHEN** the user closes the window
 - **THEN** the app asks first, and says which downloads cannot resume
 
+### Requirement: Questions before something is lost or saved elsewhere
+The window SHALL ask the user before it saves outside the download folder, goes past an unpacking limit, or loses downloaded data.
+
+#### Scenario: Folder outside the download folder
+- **GIVEN** a package whose job file asks for `/archive/films`, outside the download folder
+- **WHEN** the user starts the package
+- **THEN** the window shows `/archive/films` and asks whether to allow it
+- **AND** the package has not started
+
+#### Scenario: Allowing the folder
+- **GIVEN** the question whether a package may go to `/archive/films`
+- **WHEN** the user allows the folder
+- **THEN** the package starts, with `/archive/films` as its folder
+
+#### Scenario: Using the own download folder
+- **GIVEN** the question whether a package may go to `/archive/films`
+- **WHEN** the user chooses their download folder
+- **THEN** the package starts, with the download folder as its folder
+
+#### Scenario: Limit reached
+- **WHEN** an archive stops at the unpacking limit of 50 GiB
+- **THEN** the question names the limit and how much was unpacked
+- **AND** nobody has asked to unpack the archive anyway
+
+#### Scenario: Going on after the limit
+- **GIVEN** the question about an archive that stopped at a limit
+- **WHEN** the user presses `Unpack anyway`
+- **THEN** the app is asked to unpack that archive anyway
+
+#### Scenario: Pause that loses data
+- **GIVEN** a running download at 50 of 100 MiB, whose server cannot resume
+- **WHEN** the user pauses it
+- **THEN** it says that 50 MiB would be thrown away
+- **AND** the download still runs
+
+#### Scenario: Confirming the pause
+- **GIVEN** the question before a pause that loses data
+- **WHEN** the user presses `Pause and throw away`
+- **THEN** the download is paused
+
 ### Requirement: Privacy view
 The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.
 
@@ -157,6 +197,11 @@ Every action SHALL be possible with the keyboard, and state SHALL NOT be shown b
 #### Scenario: Keyboard only
 - **WHEN** the user opens every view, and goes round its controls with the Tab key
 - **THEN** each control gets the focus once, in reading order, and the focus is visible
+
+#### Scenario: Move a link by keyboard
+- **GIVEN** two packages with one link each
+- **WHEN** the user moves the first link to the other package with the keyboard alone
+- **THEN** both links are in the other package
 
 #### Scenario: State without colour
 - **WHEN** a download is running, paused, finished or failed

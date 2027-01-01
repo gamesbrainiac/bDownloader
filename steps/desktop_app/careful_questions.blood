@@ -1,0 +1,149 @@
+namespace acceptance.steps.desktop_app
+
+/// @given a package whose job file asks for `\/archive\/films`, outside the download folder
+pub fn package_asks_for_folder(mut w: World) fails { haemo.Mismatch, bd.grabber.Unreadable, bd.window.NotShown } {
+    let file = "text=https://files.test/film.mkv\npackageName=Films\ndownloadFolder=/archive/films\n"
+    let read = bd.grabber.read_jobs(std.bytes.of_str(file).view_of(), "/downloads")?
+    haemo.equal("the jobs in the file", read.jobs.len(), 1)?
+    let _ = w.window.engine.grabber.add(read.jobs[0].batch(), [])
+    w.window.refresh()
+    w.window.press("Link grabber, button")?
+    let packages = w.window.engine.grabber.packages()
+    haemo.equal("the packages in the link grabber", packages.len(), 1)?
+    haemo.equal("the folder that it asks for", w.window.engine.grabber.asks_folder(packages[0].id), .Some("/archive/films"))?
+}
+
+/// @given the question whether a package may go to `\/archive\/films`
+pub fn question_about_folder(mut w: World) fails { haemo.Mismatch, bd.grabber.Unreadable, bd.window.NotShown } {
+    package_asks_for_folder(mut w)?
+    w.window.press("Start package, button")?
+    haemo.contains("the question", dialog_words(w.window), "Allow this folder?, heading")?
+    haemo.contains("the question", dialog_words(w.window), "/archive/films, text")?
+}
+
+/// @when the user starts the package
+pub fn user_starts_package(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Start package, button")?
+}
+
+/// @when the user allows the folder
+pub fn user_allows_folder(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Allow and start, button")?
+}
+
+/// @when the user chooses their download folder
+pub fn user_chooses_download_folder(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Use download folder, button")?
+}
+
+/// @then the window shows `\/archive\/films` and asks whether to allow it
+pub fn window_asks_about_folder(mut w: World) fails { haemo.Mismatch } {
+    let asked = dialog_words(w.window)
+    for part in ["Allow this folder?, heading", "/archive/films, text", "Cancel, button", "Allow and start, button"] {
+        haemo.contains("the question", asked, part)?
+    }
+}
+
+/// @then the package has not started
+pub fn package_has_not_started(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the packages in the link grabber", w.window.engine.grabber.packages().len(), 1)?
+    haemo.equal("the packages in the download list", w.window.engine.packages.len(), 0)?
+    haemo.equal("the downloads", w.window.engine.downloads().len(), 0)?
+}
+
+/// @then the package starts, with `\/archive\/films` as its folder
+pub fn package_starts_in_wanted_folder(mut w: World) fails { haemo.Mismatch } { package_runs_in(w, "/archive/films")? }
+
+/// @then the package starts, with the download folder as its folder
+pub fn package_starts_in_download_folder(mut w: World) fails { haemo.Mismatch } {
+    // The download folder of these tests, as in the job's Given.
+    package_runs_in(w, "/downloads")?
+}
+
+fn package_runs_in(w: World, folder: str) fails { haemo.Mismatch } {
+    let packages = w.window.engine.packages.clone()
+    haemo.equal("the packages in the download list", packages.len(), 1)?
+    haemo.equal("the folder of the package", packages[0].folder.clone(), folder.clone())?
+    let downloads = w.window.engine.downloads()
+    haemo.equal("its downloads", downloads.len(), 1)?
+    haemo.is_true("its download runs", downloads[0].state.phase == .Running)?
+}
+
+/// 50 GiB
+const FIFTY_GIB: u64 = 53687091200
+
+/// @when an archive stops at the unpacking limit of 50 GiB
+pub fn archive_stops_at_limit(mut w: World) {
+    let limits = bd.extract.Limits { max_bytes: FIFTY_GIB }
+    bd.window.questions.need_limit(mut w.window.engine, "Holiday films", "photos.zip", .Size, limits, FIFTY_GIB)
+    w.window.refresh()
+}
+
+/// @given the question about an archive that stopped at a limit
+pub fn question_about_limit(mut w: World) fails { haemo.Mismatch } {
+    archive_stops_at_limit(mut w)
+    haemo.is_true("the question is shown", w.window.says("photos.zip in the package Holiday films reached the limit"))?
+}
+
+/// @when the user presses `Unpack anyway`
+pub fn user_unpacks_anyway(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Unpack anyway, button")?
+}
+
+/// @then the question names the limit and how much was unpacked
+pub fn question_names_limit(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("it names the limit", w.window.says("photos.zip in the package Holiday films reached the limit of 50 GiB for one archive."))?
+    haemo.is_true("it says how much was unpacked", w.window.says("50 GiB had been unpacked, and were deleted again."))?
+    haemo.is_true("the user can choose to go on", w.window.says("Unpack anyway, button"))?
+}
+
+/// @then nobody has asked to unpack the archive anyway
+pub fn nobody_asked_to_unpack(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the archives to unpack anyway", w.window.engine.for_questions.unpacked_anyway.len(), 0)?
+}
+
+/// @then the app is asked to unpack that archive anyway
+pub fn asked_to_unpack(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the archives to unpack anyway", w.window.engine.for_questions.unpacked_anyway.clone(), ["photos.zip"])?
+}
+
+/// @given a running download at 50 of 100 MiB, whose server cannot resume
+pub fn running_without_resume(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film(mut w)
+    w.window.engine.write(id, 50 * 1048576)
+    w.window.engine.cannot_resume(id)
+    w.window.refresh()
+    let d = w.window.engine.downloads()[0].clone()
+    haemo.is_true("it runs", d.state.phase == .Running)?
+    haemo.equal("its size", d.link.size ?? 0, 100 * 1048576)?
+    haemo.equal("its bytes", d.progress.total(), 50 * 1048576)?
+    haemo.equal("whether its server can resume", d.resumable, .Some(false))?
+}
+
+/// @given the question before a pause that loses data
+pub fn question_before_pause(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    running_without_resume(mut w)?
+    user_pauses(mut w)?
+    haemo.contains("the question", dialog_words(w.window), "50 MiB would be thrown away., text")?
+}
+
+/// @when the user pauses it
+pub fn user_pauses(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+    w.window.press("Pause, button")?
+}
+
+/// @when the user presses `Pause and throw away`
+pub fn user_confirms_pause(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Pause and throw away, button")?
+}
+
+/// @then the download still runs
+pub fn download_still_runs(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("it runs", w.window.engine.downloads()[0].state.phase == .Running)?
+}
+
+/// @then the download is paused
+pub fn download_is_paused(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the user has paused it", w.window.engine.downloads()[0].state.phase == .Paused { reason: .User })?
+}

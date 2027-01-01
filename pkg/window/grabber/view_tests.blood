@@ -335,10 +335,21 @@ test "a package that asks for a folder says so, and starts only after the user h
     assert w.says("$OUTSIDE, text")
     assert w.engine.packages.is_empty()
     assert w.focused() == "Cancel, button"
-    w.press("Allow folder and start, button")?
+    w.press("Allow and start, button")?
     assert w.engine.packages.len() == 1
     assert w.engine.packages[0].name == "asking" && w.engine.packages[0].folder == OUTSIDE
     assert !w.says("asks for a folder")
+}
+
+test "instead of the folder that was asked for, the user can take their own download folder" {
+    for wanted in [OUTSIDE, "/home/you/\u{202E}smlif"] {
+        let w = asking_for(wanted)
+        w.press("Start package, button")?
+        w.press("Use download folder, button")?
+        assert w.engine.packages.len() == 1
+        assert w.engine.packages[0].name == "asking" && w.engine.packages[0].folder == "/downloads"
+        assert !w.says("Allow this folder?") && w.focused() == "Add links, button"
+    }
 }
 
 test "without the user's yes, such a package stays where it is" {
@@ -370,7 +381,7 @@ test "a folder that cannot be shown as it is cannot be allowed" {
         let w = asking_for(folder)
         w.press("Start package, button")?
         assert w.says("It is too long, or has characters that cannot be seen, so it cannot be allowed here.")
-        assert !w.says("Allow folder and start") && w.says("Cancel, button")
+        assert !w.says("Allow and start") && w.says("Cancel, button")
         w.send(.Grabber { msg: .AllowFolder })
         assert w.engine.packages.is_empty()
     }
