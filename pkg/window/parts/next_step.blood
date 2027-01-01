@@ -1,0 +1,67 @@
+/// What the user can do about a download that has stopped. The row has the short word from `bd.model`, and the
+/// picked row is explained with these.
+namespace bd.window.parts
+
+/// The longest explanation in characters, so that it fits on one line with a file's name before it.
+pub const EXPLAINED_CHARS: u64 = 96
+
+/// What has happened, in a sentence.
+pub fn cause(reason: bd.model.FailReason) -> str {
+    match reason {
+        .Incomplete => "The server sent less than it promised.",
+        .NotFound => "The file is not on the server any more.",
+        .Certificate => "The server could not prove who it is.",
+        .Proxy => "The proxy refused or did not answer.",
+        .NotSecure => "The way to the file is not safely encrypted.",
+        .ChecksumFailed => "The file is not the one that was promised.",
+        .Server { status } => match status {
+            401 | 403 => "The server does not let you have it.",
+            429 => "The server had too many requests from you.",
+            s if s >= 500 && s <= 599 => "The server has a problem of its own.",
+            _ => "The server did not accept the request.",
+        },
+        .Connection => "The server could not be reached.",
+        .CannotWrite => "The file could not be saved.",
+        .CaptchaNotSupported => "The site asks for a captcha that this app cannot show.",
+        .WrongCaptcha => "The captcha was answered wrongly too often.",
+        .PluginError => "The plugin for this site has stopped working.",
+        .PluginOutOfDate => "The site has changed since its plugin was made.",
+    }
+}
+
+/// What the user can do about it, in a sentence.
+pub fn next_step(reason: bd.model.FailReason) -> str {
+    match reason {
+        .Incomplete => "Try again, or start over if that does not help.",
+        .NotFound => "Look for a new link on the page it came from.",
+        .Certificate => "Check this computer's date, or try again later.",
+        .Proxy => "Check it in the settings, under Connection.",
+        .NotSecure => "Look for another link to it.",
+        .ChecksumFailed => "Start over, and use another link if it happens again.",
+        .Server { status } => match status {
+            401 | 403 => "It may need an account, or a fresh link.",
+            429 => "Wait a while, and try again.",
+            s if s >= 500 && s <= 599 => "Try again later.",
+            _ => "Look for a fresh link, or try again later.",
+        },
+        .Connection => "Check your internet connection, and try again.",
+        .CannotWrite => "Check that its folder is there, and that you may write to it.",
+        .CaptchaNotSupported => "An account of the site may help.",
+        .WrongCaptcha => "Try again to get a new one.",
+        .PluginError => "Try again, or add a newer version of it.",
+        .PluginOutOfDate => "Add a newer version of the plugin.",
+    }
+}
+
+/// Why a download has stopped and what to do, or empty if the user has stopped it or nothing is wrong.
+pub fn explained(phase: bd.model.Phase) -> str {
+    match phase {
+        .Failed { reason } => "${cause(reason)} ${next_step(reason)}",
+        .Paused { reason } => match reason {
+            .DiskFull => "There is no room left on the disk. Make some, and press Start.",
+            .FileChanged => "The file on the server is a different one now. Start over to get that one.",
+            .User | .Stopped | .Skipped => "",
+        },
+        .Waiting | .Running | .WaitingFor { .. } | .Finished { .. } => "",
+    }
+}

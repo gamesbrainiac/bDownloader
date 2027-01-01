@@ -1,7 +1,7 @@
 namespace acceptance.steps.desktop_app
 
 /// How many rows of the downloads list can be seen at once in the window at its smallest.
-const ROWS_SEEN: u64 = 11
+const ROWS_SEEN: u64 = 10
 
 /// @given a download at 50 of 100 MiB with 10 MiB per second
 pub fn download_halfway(mut w: World) fails { haemo.Mismatch } {

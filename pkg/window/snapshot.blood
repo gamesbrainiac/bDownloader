@@ -23,6 +23,12 @@ pub struct Status {
     pub speed: u64 = 0
 }
 
+/// The line for this list, at this speed of all downloads together.
+pub fn Status.of(list: bd.window.downloads.List, speed: u64) -> Status {
+    let (running, waiting) = list.counts()
+    Status { running, waiting, speed }
+}
+
 /// What the user wants from the engine, by the view in which they asked.
 pub enum Request {
     Downloads { request: bd.window.downloads.Request }

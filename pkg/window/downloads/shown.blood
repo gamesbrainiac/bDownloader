@@ -23,6 +23,23 @@ pub struct List {
     pub hold: bd.engine.Queue.Hold = .Open
 }
 
+/// The longest name before an explanation that is shown whole.
+const EXPLAINED_NAME_CHARS: u64 = 22
+
+/// How many downloads run, and how many wait for their turn or for a time after which they go on by themselves.
+pub fn List.counts(list: List) -> (u64, u64) {
+    let (running, waiting): (u64, u64) = (0, 0)
+    for e in list.entries {
+        if e.download.state.disabled { continue }
+        match e.download.state.phase {
+            .Running => if e.waiting.is_some() { waiting += 1 } else { running += 1 },
+            .Waiting | .WaitingFor { need: .Time { .. } } => waiting += 1,
+            _ => {},
+        }
+    }
+    (running, waiting)
+}
+
 /// The newest [[List]], and where its rows are. The words of a row are made when it is drawn.
 pub struct Shown {
     priv list: List = List {}
@@ -86,6 +103,8 @@ struct Amount {
     state: bd.model.State
     /// Of the states of a package's files, the highest is the package's.
     rank: u8
+    /// How long until it is tried again, if it waits for that.
+    retry_ms: Option<u64>
 }
 
 /// A list with nothing in it.
@@ -215,6 +234,23 @@ fn Shown.picked_as(shown: Shown, line: Line) -> Picked {
     }
 }
 
+/// Why the row at `line` has stopped, and what the user can do: of a package, for the first file with the state that
+/// its row shows. Empty if nothing is wrong.
+fn Shown.explanation(shown: Shown, line: Line) -> str {
+    match line {
+        .File { package, file } => {
+            let d = shown.entry(package, file).download
+            if d.state.disabled { "" } else { bd.window.parts.explained(d.state.phase) }
+        },
+        .Package { package } => {
+            let .Some(i) = shown.sum(package).most_at else { return "" }
+            let d = shown.entry(package, i).download
+            let words = if d.state.disabled { "" } else { bd.window.parts.explained(d.state.phase) }
+            if words.is_empty() { "" } else { "${bd.window.parts.shorten(name_of(d), EXPLAINED_NAME_CHARS)}: $words" }
+        },
+    }
+}
+
 /// How many bytes of a file are there, and whether it is complete. The app never deletes a complete file, but
 /// removing or starting over throws the bytes of another away.
 fn Shown.done(shown: Shown, package: u64, file: u64) -> (u64, bool) {
@@ -307,7 +343,8 @@ fn amount_of(e: Entry, speed: u64) -> Amount {
             .WaitingFor { need } => if need is .Time { .. } { 4 } else { 7 },
         }
     }
-    Amount { done: e.bytes, size: e.download.link.size, speed: received, state, rank }
+    let retry_ms: Option<u64> = if e.waiting is .Some(w) && state.phase == .Running { .Some(w.left_ms) } else { .None }
+    Amount { done: e.bytes, size: e.download.link.size, speed: received, state, rank, retry_ms }
 }
 
 fn state_of(state: bd.model.State, waiting: Option<bd.engine.Waiting>) -> (bd.window.parts.Mark, str) {
@@ -337,6 +374,11 @@ fn left_words(done: u64, size: u64, per_second: u64) -> str {
     if bd.window.parts.time_left(done, size, per_second) is .Some(time) { "$time left" } else { "" }
 }
 
+/// Of a file whose size is not known. Before the first bytes there is nothing to say.
+fn bytes_so_far(done: u64, state: bd.model.State) -> str {
+    if done == 0 && !(state.phase is .Finished { .. }) { "" } else { bd.window.parts.bytes(done) }
+}
+
 fn file_cells(e: Entry, amount: Amount) -> Cells {
     let (mark, state) = state_of(amount.state, e.waiting)
     // Without a size, only a finished file says how far it is.
@@ -347,7 +389,7 @@ fn file_cells(e: Entry, amount: Amount) -> Cells {
             Option.Some(bd.window.parts.percent(amount.done, size)),
             left_words(amount.done, size, amount.speed),
         ),
-        .None => (bd.window.parts.bytes(amount.done), all, ""),
+        .None => (bytes_so_far(amount.done, amount.state), all, ""),
     }
     Cells { name: name_of(e.download), size, percent, speed: speed_words(amount.speed), left, mark, state }
 }
@@ -365,8 +407,11 @@ struct Sum {
     /// What the files that are running or waiting still have to get.
     to_come: u64 = 0
     to_come_known: bool = true
-    /// The most telling file, the first of these.
+    /// The most telling file, the first of these, and its place in the package.
     most: Option<Amount> = .None
+    most_at: Option<u64> = .None
+    /// How long until the first of those that wait is tried again.
+    retry_ms: Option<u64> = .None
     can: Can = Can {}
 }
 
@@ -395,7 +440,11 @@ fn Sum.add(mut s: Sum, move a: Amount) {
     s.can.disable = s.can.disable || can.disable
     s.can.enable = s.can.enable || can.enable
     let higher = if s.most is .Some(most) { a.rank > most.rank } else { true }
-    if higher { s.most = .Some(move a) }
+    if a.retry_ms is .Some(ms) { s.retry_ms = .Some(std.num.min(ms, s.retry_ms ?? ms)) }
+    if higher {
+        s.most = .Some(move a)
+        s.most_at = .Some(s.files - 1)
+    }
 }
 
 /// The row of a package. Sizes and percent are of the files whose size is known, and a `+` says that there are
@@ -411,7 +460,7 @@ fn Sum.cells(s: Sum, name: str) -> Cells {
         .None
     }
     let size = if !some_known {
-        bd.window.parts.bytes(s.done)
+        if s.done == 0 && s.finished < s.files { "" } else { bd.window.parts.bytes(s.done) }
     } else if s.unknown > 0 {
         "${bd.window.parts.bytes(s.known)}+"
     } else {
@@ -419,15 +468,15 @@ fn Sum.cells(s: Sum, name: str) -> Cells {
     }
     let left = if s.to_come_known { left_words(0, s.to_come, s.speed) } else { "" }
     let (mark, state) = match s.most {
-        .Some(a) => state_of_rank(a),
+        .Some(a) => state_of_rank(a, s.retry_ms),
         .None => (bd.window.parts.Mark.Waiting, ""),
     }
     Cells { name: name.clone(), size, percent, speed: speed_words(s.speed), left, mark, state }
 }
 
 /// The state of a package whose most telling file is this one.
-fn state_of_rank(a: Amount) -> (bd.window.parts.Mark, str) {
+fn state_of_rank(a: Amount, retry_ms: Option<u64>) -> (bd.window.parts.Mark, str) {
     // A file that waits for a retry says why, which is about that file only.
-    if a.state.phase == .Running && a.rank == 4 { return (.Waiting, "waiting to try again") }
+    if retry_ms is .Some(ms) && a.retry_ms.is_some() { return (.Waiting, "trying again in ${(ms + 999) / 1000} s") }
     state_of(a.state, .None)
 }

@@ -104,4 +104,7 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
     for (at, state, size) in found {
         engine.for_grabber.checks.record(mut engine.grabber, bd.grabber.Checked { id: links[at].id, state, size })
     }
+    if picture == "grabber-unknown" {
+        engine.for_grabber.checks.record(mut engine.grabber, bd.grabber.Checked { id: links[0].id, state: .Unknown, why: .Some(.Connection) })
+    }
 }

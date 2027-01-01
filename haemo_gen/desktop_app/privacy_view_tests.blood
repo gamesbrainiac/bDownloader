@@ -52,7 +52,7 @@ priv fn case_13() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.asks_with_focus_on_keeping(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:15", 1, "$e")
     }
-    // 16: And the question names the settings, the download list, the accounts, the plugins and the log
+    // 16: And the question names the settings, the download list, the accounts, the plugins and the crash details
     try { acceptance.steps.desktop_app.question_names_what_goes(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:16", 2, "$e")
     }

@@ -35,6 +35,8 @@ pub enum Request {
 const NAV_W: f32 = 180.0
 /// The room beside a field or switch for its `Reset` button.
 const RESET_W: f32 = 220.0
+/// The longest folder that a hint shows whole.
+const USUAL_CHARS: u64 = 60
 /// From the top of a field with a label to the top of its input.
 const LABEL_H: f32 = 21.0
 const ROW_H: f32 = 30.0
@@ -83,7 +85,7 @@ fn groups(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
         }
         v.space()
         if shown.consents > 0 {
-            let words = "Consents: ${shown.consents_on} of ${shown.consents} on. See the Privacy view."
+            let words = "You have allowed ${shown.consents_on} of ${shown.consents} optional uses of your data. See Consents, in the Privacy view."
             bd.window.parts.soft(mut v, "consents", words, look)
         }
     }
@@ -197,17 +199,22 @@ fn switch_row(
     }
 }
 
+/// What an empty folder field means.
+fn empty_is(folder: str, otherwise: str) -> str {
+    "Leave it empty for ${if folder.is_empty() { otherwise } else { bd.window.parts.shorten(folder, USUAL_CHARS) }}."
+}
+
 fn links(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     switch_row(mut v, .Clipboard, "Watch the clipboard", values.clipboard_watching, shown, look)
     switch_row(mut v, .ClickNLoad, "Take links from web pages (Click'n'Load)", values.click_n_load == .Allowed, shown, look)
     switch_row(mut v, .WatchOn, "Watch a folder for link files", values.watch_folder_on, shown, look)
-    number_row(mut v, .WatchFolder, .WatchFolder, "Watch folder", "A full path. Empty is the app's own folder.", shown, s, look)
+    number_row(mut v, .WatchFolder, .WatchFolder, "Watch folder", "A full path. ${empty_is(shown.usual.watch, "a folder of the app")}", shown, s, look)
     switch_row(mut v, .StartAutomatically, "Start downloads without asking", values.start_automatically, shown, look)
 }
 
 fn folders(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    number_row(mut v, .DownloadFolder, .DownloadFolder, "Download folder", "A full path. Empty is your downloads folder.", shown, s, look)
+    number_row(mut v, .DownloadFolder, .DownloadFolder, "Download folder", "A full path. ${empty_is(shown.usual.downloads, "your downloads folder")}", shown, s, look)
     let picked: u64 = 0
     for i in 0..NAME_RULES.len() {
         if NAME_RULES[i] == s.base(shown).name_taken { picked = i }
@@ -222,7 +229,7 @@ fn limits(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
     number_row(mut v, .AtOnce, .AtOnce, "Downloads at once", "", shown, s, look)
     number_row(mut v, .PerHost, .PerHost, "Downloads per host", "0 or empty is no limit", shown, s, look)
     number_row(mut v, .PerFile, .PerFile, "Connections per file", "", shown, s, look)
-    number_row(mut v, .Retries, .Retries, "Retries", "How often a failed download is tried again", shown, s, look)
+    number_row(mut v, .Retries, .Retries, "Tries after a failure", "How often the app tries again by itself. 0 is never.", shown, s, look)
 }
 
 fn connection(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -256,7 +263,7 @@ fn connection(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View
 fn unpacking(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     switch_row(mut v, .Unpack, "Unpack archives", values.unpack, shown, look)
-    number_row(mut v, .UnpackFolder, .UnpackFolder, "Unpack folder", "A full path. Empty is the folder of the archive.", shown, s, look)
+    number_row(mut v, .UnpackFolder, .UnpackFolder, "Unpack folder", "A full path. Leave it empty for the folder of the archive.", shown, s, look)
     switch_row(mut v, .DeleteArchives, "Delete archives after unpacking", values.delete_archives, shown, look)
     number_row(mut v, .UnpackedSize, .UnpackedSize, "Largest unpacked size", "In GiB. Unpacking stops there and asks you.", shown, s, look)
     number_row(mut v, .UnpackedFiles, .UnpackedFiles, "Most unpacked files", "Unpacking stops there and asks you.", shown, s, look)

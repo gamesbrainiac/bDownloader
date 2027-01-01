@@ -448,3 +448,13 @@ test "with one package there is nowhere to move a link to" {
     w.key(.Down)
     assert w.says("Move link, button, dimmed")
 }
+
+test "a link whose check failed says why once it is picked, and says nothing if the reason is not known" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.sample("grabber-unknown"))
+    w.press("Link grabber, button")?
+    assert !w.says("The check failed.")
+    w.key(.Down)
+    assert w.says("The check failed. The server could not be reached. You can still start it., text")
+    w.key(.Down)
+    assert !w.says("The check failed.")
+}

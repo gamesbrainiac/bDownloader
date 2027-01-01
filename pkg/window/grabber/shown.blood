@@ -41,6 +41,8 @@ pub struct LinkRow {
     pub state: Option<bd.grabber.LinkState>
     /// The state in words. Without a state, why the link is not checked yet, or empty.
     pub words: str
+    /// Why the state is unknown, if that is known.
+    pub why: Option<bd.model.FailReason>
     pub already_downloaded: bool
 }
 
@@ -68,6 +70,11 @@ fn PackageRow.missing_names(p: PackageRow) -> str {
 pub fn PackageRow.size_words(p: PackageRow) -> str { size_words(p.size) }
 
 pub fn LinkRow.name(l: LinkRow) -> str { bd.engine.choose_name(.None, l.given, l.url) }
+
+/// Why it is not known whether the file is there. Empty if it is known, or if the reason is not.
+fn LinkRow.explanation(l: LinkRow) -> str {
+    if l.why is .Some(why) { "The check failed. ${bd.window.parts.cause(why)} You can still start it." } else { "" }
+}
 
 /// The host, cut to fit its row.
 pub fn LinkRow.host(l: LinkRow) -> str {
@@ -138,6 +145,7 @@ fn row_of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, id: bd.model.D
             size: entry.link.size,
             state: checks.state(id),
             words: checks.state_words(id, entry.link.source),
+            why: checks.why(id),
             already_downloaded: entry.already_downloaded,
         }
     }

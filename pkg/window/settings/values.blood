@@ -39,7 +39,7 @@ pub fn Setting.name(s: Setting) -> str {
         .AtOnce => "downloads at once",
         .PerHost => "downloads per host",
         .PerFile => "connections per file",
-        .Retries => "retries",
+        .Retries => "tries after a failure",
         .Speed => "speed limit",
         .Proxy => "proxy",
         .Unpack => "unpacking",
@@ -48,7 +48,7 @@ pub fn Setting.name(s: Setting) -> str {
         .UnpackedSize => "unpacked size",
         .UnpackedFiles => "unpacked files",
         .Passwords => "archive passwords",
-        .ClickNLoad => "Click'n'Load",
+        .ClickNLoad => "links from web pages",
         .WatchOn => "watching the folder",
         .WatchFolder => "watch folder",
         .Clipboard => "clipboard watching",
@@ -191,9 +191,12 @@ fn bytes_of_gib(text: str) -> u64 {
 
 /// What the model says about a refused value, with large numbers of bytes in KiB, MiB and so on.
 pub fn say(refused: bd.model.NotAllowed) -> str {
-    if refused.setting != "speed limit" && refused.setting != "unpacked size" { return refused.words() }
+    // The model's words for a caller that sends values. In the window, `none` is an empty field.
+    let said = refused.words().replace("a full path, or none", "the full path of a folder, or empty").replace("a name without a colon, or none", "a name without a colon, or empty")
+    if refused.setting == "retries" { return said.replace("retries", "tries after a failure") }
+    if refused.setting != "speed limit" && refused.setting != "unpacked size" { return said }
     let words: Vec<str> = []
-    for word in refused.words().split(" ") {
+    for word in said.split(" ") {
         let n = number(word)
         words.push(if n != NO_NUMBER && n >= KIB { bd.window.parts.bytes(n) } else { word.clone() })
     }

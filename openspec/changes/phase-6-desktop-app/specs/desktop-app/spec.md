@@ -188,7 +188,7 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 #### Scenario: Deleting all app data asks first
 - **WHEN** the user presses `Delete all app data`
 - **THEN** the app asks whether to delete it, with the focus on `Keep my data`
-- **AND** the question names the settings, the download list, the accounts, the plugins and the log
+- **AND** the question names the settings, the download list, the accounts, the plugins and the crash details
 - **AND** the question says that unfinished downloads are deleted, and that finished files stay
 
 #### Scenario: User keeps the app data

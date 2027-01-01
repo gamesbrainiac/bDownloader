@@ -34,6 +34,8 @@ pub struct Checked {
     pub size: Option<u64> = .None
     /// It is in the user's own network and the user did not add it, so nothing was sent to it.
     pub local: bool = false
+    /// Why the state is unknown, if that is known.
+    pub why: Option<bd.model.FailReason> = .None
 }
 
 /// How many links are checked at once. A limit of 0 counts as 1.
@@ -151,12 +153,14 @@ fn check_one(gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, job: CheckJ
         request.range = .Some(.{ start: 0, end: .Some(1) })
         let (head, body) = bd.engine.Transfer.open(request) catch { error => {
             if error == .Cancelled { return .None }
-            return .Some(unknown)
+            return .Some(Checked { id: job.id, state: .Unknown, why: .Some(why_not(error)) })
         } }
         bd.engine.Transfer.close(move body)
         let .Some(target) = head.redirect(url) else { return .Some(answered(job, url, head)) }
         // As for a download, a secure address does not lead to an insecure one.
-        if url.starts_with("https:") && !target.starts_with("https:") { return .Some(unknown) }
+        if url.starts_with("https:") && !target.starts_with("https:") {
+            return .Some(Checked { id: job.id, state: .Unknown, why: .Some(.NotSecure) })
+        }
         let next: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
             try g.redirect(permit, target)
         }
@@ -165,6 +169,16 @@ fn check_one(gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, job: CheckJ
         url = target.clone()
     }
     .Some(unknown)
+}
+
+/// The same reason as a download that fails with this error has.
+fn why_not(error: bd.engine.Transfer.Error) -> bd.model.FailReason {
+    match error {
+        .Proxy { .. } => .Proxy,
+        .Certificate { .. } => .Certificate,
+        .NoTls13 | .NotSecure => .NotSecure,
+        _ => .Connection,
+    }
 }
 
 /// What the final answer, from `url`, says about the link.
@@ -176,6 +190,7 @@ fn answered(job: CheckJob, url: str, head: bd.engine.Transfer.Head) -> Checked {
         404 | 410 => .Offline,
         _ => .Unknown,
     }
+    if state == .Unknown { return Checked { id: job.id, state, why: .Some(.Server { status: head.status.to_u64() }) } }
     if state != .Online { return Checked { id: job.id, state } }
     let name = bd.engine.choose_name(head.header("Content-Disposition"), job.name, url)
     Checked { id: job.id, state, name: .Some(name), size: head.size() }
@@ -196,6 +211,8 @@ pub struct Checks {
     priv states: std.BTreeMap<u64, LinkState>
     /// The links that were not asked about because they are in the user's own network.
     priv local: std.BTreeSet<u64>
+    /// Why the state of a link is unknown, if that is known.
+    priv whys: std.BTreeMap<u64, bd.model.FailReason>
     /// Grows with every change.
     priv version: u64
 }
@@ -203,11 +220,16 @@ pub struct Checks {
 /// A number that is another one after every change, as [[Grabber.version]].
 pub fn Checks.version(c: Checks) -> u64 { c.version }
 
-pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new(), local: std.BTreeSet.new(), version: 0 } }
+pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new(), local: std.BTreeSet.new(), whys: std.BTreeMap.new(), version: 0 } }
 
 /// The state of the link, if it was checked.
 pub fn Checks.state(c: Checks, id: bd.model.DownloadId) -> Option<LinkState> {
     c.states.get_cloned(id.n)
+}
+
+/// Why the check could not tell the state of the link, if that is known.
+pub fn Checks.why(c: Checks, id: bd.model.DownloadId) -> Option<bd.model.FailReason> {
+    c.whys.get_cloned(id.n)
 }
 
 /// Takes a result into the grabber: the name and size into the link, and the state into `c`. A
@@ -221,6 +243,7 @@ pub fn Checks.record(mut c: Checks, mut g: Grabber, found: Checked) {
     c.version += 1
     c.states.insert(found.id.n, found.state)
     if found.local { let _ = c.local.insert(found.id.n) }
+    if found.why is .Some(why) { c.whys.insert(found.id.n, why) } else { let _ = c.whys.remove(found.id.n) }
 }
 
 /// Forgets what was found out about a link, so that it is checked again.
@@ -228,6 +251,7 @@ pub fn Checks.forget(mut c: Checks, id: bd.model.DownloadId) {
     c.version += 1
     let _ = c.states.remove(id.n)
     let _ = c.local.remove(id.n)
+    let _ = c.whys.remove(id.n)
 }
 
 /// A link as the grabber shows it.

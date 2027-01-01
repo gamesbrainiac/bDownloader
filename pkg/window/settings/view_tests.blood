@@ -19,26 +19,26 @@ fn click(mut w: bd.window.TestWindow, words: str) {
 
 test "a field is not applied while the user types, only when it loses the focus" {
     let w = opened("Limits")?
-    w.fill("Retries", "12")?
+    w.fill("Tries after a failure", "12")?
     assert values(w).retries == 5
     w.fill("Connections per file", "4")?
     assert values(w).retries == 12
     // By Tab too.
-    w.fill("Retries", "13")?
+    w.fill("Tries after a failure", "13")?
     w.key(.Tab)
     assert values(w).retries == 13
 }
 
 test "a typed text applies when the user opens another group" {
     let w = opened("Limits")?
-    w.fill("Retries", "7")?
+    w.fill("Tries after a failure", "7")?
     w.press("Folders, button")?
     assert values(w).retries == 7
 }
 
 test "what is typed stays when a snapshot arrives" {
     let w = opened("Limits")?
-    w.fill("Retries", "12")?
+    w.fill("Tries after a failure", "12")?
     w.refresh()
     w.refresh()
     assert w.says("text field, 12")
@@ -102,7 +102,7 @@ test "a folder that is no full path is refused before the engine is asked" {
     let w = opened("Folders")?
     w.fill("Download folder", "films")?
     w.key(.Enter)
-    assert w.says("Problem: download folder must be a full path, or none")
+    assert w.says("Problem: download folder must be the full path of a folder, or empty")
     assert values(w).download_folder == .None
 }
 
@@ -222,7 +222,7 @@ test "the settings say how many consents are on" {
     w.engine.gate.answer("two", .Yes, 1)?
     w.refresh()
     w.press("Settings, button")?
-    assert w.says("Consents: 1 of 2 on. See the Privacy view.")
+    assert w.says("You have allowed 1 of 2 optional uses of your data.")
 }
 
 /// Every control of the open group can be seen in the smallest window, with our title bar too.
@@ -284,4 +284,14 @@ test "without consents the settings say nothing of them" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     w.press("Settings, button")?
     assert !w.says("Consents") && !w.says("of data")
+}
+
+test "an empty folder field says which folder is used then" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Settings, button")?
+    assert w.says("Leave it empty for /home/you/.local/share/bdownloader/watch.")
+    w.press("Folders, button")?
+    assert w.says("Leave it empty for /home/you/Downloads.")
+    // Without word from the engine it does not make one up.
+    assert empty_is("", "your downloads folder") == "Leave it empty for your downloads folder."
 }
