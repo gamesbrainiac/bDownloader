@@ -1,0 +1,41 @@
+/// A dialog over everything. Blood's `ui.kit.dialog` has its own colours and no row for buttons.
+namespace bd.window.parts
+
+const DIALOG_W: f32 = 420.0
+
+/// Covers the box that it is drawn in, so draw it as a child of a stack that fills the window. Until it
+/// is no longer drawn, what is under it cannot be clicked or reached with Tab. Escape sends `escape`.
+pub fn dialog<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    look: Look,
+    move escape: Msg,
+    body: |mut ui.View<Msg>| -> (),
+    buttons: |mut ui.View<Msg>| -> (),
+) {
+    let c = look.colours
+    let scrim = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(ui.Color.from_rgb(0x000000, 0.5)),
+        color: .Some(look.paint(c.text)),
+    })
+    v.col(key, ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0), style: scrim }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true,
+            bg: .Some(look.paint(c.back)),
+            border: .Some(look.paint(c.soft)),
+            border_w: 1.0,
+            radius: 8.0,
+            pad: ui.Insets.all(20.0),
+        })
+        v.col("panel", ui.Box { max_w: DIALOG_W, gap: 12.0, style: panel }) { mut v =>
+            v.describe_dialog()
+            v.describe_label(title)
+            v.key(.Escape, ui.Mods {}, move escape)
+            heading(mut v, "title", title, look)
+            body(mut v)
+            v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v => buttons(mut v) }
+        }
+    }
+}

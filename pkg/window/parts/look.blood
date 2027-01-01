@@ -1,4 +1,4 @@
-/// What the views share: colours, words for numbers, controls and lists. They know nothing of a view.
+/// What the views share: colours, words for numbers, controls, lists and dialogs. They know nothing of a view.
 namespace bd.window.parts
 
 /// Colours as `0xRRGGBB`, so that tests can measure their contrast.
@@ -22,11 +22,11 @@ pub struct Colours {
 
 const LIGHT: Colours = Colours {
     back: 0xf5f7f9, surface: 0xffffff, chosen: 0xd5effa, line: 0xd3d9e1, text: 0x11151c, soft: 0x4a5463,
-    accent: 0x007da8, good: 0x1b6e3c, bad: 0xb3123f,
+    accent: 0x007299, good: 0x1b6e3c, bad: 0xb3123f,
 }
 
 const DARK: Colours = Colours {
-    back: 0x0e1218, surface: 0x181e27, chosen: 0x0b4660, line: 0x303947, text: 0xf1f4f8, soft: 0xa9b4c3,
+    back: 0x0e1218, surface: 0x181e27, chosen: 0x0a4058, line: 0x303947, text: 0xf1f4f8, soft: 0xa9b4c3,
     accent: 0x1fb6ea, good: 0x6fd08c, bad: 0xff8fa6,
 }
 

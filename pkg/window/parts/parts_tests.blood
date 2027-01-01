@@ -1,0 +1,304 @@
+namespace bd.window.parts
+
+@derive(Copy, Eq)
+enum Case { Form, Toggles, Bars, Marks, Words, Long, Asking }
+
+enum Act {
+    Typed { change: ui.FieldChange }
+    Secret { change: ui.FieldChange }
+    Submit
+    Other
+    Flip
+    Pick { at: u64 }
+    Closed
+    Yes
+    Under
+    Off
+}
+
+/// One window that shows one of the parts, and remembers what they sent.
+struct Bench {
+    case: Case
+    theme: ui.tokens.Theme = .Light
+    note: Note = .None
+    name: ui.TextField = ui.TextField {}
+    password: ui.TextField = ui.TextField {}
+    on: bool = false
+    picked: u64 = 0
+    open: bool = true
+    sent: Vec<str> = []
+}
+
+struct Rig {
+    bench: Bench
+    scene: ui.Scene<Act>
+    now_ns: u64 = 0
+}
+
+struct Said {
+    words: str
+    id: u64
+}
+
+fn draw_case(b: Bench, mut v: ui.View<Act>) {
+    let look = Look.new(b.theme, ui.Size { w: v.width(), h: v.height() })
+    let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.col("under", ui.Box { h: .Fill, gap: 8.0 }) { mut v => draw_body(b, look, mut v) }
+        if b.case == .Asking && b.open {
+            dialog(mut v, "ask", "Delete the file?", look, .Closed, { mut v => soft(mut v, "why", "It cannot be undone.", look) }) { mut v =>
+                button(mut v, "no", "Keep it", .Plain, look, .Closed)
+                button(mut v, "yes", "Delete it", .Main, look, .Yes)
+            }
+        }
+    }
+}
+
+fn draw_body(b: Bench, look: Look, mut v: ui.View<Act>) {
+    match b.case {
+        .Form => {
+            field(mut v, "name", "Name", b.name, b.note, look, .Some(.Submit)) { move change => .Typed { change } }
+            password_field(mut v, "password", "Password", b.password, .None, look, .None) { move change => .Secret { change } }
+            button(mut v, "save", "Save", .Main, look, .Other)
+        },
+        .Toggles => {
+            switch(mut v, "clip", "Watch the clipboard", b.on, look, .Flip)
+            choice(mut v, "after", "After a download", ["Keep", "Unpack", "Open"], b.picked, look) { at => .Pick { at } }
+            button_if(mut v, "off", "Remove", .Plain, false, look, .Off)
+        },
+        .Bars => {
+            progress(mut v, "known", "beach.mkv", 42, look)
+            progress_unknown(mut v, "unknown", "tent.pdf", look)
+        },
+        .Marks => {
+            for i in 0..MARKS.len() { v.row_ix(i, ui.Box {}) { mut v => mark(mut v, "mark", MARKS[i], MARKS[i].word(), look) } }
+        },
+        .Words => {
+            heading(mut v, "head", "Accounts", look)
+            soft(mut v, "soft", "An account lets a hoster give you more.", look)
+            notice(mut v, "info", .Info, "Nothing leaves this computer.", look)
+            notice(mut v, "bad", .Problem, "The password is not right.", look)
+        },
+        .Long => page(mut v, "page", look) { mut v =>
+            for i in 0..40 { v.row_ix(i, ui.Box {}) { mut v => button(mut v, "b", "Button $i", .Plain, look, .Other) } }
+        },
+        .Asking => button(mut v, "below", "Below", .Plain, look, .Under),
+    }
+}
+
+fn act(mut b: Bench, move sent: Act, move cmds: ui.Cmds<Act>) -> ui.Cmds<Act> {
+    match move sent {
+        .Typed { change } => {
+            let _ = b.name.apply_change(change)
+        },
+        .Secret { change } => {
+            let _ = b.password.apply_change(change)
+        },
+        .Submit => b.sent.push("submit"),
+        .Other => b.sent.push("other"),
+        .Flip => b.on = !b.on,
+        .Pick { at } => b.picked = at,
+        .Closed => {
+            b.open = false
+            b.sent.push("closed")
+        },
+        .Yes => b.sent.push("yes"),
+        .Under => b.sent.push("under"),
+        .Off => b.sent.push("off"),
+    }
+    move cmds
+}
+
+fn Rig.open(move bench: Bench) -> Rig {
+    let r = Rig { bench, scene: ui.Scene.open<Act>(256, 600.0, 500.0) }
+    r.input([])
+    r
+}
+
+fn Rig.show(case: Case) -> Rig { Rig.open(Bench { case }) }
+
+fn Rig.input(mut r: Rig, move steps: Vec<ui.Input>) {
+    r.now_ns += 1_000_000_000
+    steps.push(.Tick { now_ns: r.now_ns })
+    r.scene.invalidate()
+    let shell = ui.FakeShell {}
+    let tape = ui.Tape { steps }
+    let _ = tape.run_with(mut r.scene, mut r.bench, mut shell, ui.OutlineText {}, draw_case, act)
+}
+
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input([.Key { key }]) }
+
+fn Rig.spoken(r: Rig) -> Vec<Said> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = r.scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    [Said { words: r.scene.a11y.speak(ui.Id { bits: n.id }), id: n.id } for n in nodes]
+}
+
+fn Rig.says(r: Rig, part: str) -> bool {
+    for s in r.spoken() {
+        if s.words.contains(part) { return true }
+    }
+    false
+}
+
+/// The node whose words are exactly these.
+fn Rig.id(r: Rig, words: str) -> ui.Id {
+    for s in r.spoken() {
+        if s.words == words { return ui.Id { bits: s.id } }
+    }
+    ui.Id.none()
+}
+
+fn Rig.focused(r: Rig) -> str { r.scene.a11y.speak(r.scene.focused()) }
+
+/// What has the focus after each of `n` presses of Tab.
+fn Rig.tab(mut r: Rig, n: u64) -> Vec<str> {
+    let seen: Vec<str> = []
+    for _ in 0..n {
+        r.key(.Tab)
+        seen.push(r.focused())
+    }
+    seen
+}
+
+fn Rig.type_in(mut r: Rig, words: str, text: str) {
+    let id = r.id(words)
+    r.input([.Focus { id }, .Commit { text: text.clone() }])
+}
+
+test "a field is said with its label, and typing changes it" {
+    let r = Rig.show(.Form)
+    r.type_in("Name, text field", "Ada")
+    assert r.bench.name.value == "Ada"
+    assert r.says("Name, text field, Ada")
+}
+
+test "what is wrong or a hint is part of what the field says" {
+    let r = Rig.open(Bench { case: .Form, note: .Wrong { text: "Enter a name" } })
+    assert r.says("Name, Problem: Enter a name, text field")
+    let hint = Rig.open(Bench { case: .Form, note: .Hint { text: "As on your account" } })
+    assert hint.says("Name, As on your account, text field")
+}
+
+test "a password is neither said nor drawn" {
+    let r = Rig.show(.Form)
+    r.type_in("Password, text field", "hunter2")
+    assert r.bench.password.value == "hunter2"
+    assert !r.says("hunter2")
+    assert r.says("Password, text field, *******")
+    r.key(.Backspace)
+    assert r.bench.password.value == "hunter"
+}
+
+test "Enter in a field sends its message, and on a button presses the button" {
+    let r = Rig.show(.Form)
+    r.type_in("Name, text field", "Ada")
+    r.key(.Enter)
+    assert r.bench.sent == ["submit"]
+    assert r.tab(2)[1] == "Save, button"
+    r.key(.Enter)
+    assert r.bench.sent == ["submit", "other"]
+}
+
+test "a switch says its role and state, and the keyboard turns it" {
+    let r = Rig.show(.Toggles)
+    assert r.says("Watch the clipboard, switch")
+    assert !r.says("Watch the clipboard, switch, checked")
+    assert r.tab(1) == ["Watch the clipboard, switch"]
+    r.key(.Space)
+    assert r.bench.on
+    assert r.says("Watch the clipboard, switch, checked")
+    r.key(.Enter)
+    assert !r.bench.on
+}
+
+test "one of a few is chosen with radio buttons" {
+    let r = Rig.show(.Toggles)
+    assert r.says("After a download, group")
+    assert r.says("Keep, radio button, checked")
+    assert r.tab(3) == ["Watch the clipboard, switch", "Keep, radio button, checked", "Unpack, radio button"]
+    r.key(.Space)
+    assert r.bench.picked == 1
+    assert r.says("Unpack, radio button, checked")
+    assert !r.says("Keep, radio button, checked")
+}
+
+test "a button that cannot be used says so, sends nothing and is passed over" {
+    let r = Rig.show(.Toggles)
+    assert r.says("Remove, button, dimmed")
+    assert !r.tab(6).contains("Remove, button, dimmed")
+    r.input([.Activate { id: r.id("Remove, button, dimmed") }])
+    assert r.bench.sent.is_empty()
+}
+
+test "progress says how much is done, or that the size is unknown" {
+    let r = Rig.show(.Bars)
+    assert r.says("beach.mkv, 42%")
+    assert r.says("tent.pdf, size unknown")
+}
+
+test "every state has its own symbol and word, and only the word is said" {
+    let r = Rig.show(.Marks)
+    for i in 0..MARKS.len() {
+        for j in 0..i {
+            assert MARKS[i].symbol() != MARKS[j].symbol()
+            assert MARKS[i].word() != MARKS[j].word()
+        }
+        assert r.says("${MARKS[i].word()}, text")
+        assert !r.says(MARKS[i].symbol())
+    }
+}
+
+test "a heading is a heading, and a notice says what kind it is" {
+    let r = Rig.show(.Words)
+    assert r.says("Accounts, heading")
+    assert r.says("An account lets a hoster give you more., text")
+    assert r.says("Note: Nothing leaves this computer.")
+    assert r.says("Problem: The password is not right.")
+}
+
+// Tab does not scroll: `ui` leaves what is scrolled out of the Tab order.
+test "a long page scrolls with the wheel, and Tab reaches what is then in view" {
+    let r = Rig.show(.Long)
+    assert !r.tab(40).contains("Button 39, button")
+    r.input([.Wheel { x: 300.0, y: 300.0, dy: 100000.0 }])
+    assert r.tab(40).contains("Button 39, button")
+}
+
+test "a dialog is said as one, with its title as its name" {
+    let r = Rig.show(.Asking)
+    assert r.says("Delete the file?, dialog")
+}
+
+test "a dialog keeps the keyboard and the pointer from what is under it" {
+    let r = Rig.show(.Asking)
+    let seen = r.tab(5)
+    assert !seen.contains("Below, button")
+    assert seen.contains("Keep it, button") && seen.contains("Delete it, button")
+    // Where the button under the dialog is, and what it is, while there is none.
+    r.bench.open = false
+    r.input([])
+    let under = r.id("Below, button")
+    let .Some(at) = r.scene.rect_of(under) else {
+        assert false
+        return
+    }
+    r.bench.open = true
+    r.input([])
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    r.input([.Down { x, y }, .Up { x, y }])
+    assert r.bench.sent.is_empty()
+    r.input([.Activate { id: under }])
+    assert r.bench.sent.is_empty()
+}
+
+test "Escape closes a dialog, and what was under it works again" {
+    let r = Rig.show(.Asking)
+    r.key(.Escape)
+    assert r.bench.sent == ["closed"]
+    assert !r.says("Delete the file?, dialog")
+    assert r.tab(1) == ["Below, button"]
+}

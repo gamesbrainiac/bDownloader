@@ -1,0 +1,75 @@
+/// Text fields with a label. Blood's `ui.kit.field` draws the label only inside the empty field.
+namespace bd.window.parts
+
+/// The line below a field.
+pub enum Note {
+    None
+    /// What to type.
+    Hint { text: str }
+    /// What is wrong with what was typed.
+    Wrong { text: str }
+}
+
+const FIELD_H: f32 = 32.0
+
+/// A field for one line of `f`, which the view keeps. Typing sends `send` of the change, for
+/// `f.apply_change`. Enter, while the field has the focus, sends `enter`.
+pub fn field<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    f: ui.TextField,
+    note: Note,
+    look: Look,
+    move enter: Option<Msg>,
+    send: |move ui.FieldChange| -> Msg,
+) {
+    let c = look.colours
+    let plain = v.style(ui.Style {})
+    let soft = v.style(ui.Style { color: .Some(look.paint(c.soft)) })
+    let bad = v.style(ui.Style { color: .Some(look.paint(c.bad)) })
+    let (name, line, line_style, edge) = match note {
+        .None => (label.clone(), "", plain, c.soft),
+        .Hint { text } => ("$label, $text", text.clone(), soft, c.soft),
+        .Wrong { text } => ("$label, Problem: $text", "✕ Problem: $text", bad, c.bad),
+    }
+    let group = v.open_col(key, ui.Box { gap: 4.0 })
+    v.text("label", label, plain)
+    v.decorative()
+    let style = v.style(ui.Style {
+        bg: .Some(look.paint(c.surface)),
+        color: .Some(look.paint(c.text)),
+        border: .Some(look.paint(edge)),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 6.0),
+        focus_for: v.scope_id().child("input"),
+    })
+    // Without a label of its own, so that an empty field does not show it a second time.
+    v.text_field("input", "", f, ui.FieldSpec { h: .Fixed(FIELD_H), style }, send)
+    v.describe_label(name)
+    if move enter is .Some(msg) { v.on_key(.Enter, ui.Mods {}, move msg) }
+    if !line.is_empty() {
+        v.text("note", line, line_style)
+        v.decorative()
+    }
+    v.end(move group)
+}
+
+/// A [[field]] that shows and says a `*` for each byte of what was typed.
+pub fn password_field<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    f: ui.TextField,
+    note: Note,
+    look: Look,
+    move enter: Option<Msg>,
+    send: |move ui.FieldChange| -> Msg,
+) {
+    let stars = ""
+    for _ in 0..f.value.len() { stars.push("*") }
+    // As long as the text, so that a change of this one fits the text.
+    let hidden = ui.TextField { value: stars, rev: f.rev, selection: f.selection, read_only: f.read_only }
+    field(mut v, key, label, hidden, note, look, move enter, send)
+}
