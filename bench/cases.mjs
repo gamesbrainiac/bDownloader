@@ -34,12 +34,21 @@ export const NETWORKS = {
 /** The same number of connections for both, which is what bDownloader has at first. */
 export const SAME = { atOnce: 3, perFile: 4 };
 
-/** Who runs, and with which settings. `null` is what the app has at first. bDownloader's are SAME, so it runs once. */
+/**
+ * Who runs, and with which settings. `null` is what the app has at first. bDownloader's are SAME, so it runs once. All
+ * have their window, but `jdownloader-headless`, which is only in the first HEADLESS_ROUNDS rounds.
+ */
 export const ENTRIES = [
-  { id: 'bdownloader', app: 'bdownloader', settings: SAME },
-  { id: 'jdownloader', app: 'jdownloader', settings: SAME },
-  { id: 'jdownloader-first-settings', app: 'jdownloader', settings: null },
+  { id: 'bdownloader', app: 'bdownloader', settings: SAME, headful: true },
+  { id: 'jdownloader', app: 'jdownloader', settings: SAME, headful: true },
+  { id: 'jdownloader-first-settings', app: 'jdownloader', settings: null, headful: true },
+  { id: 'jdownloader-headless', app: 'jdownloader', settings: SAME, headful: false },
 ];
+export const HEADLESS_ROUNDS = 3;
+
+/** The screen that the windows are on, and their size where a program lets it be set: bDownloader's at first. */
+export const SCREEN = '1100x800';
+export const WINDOW = [900, 600];
 
 /** The same for every app. A Java program takes a quarter of `memory` as its largest heap, unless it is told otherwise. */
 export const LIMITS = { cpus: '0,1', memory: '2g' };

@@ -12,6 +12,23 @@ const HAPROXY = 'haproxy:3.2-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447
 const as = process.getuid() === 0 ? [] : ['sudo', '-n'];
 const root = (...args) => run([...as, ...args][0], [...as, ...args].slice(1));
 
+/** What one TCP connection segment carries, and the constant of Mathis' formula for what one connection gets where packets are lost. */
+const SEGMENT = 1448;
+const MATHIS = Math.sqrt(1.5);
+/** How the server sends: as Linux does unless it is told otherwise. BBR, which some machines have instead, hardly slows down on a loss. */
+export const CONGESTION = 'cubic';
+
+/**
+ * What `connections` of them should carry together on the network `wanted`, in Mbit/s: its limit, and where packets are lost,
+ * not more than each one's segment * sqrt(3/2) / (round trip * sqrt(loss)) (Mathis and others, 1997). CUBIC keeps to that
+ * where the round trip is this short.
+ */
+export function expected({ delay, rate, loss }, connections) {
+  if (!loss) return rate;
+  const one = (SEGMENT * 8 * MATHIS) / ((delay / 1000) * Math.sqrt(loss / 100)) / 1e6;
+  return Math.min(rate, connections * one);
+}
+
 export class Server {
   /** `program` is a release build of bd.fakehost. `name` begins every container's name. */
   static async start(name, program, here) {
@@ -24,6 +41,12 @@ export class Server {
       '-v', `${join(here, 'haproxy.cfg')}:/usr/local/etc/haproxy/haproxy.cfg:ro`, HAPROXY]);
     server.address = await addressOf(server.host);
     server.pid = await pidOf(server.host);
+    const inside = (...args) => root('nsenter', '-t', server.pid, '-n', ...args);
+    // Set on its route, as a container may not change the setting for the whole of it everywhere.
+    const route = (await inside('ip', '-o', '-4', 'route', 'show', 'dev', 'eth0', 'scope', 'link')).stdout.trim().split(/\s+/);
+    await inside('ip', 'route', 'change', ...route, 'dev', 'eth0', 'scope', 'link', 'congctl', CONGESTION);
+    // Linux remembers how a connection to an address went, and an app's container often gets the address of the one before.
+    await inside('sysctl', '-q', '-w', 'net.ipv4.tcp_no_metrics_save=1');
     server.log = spawn('docker', ['logs', '-f', server.front], { stdio: ['ignore', 'pipe', 'ignore'] });
     createInterface({ input: server.log.stdout }).on('line', (line) => {
       const [begin, end, bytes, status, how, method, path] = line.split(' ');
@@ -69,19 +92,37 @@ export class Server {
       ...(rate ? ['rate', `${rate}mbit`] : []), ...(loss ? ['loss', `${loss}%`] : []));
   }
 
-  /** Measures the network from a container like the apps', and fails if it is not as `wanted`. */
+  /**
+   * Measures the network from a container like the apps', and fails if it is not as `wanted`. Each container first makes
+   * one request that does not count: its first packet also has to ask for the server's hardware address (ARP), whose answer
+   * is delayed like all that the server sends, and that would count the delay twice.
+   */
   async measure(wanted, image, limits) {
-    const size = wanted.rate ? 25_000_000 : 2_000_000_000;
-    const curl = (url, many = 1) => docker('run', '--rm', '--network', this.network, '--cpuset-cpus', limits.cpus, image, 'sh', '-c',
-      `for n in ${Array.from({ length: many }, (_, n) => n).join(' ')}; do curl -s -o /dev/null -w "%{time_connect} %{speed_download} %{time_namelookup}\\n" ${url} & done; wait`);
-    const one = (await curl('http://files.test/health')).split(' ').map(Number);
-    const connect = (one[0] - one[2]) * 1000;
-    // Several at once, because one connection alone does not fill a network that loses packets.
-    const speeds = (await curl(`http://files.test/run-0/files/${size}/measure.bin`, wanted.rate ? 8 : 1)).split('\n').map((l) => +l.split(' ')[1]);
-    const found = { connect_ms: connect, megabit_s: speeds.reduce((a, b) => a + b, 0) * 8 / 1e6 };
+    const curl = (command) => docker('run', '--rm', '--network', this.network, '--cpuset-cpus', limits.cpus, image, 'sh', '-c',
+      `curl -s -o /dev/null http://files.test/health; ${command}`);
+    const one = (await curl('curl -s -o /dev/null -w "%{time_connect} %{time_namelookup}" http://files.test/health')).split(' ').map(Number);
+    const connect = (one[0] - one[1]) * 1000;
     const problems = [];
     if (wanted.delay && !(connect > wanted.delay * 0.9 && connect < wanted.delay * 1.3)) problems.push(`a round trip takes ${connect.toFixed(1)} ms`);
-    if (wanted.rate && !(found.megabit_s > wanted.rate * 0.6 && found.megabit_s < wanted.rate * 1.1)) problems.push(`it carries ${found.megabit_s.toFixed(0)} Mbit/s`);
+    // With a limit, all connections run for the same 10 s, so their speeds add up. Where packets are lost, it is measured
+    // twice: with too few connections to fill the network, which shows the loss and the delay, and with enough, which shows the limit.
+    const speed = async (connections) => {
+      const each = `curl -s -o /dev/null ${wanted.rate ? '--max-time 10 ' : ''}-w "%{speed_download}\\n" http://files.test/run-0/files/2000000000/measure.bin`;
+      const speeds = await curl(`for n in $(seq ${connections}); do ${each} & done; wait`);
+      return speeds.split('\n').reduce((sum, line) => sum + Number(line), 0) * 8 / 1e6;
+    };
+    const by = {};
+    for (const connections of wanted.loss ? [8, 32] : wanted.rate ? [8] : [1]) {
+      const found = by[connections] = await speed(connections);
+      if (!wanted.rate) continue;
+      const should = expected(wanted, connections);
+      const [least, most] = [0.6 * should, Math.min(1.3 * should, 1.1 * wanted.rate)];
+      if (!(found > least && found < most)) {
+        problems.push(`${connections} connections carry ${found.toFixed(0)} Mbit/s, and should carry ${least.toFixed(0)} to ${most.toFixed(0)}`);
+      }
+    }
+    const most = Math.max(...Object.keys(by).map(Number));
+    const found = { connect_ms: connect, megabit_s: by[most], connections: most, by_connections: by };
     if (wanted.rate || wanted.loss) {
       const sent = /Sent (\d+) bytes (\d+) pkt \(dropped (\d+)/.exec(await this.tc('-s', 'qdisc', 'show', 'dev', 'eth0'));
       const [bytes, packets, dropped] = sent.slice(1).map(Number);

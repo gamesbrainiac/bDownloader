@@ -1,6 +1,6 @@
 // Runs every case in rounds and writes a line for each result. Started by ./run, which builds and installs what it needs.
 //
-//   node bench.mjs --program FILE --fakehost FILE --jd FOLDER|standin --out FOLDER --work FOLDER
+//   node bench.mjs --program FILE --fakehost FILE --image DESKTOP --jd FOLDER|standin --out FOLDER --work FOLDER
 //                  [--rounds N] [--minutes M] [--quick]
 //
 // A round has each case once. A round that would not end within `minutes` is not begun, so each case has as many results.
@@ -14,22 +14,22 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { BDownloader } from './apps/bdownloader.mjs';
 import { JDownloader } from './apps/jdownloader.mjs';
-import { ENTRIES, IDLE_LINKS, IDLE_ROUNDS, LIMITS, LOADS, NETWORKS, load } from './cases.mjs';
+import { ENTRIES, HEADLESS_ROUNDS, IDLE_LINKS, IDLE_ROUNDS, LIMITS, LOADS, NETWORKS, load } from './cases.mjs';
 import { Meter } from './meter.mjs';
-import { Server } from './server.mjs';
+import { CONGESTION, Server } from './server.mjs';
 import { now, sleep, until } from './tools.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: options } = parseArgs({
   options: {
-    program: { type: 'string' }, fakehost: { type: 'string' }, jd: { type: 'string' }, out: { type: 'string' }, work: { type: 'string' },
+    program: { type: 'string' }, image: { type: 'string' }, fakehost: { type: 'string' }, jd: { type: 'string' }, out: { type: 'string' }, work: { type: 'string' },
     rounds: { type: 'string', default: '10' }, minutes: { type: 'string', default: '290' }, quick: { type: 'boolean', default: false },
   },
 });
 const rounds = Number(options.rounds);
 const quick = options.quick;
 const standin = options.jd === 'standin';
-if (!(rounds >= 1) || !(Number(options.minutes) > 0) || !options.program || !options.fakehost || !options.jd || !options.out || !options.work) {
+if (!(rounds >= 1) || !(Number(options.minutes) > 0) || !options.program || !options.fakehost || !options.image || !options.jd || !options.out || !options.work) {
   console.error('bench: see the first lines of bench.mjs');
   process.exit(2);
 }
@@ -48,14 +48,15 @@ let failed = 0;
 const write = (row) => appendFileSync(results, `${JSON.stringify(row)}\n`);
 const problem = (where, error) => {
   failed += 1;
-  write({ kind: 'problem', ...where, why: error.message });
-  console.log(`FAIL ${Object.values(where).join(', ')}: ${error.message}`);
+  write({ kind: 'problem', ...where, why: error.message, found: error.found });
+  console.log(`FAIL ${Object.values(where).join(', ')}: ${error.message}${error.found ? `\n     ${JSON.stringify(error.found)}` : ''}`);
 };
 
 const APPS = { bdownloader: BDownloader, jdownloader: JDownloader };
 const name = `bd-bench-${process.pid}`;
 const adapter = (entry) => new APPS[entry.app]({
-  name: `${name}-app`, network: name, limits: LIMITS, settings: entry.settings, downloads,
+  name: `${name}-app`, network: name, limits: LIMITS, settings: entry.settings, headful: entry.headful, downloads,
+  image: options.image, pictures: join(resolve(options.out), 'pictures'), requests: async () => (await server.seen()).requests,
   program: resolve(options.program), folder: standin ? 'standin' : resolve(options.jd), work: join(work, entry.id),
 });
 
@@ -82,10 +83,9 @@ async function check(folder, files) {
 
 let server;
 let count = 0;
-const rest = (folder) => rmSync(join(downloads, folder), { recursive: true, force: true });
 const linksOf = (folder, files) => files.map((file) => ({ url: server.url(folder, file), folder }));
 
-async function oneRun(app, files, opened) {
+async function oneRun(app, files) {
   const folder = `run-${++count}`;
   const warm = app.constructor.warm;
   try {
@@ -94,16 +94,23 @@ async function oneRun(app, files, opened) {
     await server.resetPeak();
     let meter;
     if (warm) (meter = await Meter.of(app.name)).start();
+    // The screen's own use, which is counted for nobody.
+    const screen = app.display && await Meter.of(app.display.name);
+    screen?.start();
     const from = now();
     await app.go();
     // A process of its own: everything that its container has used is this run's.
     if (!warm) (meter = await Meter.of(app.name)).start(0);
     try {
-      await until('all files are there', quick ? 120 : 900, () => isDone(join(downloads, folder), files), 20);
+      await until('all files are there', quick ? 120 : 900, () => isDone(app.saves(folder), files), 20);
       const done = now();
       if (!warm) await app.ended();
       await sleep(2000);
       const load = meter.read();
+      if (screen) {
+        const used = screen.read();
+        Object.assign(load, { display_cpu_s: used.cpu_s, display_memory: used.memory_peak });
+      }
       await server.quiet(folder);
       const answers = server.answersFor(folder, from - 1);
       const seen = await server.seen();
@@ -116,27 +123,36 @@ async function oneRun(app, files, opened) {
         time_s: time, until_done_s: (done - from) / 1000, megabit_s: (size * 8) / 1e6 / time, ...load,
         requests: answers.length, peak_connections: seen.peak, sent: answers.reduce((sum, a) => sum + a.bytes, 0), size,
       };
-      if (opened) row.start_s = (first - opened) / 1000;
-      await check(join(downloads, folder), files);
+      // Fewer bytes than the files have would mean that not all of them came from the server.
+      if (row.sent < size) throw new Error(`the server sent ${row.sent} of ${size} bytes`);
+      await check(app.saves(folder), files);
       return row;
     } finally {
       meter.stop();
+      screen?.stop();
     }
   } finally {
-    rest(folder);
+    app.clear(folder);
   }
+}
+
+/** A picture of the first window of each that was measured, so that one can see what was. */
+const pictured = new Set();
+async function picture(app, entry) {
+  if (pictured.has(entry.id)) return;
+  pictured.add(entry.id);
+  await app.picture(entry.id);
 }
 
 /** An app is opened, runs the case, and is closed. Where the network is fast, the first run after the start counts as `cold`. */
 async function block(where, entry, files, shape) {
   const app = adapter(entry);
   try {
-    const opened = now();
     await app.open();
-    const ready = (now() - opened) / 1000;
+    const ready = (app.readyAt - app.started) / 1000;
     if (where.network === 'fast') {
-      const row = await oneRun(app, files, opened);
-      write({ kind: 'run', ...where, state: 'cold', ready_s: app.constructor.warm ? ready : undefined, ...row, used: app.used });
+      const row = await oneRun(app, files);
+      write({ kind: 'run', ...where, state: 'cold', ready_s: ready, ...row, used: app.used, window: app.window });
     } else if (app.constructor.warm) {
       // Java gets faster as it runs. This run does not count, and the network would only make it longer.
       await server.shape({});
@@ -144,7 +160,8 @@ async function block(where, entry, files, shape) {
       await server.shape(shape);
     }
     const row = await oneRun(app, files);
-    write({ kind: 'run', ...where, state: 'repeated', ...row, used: app.used });
+    await picture(app, entry);
+    write({ kind: 'run', ...where, state: 'repeated', ...row, used: app.used, window: app.window });
     console.log(`ok   ${Object.values(where).join(', ')}: ${row.time_s.toFixed(2)} s, ${row.cpu_s.toFixed(2)} s of processor time`);
   } finally {
     await app.close();
@@ -156,13 +173,22 @@ async function block(where, entry, files, shape) {
 /** The bytes that the server has sent, from the kernel. */
 const sentBytes = () => Number(/^\s*eth0:\s*(.*)$/m.exec(readFileSync(`/proc/${server.pid}/net/dev`, 'utf8'))[1].split(/\s+/)[8]);
 
-/** Killed half way: what is downloaded twice. */
+/** How long a program that was started again has to go on by itself, before its user presses start. The same for all. */
+const GO_ON_S = 30;
+
+/** Whether `test` comes true within `seconds`. */
+const within = (seconds, test) => until('', seconds, test, 20).then(() => true, () => false);
+
+/** Killed half way: what is downloaded twice, and whether it goes on by itself. */
 async function killed(where, entry, network) {
   const files = load('large', network, quick);
   const folder = `run-${++count}`;
   const app = adapter(entry);
+  let watch;
+  let into;
   try {
     await app.open();
+    into = app.saves(folder);
     await app.give(linksOf(folder, files));
     const before = sentBytes();
     const from = now();
@@ -170,34 +196,82 @@ async function killed(where, entry, network) {
     await until('half of it is there', 600, () => sentBytes() - before > files[0].size / 2, 5);
     await app.kill();
     await sleep(500);
+    if (isDone(into, files)) throw new Error('it had all before it was killed');
+    const atKill = sentBytes();
+    // Watched from before the start: a program may go on before it can be asked anything.
+    let went;
+    watch = setInterval(() => { if (!went && (sentBytes() - atKill > 64_000 || isDone(into, files))) went = now(); }, 10);
     const again = now();
-    await app.resume();
-    await until('all files are there', 900, () => isDone(join(downloads, folder), files), 20);
+    let pressed = false;
+    try {
+      await app.resume();
+      if (!(await within(GO_ON_S, () => went))) {
+        pressed = true;
+        await app.press();
+        await until('it goes on after start was pressed', 60, () => went);
+      }
+      // It is given up when nothing more comes, and in any case after 10 minutes.
+      let sent = sentBytes();
+      let moved = now();
+      const end = now() + 600_000;
+      await until('all files are there', 660, () => {
+        if (isDone(into, files)) return true;
+        if (sentBytes() - sent > 64_000) [sent, moved] = [sentBytes(), now()];
+        if (now() - moved > 60_000) throw new Error('not all files are there, and nothing more has come for 60 s');
+        if (now() > end) throw new Error('not all files are there within 600 s');
+        return false;
+      }, 20);
+    } catch (error) {
+      error.found = {
+        pressed, sent_since_kill: sentBytes() - atKill,
+        on_disk: below(into).map((e) => ({ name: e.name, bytes: statSync(join(e.parentPath, e.name)).size })).slice(0, 5),
+        app: await app.state().catch((wrong) => wrong.message),
+      };
+      throw error;
+    }
     const done = now();
     await server.quiet(folder);
     const sent = server.answersFor(folder, from - 1).reduce((sum, a) => sum + a.bytes, 0);
-    await check(join(downloads, folder), files);
-    write({ kind: 'killed', ...where, twice: sent - files[0].size, size: files[0].size, until_done_s: (done - again) / 1000 });
-    console.log(`ok   ${Object.values(where).join(', ')}: ${((sent - files[0].size) / 1e6).toFixed(1)} MB twice`);
+    await check(into, files);
+    write({
+      kind: 'killed', ...where, twice: sent - files[0].size, size: files[0].size, pressed,
+      goes_on_s: (went - again) / 1000, until_done_s: (done - went) / 1000,
+    });
+    console.log(`ok   ${Object.values(where).join(', ')}: ${((sent - files[0].size) / 1e6).toFixed(1)} MB twice, ` +
+      `${pressed ? 'after start was pressed' : 'by itself'}`);
   } finally {
+    clearInterval(watch);
     await app.close();
-    rest(folder);
+    if (into) app.clear(folder);
   }
 }
 
-async function idle(where, entry, links) {
+async function idle(where, entry) {
   const app = adapter(entry);
   try {
-    await app.idle(linksOf('run-0', Array.from({ length: links }, (_, n) => ({ size: 100_000, name: `idle${n}.bin` }))));
+    await app.idle(linksOf('run-0', Array.from({ length: where.links }, (_, n) => ({ size: 100_000, name: `idle${n}.bin` }))));
     await sleep(quick ? 2000 : 30_000);
+    await server.resetPeak();
     const meter = await Meter.of(app.name);
+    const screen = app.display && await Meter.of(app.display.name);
     meter.start();
+    screen?.start();
     const seconds = quick ? 3 : 60;
     await sleep(seconds * 1000);
     const { cpu_s: cpu, memory_now: memory } = meter.read();
+    const resident = meter.resident();
     meter.stop();
-    write({ kind: 'idle', ...where, cpu_percent: (100 * cpu) / seconds, memory });
-    console.log(`ok   ${Object.values(where).join(', ')}: ${((100 * cpu) / seconds).toFixed(2)}% of a processor, ${(memory / 1e6).toFixed(0)} MB`);
+    // Numbers of a program that has ended, has lost its links or downloads would not be those of one that waits.
+    await app.still(where.links);
+    const { requests } = await server.seen();
+    if (requests) throw new Error(`the server was asked ${requests} times while nothing should happen`);
+    const used = screen?.read();
+    screen?.stop();
+    await picture(app, { id: `idle-${where.entry}-${where.links}` });
+    write({ kind: 'idle', ...where, cpu_percent: (100 * cpu) / seconds, memory, resident,
+      display_cpu_percent: used && (100 * used.cpu_s) / seconds, window: app.window });
+    console.log(`ok   ${Object.values(where).join(', ')}: ${((100 * cpu) / seconds).toFixed(2)}% of a processor, ` +
+      `${(memory / 1e6).toFixed(1)} MB, ${(resident / 1e6).toFixed(1)} MB with program files`);
   } finally {
     await app.close();
   }
@@ -218,7 +292,7 @@ const turned = (list, by) => list.map((_, n) => list[(n + by) % list.length]);
 const began = now();
 try {
   server = await Server.start(name, resolve(options.fakehost), here);
-  write({ kind: 'machine', standin, quick, processor: cpus()[0].model, processors: cpus().length, memory: totalmem(), linux: release(), limits: LIMITS, disk_bytes_s: disk() });
+  write({ kind: 'machine', standin, quick, congestion: CONGESTION, processor: cpus()[0].model, processors: cpus().length, memory: totalmem(), linux: release(), limits: LIMITS, disk_bytes_s: disk() });
   const networks = [];
   for (const [id, shape] of Object.entries(NETWORKS)) {
     try {
@@ -249,7 +323,7 @@ try {
       break;
     }
     // Each round begins with another app, so that none always comes after the same one.
-    const entries = turned(ENTRIES, round - 1);
+    const entries = turned(ENTRIES, round - 1).filter((e) => e.headful || round <= HEADLESS_ROUNDS);
     const attempt = async (where, work) => {
       try {
         await work();
@@ -267,21 +341,22 @@ try {
         }
       }
     }
-    const network = networks.includes('slow') ? 'slow' : networks[0];
-    if (network) {
-      await server.shape(NETWORKS[network]);
+    // Only there is half way a moment that can be met. Without that network, its problem is in the report already.
+    if (networks.includes('slow')) {
+      await server.shape(NETWORKS.slow);
       for (const entry of entries) {
-        const where = { round, network, load: 'killed half way', entry: entry.id };
-        await attempt(where, () => killed(where, entry, network));
+        const where = { round, network: 'slow', load: 'killed half way', entry: entry.id };
+        await attempt(where, () => killed(where, entry, 'slow'));
       }
     }
     await server.shape({});
     if (round <= IDLE_ROUNDS) {
-      for (const links of IDLE_LINKS) {
+      // A quick run has a tenth of the links, and says so.
+      for (const links of IDLE_LINKS.map((n) => (quick ? n / 10 : n))) {
         // The settings of connections change nothing while none is open.
         for (const entry of entries.filter((e) => e.settings)) {
           const where = { round, links, entry: entry.id };
-          await attempt(where, () => idle(where, entry, quick ? links / 10 : links));
+          await attempt(where, () => idle(where, entry));
         }
       }
     }

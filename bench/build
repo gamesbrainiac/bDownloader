@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds what bench/run needs, as for a release: the fake host, and docker/headless with the libcurl that we ship.
+# Builds what bench/run needs: the fake host and the app, as for a release, and the image bd-bench-desktop.
 #
 #   bench/build FOLDER     gets the programs fakehost and bdownloader
 #
@@ -31,26 +31,22 @@ build() { # FOLDER ARGUMENT..
 }
 build "$root" -o /out/fakehost apps/fakehost/loop.blood
 
-# A workspace of its own, because only the app may link native code. As in docker/headless/build.
-mkdir -p "$work/ws/pkg"
-cp -r "$root"/pkg/{model,consent,engine,store,runner,grabber,intake,net,curl} "$work/ws/pkg/"
-cp -r "$root/docker/headless" "$work/ws/headless"
-cp "$root/docker/net/package.lock" "$work/ws/"
-libcurl=$("$root/packaging/libcurl/build")
-"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
-toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
-cat >"$work/ws/workspace.blood" <<BLOOD
-Workspace {
-    toolchain: "$toolchain"
-    members: ["headless", "pkg/*"]
-    grants: [
-        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
-        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
-    ]
+# The app of apps/bdownloader, without test plugins. docker/app/build makes its workspace, but only a development build,
+# so the release build is made from that workspace here, in the same way.
+FAKEHOST_BIN="$out/fakehost" "$root/docker/app/build" "$work/app"
+docker run --rm --init --user "$(id -u):$(id -g)" --network none -e HOME=/tmp -e BLOOD_PKG_CACHE=/pkgs \
+    -v "$work/app/ws:/work" -v "$out:/out" -v "$pkgs:/pkgs" -w /work bd-window-build \
+    blood build --release bd.app.main -o /out/bdownloader
+
+# The desktop that both programs open their window in.
+desktop() { # FOLDER ARGUMENT..
+    local folder=$1
+    shift
+    local args=(-q "$@")
+    if [ -n "${HTTPS_PROXY:-}" ]; then args+=(--network host --build-arg HTTPS_PROXY --build-arg APT_HTTPS=1); fi
+    local ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+    if [ -n "$ca" ]; then args+=(--secret "id=ca,src=$ca"); fi
+    DOCKER_BUILDKIT=1 docker build "${args[@]}" "$folder"
 }
-BLOOD
-case $(docker image inspect --format '{{.Architecture}}' "$image") in
-    amd64) "$root/docker/net/awslc" linux-x64 ;;
-    arm64) "$root/docker/net/awslc" linux-arm64 ;;
-esac
-build "$work/ws" headless.main -o /out/bdownloader
+desktop "$root/docker/window" --target desktop -t bd-window-desktop
+desktop "$here" -t bd-bench-desktop
