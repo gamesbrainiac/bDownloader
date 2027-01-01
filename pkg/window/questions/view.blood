@@ -312,6 +312,7 @@ fn title_line(title: str, beside: str, own: u64, shown: Shown, s: State, look: b
     let others = s.count(shown).saturating_sub(own)
     v.row("head", ui.Box { gap: 16.0, align: .Center }) { mut v =>
         bd.window.parts.heading(mut v, "title", title, look)
+        // It comes by itself, so it does not take the focus: the user may be typing somewhere else.
         v.space()
         let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
         if !beside.is_empty() { v.text("beside", beside, soft) }
@@ -513,7 +514,11 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
 
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match move msg {
-        .CloseAsked => if shown.running == 0 { out.cmds.quit() } else { s.closing = true },
+        .CloseAsked => if shown.running == 0 { out.cmds.quit() } else {
+            s.closing = true
+            // Nothing in the window was pressed for it, so the focus is somewhere behind it.
+            out.cmds.focus(ui.key("layers").child("questions-over").child("close").child("panel").child("buttons").child("keep"))
+        },
         .Keep => s.closing = false,
         .Close => out.cmds.quit(),
         .PictureLoaded { image } => s.image = .Some(image),

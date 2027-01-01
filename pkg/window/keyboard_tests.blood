@@ -284,6 +284,18 @@ test "with a question about a changed file open, everything is in reach, or it c
     }))
 }
 
+test "a question that comes by itself leaves the focus where the user types" {
+    for kind in ["captcha to type", "captcha to click", "password", "limit", "changed file"] {
+        let w = go(full(), ["Settings, button", "Limits, button"])?
+        assert w.tab_to("Downloads at once")
+        let before = w.focused()
+        ask(mut w.engine, kind)
+        w.refresh()
+        assert w.says("Answer later, button")
+        assert w.focused() == before
+    }
+}
+
 test "a question that was put off comes back when a view is opened" {
     let e = full()
     ask(mut e, "password")
@@ -351,10 +363,23 @@ fn dialog_open(w: bd.window.TestWindow) -> bool {
     false
 }
 
-/// Tab stays in the dialog and reaches all of it, Escape closes it, and the focus is where it came from.
+/// Whether what has the focus belongs to the open dialog, which is the last thing on the window.
+fn focus_is_in_dialog(w: bd.window.TestWindow) -> bool {
+    let on = w.focused()
+    let words = w.words()
+    for i in 0..words.len() {
+        if words[i].ends_with(", dialog") { return words.slice(i + 1, words.len()).contains(on) }
+    }
+    false
+}
+
+/// The dialog opens with the focus in it. Tab stays in the dialog and reaches all of it, Escape closes it, and the focus is where it came from.
 fn dialog_problems(mut w: bd.window.TestWindow, after: str) -> Vec<str> {
     if !dialog_open(w) { return ["no dialog is open"] }
+    let on = w.focused()
+    let inside = focus_is_in_dialog(w)
     let found = problems(mut w)
+    if !inside { found.push("it opens with the focus on `$on`, which is not in it") }
     w.key(.Escape)
     if dialog_open(w) { found.push("Escape leaves it open") }
     if w.focused() != after { found.push("after Escape the focus is on `${w.focused()}`, not `$after`") }

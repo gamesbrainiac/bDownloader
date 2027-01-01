@@ -433,6 +433,8 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 if f.hidden { s.fields[i].set("") }
             }
             send(mut s, it.id, move secrets, mut out)
+            // The button that stays, whatever the service answers.
+            out.cmds.focus(dialog_id("add", ["buttons", "close"]))
         },
         .Again => {
             if s.dialog.clone() is .Some(.SignIn { service, .. }) { start_sign_in(mut s, service, shown, mut out) }

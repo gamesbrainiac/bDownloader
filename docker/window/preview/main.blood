@@ -23,10 +23,11 @@ pub fn main() -> u8 {
         // The same window without a screen gets it to the state to show.
         let used = bd.window.TestWindow.open(if live { bd.window.StandIn.new() } else { bd.window.StandIn.sample(args[1]) })
         if args[0] == "light" { used.send(.ChangeTheme) }
+        let closing = false
         for i in 2..args.len() {
-            // As the title bar's button does, which is only there on some desktops.
+            // As the title bar's button does, which is only there on some desktops. The open window gets it.
             if args[i] == "Close window" {
-                used.send(.CloseAsked)
+                closing = true
                 continue
             }
             // A list's row is picked with the keys.
@@ -42,7 +43,7 @@ pub fn main() -> u8 {
             }
         }
         let (engine, state, asked) = bd.window.TestWindow.into_parts(move used)
-        run(move engine, move state, move asked, live)
+        run(move engine, move state, move asked, live, closing)
     }
 }
 
@@ -51,6 +52,7 @@ fn run(
     move state: bd.window.State,
     move asked: Vec<bd.window.Desktop>,
     live: bool,
+    closing: bool,
 ) -> u8 needs { ui.WindowHost, ui.WaylandHost, ui.desktop.Host, bd.window.desktop.System, std.sys.Stdio } {
     let r = ui.app.Runner.open<Win, bd.window.Msg>()
     defer r.close()
@@ -60,6 +62,7 @@ fn run(
     let pictures: Vec<bd.window.Picture> = []
     let watch = bd.window.desktop.Watch.new()
     let message = ""
+    let close_asked = !closing
     state.title = bd.window.title_on(std.os.target())
     state.dialogs = bd.window.desktop.has_dialogs()
     state.notifications = bd.window.desktop.has_notifications()
@@ -84,6 +87,10 @@ fn run(
         { _w, s, mut v => bd.window.draw(s, mut v) },
         { mut s, move msg, mut cmds =>
             if msg is .Woken {
+                if !close_asked {
+                    close_asked = true
+                    cmds.send(.CloseAsked)
+                }
                 if live { engine.pass(EVERY_MS) }
                 for m in move bd.window.desktop.ended() { cmds.send(move m) }
                 for m in move bd.window.desktop.clicked() { cmds.send(move m) }

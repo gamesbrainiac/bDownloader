@@ -85,6 +85,7 @@ pub fn TestWindow.input(mut w: TestWindow, move steps: Vec<ui.Input>) {
 pub fn TestWindow.send(mut w: TestWindow, move sent: Msg) {
     w.scene.invalidate()
     let cmds = ui.Cmds.new<Msg>()
+    let focus: Option<ui.Id> = .None
     on(mut w.state, move sent, mut cmds)
     loop {
         let .Some(effect) = cmds.pop() else { break }
@@ -92,10 +93,13 @@ pub fn TestWindow.send(mut w: TestWindow, move sent: Msg) {
             .Send { msg } => on(mut w.state, move msg, mut cmds),
             .Quit => w.closed = true,
             .After { delay_ns, msg } => w.later.push(Later { at_ns: w.now_ns + delay_ns, msg }),
+            .Focus { key } => focus = .Some(key),
             _ => {},
         }
     }
     w.refresh()
+    // Once it is drawn.
+    if focus is .Some(id) { w.play([.Focus { id }]) }
 }
 
 /// Lets time go by, for the engine and the window.
