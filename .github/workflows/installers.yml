@@ -1,0 +1,180 @@
+name: installers
+
+# Builds an installer for each platform and keeps them with the run. It publishes nothing: the
+# owner does. Until apps/bdownloader exists, only a run by hand with `standin` builds anything.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      standin:
+        description: Package a stand-in program, marked as a test in the file names
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: what to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      test: ${{ steps.plan.outputs.test }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Stop early if there is nothing to package
+        id: plan
+        env:
+          STANDIN: ${{ inputs.standin }}
+        run: packaging/plan.sh
+
+  linux-x86_64:
+    name: Linux x86-64
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BD_TEST: ${{ needs.plan.outputs.test }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the stand-in program
+        run: packaging/standin/build.sh "$RUNNER_TEMP/standin"
+
+      - name: Package it
+        run: packaging/linux.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
+
+      - name: Install, start and remove the stand-in
+        if: env.BD_TEST == '1'
+        run: packaging/test-linux.sh "$RUNNER_TEMP/test"
+
+      - name: Keep the installers with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+
+  linux-arm64:
+    name: Linux arm64
+    needs: plan
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BD_TEST: ${{ needs.plan.outputs.test }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the stand-in program
+        run: packaging/standin/build.sh "$RUNNER_TEMP/standin"
+
+      - name: Package it
+        run: packaging/linux.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
+
+      - name: Install, start and remove the stand-in
+        if: env.BD_TEST == '1'
+        run: packaging/test-linux.sh "$RUNNER_TEMP/test"
+
+      - name: Keep the installers with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-linux-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+
+  macos-arm64:
+    name: macOS arm64
+    needs: plan
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BD_TEST: ${{ needs.plan.outputs.test }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the stand-in program
+        run: |
+          mkdir -p "$RUNNER_TEMP/standin"
+          clang -O2 -o "$RUNNER_TEMP/standin/bdownloader" packaging/standin/plain.c
+
+      - name: Package it
+        # Signing secrets reach this step only, and only when a tag was pushed.
+        env:
+          MACOS_CERTIFICATE_P12: ${{ github.event_name == 'push' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_SIGN_IDENTITY: ${{ github.event_name == 'push' && secrets.MACOS_SIGN_IDENTITY || '' }}
+          MACOS_NOTARY_APPLE_ID: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_APPLE_ID || '' }}
+          MACOS_NOTARY_TEAM_ID: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_TEAM_ID || '' }}
+          MACOS_NOTARY_PASSWORD: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_PASSWORD || '' }}
+        run: packaging/macos.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
+
+      - name: Install, start and remove the stand-in
+        if: env.BD_TEST == '1'
+        run: packaging/test-macos.sh dist
+
+      - name: Keep the installers with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-macos-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+
+  windows-x86_64:
+    name: Windows x86-64 (experimental)
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BD_TEST: ${{ needs.plan.outputs.test }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the stand-in program
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/standin"
+          clang -O2 -o "$RUNNER_TEMP/standin/bdownloader.exe" packaging/standin/plain.c
+
+      - name: Package it
+        shell: bash
+        run: packaging/windows.sh "$RUNNER_TEMP/standin/bdownloader.exe" "$VERSION" dist
+
+      - name: Install, start and remove the stand-in
+        if: env.BD_TEST == '1'
+        shell: bash
+        run: packaging/test-windows.sh dist
+
+      - name: Keep the installers with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5

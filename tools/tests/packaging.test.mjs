@@ -1,0 +1,97 @@
+// Tests for packaging/ that need no Docker and no macOS or Windows: the gate of installers.yml and
+// dry runs of the macOS and Windows scripts. packaging/test-linux.sh tests the Linux packages.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const packaging = fileURLToPath(new URL('../../packaging', import.meta.url));
+
+function scratch(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'bd-packaging-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'program'), 'stand-in, never released');
+  return dir;
+}
+
+function sh(script, args, env = {}) {
+  // Only these variables, so that signing credentials of this machine never reach a test.
+  return spawnSync('bash', [join(packaging, script), ...args], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, ...env },
+  });
+}
+
+test('packaging: installers.yml stops early while there is no app', (t) => {
+  const dir = scratch(t);
+  const plan = (event, ref, standin) => {
+    const output = join(dir, 'output');
+    writeFileSync(output, '');
+    const result = sh('plan.sh', [], {
+      BD_ROOT: dir, GITHUB_EVENT_NAME: event, GITHUB_REF_NAME: ref, STANDIN: standin, GITHUB_OUTPUT: output,
+    });
+    return { ...result, output: readFileSync(output, 'utf8') };
+  };
+  assert.equal(plan('workflow_dispatch', 'main', 'true').output, 'version=0.0.0\ntest=1\n');
+  for (const [event, ref, standin] of [['push', 'v1.0.0', ''], ['push', 'v1.0.0', 'true'], ['workflow_dispatch', 'main', 'false']]) {
+    const result = plan(event, ref, standin);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /apps\/bdownloader does not exist/);
+    assert.equal(result.output, '');
+  }
+  assert.match(plan('push', 'v1;rm', '').stderr, /not a version/);
+  mkdirSync(join(dir, 'apps', 'bdownloader'), { recursive: true });
+  assert.match(plan('push', 'v1.0.0', '').stderr, /not set up yet/);
+});
+
+const macCredentials = Object.fromEntries(
+  ['CERTIFICATE_P12', 'CERTIFICATE_PASSWORD', 'SIGN_IDENTITY', 'NOTARY_APPLE_ID', 'NOTARY_TEAM_ID', 'NOTARY_PASSWORD']
+    .map((name) => [`MACOS_${name}`, name === 'CERTIFICATE_P12' ? 'aGVsbG8=' : `value-of-${name}`]),
+);
+
+test('packaging: macOS without every credential is unsigned and says so', (t) => {
+  const dir = scratch(t);
+  const { MACOS_NOTARY_PASSWORD: _, ...some } = macCredentials;
+  const result = sh('macos.sh', [join(dir, 'program'), '1.2.3-rc.1', join(dir, 'out')], {
+    ...some, BD_DRY_RUN: '1', BD_TEST: '1',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /bdownloader-1\.2\.3-rc\.1-macos-arm64-unsigned-TEST-NOT-A-RELEASE\.dmg/);
+  assert.match(result.stdout, /codesign --force --sign - /);
+  assert.doesNotMatch(result.stdout, /notarytool|stapler/);
+  const app = join(dir, 'out', 'bDownloader.app', 'Contents');
+  assert.match(readFileSync(join(app, 'Info.plist'), 'utf8'), /<string>1\.2\.3<\/string>/);
+  assert.equal(readFileSync(join(app, 'Resources', 'bdownloader.icns')).toString('latin1', 0, 4), 'icns');
+  assert.ok(existsSync(join(app, 'Resources', 'licenses', 'bdownloader.txt')));
+});
+
+test('packaging: macOS with credentials signs and notarises, and prints no secret', (t) => {
+  const dir = scratch(t);
+  const result = sh('macos.sh', [join(dir, 'program'), '1.2.3', join(dir, 'out')], {
+    ...macCredentials, BD_DRY_RUN: '1', BD_TEST: '1',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /notarytool submit/);
+  assert.match(result.stdout, /stapler staple/);
+  assert.doesNotMatch(result.stdout, /unsigned|value-of-(CERTIFICATE|NOTARY)/);
+});
+
+test('packaging: the Windows installer is named experimental', (t) => {
+  const dir = scratch(t);
+  const result = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_TEST: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /bdownloader-1\.2\.3-windows-x86_64-experimental-TEST-NOT-A-RELEASE\.msi/);
+  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader.exe', 'bdownloader.ico', 'licenses']);
+});
+
+test('packaging: a release without the bundled licences is refused', (t) => {
+  const dir = scratch(t);
+  for (const script of ['macos.sh', 'windows.sh']) {
+    const result = sh(script, [join(dir, 'program'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /BD_LICENSES/);
+  }
+});

@@ -214,7 +214,7 @@ test('lint runs on an export of the index when the workspace has Blood sources',
   accepted(r.commit());
 });
 
-test('pre-push runs verify in Docker and the privacy test, and passes on their results', (t) => {
+test('pre-push runs verify in Docker, the privacy test and the website test, and passes on their results', (t) => {
   const r = repo(t);
   const remote = join(r.dir, '.git', 'remote.git');
   assert.equal(r.git('init', '-q', '--bare', remote).status, 0);
@@ -224,17 +224,19 @@ test('pre-push runs verify in Docker and the privacy test, and passes on their r
     r.write(`scripts/${name}`, `#!/bin/sh\necho "ran ${name} $*"\nexit ${code}\n`);
     chmodSync(join(r.dir, 'scripts', name), 0o755);
   };
-  const push = (verify, privacy) => {
+  const push = (verify, privacy, website) => {
     script('verify', verify);
     script('privacy-test', privacy);
+    script('website-test', website);
     const pushed = r.git('push', remote, 'main');
     return { status: pushed.status, output: pushed.stdout + pushed.stderr };
   };
-  for (const [verify, privacy] of [[1, 0], [0, 1]]) {
-    const failing = push(verify, privacy);
+  for (const codes of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+    const failing = push(...codes);
     refused(failing);
     assert.match(failing.output, /ran verify --docker/);
     assert.match(failing.output, /ran privacy-test/);
+    assert.match(failing.output, /ran website-test/);
   }
-  accepted(push(0, 0));
+  accepted(push(0, 0, 0));
 });

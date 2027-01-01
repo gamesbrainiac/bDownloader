@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The experimental Windows installer. Per user: no administrator rights and no custom actions.
+     Removing it takes away only the files listed here, never the user's own. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The UpgradeCode must never change: it is how a new version replaces an old one. -->
+  <Package Name="bDownloader (experimental)" Manufacturer="bDownloader contributors"
+           Version="$(Version)" UpgradeCode="AAB158E3-7DB4-4A3F-A15F-1C86E7DC6AF3" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of bDownloader is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="bdownloader.ico" SourceFile="$(Stage)\bdownloader.ico" />
+    <Property Id="ARPPRODUCTICON" Value="bdownloader.ico" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="bDownloader" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="App" />
+      <ComponentGroupRef Id="Licences" />
+    </Feature>
+
+    <ComponentGroup Id="App" Directory="INSTALLFOLDER">
+      <Component>
+        <File Source="$(Stage)\bdownloader.exe" KeyPath="yes">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="bDownloader (experimental)"
+                    Icon="bdownloader.ico" Advertise="yes" />
+        </File>
+      </Component>
+    </ComponentGroup>
+    <ComponentGroup Id="Licences" Directory="INSTALLFOLDER" Subdirectory="licenses">
+      <Files Include="$(Stage)\licenses\**" />
+    </ComponentGroup>
+  </Package>
+</Wix>

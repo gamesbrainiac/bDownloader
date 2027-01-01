@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs the website's scenarios in a real browser, in a pinned image without a network.
+# Needs Docker, and npm for the test library, which is checked against tools/website/package-lock.json.
+set -eu
+cd "$(dirname "$0")/.."
+# The version must be the one in tools/website/package.json.
+image=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+npm ci --prefix tools/website --ignore-scripts --no-audit --no-fund --silent
+exec docker run --rm --init --network none --ipc=host --user pwuser -v "$PWD:/work:ro" -w /work "$image" \
+    node --test tools/website/browser.test.mjs

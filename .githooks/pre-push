@@ -1,23 +1,30 @@
 #!/bin/sh
-# Runs every check in the pinned image before anything leaves this machine, and the container
-# privacy test, which needs Docker on the host and so cannot run inside that image. The two do not
-# depend on each other, so they run at the same time. The privacy result is shown after verify's.
+# Runs every check in the pinned image before anything leaves this machine, and the two that need
+# Docker on the host and so cannot run inside that image: the privacy test and the website's browser
+# test. None depends on another, so they run at the same time. Their results are shown after verify's.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 # Git's variables would point verify's own Git calls at this repository.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
 
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
-./scripts/privacy-test </dev/null >"$log" 2>&1 &
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+./scripts/privacy-test </dev/null >"$logs/privacy-test" 2>&1 &
 privacy_pid=$!
+./scripts/website-test </dev/null >"$logs/website-test" 2>&1 &
+website_pid=$!
 verify=0
 ./scripts/verify --docker </dev/null || verify=$?
 privacy=0
 wait "$privacy_pid" || privacy=$?
+website=0
+wait "$website_pid" || website=$?
 
-echo "==> privacy test"
-cat "$log"
+for name in privacy-test website-test; do
+    echo "==> $name"
+    cat "$logs/$name"
+done
 [ "$verify" = 0 ] || { echo "pre-push: scripts/verify --docker failed (exit $verify)" >&2; exit "$verify"; }
 [ "$privacy" = 0 ] || { echo "pre-push: scripts/privacy-test failed (exit $privacy)" >&2; exit "$privacy"; }
+[ "$website" = 0 ] || { echo "pre-push: scripts/website-test failed (exit $website)" >&2; exit "$website"; }

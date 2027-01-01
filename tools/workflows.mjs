@@ -102,7 +102,35 @@ export function checkPinned(file, text) {
   return failures;
 }
 
-// Checks the triggers. A push to a branch must start nothing; only tags may trigger on push.
+// The values of a YAML list, written inline (`[a, b]`) or as `- a` lines.
+function listOf(entry) {
+  if (!entry) {
+    return [];
+  }
+  const values = entry.inline
+    ? entry.inline.replace(/^\[|\]$/g, '').split(',')
+    : entry.lines.map((l) => l.trim().replace(/^-\s*/, ''));
+  return values.map((v) => v.trim().replace(/^["']|["']$/g, '')).filter((v) => v !== '');
+}
+
+// The one push to a branch that is allowed: `main`, and only when the website changed.
+const WEBSITE_FILE = 'pages.yml';
+const WEBSITE_PATHS = ['site/**', '.github/workflows/pages.yml'];
+
+function isWebsitePush(file, push) {
+  const branches = listOf(push.branches);
+  const paths = listOf(push.paths);
+  return (
+    file === WEBSITE_FILE &&
+    Object.keys(push).every((k) => k === 'branches' || k === 'paths') &&
+    branches.length === 1 &&
+    branches[0] === 'main' &&
+    paths.includes('site/**') &&
+    paths.every((p) => WEBSITE_PATHS.includes(p))
+  );
+}
+
+// Checks the triggers. A push to a branch starts nothing except the website; else only tags push.
 export function checkBranchPush(file, text) {
   const failures = [];
   const sections = topLevel(text);
@@ -119,6 +147,9 @@ export function checkBranchPush(file, text) {
   const triggers = children(on.lines);
   if ('push' in triggers) {
     const push = children(triggers.push.lines);
+    if (isWebsitePush(file, push)) {
+      return failures;
+    }
     if ('branches' in push || 'branches-ignore' in push) {
       failures.push(`${file}: Branch push: push has branch filters, so a branch push starts a run`);
     }
@@ -218,6 +249,107 @@ export function checkMacos(file, text) {
   return failures;
 }
 
+// Every job of a workflow, as its settings.
+function jobsOf(sections) {
+  return Object.entries(children(sections.jobs?.lines ?? [])).map(([name, job]) => [name, children(job.lines)]);
+}
+
+function permissionsAre(sections, wanted) {
+  const perms = children(sections.permissions?.lines ?? []);
+  return (
+    Object.keys(perms).length === Object.keys(wanted).length &&
+    Object.entries(wanted).every(([k, v]) => perms[k]?.inline === v)
+  );
+}
+
+// The checks shared by the workflows that build installers and publish the website.
+function checkJobs(file, sections) {
+  const failures = [];
+  for (const [name, job] of jobsOf(sections)) {
+    if (!('timeout-minutes' in job)) {
+      failures.push(`${file}: job ${name} has no timeout-minutes`);
+    }
+    if ('permissions' in job) {
+      failures.push(`${file}: job ${name} sets its own permissions`);
+    }
+  }
+  return failures;
+}
+
+function checkTriggers(file, sections, wanted) {
+  const triggers = children(sections.on?.lines ?? []);
+  const failures = Object.keys(triggers)
+    .filter((k) => !wanted.includes(k))
+    .map((k) => `${file}: unexpected trigger ${k}`);
+  for (const k of wanted) {
+    if (!(k in triggers)) {
+      failures.push(`${file}: no ${k} trigger`);
+    }
+  }
+  return failures;
+}
+
+// installers.yml: release tags and manual runs only, read-only, and nothing is published.
+export function checkInstallers(file, text) {
+  const sections = topLevel(text);
+  const failures = [
+    ...checkTriggers(file, sections, ['push', 'workflow_dispatch']),
+    ...checkJobs(file, sections),
+  ];
+  const push = children(children(sections.on?.lines ?? []).push?.lines ?? []);
+  const tags = listOf(push.tags);
+  if (Object.keys(push).join() !== 'tags' || tags.length !== 1 || tags[0] !== 'v*') {
+    failures.push(`${file}: push must be limited to tags v*`);
+  }
+  if (!permissionsAre(sections, { contents: 'read' })) {
+    failures.push(`${file}: permissions must be exactly contents: read`);
+  }
+  const lines = text.split('\n').map(stripComment);
+  const body = lines.join('\n');
+  if (/\bgh\s+(release|api)\b|\bgit\s+push\b|uses:\s*\S*(release|deploy|publish)/i.test(body)) {
+    failures.push(`${file}: a step would publish, which only the owner does`);
+  }
+  for (const line of lines.filter((l) => /\bsecrets\b/.test(l))) {
+    // Only the optional macOS signing secrets, and only when a tag was pushed.
+    if (!/\$\{\{\s*github\.event_name == 'push' && secrets\.MACOS_[A-Z0-9_]+ \|\| ''\s*\}\}/.test(line)) {
+      failures.push(`${file}: secret used other than a macOS one only on a tag: ${line.trim()}`);
+    }
+  }
+  const uploads = usesLines(text).filter((u) => u.value.startsWith('actions/upload-artifact@')).length;
+  const retentions = lines.filter((l) => /^\s*retention-days:\s*([1-9]|1[0-4])\s*$/.test(l)).length;
+  if (uploads === 0 || retentions !== uploads) {
+    failures.push(`${file}: every artifact upload needs retention-days of at most 14`);
+  }
+  const checkouts = usesLines(text).filter((u) => u.value.startsWith('actions/checkout@')).length;
+  if (lines.filter((l) => /^\s*persist-credentials:\s*false\s*$/.test(l)).length !== checkouts) {
+    failures.push(`${file}: checkout must set persist-credentials: false`);
+  }
+  return failures;
+}
+
+// pages.yml: publishes site/ with the Pages actions, one deployment at a time.
+export function checkPages(file, text) {
+  const sections = topLevel(text);
+  const failures = [
+    ...checkTriggers(file, sections, ['push', 'workflow_dispatch']),
+    ...checkJobs(file, sections),
+  ];
+  if (!permissionsAre(sections, { contents: 'read', pages: 'write', 'id-token': 'write' })) {
+    failures.push(`${file}: permissions must be exactly contents: read, pages: write, id-token: write`);
+  }
+  const concurrency = children(sections.concurrency?.lines ?? []);
+  if (!concurrency.group || concurrency['cancel-in-progress']?.inline !== 'false') {
+    failures.push(`${file}: concurrency must allow one deployment at a time and not cancel it`);
+  }
+  if (!/^\s*path:\s*site\/?\s*$/m.test(text)) {
+    failures.push(`${file}: the upload must be path: site`);
+  }
+  if (!usesLines(text).some((u) => u.value.startsWith('actions/deploy-pages@'))) {
+    failures.push(`${file}: no step uses actions/deploy-pages`);
+  }
+  return failures;
+}
+
 export function checkWorkflowFile(name, text) {
   const failures = [
     ...checkBranchPush(name, text),
@@ -228,6 +360,12 @@ export function checkWorkflowFile(name, text) {
   }
   if (name === 'macos.yml') {
     failures.push(...checkMacos(name, text));
+  }
+  if (name === 'installers.yml') {
+    failures.push(...checkInstallers(name, text));
+  }
+  if (name === WEBSITE_FILE) {
+    failures.push(...checkPages(name, text));
   }
   return failures;
 }
@@ -244,7 +382,7 @@ export function checkWorkflows(root) {
   for (const file of files) {
     failures.push(...checkWorkflowFile(file, readFileSync(join(dir, file), 'utf8')));
   }
-  for (const required of ['verify.yml', 'macos.yml']) {
+  for (const required of ['verify.yml', 'macos.yml', 'installers.yml', 'pages.yml']) {
     if (!files.includes(required)) {
       failures.push(`${required} is missing`);
     }

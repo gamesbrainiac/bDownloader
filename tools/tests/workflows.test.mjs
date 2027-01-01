@@ -98,3 +98,48 @@ test('unit: missing workflow files are reported', () => {
 test('the real repository passes', () => {
   assert.deepEqual(checkWorkflows(repo).failures, []);
 });
+
+const read = (name) => readFileSync(join(repo, '.github', 'workflows', name), 'utf8');
+const failing = (name, text, pattern) =>
+  assert.ok(checkWorkflowFile(name, text).some((f) => pattern.test(f)), `${name}: expected ${pattern}`);
+// Replaces text that must be there, so that a broken fixture cannot pass by changing nothing.
+const edit = (text, from, to) => {
+  assert.ok(text.includes(from), `fixture text not found: ${from}`);
+  return text.replace(from, to);
+};
+
+test('[distribution] Installers are not published by CI', () => {
+  const yml = read('installers.yml');
+  assert.deepEqual(checkWorkflowFile('installers.yml', yml), []);
+  const on = 'on:\n';
+  failing('installers.yml', edit(yml, on, 'on:\n  pull_request:\n'), /unexpected trigger pull_request/);
+  failing('installers.yml', edit(yml, on, 'on:\n  schedule:\n'), /unexpected trigger schedule/);
+  failing('installers.yml', edit(yml, "      - 'v*'\n", "      - '*'\n"), /tags v\*/);
+  failing('installers.yml', edit(yml, "    tags:\n      - 'v*'\n", '    branches: [main]\n'), /Branch push/);
+  failing('installers.yml', edit(yml, 'contents: read', 'contents: write'), /contents: read/);
+  failing('installers.yml', edit(yml, 'jobs:\n  plan:\n', 'jobs:\n  plan:\n    permissions:\n      contents: write\n'), /permissions/);
+  failing('installers.yml', `${yml}      - run: gh release create v1\n`, /publish/);
+  failing('installers.yml', `${yml}        env:\n          K: \${{ secrets.TYPESAFE_API_KEY }}\n`, /secret/);
+  failing('installers.yml', `${yml}        env:\n          K: \${{ secrets.MACOS_NOTARY_PASSWORD }}\n`, /only.*tag/);
+  failing('installers.yml', yml.replace(/^ +retention-days:.*\n/m, ''), /retention-days/);
+});
+
+test('a push to a branch is allowed only for the website, on main', () => {
+  const yml = read('pages.yml');
+  assert.deepEqual(checkWorkflowFile('pages.yml', yml), []);
+  // The same trigger under another name is refused.
+  failing('other.yml', yml, /Branch push/);
+  failing('pages.yml', edit(yml, 'branches: [main]', 'branches: [main, dev]'), /Branch push/);
+  failing('pages.yml', edit(yml, 'branches: [main]', "branches: ['**']"), /Branch push/);
+  failing('pages.yml', edit(yml, "      - 'site/**'\n", "      - '**'\n"), /Branch push/);
+  failing('pages.yml', yml.replace(/    paths:\n(      - .*\n)+/, ''), /Branch push/);
+  failing('pages.yml', edit(yml, '    branches: [main]\n', ''), /Branch push/);
+});
+
+test('pages.yml has only the rights it needs, one run at a time and a timeout', () => {
+  const yml = read('pages.yml');
+  failing('pages.yml', edit(yml, 'contents: read', 'contents: write'), /permissions/);
+  failing('pages.yml', edit(yml, 'cancel-in-progress: false', 'cancel-in-progress: true'), /one deployment/);
+  failing('pages.yml', yml.replace(/^ +timeout-minutes:.*\n/m, ''), /timeout-minutes/);
+  failing('pages.yml', edit(yml, 'path: site\n', 'path: .\n'), /path: site/);
+});

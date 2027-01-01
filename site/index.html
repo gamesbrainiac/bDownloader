@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>bDownloader: a download manager for macOS and Linux</title>
+<meta name="description" content="bDownloader will fill one file over many connections, resume it after a break, and collect nothing about you. Free, MIT-licensed and in development.">
+<meta name="theme-color" content="#f5f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1218" media="(prefers-color-scheme: dark)">
+<!-- Only these addresses are complete: services that show link previews need them. The browser does not load them. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="bDownloader">
+<meta property="og:description" content="A download manager that fills one file over many connections. In development.">
+<meta property="og:url" content="https://gamesbrainiac.github.io/bDownloader/">
+<meta property="og:image" content="https://gamesbrainiac.github.io/bDownloader/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The name bDownloader above a field of blocks that four connections are filling in four colours.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"> bDownloader</a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#compare">Compare</a>
+      <a href="#questions">Questions</a>
+      <a href="#downloads">Downloads</a>
+    </nav>
+  </div>
+  <div class="read" aria-hidden="true"><i class="c"></i><i class="m"></i><i class="y"></i><i class="k"></i></div>
+</header>
+
+<main id="main" tabindex="-1">
+
+<section class="hero">
+  <div class="wrap">
+    <h1>A download manager that fills one file over many connections</h1>
+    <div class="lead">
+      <p>bDownloader is for macOS and Linux, and made for people who use JDownloader&nbsp;2 today. It will be free, and its source is open.</p>
+      <div>
+        <p class="status"><strong>In development.</strong> There is no release yet, so this page has nothing to download. It shows what we are building.</p>
+        <p class="actions"><a class="button" href="#features">See the features</a> <a class="button plain" href="https://github.com/gamesbrainiac/bDownloader">Follow on GitHub</a></p>
+      </div>
+    </div>
+  </div>
+  <figure>
+    <div class="stage" role="img" aria-label="A field of blocks that four connections fill at the same time, each in its own colour and from its own starting point. In front of it is the bDownloader window with two packages, their progress, speed, time left and state.">
+      <div class="map"><i class="c"></i><i class="m"></i><i class="y"></i><i class="k"></i></div>
+      <div class="wrap">
+        <div class="win">
+          <div class="bar"><span>bDownloader</span><span class="ctl"><b class="min"></b><b class="max"></b><b class="cls"></b></span></div>
+          <div class="tabs"><span class="on">Downloads</span><span>Link grabber</span><span>Accounts</span><span>Activity</span><span>Settings</span></div>
+          <div class="grid">
+            <div class="row head"><span>Name</span><span>Size</span><span>Progress</span><span>Speed</span><span>Time left</span><span>State</span></div>
+            <div class="row pack"><span class="open">Holiday</span><span>2000 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/><rect class="k" width="48" height="8"/></svg><span>22.4 MiB/s</span><span>46 s</span><span>48%</span></div>
+            <div class="row"><span>holiday.part1.rar</span><span>500 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="c" width="25" height="8"/><rect class="m" x="25" width="25" height="8"/><rect class="y" x="50" width="25" height="8"/><rect class="k" x="75" width="25" height="8"/></svg><span></span><span></span><span class="done">Finished</span></div>
+            <div class="row"><span>holiday.part2.rar</span><span>500 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/><rect class="c" width="19" height="8"/><rect class="m" x="25" width="14" height="8"/><rect class="y" x="50" width="12.5" height="8"/><rect class="k" x="75" width="16.5" height="8"/></svg><span>12.4 MiB/s</span><span>15 s</span><span class="run">Running 62%</span></div>
+            <div class="row"><span>holiday.part3.rar</span><span>500 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/><rect class="c" width="9" height="8"/><rect class="m" x="25" width="8" height="8"/><rect class="y" x="50" width="6" height="8"/><rect class="k" x="75" width="7" height="8"/></svg><span>10.0 MiB/s</span><span>35 s</span><span class="run">Running 30%</span></div>
+            <div class="row"><span>holiday.part4.rar</span><span>500 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/></svg><span></span><span></span><span class="wait">Waiting</span></div>
+            <div class="row pack"><span class="open">Work</span><span>1000 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/><rect class="k" width="36" height="8"/></svg><span></span><span></span><span>36%</span></div>
+            <div class="row"><span>backup.zip</span><span>900 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/><rect class="c" width="12" height="8"/><rect class="m" x="25" width="10" height="8"/><rect class="y" x="50" width="8" height="8"/><rect class="k" x="75" width="10" height="8"/></svg><span></span><span></span><span class="hold">Paused 40%</span></div>
+            <div class="row"><span>notes.zip</span><span>100 MiB</span><svg viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/></svg><span></span><span></span><span class="fail">Failed: not found</span></div>
+          </div>
+          <div class="foot"><strong>22.4 MiB/s</strong><span>No speed limit</span><span>2 of 2 running</span></div>
+        </div>
+      </div>
+    </div>
+    <figcaption class="wrap"><b>Design preview</b> The app does not exist yet. Names and numbers in all previews are examples.</figcaption>
+  </figure>
+</section>
+
+<section class="facts" aria-label="Facts">
+  <dl class="wrap">
+    <div><dt>Platforms</dt><dd>macOS and Linux. Windows is experimental.</dd></div>
+    <div><dt>Licence</dt><dd>MIT. The source is on GitHub.</dd></div>
+    <div><dt>At first start</dt><dd>No requests to anyone until you add a link.</dd></div>
+    <div><dt>Written in</dt><dd>Blood, as a native app for the desktop.</dd></div>
+  </dl>
+</section>
+
+<div id="features" class="features">
+  <div class="wrap intro">
+    <h2>What we are building</h2>
+    <p>An empty block marks what is planned. Today that is everything, because nothing is released.</p>
+  </div>
+
+  <section class="feature wrap">
+    <div class="text">
+      <h3>No connection sits idle</h3>
+      <p class="tag">Planned</p>
+      <p>A large file is split into segments, and each connection fills its own. When one is done, it takes half of what a slow one still has to do.</p>
+      <ul>
+        <li>If a server refuses more connections, the download goes on with fewer.</li>
+        <li>If a server cannot send parts of a file, one connection is used.</li>
+        <li>If you have a SHA-256 checksum, the finished file is checked against it.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate cy" role="img" aria-label="Three steps. Four connections each fill a quarter of a file. Connection 2 finishes its quarter first. It then fills the second half of what connection 3 still has to do.">
+        <div class="card steps">
+          <p><b>1</b> Four connections start</p>
+          <svg class="blocks" viewBox="0 0 96 8" preserveAspectRatio="none"><rect class="e" width="96" height="8"/><rect class="c" width="6" height="8"/><rect class="m" x="24" width="9" height="8"/><rect class="y" x="48" width="3" height="8"/><rect class="k" x="72" width="6" height="8"/></svg>
+          <p><b>2</b> Connection 2 is done first</p>
+          <svg class="blocks" viewBox="0 0 96 8" preserveAspectRatio="none"><rect class="e" width="96" height="8"/><rect class="c" width="15" height="8"/><rect class="m" x="24" width="24" height="8"/><rect class="y" x="48" width="6" height="8"/><rect class="k" x="72" width="15" height="8"/></svg>
+          <p><b>3</b> It takes half of what connection 3 has left</p>
+          <svg class="blocks" viewBox="0 0 96 8" preserveAspectRatio="none"><rect class="e" width="96" height="8"/><rect class="c" width="21" height="8"/><rect class="m" x="24" width="24" height="8"/><rect class="y" x="48" width="9" height="8"/><rect class="m" x="63" width="6" height="8"/><rect class="k" x="72" width="21" height="8"/></svg>
+          <p class="legend"><span class="c">1</span><span class="m">2</span><span class="y">3</span><span class="k">4</span><span class="e">Still to come</span></p>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> How four connections share one file.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap flip">
+    <div class="text">
+      <h3>Goes on where it stopped</h3>
+      <p class="tag">Planned</p>
+      <p>Pause a download, lose the network, or have the app crash. It continues from the last saved part, and the finished file is the same as the one on the server.</p>
+      <ul>
+        <li>An unfinished file ends in <code>.part</code>, so you never open half a file by mistake.</li>
+        <li>If the file on the server has changed, the app asks before it starts again.</li>
+        <li>If a server cannot resume, the app says so before you pause.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate ma" role="img" aria-label="backup.zip.part is paused with 60 of 100 MiB saved. After the restart only the remaining 40 MiB are downloaded, and the file is then called backup.zip.">
+        <div class="card steps">
+          <p><code>backup.zip.part</code> <span class="end hold">Paused</span></p>
+          <svg class="blocks b30" viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="e" width="100" height="8"/><rect class="k" width="60" height="8"/></svg>
+          <p class="small">60 of 100 MiB saved</p>
+        </div>
+        <p class="between"><span>The app restarts</span></p>
+        <div class="card steps">
+          <p><code>backup.zip</code> <span class="end done">Finished</span></p>
+          <svg class="blocks b30" viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="k" width="60" height="8"/><rect class="m" x="60" width="40" height="8"/></svg>
+          <p class="small">40 MiB downloaded after the restart</p>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> A download before and after a restart.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap">
+    <div class="text">
+      <h3>Paste anything with links in it</h3>
+      <p class="tag">Planned</p>
+      <p>The link grabber finds the links in a message or a piece of HTML. It checks each one, and shows name, size and state before you start.</p>
+      <ul>
+        <li>Parts of one archive go into one package. You can move files between packages.</li>
+        <li>It marks links that you have already downloaded, and archives with a missing part.</li>
+        <li>It reads the clipboard by itself only if you turn that on.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate ye" role="img" aria-label="A pasted message with four links, and below it the link grabber with a package called film with three parts that are online, and a package with a file that is offline.">
+        <div class="card paste">
+          <p>Here you go: <mark>https://files.test/film.part1.rar</mark>, <mark>https://files.test/film.part2.rar</mark> and (<mark>https://files.test/film.part3.rar</mark>). The manual was at <mark>https://files.test/manual.pdf</mark>, if it is still there.</p>
+        </div>
+        <div class="card list">
+          <p class="p"><span class="open">film</span><span class="size">1500 MiB</span><span>3 files</span></p>
+          <p><span>film.part1.rar</span><span class="size">500 MiB</span><span class="done">Online</span></p>
+          <p><span>film.part2.rar</span><span class="size">500 MiB</span><span class="done">Online</span></p>
+          <p><span>film.part3.rar</span><span class="size">500 MiB</span><span class="done">Online</span></p>
+          <p class="p"><span class="open">manual</span><span class="size"></span><span>1 file</span></p>
+          <p><span>manual.pdf</span><span class="size"></span><span class="fail">Offline</span></p>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> Four links in a message become two packages.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap flip">
+    <div class="text">
+      <h3>Click’n’Load and a watch folder</h3>
+      <p class="tag">Planned</p>
+      <p>Pages made for JDownloader’s Click’n’Load should work without changes. Scripts can put <code>.crawljob</code> files into a folder that the app watches.</p>
+      <ul>
+        <li>The app asks at first start whether web pages may send links, and does not listen before you answer.</li>
+        <li>Only your own device can reach it. Links from a page wait until you start them.</li>
+        <li>The watch folder is off until you turn it on.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate ke" role="img" aria-label="A question from the app: May web pages send links to bDownloader? With the buttons No and Yes. Below it is a crawljob file with a link and the package name Work.">
+        <div class="card ask">
+          <p><strong>May web pages send links to bDownloader?</strong></p>
+          <p>Pages with a Click’n’Load button can then add links. They wait in the link grabber until you start them.</p>
+          <p class="btns"><span>No</span><span>Yes</span></p>
+        </div>
+        <div class="card code">
+          <p class="name">work.crawljob</p>
+          <pre>text=https://files.test/a.zip
+packageName=Work
+autoStart=TRUE</pre>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> The question at first start, and a job for the watch folder.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap">
+    <div class="text">
+      <h3>A queue that you control</h3>
+      <p class="tag">Planned</p>
+      <p>Set how many downloads run at once, in total and for each host. Set a speed limit, and change it while downloads run.</p>
+      <ul>
+        <li>Give a download a higher priority, move it to the top, or start it at once.</li>
+        <li>A failed download does not hold up the next one.</li>
+        <li>Close the app, and the list is the same when you open it again.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate cy" role="img" aria-label="A queue with a limit of three downloads at once and one for each host. Three are running and three are waiting, one of them with high priority.">
+        <div class="card queue">
+          <p class="set"><span>At once <b>3</b></span><span>Per host <b>1</b></span><span>Speed limit <b>5 MiB/s</b></span></p>
+          <ol>
+            <li><span>lecture-01.mp4</span><span class="run">Running</span></li>
+            <li><span>dataset.tar.xz</span><span class="run">Running</span></li>
+            <li><span>photos.zip</span><span class="run">Running</span></li>
+            <li class="next"><span>thesis.pdf</span><span class="wait">Next, high priority</span></li>
+            <li><span>lecture-02.mp4</span><span class="wait">Waiting for its host</span></li>
+            <li><span>lecture-03.mp4</span><span class="wait">Waiting for its host</span></li>
+          </ol>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> Three running downloads, and the order of the rest.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap flip">
+    <div class="text">
+      <h3>Your accounts, in your order</h3>
+      <p class="tag">Planned</p>
+      <p>The first services are Real-Debrid and Premiumize. If several can handle a link, the app uses them in the order that you set. Captchas are shown to you, and never sent to anyone to solve.</p>
+      <ul>
+        <li>Each service sees the links that go through it. The app says so before you add an account.</li>
+        <li>Passwords are kept in the macOS Keychain. On Linux they are in a file that only you can read, which you can lock with a passphrase.</li>
+        <li>We are writing a TorBox plugin too. It will not be in a release until TorBox permits it.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate ma" role="img" aria-label="A list of accounts in order: Premiumize first, then Real-Debrid. Below it is a captcha with a field for the answer, and a note that two more are waiting.">
+        <div class="card queue">
+          <ol>
+            <li><span>Premiumize</span><span class="done">Ready</span></li>
+            <li><span>Real-Debrid</span><span class="done">Ready</span></li>
+          </ol>
+        </div>
+        <div class="card ask">
+          <p><strong>files.test asks for a captcha</strong> <span class="end small">2 more waiting</span></p>
+          <svg class="captcha" viewBox="0 0 220 64"><path class="e" d="M0 0h220v64H0z"/><g fill="none" class="ink" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M28 14l6 36M33 42c2-12 18-12 18-1s-14 12-17 6"/><path d="M76 48l-3-34"/><path d="M98 32c8-9 20-2 17 7s-16 11-19 2 0-7 2-9"/><path d="M152 30c-9-5-19 3-16 12s13 8 18 3"/><path d="M172 12l4 40M193 27l-16 13 18 9"/></g><path d="M8 44C60 8 120 62 212 18" fill="none" class="mag" stroke-width="3"/></svg>
+          <p class="btns"><span class="field">Your answer</span><span>Skip</span><span>Send</span></p>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> Accounts in order, and a captcha that waits for you.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap">
+    <div class="text">
+      <h3>Unpacks when all parts are there</h3>
+      <p class="tag">Planned</p>
+      <p>When the last part of an archive is finished, the app unpacks it. It tries the package’s password and your list first, and asks you only if none of them fits.</p>
+      <ul>
+        <li>zip, tar, gz, xz and zst work on their own. RAR and 7z need <span class="nb">7-Zip</span> on your device.</li>
+        <li>An archive cannot write outside its folder or fill your disk.</li>
+        <li>The archive is kept, unless you choose to delete it.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate ye" role="img" aria-label="Three finished archive parts are unpacked into a folder called film with two files.">
+        <div class="card list">
+          <p><span>film.part1.rar</span><span class="size">500 MiB</span><span class="done">Finished</span></p>
+          <p><span>film.part2.rar</span><span class="size">500 MiB</span><span class="done">Finished</span></p>
+          <p><span>film.part3.rar</span><span class="size">500 MiB</span><span class="done">Finished</span></p>
+        </div>
+        <p class="between"><span>Unpacked with a password from your list</span></p>
+        <div class="card list">
+          <p class="p"><span class="open">film</span><span class="size"></span><span>2 files</span></p>
+          <p><span>film.mkv</span><span class="size"></span><span>1498 MiB</span></p>
+          <p><span>film.srt</span><span class="size"></span><span>1 MiB</span></p>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> An archive in three parts, and what was in it.</figcaption>
+    </figure>
+  </section>
+
+  <section class="feature wrap flip">
+    <div class="text">
+      <h3>Bring your JDownloader list</h3>
+      <p class="tag">Planned</p>
+      <p>The app reads your JDownloader folder and shows what it would take over. Nothing is imported before you agree, and the folder is not changed.</p>
+      <ul>
+        <li>Packages keep their names, folders, order and links.</li>
+        <li>Your download folder, speed limit and number of downloads at once come along.</li>
+        <li>You add accounts again yourself. Half-finished downloads start from the beginning.</li>
+      </ul>
+    </div>
+    <figure>
+      <div class="plate ke" role="img" aria-label="The preview of an import: 2 packages with 5 links and 3 settings would be imported. 2 accounts would not, and 1 half-finished download would start again. With the buttons Cancel and Import.">
+        <div class="card ask import">
+          <p><strong>Import from JDownloader</strong></p>
+          <p class="name">Will be imported</p>
+          <ul><li>2 packages with 5 links</li><li>Download folder, speed limit, 5 downloads at once</li></ul>
+          <p class="name">Please note</p>
+          <ul class="no"><li>2 accounts are not imported. Add them again.</li><li>1 half-finished download starts again.</li></ul>
+          <p class="btns"><span>Cancel</span><span>Import</span></p>
+        </div>
+      </div>
+      <figcaption><b>Design preview</b> You see the result before anything happens.</figcaption>
+    </figure>
+  </section>
+</div>
+
+<section class="private" id="privacy">
+  <div class="wrap">
+    <h2>It collects nothing about you unless you agree</h2>
+    <p class="tag">Planned</p>
+    <div class="cols">
+      <div>
+        <p>Every request has a reason: a link that you added, an account that you set up, or something you agreed to. The app refuses all others, and lists the hosts it has contacted.</p>
+        <ul>
+          <li>Looking for updates is off until you turn it on.</li>
+          <li>If the app crashes, the details stay on your device.</li>
+          <li>Logs leave out passwords and tokens.</li>
+          <li>You can delete all app data at once. Your downloaded files stay.</li>
+        </ul>
+        <p>This page keeps the same promise. It has no cookies, no scripts and no analytics, and it loads nothing from other websites. GitHub hosts it and sees your IP address, as any host does.</p>
+      </div>
+      <figure>
+        <div role="img" aria-label="The activity list shows two hosts and the reason for each request. Below it, the consent to look for updates is off.">
+          <div class="card list act">
+            <p class="p"><span>Host</span><span>Reason</span></p>
+            <p><span>files.test</span><span>Link: film.part1.rar</span></p>
+            <p><span>other.test</span><span>Link: manual.pdf</span></p>
+          </div>
+          <div class="card ask">
+            <p><strong>Look for updates once a day</strong> <span class="end switch">Off</span></p>
+            <p>Asks GitHub for the newest version. GitHub sees your IP address, as with any website.</p>
+          </div>
+        </div>
+        <figcaption><b>Design preview</b> The activity list, and a consent.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="feature wrap flip last">
+  <div class="text">
+    <h3>Use it from the keyboard or a terminal</h3>
+    <p class="tag">Planned</p>
+    <p>Every action in the window will work with the keyboard. Five commands control the running app from a terminal, and each can answer in JSON.</p>
+    <ul>
+      <li>State is always shown with a word or symbol, never with colour alone.</li>
+      <li>Only the user who runs the app can send it commands.</li>
+    </ul>
+  </div>
+  <figure>
+    <div class="plate cy" role="img" aria-label="A terminal with the five commands: add a link, list the downloads as JSON, start, pause and status.">
+      <div class="card code">
+        <p class="name">Terminal</p>
+        <pre><i>$</i> bdownloader add https://files.test/a.zip
+<i>$</i> bdownloader list --json
+<i>$</i> bdownloader start
+<i>$</i> bdownloader pause
+<i>$</i> bdownloader status</pre>
+      </div>
+    </div>
+    <figcaption><b>Design preview</b> The planned commands.</figcaption>
+  </figure>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Compared with JDownloader&nbsp;2</h2>
+      <p>JDownloader does much more, and you can use it today. If you need something from the middle of this table, stay with it.</p>
+    </div>
+    <table>
+      <thead><tr><th scope="col">Feature</th><th scope="col">JDownloader 2</th><th scope="col">bDownloader</th></tr></thead>
+      <tbody>
+        <tr><th colspan="3" scope="rowgroup">Planned for bDownloader too</th></tr>
+        <tr><th scope="row">Link grabber, packages and queue</th><td class="yes">Yes</td><td class="plan">Planned</td></tr>
+        <tr><th scope="row">Several connections, and resume</th><td class="yes">Yes</td><td class="plan">Planned</td></tr>
+        <tr><th scope="row">Click’n’Load and watch folder</th><td class="yes">Yes</td><td class="plan">Planned</td></tr>
+        <tr><th scope="row">Unpacking archives</th><td class="yes">Yes</td><td class="plan">Planned. RAR and 7z need <span class="nb">7-Zip</span></td></tr>
+        <tr><th scope="row">Premium accounts</th><td class="yes">Yes, many services</td><td class="plan">Planned for Real-Debrid and Premiumize. TorBox only with its permission</td></tr>
+      </tbody>
+      <tbody>
+        <tr><th colspan="3" scope="rowgroup">Missing in bDownloader</th></tr>
+        <tr><th scope="row">Plugins for a large number of file hosts</th><td class="yes">Yes</td><td class="no">No. Other links only work directly or through a service</td></tr>
+        <tr><th scope="row">DLC, CCF and RSDF files</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">reCAPTCHA and hCaptcha</th><td class="yes">Yes</td><td class="no">No. You can open the page in a browser</td></tr>
+        <tr><th scope="row">Paid captcha services</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">Remote control, such as MyJDownloader</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">Tray icon</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">Scheduled downloads and automatic reconnect</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">FTP, and streams such as HLS</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">Languages other than English</th><td class="yes">Yes</td><td class="no">No</td></tr>
+        <tr><th scope="row">Windows</th><td class="yes">Yes</td><td class="no">Only experimental, with fewer tests</td></tr>
+      </tbody>
+      <tbody>
+        <tr><th colspan="3" scope="rowgroup">Different</th></tr>
+        <tr><th scope="row">Licence</th><td>GPL</td><td>MIT</td></tr>
+        <tr><th scope="row">Runs on</th><td>Java</td><td>Native code, without Java</td></tr>
+      </tbody>
+    </table>
+    <p class="small">We have not compared speed yet. We will measure both when the app is finished, and also publish the results where JDownloader is better.</p>
+  </div>
+</section>
+
+<section class="questions wrap" id="questions">
+  <h2>Questions</h2>
+  <div class="qa">
+    <div><h3>When can I use it?</h3><p>There is no date. The app is in development, and nothing is ready to use. You can follow the work on <a href="https://github.com/gamesbrainiac/bDownloader">GitHub</a>.</p></div>
+    <div><h3>Is this part of JDownloader?</h3><p>No. bDownloader is a separate project, and we are not connected with JDownloader or its makers. We build from what JDownloader does, and do not use its source code.</p></div>
+    <div><h3>What does “experimental” mean for Windows?</h3><p>There will be an installer for Windows, but our main tests cannot run there. Expect problems that the other versions do not have.</p></div>
+    <div><h3>What is missing on Linux?</h3><p>There will be no support for screen readers, no system notifications and no file dialogs, because the toolkit that we use has none on Linux. Messages appear in the window, and you type folder names.</p></div>
+    <div><h3>Will it get around paywalls or DRM?</h3><p>No. It will not get around a file host’s limits either. If a host makes free users wait, the app waits and shows for how long.</p></div>
+    <div><h3>Does it download torrents?</h3><p>No, and it will not use the torrent features of the premium services.</p></div>
+  </div>
+</section>
+
+<section class="downloads" id="downloads">
+  <div class="wrap">
+    <h2>No downloads yet</h2>
+    <p>bDownloader is in development. When there is a release, you will find these installers here, with their checksums.</p>
+    <ul>
+      <li><h3>macOS</h3><p>Apple silicon</p><p class="files"><code>.dmg</code></p></li>
+      <li><h3>Linux</h3><p>x86-64 and arm64</p><p class="files"><code>.deb</code> <code>.rpm</code> <code>AppImage</code> <code>.tar.gz</code></p></li>
+      <li><h3>Windows <span class="exp">Experimental</span></h3><p>x86-64</p><p class="files"><code>.msi</code></p></li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="brand"><img src="icon.svg" alt="" width="28" height="28"> bDownloader</p>
+    <div>
+      <p>bDownloader is not connected with, or approved by, JDownloader, Real-Debrid, TorBox or Premiumize. These names belong to their owners, and we use them only to say what the app works with.</p>
+      <p>The font is Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/gamesbrainiac/bDownloader">Source code</a></li>
+      <li><a href="https://github.com/gamesbrainiac/bDownloader/issues">Report a problem</a></li>
+      <li><a href="https://github.com/gamesbrainiac/bDownloader/blob/main/LICENSE">MIT licence</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

@@ -18,14 +18,15 @@ To work without Docker, install the versions named in [openspec/config.yaml](ope
 | `scripts/verify` | The same with your own tools |
 | `scripts/verify --list` | Names the checks |
 | `scripts/privacy-test` | Runs programs in containers with no route out and records what they try to send. Runs on your machine, not in the image. |
+| `scripts/website-test` | The website's scenarios in a real browser, in a pinned image. Needs npm. |
 
 The hooks run them for you. A commit checks secrets, formatting, lint (if `blood` is installed) and the
 message, which is a [Conventional Commit](https://www.conventionalcommits.org/). A push runs
-`scripts/verify --docker` and `scripts/privacy-test` at the same time, and both must pass. They check
+`scripts/verify --docker`, `scripts/privacy-test` and `scripts/website-test` at the same time, and all must pass. They check
 your working tree, including changes you have not committed.
 
 CI runs `scripts/verify --docker` once for a pull request to `main`, unless only documentation changed.
-It does not run the privacy test.
+It does not run the privacy test. A change to `site/` on `main` is tested in the browser and then published.
 
 The privacy test only covers stand-in programs until the app exists.
 
