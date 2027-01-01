@@ -26,7 +26,7 @@ fn chosen(file: [u8]) -> Result<Chosen, Refused> {
 fn refusal(file: [u8]) -> str {
     match chosen(file) {
         .Ok(_) => "added",
-        .Err(refused) => refused.words(),
+        .Err(refused) => refusal_words(refused),
     }
 }
 

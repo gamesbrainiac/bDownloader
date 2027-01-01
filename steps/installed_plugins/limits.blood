@@ -291,7 +291,7 @@ pub fn file_changed_and_start(mut w: World) needs { std.sys.Fs } fails { haemo.M
     std.sys.Fs.write(path, plugin_file(["videos.test", "tracker.test"], "1.0"))?
     let started = bd.pluginstore.load(STATE, w.built_in)?
     w.plugins = started.plugins.clone()
-    w.notices = [notice.words() for notice in started.notices]
+    w.notices = [bd.pluginstore.notice_words(notice) for notice in started.notices]
 }
 
 /// @then the plugin is not run, and the user is told that its file has changed

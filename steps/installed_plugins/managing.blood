@@ -13,8 +13,8 @@ pub fn chooses_an_update(mut w: World, host: str) {
 }
 
 /// @then `{word}` is shown as new, and the old version is used until the user agrees
-pub fn new_host_is_shown(mut w: World, host: str) needs { std.sys.Fs } fails { haemo.Mismatch } {
-    let update = haemo.some("an update", w.plugins.update(w.shown()?))?
+pub fn new_host_is_shown(mut w: World, host: str) fails { haemo.Mismatch } {
+    let update = haemo.some("an update", w.plugins.update_from(w.shown()?))?
     haemo.equal("the version that it replaces", update.from, "1.0")?
     haemo.equal("the hosts that are shown as new", update.new_hosts, [host.clone()])?
     // The user has not agreed yet.
@@ -37,7 +37,7 @@ pub fn adds_for_the_same_host(mut w: World, host: str) needs { std.sys.Fs } fail
 fn handler_after_choosing(w: World, id: str) -> str needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
     let plugins = w.plugins.clone()
     let question = haemo.some("a question", plugins.questions(w.built_in).get_cloned(0))?
-    plugins.answer(question, id)?
+    plugins.choose_between(question, id)?
     haemo.equal("questions after the answer", plugins.questions(w.built_in).len(), 0)?
     handler_of(plugins, w.built_in, "https://fakehost.test/f/1")
 }
@@ -98,7 +98,7 @@ pub fn removes_the_plugin(
     let vault = haemo.some("the credentials", w.vault.clone())?
     let gate = bd.consent.Gate.new()
     let id = w.installed()?.manifest.id.clone()
-    w.plugins.remove(id, mut w.accounts, mut vault, mut gate)?
+    w.plugins.uninstall(id, mut w.accounts, mut vault, mut gate)?
     w.vault = .Some(vault)
 }
 

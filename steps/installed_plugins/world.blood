@@ -39,7 +39,7 @@ fn World.shown(w: World) -> bd.pluginstore.Chosen fails { haemo.Mismatch } {
     haemo.equal("chosen files", w.answers.len(), 1)?
     match w.answers[0].1 {
         .Ok(chosen) => chosen.clone(),
-        .Err(refused) => fail haemo.Mismatch { what: "the chosen file", want: "its details", got: refused.words() },
+        .Err(refused) => fail haemo.Mismatch { what: "the chosen file", want: "its details", got: bd.pluginstore.refusal_words(refused) },
     }
 }
 

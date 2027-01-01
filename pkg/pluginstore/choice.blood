@@ -71,7 +71,7 @@ fn common_host(one: bd.plugin.Manifest, other: bd.plugin.Manifest) -> Option<str
 }
 
 /// Keeps the user's answer, until one of the two plugins goes away. `use` is the id of one of them.
-pub fn Plugins.answer(mut plugins: Plugins, question: Question, use: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+pub fn Plugins.choose_between(mut plugins: Plugins, question: Question, use: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
     let (first, second) = (question.first.id.clone(), question.second.id.clone())
     let choices = [known.clone() for known in plugins.choices if !(known.first == first && known.second == second)]
     choices.push(Choice { first, second, use: use.clone() })

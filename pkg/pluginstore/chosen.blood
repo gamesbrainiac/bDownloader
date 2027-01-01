@@ -26,7 +26,7 @@ pub enum Refused {
 }
 
 /// The words that the user sees.
-pub fn Refused.words(refused: Refused) -> str {
+pub fn refusal_words(refused: Refused) -> str {
     match refused {
         .NotAPlugin { .. } => "not a bDownloader plugin",
         .AsksForAccess { .. } => "asks for access that plugins do not get",
