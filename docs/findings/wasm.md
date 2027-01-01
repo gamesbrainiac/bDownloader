@@ -130,6 +130,9 @@ AddressSanitizer and UBSan reported nothing. That is a short test, not a fuzzing
    (`WASM_DISABLE_HW_BOUND_CHECK`), since Blood has its own.
 7. Keep the 5 seconds and the worker. The limit of steps only makes a loop end sooner.
 
+**The engine is the only barrier for now.** A memory error in it would run code in the worker, as the user, with all
+that the user may do. Taking that away from the worker is proposed in the design of phase 8 and is not written.
+
 ## The SDK as a package from Git
 
 At the trial, an author's package with `Dep { name: "bd.plugin", source: .Git { url, rev, path: "pkg/plugin" }, caps: [] }` locked, passed
