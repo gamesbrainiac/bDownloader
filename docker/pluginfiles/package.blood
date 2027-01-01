@@ -3,8 +3,13 @@ Package {
     entry: "files_check.main"
     src: "src"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    ffi: Ffi { symbols: ["bd_attempt"], common: Link { c_sources: ["attempt.c"] } }
     deps: [
+        Dep { name: "bd.accounts", caps: [] }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
         Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.pluginhost", caps: [] }
         Dep { name: "bd.pluginstore", caps: [] }
         Dep { name: "bd.store", caps: [] }
         Dep { name: "bd.wasm", caps: [], allow_ffi: true }

@@ -39,6 +39,8 @@ only; macOS and Linux arm64 were not tried. Each page says how to run it again a
 - Plugin files must be built without SIMD. WAMR's memory limit does not cover what a module declares, so check that.
 - A package from Git may not hold functions that need access, or an author's `blood check` refuses it.
   So `bd.plugin` and `bd.consent` have none; `bd.worker` and `bd.store` do.
+- Before the worker opens a plugin file, it gives up its rights: on Linux it can then only compute and answer. macOS is
+  written and not tried. On Windows plugin files do not run yet.
 
 ## Windows ([full](findings/windows.md))
 - Seen in one run on a GitHub runner: windows, TLS 1.3, files, locks and worker processes work, and so do the

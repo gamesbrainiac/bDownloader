@@ -1996,15 +1996,19 @@ Log:
 - 2027-01-01T15:49:30Z sonnet-19: done
 
 ### P8PS-304 Write the tutorial and the guide in `docs/plugins/`, with code from tested…
-status: ready
+status: done
 depends: P8PS-301, P8PS-203
 group: phase-8-plugin-sdk
+updated: 2027-01-01T19:09:08Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#3.4
 
 Write the tutorial and the guide in `docs/plugins/`, with code from tested packages. Cover "Examples work"
 
 verify: that scenario passes, and an agent that sees only the SDK and these pages writes a working plugin for a made-up host
+
+Log:
+- 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-305 Run the tutorial in a container, and put the pages on the website
 status: ready
@@ -2018,15 +2022,19 @@ Run the tutorial in a container, and put the pages on the website. Cover "Tutori
 verify: that scenario passes, and the website's own scenarios still do
 
 ### P8PS-306 Keep a built plugin of the first SDK as a test file
-status: ready
+status: done
 depends: P8PS-301, P8PS-203
 group: phase-8-plugin-sdk
+updated: 2027-01-01T19:09:08Z
 x-model: haiku
 x-openspec: phase-8-plugin-sdk#3.6
 
 Keep a built plugin of the first SDK as a test file. Cover "Plugin of an earlier SDK"
 
 verify: that scenario passes, and a check fails if the file changes
+
+Log:
+- 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-401 Write the plugins view: add, agree, update, turn off, remove
 status: ready
@@ -2066,13 +2074,17 @@ Write `apps/bdownloader`: all real layers in `main`, and the engine behind the w
 verify: the app downloads one file in the container, and a closed window leaves no process
 
 ### P8PS-204 Take from the worker what it does not need before it loads a plugin file…
-status: ready
+status: done
 depends: P8PS-201
 group: phase-8-plugin-sdk
+updated: 2027-01-01T19:09:08Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#2.4
 
 Take from the worker what it does not need before it loads a plugin file, after a trial of what Linux, macOS and Windows allow
 
 verify: a worker that tries to open a file, connect or start a process is stopped, on each platform where that is possible, and `docs/findings/wasm.md` says where it is not
+
+Log:
+- 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
 

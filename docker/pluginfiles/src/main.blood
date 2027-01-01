@@ -1,6 +1,6 @@
 /// Adds and runs real plugin files, good and hostile, in real worker processes. docker/pluginfiles/run builds the
-/// files and starts it: `files_check PROGRAM FOLDER`, where PROGRAM is this program. With the argument `plugin-file`
-/// it is a worker process, as the app will be.
+/// files and starts it: `files_check PROGRAM FOLDER`, where PROGRAM is this program. `files_check PROGRAM kept FILE`
+/// only uses that plugin file for a link. `files_check attempt NAME [FILE]` is for `attempts`. With the argument `plugin-file` it is a worker process, as the app will be.
 namespace files_check
 
 const STATE: str = "/tmp/state"
@@ -22,16 +22,24 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, bd.store.Newer } {
             provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { bd.worker.serve_file()? } }
             return 0
         }
+        if args[0] == "attempt" {
+            provide { bd.wasm.Sys, Attempts } { provide { bd.wasm.Engine } { attempt(args)? } }
+            return 0
+        }
         let worker = bd.worker.WorkerCommand { program: args[0].clone(), args: ["plugin-file"], memory: MEMORY }
         let installed = std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(bd.pluginstore.Plugins.new(STATE))
         defer std.sync.Shared.release_mutex(move installed)
         let r = Report { failed: 0 }
         provide { std.tasks.PoolTasks, bd.worker.Programs.Live, bd.worker.Pace.Live, NoBuiltIn, bd.pluginstore.Files(installed) } {
             provide { bd.worker.DescribeInWorkers(worker), bd.worker.FilesInWorkers(worker) } {
-                let files = Folder { path: args[1].clone() }
-                adding(mut r, files)
-                running(mut r, files, installed)?
-                sample(mut r, files, installed)?
+                if args[1] == "kept" {
+                    kept(mut r, std.sys.Fs.read(args[2])?, installed)?
+                } else {
+                    let files = Folder { path: args[1].clone() }
+                    adding(mut r, files)
+                    running(mut r, files, installed)?
+                    sample(mut r, files, installed)?
+                }
             }
         }
         std.sys.Stdio.write_out("${r.failed} failed\n")?
@@ -161,4 +169,75 @@ fn sample(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mute
     let signing = bd.plugin.Job { task: .SignIn, account: "installed:sample/1", secrets }
     let signed: Option<bd.plugin.Played> = try bd.plugin.play_with(found, signing, login) { call => bd.plugin.Steps.step(found.id, call) }
     r.check("it signs in and never gets the password", signed is .Some(p) && p.outcome is .Account { .. }, "it does not")
+}
+
+/// Uses a plugin file that an earlier SDK built, as the app does for a link that the user added. The file is the sample
+/// plugin, and only its site is simulated.
+fn kept(mut r: Report, file: Vec<u8>, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, bd.plugin.Steps, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, bd.store.Newer } {
+    let chosen = bd.pluginstore.choose(file) catch {
+        refused => {
+            r.check("the app takes the file", false, bd.pluginstore.refusal_words(refused))
+            return
+        }
+    }
+    std.sync.Shared.with_mutex(installed) { mut all => all.install(chosen)? }
+    r.check("the app takes the file", true, "")
+    let link = "https://sample.test/f/1"
+    let taking = std.sync.Shared.with_mutex(installed) { mut all => all.handler([], link) }
+    let .Some(manifest) = taking else {
+        r.check("the plugin gets the link", false, "nobody does")
+        return
+    }
+    let known = bd.consent.Gate.new()
+    std.sync.Shared.with_mutex(installed) { mut all => all.admit(mut known, bd.accounts.List.new()) }
+    known.add_link(1, link)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(known)
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let content: Vec<u8> = [(i % 251).to_u8() for i in 0..100_000]
+    provide { bd.engine.Transfer.Fake } {
+        bd.engine.Transfer.FakeControl.serve(link, .{ bytes: std.bytes.of_str("wait=30") })
+        bd.engine.Transfer.FakeControl.serve("$link/captcha.png", .{ bytes: std.bytes.of_str("picture") })
+        let to = bd.consent.Header { name: "Location", value: "https://cdn.test/a" }
+        bd.engine.Transfer.FakeControl.plan("$link/free", .Answer { head: .{ status: 302, headers: [to] } })
+        bd.engine.Transfer.FakeControl.serve("https://cdn.test/a", .{ bytes: content.clone() })
+
+        let session = bd.pluginhost.Session.new(manifest, bd.plugin.Job { task: .Download { url: link }, link: 1 })
+        let first = session.go(.Started, gate, cookies)
+        r.check("the plugin says how long to wait", first is .Wait { seconds, .. } && seconds == 30, "another answer")
+        let second = session.go(.TimeOver, gate, cookies)
+        r.check("it shows the captcha", second is .Captcha { picture, .. } && picture == std.bytes.of_str("picture"), "another answer")
+        let got: Vec<u8> = []
+        if session.go(.Typed { text: "cat" }, gate, cookies) is .Done { outcome } {
+            if outcome is .Ready { download } {
+                let request: Option<bd.engine.Transfer.Request> = try session.file_request(download, gate, cookies)
+                if request is .Some(asked) { got = received(asked) ?? [] }
+            }
+        }
+        r.check("the file is downloaded", got == content, "${got.len()} bytes")
+    }
+}
+
+fn received(request: bd.engine.Transfer.Request) -> Vec<u8> needs { bd.engine.Transfer } fails { bd.engine.Transfer.Error } {
+    let (_, body) = bd.engine.Transfer.open(request)?
+    defer bd.engine.Transfer.close(move body)
+    let all: Vec<u8> = []
+    while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) { all.push_bytes(part) }
+    all
+}
+
+extern service Attempts {
+    fn attempt(name: [u8]) -> i32 = "bd_attempt"
+}
+
+/// Opens the plugin file, if there is one, and then tries what an attacker would.
+fn attempt(args: Vec<str>) needs { bd.worker.FileEngine, Attempts, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() > 2 {
+        let opened = bd.worker.FileEngine.open(std.sys.Fs.read(args[2])?)
+        std.sys.Stdio.write_out(if opened is .Plugin { .. } { "open\n" } else { "not a plugin\n" })?
+    }
+    let did = Attempts.attempt(std.bytes.of_str(args[1]))
+    std.sys.Stdio.write_out(if did == 1 { "yes\n" } else { "no\n" })?
 }

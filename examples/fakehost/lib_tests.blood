@@ -1,0 +1,82 @@
+/// Tests with written answers of the site, so they need no network. A request that has no written answer, or
+/// another request than the next one written, fails the test and is shown.
+namespace fakehost
+
+const LINK: str = "https://fakehost.test/f/1"
+
+const FILE_PAGE: str = """
+    <h1 class="name">file-1.bin</h1>
+    <span class="size">100000</span>
+    <a class="free" href="/f/1/free">Free download</a>
+    """
+
+const TICKET_PAGE: str = """
+    <span class="wait">30</span>
+    <form action="/f/1/get" method="post">
+    <input type="hidden" name="ticket" value="t1">
+    <div class="captcha"><img src="/captcha/1.png"><input name="answer"></div>
+    </form>
+    """
+
+const WRONG_PAGE: str = """
+    <p class="captcha-wrong">Wrong answer.</p>
+    <span class="wait">0</span>
+    <form action="/f/1/get" method="post">
+    <input type="hidden" name="ticket" value="t1">
+    <div class="captcha"><img src="/captcha/2.png"><input name="answer"></div>
+    </form>
+    """
+
+const DONE_PAGE: str = """
+    <a class="download" href="/dl/k7/100000/file-1.bin">Download</a>
+    """
+
+/// Runs the plugin for `LINK`, while the site gives these answers and the user does this with each captcha.
+fn run(replies: Vec<bd.plugin.Scripted>, user: Vec<bd.plugin.UserDoes>) -> bd.plugin.Played
+    needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    let plugin = bd.plugin.Plugin { manifest: MANIFEST, step }
+    let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
+    bd.plugin.test_play(plugin, move job, bd.plugin.Script { replies: replies.clone(), user: user.clone() })?
+}
+
+test "a free download" {
+    let played = run(
+        [
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("GET $LINK/free", 200, TICKET_PAGE),
+            bd.plugin.reply("GET https://fakehost.test/captcha/1.png", 200, "a picture"),
+            bd.plugin.reply("POST $LINK/get", 200, DONE_PAGE),
+        ],
+        [.Types { text: "4711" }],
+    )?
+    assert played.shown == ["wait 30", "captcha text"]
+    assert played.sent[3].body == "ticket=t1&answer=4711"
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://fakehost.test/dl/k7/100000/file-1.bin"
+}
+
+test "a wrong answer brings another captcha" {
+    let played = run(
+        [
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("GET $LINK/free", 200, TICKET_PAGE),
+            bd.plugin.reply("GET https://fakehost.test/captcha/1.png", 200, "a picture"),
+            bd.plugin.reply("POST $LINK/get", 200, WRONG_PAGE),
+            bd.plugin.reply("GET https://fakehost.test/captcha/2.png", 200, "a picture"),
+            bd.plugin.reply("POST $LINK/get", 200, DONE_PAGE),
+        ],
+        [.Types { text: "1111" }, .Types { text: "4711" }],
+    )?
+    assert played.shown == ["wait 30", "captcha text", "captcha text"]
+    assert played.outcome is .Ready { .. }
+}
+
+test "a file that does not exist" {
+    let played = run([bd.plugin.reply("GET $LINK", 404, "")], [])?
+    assert played.outcome == .Failed { reason: .Gone }
+}
+
+test "a page that has changed" {
+    let played = run([bd.plugin.reply("GET $LINK", 200, "<h1>Our new design</h1>")], [])?
+    assert played.outcome == .Failed { reason: .OutOfDate { missing: "the free download" } }
+}

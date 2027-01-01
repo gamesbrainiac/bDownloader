@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The container test of installed plugins: adds and runs plugin files in the engine that we ship, in real worker
-# processes. Most of the files are hostile (hostile.c). Needs Docker, Git, and Blood on PATH.
+# processes. Most of the files are hostile (hostile.c). `attempts` then tries what a file could do that broke out of the
+# engine. Needs Docker, Git, and Blood on PATH.
 #
 #   docker/pluginfiles/run
 #
@@ -16,35 +17,8 @@ trap 'rm -rf "$work"' EXIT
 
 docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
 
-# A workspace of its own, because only the app may link native code.
-mkdir -p "$work/pkg" "$work/files" "$work/sample" "$work/file"
-for name in accounts consent engine model plugin pluginstore secrets store wasm worker; do cp -r "$root/pkg/$name" "$work/pkg/"; done
-"$root/packaging/wamr/add" "$work/pkg/wasm" || exit 2
-cp -r "$here" "$work/check"
-[ ! -f "$here/package.lock" ] || cp "$here/package.lock" "$work/"
-# The sample plugin becomes a package of its own, and another one makes a file of it.
-mv "$work/pkg/plugin/sample_tests.blood" "$work/sample/lib.blood"
-find "$work/pkg" -name '*_tests.blood' -delete
-echo 'Package { name: "bd.plugin.sample", caps: [], deps: [Dep { name: "bd.plugin", caps: [] }] }' >"$work/sample/package.blood"
-cat >"$work/file/package.blood" <<'BLOOD'
-Package {
-    name: "sample_file"
-    caps: []
-    ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }
-    deps: [Dep { name: "bd.plugin", caps: [] }, Dep { name: "bd.plugin.sample", caps: [] }]
-}
-BLOOD
-cat >"$work/file/lib.blood" <<'BLOOD'
-namespace sample_file
-@export("bd_sdk")
-pub fn sdk() -> u32 { bd.plugin.file_sdk() }
-@export("bd_manifest")
-pub fn manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(bd.plugin.sample.MANIFEST, "1.0", "Ann", mut out) }
-@export("bd_step")
-pub fn step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(bd.plugin.sample.step, call, mut out) }
-BLOOD
-toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
-echo "Workspace { toolchain: \"$toolchain\", members: [\"check\", \"file\", \"pkg/*\", \"sample\"] }" >"$work/workspace.blood"
+"$here/workspace" "$work" || exit 2
+mkdir "$work/files"
 cat >"$work/build" <<'SH'
 set -eu
 BLOOD_CPU=-mno-simd128 blood build sample_file --target wasm32-unknown-unknown --emit cdylib --opt s -o files/sample.wasm
@@ -75,6 +49,7 @@ fi
 
 status=0
 inside timeout 120 /work/files_check /work/files_check /work/files >"$work/out.txt" 2>&1 || status=1
+inside /work/check/attempts /work/files_check /work/files/sample.wasm >>"$work/out.txt" 2>&1 || status=1
 grep -qx '0 failed' "$work/out.txt" || status=1
 cat "$work/out.txt"
 if [ "$status" = 0 ]; then echo "plugin file test: passed"; else echo "plugin file test: FAILED"; fi

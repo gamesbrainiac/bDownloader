@@ -1,8 +1,9 @@
 /// The engine that runs plugin files. It is an interpreter, and has nothing for a module to import: no files, no
 /// network, no clock and no environment.
 ///
-/// It only belongs into a worker process, as the layer of [[bd.worker.serve_file]]: the engine itself is the only thing
-/// between a hostile file and its process, and nothing in here ends an endless loop.
+/// It only belongs into a worker process, as the layer of [[bd.worker.serve_file]]. Opening a file first takes all rights
+/// from the whole process, for good: afterwards it can compute, read its standard input, write its standard output and
+/// end. Nothing in here ends an endless loop.
 ///
 ///     provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { bd.worker.serve_file()? } }
 namespace bd.wasm

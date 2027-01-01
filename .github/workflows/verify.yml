@@ -5,7 +5,10 @@ on:
     branches: [main]
     # Only the documentation. Specs, tasks and the board are Markdown too, and verify checks them.
     paths-ignore:
-      - 'docs/**'
+      # Not docs/plugins: its code is tested.
+      - 'docs/findings/**'
+      - 'docs/protocols/**'
+      - 'docs/*.md'
       - 'README.md'
       - 'CONTRIBUTING.md'
 
