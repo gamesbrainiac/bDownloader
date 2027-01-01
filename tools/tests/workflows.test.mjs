@@ -145,9 +145,10 @@ test('pages.yml has only the rights it needs, one run at a time and a timeout', 
   failing('pages.yml', edit(yml, 'path: site\n', 'path: .\n'), /path: site/);
 });
 
-for (const [name, runner] of [
-  ['windows-trial.yml', 'windows-2025'],
-  ['macos-trial.yml', 'macos-15'],
+for (const [name, runner, minutes, days] of [
+  ['windows-trial.yml', 'windows-2025', 60, 5],
+  ['macos-trial.yml', 'macos-15', 60, 5],
+  ['benchmark.yml', 'ubuntu-24.04', 350, 14],
 ]) {
   test(`${name} runs only by hand, reads only, and has a limit`, () => {
     const yml = read(name);
@@ -160,21 +161,21 @@ for (const [name, runner] of [
     failing(name, edit(yml, 'contents: read', 'contents: read\n  actions: write'), /contents: read/);
     failing(name, edit(yml, '    runs-on:', '    permissions: write-all\n    runs-on:'), /own permissions/);
     failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, ''), /time limit/);
-    failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, '    timeout-minutes: 61\n'), /time limit/);
+    failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, `    timeout-minutes: ${minutes + 1}\n`), /time limit/);
     failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, '    timeout-minutes: ${{ 600 }}\n'), /time limit/);
     failing(name, edit(yml, `runs-on: ${runner}`, `runs-on: ${runner}-8core`), /must run on/);
     failing(name, edit(yml, 'jobs:\n', `jobs:\n  more:\n    runs-on: ${runner}\n    timeout-minutes: 5\n`), /one job/);
     failing(name, edit(yml, '    runs-on:', '    strategy:\n      matrix:\n        n: [1, 2]\n    runs-on:'), /matrix/);
   });
 
-  test(`${name} has no secrets, pinned actions, and artifacts for at most 5 days`, () => {
+  test(`${name} has no secrets, pinned actions, and artifacts for at most ${days} days`, () => {
     const yml = read(name);
     for (const secret of ['secrets.TYPESAFE_API_KEY', "secrets['KEY']", 'github.token', "github['token']", 'toJSON(github)']) {
       failing(name, `${yml}        env:\n          K: \${{ ${secret} }}\n`, /secret/);
     }
     failing(name, edit(yml, 'persist-credentials: false', 'persist-credentials: true'), /persist-credentials/);
     failing(name, yml.replace(/^ +retention-days:.*\n/m, ''), /retention-days/);
-    failing(name, yml.replace(/retention-days:.*/, 'retention-days: 6'), /retention-days/);
+    failing(name, yml.replace(/retention-days:.*/, `retention-days: ${days + 1}`), /retention-days/);
     failing(name, yml.replace(/actions\/checkout@\S+/, 'actions/checkout@v7'), /Pinned actions/);
     failing(name, `${yml}      - run: gh release create v1\n`, /publish/);
     const others = [verifyYml, macosYml, read('installers.yml'), read('pages.yml')];

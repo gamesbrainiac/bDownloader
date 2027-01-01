@@ -5,6 +5,8 @@
 ///                                     `user|page URL`
 ///   headless run STATE CA SPEED       downloads until nothing is left to do, and then prints the list. SPEED is
 ///                                     the limit in bytes per second
+///   headless hold STATE CA            opens the saved list, and stays until it is killed: for bench/, which measures
+///                                     what the program needs while nothing happens
 ///   headless links STATE CA WATCH DOWNLOADS PASTED SECONDS [keep]
 ///                                     takes links for SECONDS: the text of the file PASTED, the job files in the
 ///                                     folder WATCH and what pages send to Click'n'Load. Then the user starts what
@@ -84,6 +86,16 @@ fn print_list() needs { bd.runner.Runner, std.sys.Stdio } fails { std.sys.IoErro
     if now.problem is .Some(_) { std.sys.Stdio.write_out("the list was not saved\n")? }
 }
 
+/// Stays open with the saved list, as the app does.
+fn hold() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let work = fork { bd.runner.run() }
+        loop { std.tasks.sleep(std.time.millis(3_600_000)) catch { std.tasks.Cancelled {} => break } }
+        bd.runner.Runner.close()
+        work.join_ok()
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
     provide { std.sys.Host, std.tasks.PoolTasks, bd.curl.Sys } {
         let args = std.os.args()
@@ -116,6 +128,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
                                 provide { bd.runner.Runner.Live(state, settings, bd.consent.Gate.new(), loaded.list) } {
                                     match args[0] {
                                         "run" => download_all()?,
+                                        "hold" => hold(),
                                         "links" => {
                                             let keep = args.len() > 7 && args[7] == "keep"
                                             take_links(args[3], args[4], args[5], std.num.parse_u64(args[6]) ?? 0, keep)?

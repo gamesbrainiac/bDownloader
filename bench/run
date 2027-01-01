@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The benchmark of bDownloader and JDownloader: builds the one, installs the other, and runs every case in turn.
+# README.md says what is measured, and where it could be unfair.
+#
+#   bench/run OUT [options of bench.mjs, such as --rounds 3, --minutes 60 or --quick]
+#
+# OUT gets results.jsonl, a line for each result, and report.md.
+#
+# BENCH_JD    an installed JDownloader to use. `standin` takes a small program of ours instead, for trying the benchmark;
+#             then OUT says nothing about JDownloader
+# BENCH_WORK  where the apps and their downloads are (default: a new folder in TMPDIR). It needs 15 GB
+# IMAGE       the development image (default bdownloader-dev, built if it is missing)
+#
+# Needs Linux with `netem`, Docker, Node.js 20, curl, 4 processors, `ip` and `tc`, and root or sudo for these two.
+#
+# Exit: 0 all was measured, 1 something was not, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+[ $# -ge 1 ] || { sed -n '2,/^set /s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" | sed '$d' >&2; exit 2; }
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+shift
+for tool in docker node curl tc ip nsenter taskset; do
+    command -v "$tool" >/dev/null || { echo "bench: $tool is not installed" >&2; exit 2; }
+done
+made=
+if [ -n "${BENCH_WORK:-}" ]; then
+    mkdir -p "$BENCH_WORK"
+    work=$(cd "$BENCH_WORK" && pwd)
+else
+    work=$(mktemp -d)
+    made=$work
+fi
+trap '[ -z "$made" ] || rm -rf "$made"' EXIT
+
+"$here/build" "$work/programs" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 2; }
+jd=${BENCH_JD:-}
+if [ -z "$jd" ]; then
+    jd=$work/installed
+    "$root/docker/jdownloader/install.sh" "$jd" || exit 2
+fi
+[ "$jd" = standin ] || jd=$(cd "$jd" && pwd)
+
+# Measuring must not take the processors of what is measured.
+taskset --cpu-list 2,3 node "$here/bench.mjs" --program "$work/programs/bdownloader" --fakehost "$work/programs/fakehost" \
+    --jd "$jd" --out "$out" --work "$work" "$@" && code=0 || code=$?
+[ "$code" = 2 ] || node "$here/report.mjs" "$out/results.jsonl" >"$out/report.md"
+exit "$code"
