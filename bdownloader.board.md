@@ -61,12 +61,11 @@ Log:
 - 2027-01-01T13:36:53Z sonnet-1: done
 
 ### P1F-103 Write `scripts/verify` with `--docker`
-status: doing
+status: done
 agent: sonnet-1
-lease: 2027-01-01T14:31:00Z
 depends: P1F-101, P1F-102
 group: phase-1-foundation
-updated: 2027-01-01T13:46:00Z
+updated: 2027-01-01T13:50:19Z
 x-model: sonnet
 x-openspec: phase-1-foundation#1.3
 
@@ -77,6 +76,7 @@ verify: those tests pass and `scripts/verify --docker` exits 0
 Log:
 - 2027-01-01T13:39:44Z sonnet-1: claimed
 - 2027-01-01T13:46:00Z sonnet-1: heartbeat
+- 2027-01-01T13:50:19Z sonnet-1: done
 
 ### P1F-201 Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local…
 status: done
@@ -115,12 +115,11 @@ Log:
 - 2027-01-01T13:46:23Z opus-2: done
 
 ### P1F-203 Spike the native UI in Docker: what Linux needs, whether a window opens under…
-status: doing
+status: done
 agent: opus-3
-lease: 2027-01-01T14:29:20Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:44:20Z
+updated: 2027-01-01T13:48:04Z
 x-model: opus
 x-openspec: phase-1-foundation#2.3
 
@@ -132,6 +131,9 @@ Log:
 - 2027-01-01T13:35:04Z opus-3: claimed
 - 2027-01-01T13:42:20Z opus-3: heartbeat
 - 2027-01-01T13:44:20Z opus-3: heartbeat
+- 2027-01-01T13:47:52Z opus-3: heartbeat
+- 2027-01-01T13:48:04Z opus-3: Window opens on X11 and Wayland in Docker, 5 headless tests pass. See docs/findings/ui.md. Owner decision: title bar on Wayland.
+- 2027-01-01T13:48:04Z opus-3: done
 
 ### P1F-204 Spike plugin isolation: show that a `caps: []` package cannot reach files…
 status: done
@@ -249,10 +251,12 @@ Log:
 - 2027-01-01T13:35:42Z haiku-2: done
 
 ### P1F-401 Write `bd.consent`: consent records, versions of their text, and the request…
-status: ready
+status: doing
+agent: sonnet-6
+lease: 2027-01-01T14:34:04Z
 depends: P1F-101, P1F-301, P1F-303
 group: phase-1-foundation
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T13:49:04Z
 x-model: sonnet
 x-openspec: phase-1-foundation#4.1
 
@@ -262,6 +266,8 @@ verify: `haemo test --suite privacy` passes, and every step scores above 0.7
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T13:48:05Z sonnet-6: claimed
+- 2027-01-01T13:49:04Z sonnet-6: claimed
 
 ### P1F-402 Write log redaction and data deletion in `bd.consent`
 status: ready
@@ -275,10 +281,11 @@ Write log redaction and data deletion in `bd.consent`. Cover "Logs stay private"
 verify: `haemo test --suite privacy` passes
 
 ### P1F-403 Write the container test that runs a program in a network where a recorder…
-status: ready
+status: done
+agent: sonnet-7
 depends: P1F-102
 group: phase-1-foundation
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T13:49:12Z
 x-model: sonnet
 x-openspec: phase-1-foundation#4.3
 
@@ -288,6 +295,8 @@ verify: the test fails for a program that makes one request
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T13:48:06Z sonnet-7: claimed
+- 2027-01-01T13:49:12Z sonnet-7: done
 
 ### P1F-501 Add every check to `scripts/verify`, join the findings in `docs/findings.md`…
 status: ready
@@ -301,10 +310,11 @@ Add every check to `scripts/verify`, join the findings in `docs/findings.md`, an
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 ### P2E-101 Define links, packages, download states and their allowed changes in `pkg/model`
-status: ready
+status: done
+agent: sonnet-8
 depends: P1F-101
 group: phase-2-engine
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T13:48:58Z
 x-model: sonnet
 x-openspec: phase-2-engine#1.1
 
@@ -314,6 +324,8 @@ verify: unit tests cover each allowed change and refuse the others
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T13:48:26Z sonnet-8: claimed
+- 2027-01-01T13:48:58Z sonnet-8: done
 
 ### P2E-102 Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost`…
 status: done
@@ -517,14 +529,18 @@ verify: those scenarios pass
 
 ### P2E-601 Run engine, queue, backends and state together in a headless program for tests
 status: ready
-depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501
+depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501, P2E-503
 group: phase-2-engine
+updated: 2027-01-01T13:50:50Z
 x-model: opus
 x-openspec: phase-2-engine#6.1
 
 Run engine, queue, backends and state together in a headless program for tests
 
 verify: in the container, 50 downloads survive 20 random kills and every file is identical
+
+Log:
+- 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 
 ### P2E-602 Close the phase
 status: ready
@@ -553,10 +569,11 @@ Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and `watch-
 verify: `scripts/verify` exits 0
 
 ### P3LG-102 Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public…
-status: ready
+status: done
+agent: sonnet-9
 depends: P1F-101
 group: phase-3-link-grabber
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T13:48:46Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#1.2
 
@@ -566,6 +583,8 @@ verify: every scenario of both specs is backed by a source or marked for the own
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T13:48:13Z sonnet-9: claimed
+- 2027-01-01T13:48:46Z sonnet-9: done
 
 ### P3LG-201 Find, clean up and compare links
 status: ready
@@ -689,10 +708,11 @@ Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,
 verify: `scripts/verify` exits 0
 
 ### P4AP-102 Read the official API documentation of Real-Debrid, TorBox and Premiumize, and…
-status: ready
+status: done
+agent: sonnet-10
 depends: P1F-101
 group: phase-4-accounts-plugins
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T13:49:23Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#1.2
 
@@ -702,6 +722,9 @@ verify: every claim links to an official page, and open points are listed for th
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T13:48:00Z sonnet-10: claimed
+- 2027-01-01T13:49:15Z sonnet-10: heartbeat
+- 2027-01-01T13:49:23Z sonnet-10: done
 
 ### P4AP-103 Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin…
 status: ready
@@ -852,14 +875,18 @@ verify: it passes with recorded answers
 
 ### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
 status: ready
-depends: P4AP-401, P4AP-502, P4AP-503, P4AP-504
+depends: P4AP-401, P4AP-502, P4AP-503, P4AP-504, P4AP-505
 group: phase-4-accounts-plugins
+updated: 2027-01-01T13:50:50Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#6.1
 
 Review secrets, plugin limits and redirects for security, and fix what is found
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 
 ### P5EI-101 Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and…
 status: ready
@@ -1094,14 +1121,18 @@ verify: those scenarios pass
 
 ### P6DA-402 Run the whole app in the container, replace the stand-in in the privacy test…
 status: ready
-depends: P6DA-301, P6DA-302, P6DA-401
+depends: P6DA-301, P6DA-302, P6DA-303, P6DA-401
 group: phase-6-desktop-app
+updated: 2027-01-01T13:50:50Z
 x-model: opus
 x-openspec: phase-6-desktop-app#4.2
 
 Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view
 
 verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 
 ### P7R-101 Build libcurl from a pinned source with the smallest set of features, and…
 status: ready
@@ -1212,4 +1243,37 @@ x-openspec: phase-7-release#1.9
 Run the benchmark in full, check the numbers for unfair setups, and write `docs/benchmarks.md` with a chart for each case
 
 verify: a second full run gives medians within 10%, or the report says which do not
+
+### P2E-503 Define the settings in `bd.model` with first values and allowed ranges, and…
+status: ready
+depends: P2E-501
+group: phase-2-engine
+x-model: sonnet
+x-openspec: phase-2-engine#5.3
+
+Define the settings in `bd.model` with first values and allowed ranges, and save them in `bd.store`. Cover "Settings after a restart"
+
+verify: that scenario passes, and a unit test shows that clipboard watching, the watch folder and every consent are off at first
+
+### P4AP-505 Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md`…
+status: ready
+depends: P4AP-503
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#5.5
+
+Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission
+
+verify: a release build without that record has no TorBox plugin, and a test build has it
+
+### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
+status: ready
+depends: P1F-203
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#3.3
+
+Patch a pinned copy of Blood's `ui` so that the window has a title bar on Wayland desktops that draw none. Cover "Title bar"
+
+verify: those scenarios pass in a container on Weston, and the patch applies cleanly to the official source
 

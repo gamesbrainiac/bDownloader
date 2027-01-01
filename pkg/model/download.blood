@@ -1,0 +1,74 @@
+namespace bd.model
+
+/// One file in the download list, with all that has to be saved about it. The package that it
+/// is in lists its id.
+@derive(std.Json)
+pub struct Download {
+    pub id: DownloadId
+    pub link: Link
+    pub priority: Priority
+    /// Change it only through [[Download.apply]].
+    pub state: State
+    pub progress: Progress
+    /// The name chosen on disk, which may differ from the link's.
+    pub file_name: Option<str>
+    pub validator: Option<Validator>
+    /// Whether the server can continue a partial download, once it is known.
+    pub resumable: Option<bool>
+}
+
+/// A waiting download with nothing written.
+pub fn Download.new(id: DownloadId, move link: Link) -> Download {
+    Download {
+        id,
+        link,
+        priority: .Normal,
+        state: .{ phase: .Waiting, disabled: false },
+        progress: Progress.new(),
+        file_name: .None,
+        validator: .None,
+        resumable: .None,
+    }
+}
+
+/// Changes the state by [[next]], with what that means for the saved data. It refuses to
+/// finish a file of known size with bytes missing, and then changes nothing.
+/// `Reset` forgets the file name, so read it first to delete the partial file.
+pub fn Download.apply(mut d: Download, event: Event) fails { Refused } {
+    let before = d.state
+    let after = next(before, event)?
+    match event {
+        .Finish { .. } => {
+            if d.link.size is .Some(size) {
+                if !d.progress.is_complete(size) {
+                    fail Refused { state: before, event }
+                }
+            }
+        },
+        .Reset => {
+            d.progress = Progress.new()
+            d.file_name = .None
+            d.validator = .None
+            d.resumable = .None
+        },
+        .Start => {
+            if before.phase == (Phase.Failed { reason: .ChecksumFailed }) {
+                d.progress = Progress.new()
+            }
+        },
+        .Restart => {
+            d.progress.normalise()
+            if d.link.size is .Some(size) {
+                d.progress.truncate(size)
+            }
+        },
+        .Run
+        | .Pause { .. }
+        | .Block { .. }
+        | .Unblock
+        | .Fail { .. }
+        | .Disable
+        | .Enable => {},
+    }
+    d.state = after
+}

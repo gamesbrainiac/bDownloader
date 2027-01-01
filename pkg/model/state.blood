@@ -1,0 +1,237 @@
+namespace bd.model
+
+/// Why a download is paused. Only the user can make it go on.
+@derive(Copy, Eq, std.Json)
+pub enum PauseReason {
+    /// The user paused it.
+    User
+    /// The user stopped it.
+    Stopped
+    /// The user passed over it, for example at a captcha.
+    Skipped
+    DiskFull
+    /// The file on the server is no longer the one that was started.
+    FileChanged
+}
+
+/// The words that the user sees.
+pub fn PauseReason.words(r: PauseReason) -> str {
+    match r {
+        .User => "paused",
+        .Stopped => "stopped",
+        .Skipped => "skipped",
+        .DiskFull => "disk full",
+        .FileChanged => "file changed",
+    }
+}
+
+/// Why a download failed. Plugins add reasons here.
+@derive(Copy, Eq, std.Json)
+pub enum FailReason {
+    /// The server sent less than it promised.
+    Incomplete
+    NotFound
+    Certificate
+    Proxy
+    /// The server offers nothing newer than TLS 1.1.
+    NotSecure
+    ChecksumFailed
+    /// An HTTP status that was not a success.
+    Server { status: u64 }
+    /// The server could not be reached, or the connection was lost.
+    Connection
+    /// The file could not be written, for a reason other than a full disk.
+    CannotWrite
+}
+
+/// The words that the user sees.
+pub fn FailReason.words(r: FailReason) -> str {
+    match r {
+        .Incomplete => "incomplete",
+        .NotFound => "not found",
+        .Certificate => "certificate",
+        .Proxy => "proxy",
+        .NotSecure => "connection is not secure enough",
+        .ChecksumFailed => "checksum failed",
+        .Server { status } => "server error $status",
+        .Connection => "connection failed",
+        .CannotWrite => "cannot write the file",
+    }
+}
+
+/// What a download waits for before it can go on by itself.
+@derive(Copy, Eq, std.Json)
+pub enum Need {
+    Captcha
+    /// A wall-clock time, in milliseconds since 1970.
+    Time { until_ms: i64 }
+    Account
+}
+
+/// Where a download is in its life.
+@derive(Copy, Eq, std.Json)
+pub enum Phase {
+    /// In the queue.
+    Waiting
+    Running
+    Paused { reason: PauseReason }
+    WaitingFor { need: Need }
+    Finished {
+        /// Whether a checksum was compared and fitted.
+        checked: bool
+    }
+    Failed { reason: FailReason }
+}
+
+/// The phase, and whether the user has disabled the download. A disabled one is never running.
+@derive(Copy, Eq, std.Json)
+pub struct State {
+    pub phase: Phase
+    pub disabled: bool
+}
+
+/// Something that happens to a download.
+@derive(Copy, Eq)
+pub enum Event {
+    /// The queue gives it a place, or the user forces it.
+    Run
+    Pause { reason: PauseReason }
+    /// It cannot go on until it has `need`. Also replaces an earlier need.
+    Block { need: Need }
+    /// What it waited for is there.
+    Unblock
+    Finish { checked: bool }
+    Fail { reason: FailReason }
+    /// The user asks for a paused, failed or waiting-for download to queue again.
+    Start
+    /// The user starts over from nothing.
+    Reset
+    /// The app has started again and read this download from disk.
+    Restart
+    Disable
+    Enable
+}
+
+/// The event is not allowed in this state.
+@derive(Copy, Eq)
+pub struct Refused {
+    pub state: State
+    pub event: Event
+}
+
+/// The one table of allowed changes. It is total: every other pair is refused.
+pub fn next(state: State, event: Event) -> State fails { Refused } {
+    let no = Refused { state, event }
+    let phase: Phase = match event {
+        .Run => match state.phase {
+            .Waiting => {
+                if state.disabled {
+                    fail no
+                }
+                .Running
+            },
+            .Running | .Paused { .. } | .WaitingFor { .. } | .Finished { .. } | .Failed { .. } => {
+                fail no
+            },
+        },
+        .Pause { reason } => {
+            let by_user = match reason {
+                .User | .Stopped | .Skipped => true,
+                .DiskFull | .FileChanged => false,
+            }
+            match state.phase {
+                .Running => {
+                    if state.disabled {
+                        fail no
+                    }
+                    .Paused { reason }
+                },
+                .Waiting | .WaitingFor { .. } => {
+                    if !by_user {
+                        fail no
+                    }
+                    .Paused { reason }
+                },
+                .Paused { .. } | .Finished { .. } | .Failed { .. } => {
+                    fail no
+                },
+            }
+        },
+        .Block { need } => match state.phase {
+            .Waiting | .Running | .WaitingFor { .. } => {
+                if state.disabled {
+                    fail no
+                }
+                .WaitingFor { need }
+            },
+            .Paused { .. } | .Finished { .. } | .Failed { .. } => {
+                fail no
+            },
+        },
+        .Unblock => match state.phase {
+            .WaitingFor { .. } => .Waiting,
+            .Waiting | .Running | .Paused { .. } | .Finished { .. } | .Failed { .. } => {
+                fail no
+            },
+        },
+        .Finish { checked } => match state.phase {
+            .Running => {
+                if state.disabled {
+                    fail no
+                }
+                .Finished { checked }
+            },
+            .Waiting | .Paused { .. } | .WaitingFor { .. } | .Finished { .. } | .Failed { .. } => {
+                fail no
+            },
+        },
+        .Fail { reason } => match state.phase {
+            .Running => {
+                if state.disabled {
+                    fail no
+                }
+                .Failed { reason }
+            },
+            .WaitingFor { .. } => .Failed { reason },
+            .Waiting | .Paused { .. } | .Finished { .. } | .Failed { .. } => {
+                fail no
+            },
+        },
+        .Start => match state.phase {
+            .Paused { .. } | .WaitingFor { .. } | .Failed { .. } => .Waiting,
+            .Waiting | .Running | .Finished { .. } => {
+                fail no
+            },
+        },
+        .Reset => .Waiting,
+        .Restart | .Disable => stopped(state.phase),
+        // A disabled one that is somehow running (damaged state) does not stay running.
+        .Enable => if state.disabled { stopped(state.phase) } else { state.phase },
+    }
+    let disabled = match event {
+        .Disable => true,
+        .Enable => false,
+        .Run
+        | .Pause { .. }
+        | .Block { .. }
+        | .Unblock
+        | .Finish { .. }
+        | .Fail { .. }
+        | .Start
+        | .Reset
+        | .Restart => state.disabled,
+    }
+    State { phase, disabled }
+}
+
+/// The same phase, except that nothing is running.
+fn stopped(phase: Phase) -> Phase {
+    match phase {
+        .Running => .Waiting,
+        .Waiting => .Waiting,
+        .Paused { reason } => .Paused { reason },
+        .WaitingFor { need } => .WaitingFor { need },
+        .Finished { checked } => .Finished { checked },
+        .Failed { reason } => .Failed { reason },
+    }
+}

@@ -3,7 +3,7 @@
 ## 1. Base
 
 - [ ] 1.1 [model:haiku] [after:phase-2-engine#6.2] Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and `watch-folder`, each with an empty World; verify: `scripts/verify` exits 0
-- [ ] 1.2 [model:sonnet] [after:-] Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public descriptions only, with a source for each claim. Note what could not be confirmed; verify: every scenario of both specs is backed by a source or marked for the owner
+- [x] 1.2 [model:sonnet] [after:-] Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public descriptions only, with a source for each claim. Note what could not be confirmed; verify: every scenario of both specs is backed by a source or marked for the owner
 
 ## 2. Grabber
 

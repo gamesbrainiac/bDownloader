@@ -23,5 +23,10 @@ Reads `.crawljob` files in both forms, properties and JSON. A file is read after
 ## Clipboard
 Off by default, because a clipboard can hold passwords. When on, text is searched for links in memory and everything else is forgotten at once.
 
+## From the protocol notes
+- Click'n'Load also answers `OPTIONS`, `/crossdomain.xml` and `/flash/`, which pages may probe.
+- Browsers can ask the user before a public page reaches this device. We cannot change that, and a test page on `127.0.0.1` does not show it.
+- `autoConfirm` in a job only moves links to the download list. `autoStart` also starts them.
+
 ## Test layers
 All three are acceptance tests. Click'n'Load also has a container test with a real browser.

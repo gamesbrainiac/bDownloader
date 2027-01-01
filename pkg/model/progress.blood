@@ -1,0 +1,120 @@
+namespace bd.model
+
+/// The bytes from `start` up to, but without, `end`.
+@derive(Copy, Eq, std.Json)
+pub struct Range {
+    pub start: u64
+    pub end: u64
+}
+
+/// The bytes of a file that are safely written: sorted ranges that neither overlap nor touch.
+/// Ranges read from a damaged file may break this until [[Progress.normalise]] runs.
+@derive(std.Json)
+pub struct Progress {
+    priv ranges: Vec<Range>
+}
+
+/// Nothing written yet.
+pub fn Progress.new() -> Progress {
+    Progress { ranges: [] }
+}
+
+/// The written ranges, in order.
+pub fn Progress.ranges(p: Progress) -> Vec<Range> {
+    p.ranges.clone()
+}
+
+/// Records that the bytes from `start` to `end` are written. An empty or backward range does nothing.
+pub fn Progress.add(mut p: Progress, start: u64, end: u64) {
+    p.ranges.push(Range { start, end })
+    p.normalise()
+}
+
+/// Sorts and joins the ranges and drops empty ones.
+pub fn Progress.normalise(mut p: Progress) {
+    let sorted = p.ranges.clone()
+    sorted.sort_by() { a, b => a.start.cmp(b.start) }
+    let joined: Vec<Range> = []
+    let open = Range { start: 0, end: 0 }
+    for r in sorted {
+        if r.start >= r.end {
+            continue
+        }
+        if open.start == open.end {
+            open = r
+        } else if r.start <= open.end {
+            open.end = std.num.max(open.end, r.end)
+        } else {
+            joined.push(open)
+            open = r
+        }
+    }
+    if open.start < open.end {
+        joined.push(open)
+    }
+    p.ranges = joined
+}
+
+/// Whether the ranges are sorted, not empty, and separated from each other.
+pub fn Progress.is_valid(p: Progress) -> bool {
+    let after: Option<u64> = .None
+    for r in p.ranges {
+        if r.start >= r.end {
+            return false
+        }
+        if after is .Some(end) {
+            if r.start <= end {
+                return false
+            }
+        }
+        after = .Some(r.end)
+    }
+    true
+}
+
+/// How many bytes are written.
+pub fn Progress.total(p: Progress) -> u64 {
+    let clean = Progress { ranges: p.ranges.clone() }
+    clean.normalise()
+    let sum: u64 = 0
+    for r in clean.ranges {
+        sum += r.end - r.start
+    }
+    sum
+}
+
+/// The parts of a file of `size` bytes that are still missing, in order.
+pub fn Progress.gaps(p: Progress, size: u64) -> Vec<Range> {
+    let clean = Progress { ranges: p.ranges.clone() }
+    clean.normalise()
+    let gaps: Vec<Range> = []
+    let at: u64 = 0
+    for r in clean.ranges {
+        if at >= size {
+            break
+        }
+        if r.start > at {
+            gaps.push(Range { start: at, end: std.num.min(r.start, size) })
+        }
+        at = r.end
+    }
+    if at < size {
+        gaps.push(Range { start: at, end: size })
+    }
+    gaps
+}
+
+/// Whether all of a file of `size` bytes is written.
+pub fn Progress.is_complete(p: Progress, size: u64) -> bool {
+    p.gaps(size).is_empty()
+}
+
+/// Forgets every byte from `len` on, for a file that is shorter than its progress.
+pub fn Progress.truncate(mut p: Progress, len: u64) {
+    let kept: Vec<Range> = []
+    for r in p.ranges {
+        kept.push(Range { start: r.start, end: std.num.min(r.end, len) })
+    }
+    p.ranges = kept
+    p.normalise()
+}

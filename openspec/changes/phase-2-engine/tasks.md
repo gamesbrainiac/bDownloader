@@ -2,8 +2,8 @@
 
 ## 1. Base
 
-- [ ] 1.1 [model:sonnet] [after:phase-1-foundation#1.1] Define links, packages, download states and their allowed changes in `pkg/model`; verify: unit tests cover each allowed change and refuse the others
-- [ ] 1.2 [model:haiku] [after:phase-1-foundation#1.1] Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost` with their `caps`, and the suites `transfers`, `queue` and `saved-state` with an empty World each; verify: `scripts/verify` exits 0
+- [x] 1.1 [model:sonnet] [after:phase-1-foundation#1.1] Define links, packages, download states and their allowed changes in `pkg/model`; verify: unit tests cover each allowed change and refuse the others
+- [x] 1.2 [model:haiku] [after:phase-1-foundation#1.1] Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost` with their `caps`, and the suites `transfers`, `queue` and `saved-state` with an empty World each; verify: `scripts/verify` exits 0
 - [ ] 1.3 [model:sonnet] [after:1.2] Build the fake host: deterministic files, ranges, validators, and each fault from the design, with TLS 1.3, 1.2 and 1.1 ports and a compose file; verify: a curl script gets the expected answer for each fault
 - [ ] 1.4 [model:opus] [after:1.1,1.2] Define the `Transfer` service, its errors, and a scripted fake layer for tests, including the request reason from `bd.consent`; verify: a test streams, cancels and fails through the fake
 
@@ -32,8 +32,9 @@
 
 - [ ] 5.1 [model:sonnet] [after:1.1,1.2] Write versioned files with a previous copy. Cover "State survives a restart" and "Damaged state"; verify: those scenarios pass
 - [ ] 5.2 [model:sonnet] [after:5.1] Add the lock and hand-over to a running app. Cover "One app at a time"; verify: those scenarios pass
+- [ ] 5.3 [model:sonnet] [after:5.1] Define the settings in `bd.model` with first values and allowed ranges, and save them in `bd.store`. Cover "Settings after a restart"; verify: that scenario passes, and a unit test shows that clipboard watching, the watch folder and every consent are off at first
 
 ## 6. Gate
 
-- [ ] 6.1 [model:opus] [after:2.4,2.5,2.6,3.3,4.2,4.3,5.1] Run engine, queue, backends and state together in a headless program for tests; verify: in the container, 50 downloads survive 20 random kills and every file is identical
+- [ ] 6.1 [model:opus] [after:2.4,2.5,2.6,3.3,4.2,4.3,5.1,5.3] Run engine, queue, backends and state together in a headless program for tests; verify: in the container, 50 downloads survive 20 random kills and every file is identical
 - [ ] 6.2 [model:sonnet] [after:5.2,6.1,phase-1-foundation#5.1] Close the phase; verify: `scripts/verify --docker` exits 0 with trace strict for this change

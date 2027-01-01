@@ -1,6 +1,92 @@
 namespace bd.model
 
-/// Placeholder for the model package. Real items arrive with their tasks.
-pub fn placeholder() -> bool {
-    true
+/// Names one download for as long as it exists.
+@derive(Copy, Eq, Hash, std.Json)
+pub struct DownloadId {
+    pub n: u64
+}
+
+/// Names one package for as long as it exists.
+@derive(Copy, Eq, Hash, std.Json)
+pub struct PackageId {
+    pub n: u64
+}
+
+/// How a checksum was made.
+@derive(Copy, Eq, std.Json)
+pub enum Algorithm {
+    Md5
+    Sha1
+    Sha256
+}
+
+/// A checksum that the finished file has to match.
+@derive(std.Json)
+pub struct Checksum {
+    pub algorithm: Algorithm
+    /// The digest in hexadecimal.
+    pub hex: str
+}
+
+/// Where a link came from. Other ways in (watch folder, import) add variants.
+@derive(std.Json)
+pub enum Source {
+    /// Added or pasted by the user.
+    User
+    /// Sent by a web page, whose address the user is shown.
+    Page { address: str }
+}
+
+/// Something to download.
+@derive(std.Json)
+pub struct Link {
+    pub url: str
+    /// A suggested file name. It is not safe to use as a path.
+    pub name: Option<str> = .None
+    /// The length in bytes, once someone has said it.
+    pub size: Option<u64> = .None
+    pub checksum: Option<Checksum> = .None
+    pub source: Source
+}
+
+/// The host name of the link in lower case, or `.None` if the URL has none.
+pub fn Link.host(link: Link) -> Option<str> {
+    let url = std.url.parse(link.url) catch { std.Malformed { .. } => return .None }
+    if url.host.is_empty() { .None } else { .Some(url.host.clone()) }
+}
+
+/// Which downloads start first.
+@derive(Copy, Eq, std.Json)
+pub enum Priority {
+    Low
+    Normal
+    High
+}
+
+/// A place in this order: a higher rank starts first.
+pub fn Priority.rank(p: Priority) -> u8 {
+    match p {
+        .Low => 0,
+        .Normal => 1,
+        .High => 2,
+    }
+}
+
+/// What the server said about the file's version, to tell whether it changed.
+@derive(std.Json)
+pub enum Validator {
+    ETag(str)
+    LastModified(str)
+}
+
+/// A named group of downloads with one target folder.
+@derive(std.Json)
+pub struct Package {
+    pub id: PackageId
+    pub name: str
+    pub folder: str
+    /// For unpacking its archives.
+    pub password: Option<str>
+    /// The members, in the order of the list.
+    pub downloads: Vec<DownloadId>
 }

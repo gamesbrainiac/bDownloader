@@ -1,0 +1,106 @@
+namespace bd.model
+
+fn spans(p: Progress) -> str {
+    let parts: Vec<str> = []
+    for r in p.ranges() {
+        parts.push("${r.start}-${r.end}")
+    }
+    std.text.join(parts, ",")
+}
+
+test "ranges merge when they touch or overlap" {
+    let p = Progress.new()
+    p.add(10, 20)
+    p.add(30, 40)
+    assert spans(p) == "10-20,30-40"
+    p.add(20, 25)
+    assert spans(p) == "10-25,30-40"
+    p.add(0, 100)
+    assert spans(p) == "0-100"
+    assert p.total() == 100
+}
+
+test "empty and backward ranges are ignored" {
+    let p = Progress.new()
+    p.add(5, 5)
+    p.add(9, 2)
+    assert spans(p) == ""
+    assert p.total() == 0
+}
+
+test "gaps, completion and truncation" {
+    let p = Progress.new()
+    p.add(10, 20)
+    p.add(30, 40)
+    let gaps = p.gaps(50)
+    assert gaps.len() == 3
+    assert gaps[0] == Range { start: 0, end: 10 }
+    assert gaps[1] == Range { start: 20, end: 30 }
+    assert gaps[2] == Range { start: 40, end: 50 }
+    assert !p.is_complete(40)
+    p.truncate(35)
+    assert spans(p) == "10-20,30-35"
+    p.add(0, 35)
+    assert p.is_complete(35)
+    assert p.is_complete(0)
+    assert Progress.new().is_complete(0)
+}
+
+test "huge offsets do not trap" {
+    let p = Progress.new()
+    p.add(0, std.u64.MAX)
+    p.add(std.u64.MAX - 1, std.u64.MAX)
+    assert p.total() == std.u64.MAX
+    assert p.gaps(std.u64.MAX).is_empty()
+}
+
+test "damaged saved ranges are repaired" {
+    let p = std.json.decode<Progress>(
+        "{\"ranges\":[{\"start\":50,\"end\":60},{\"start\":0,\"end\":55},{\"start\":9,\"end\":3}]}",
+    )?
+    assert !p.is_valid()
+    assert p.total() == 60
+    p.normalise()
+    assert p.is_valid()
+    assert spans(p) == "0-60"
+}
+
+// Compared with one flag per byte over a small file.
+test "ranges never overlap and cover exactly what was written" (seed: u64, mut t: std.Tape) {
+    let p = Progress.new()
+    let written: Vec<bool> = Vec.filled(64, false)
+    for _ in 0..80 {
+        if t.pick(10) == 0 {
+            let len = t.uint_span(0, 64)
+            p.truncate(len)
+            for i in len..64 {
+                written[i] = false
+            }
+        } else {
+            let a = t.uint_span(0, 64)
+            let b = t.uint_span(0, 64)
+            p.add(a, b)
+            let i = a
+            while i < b {
+                written[i] = true
+                i += 1
+            }
+        }
+        assert p.is_valid()
+        let bytes: u64 = 0
+        for i in 0..64 {
+            if written[i] {
+                bytes += 1
+            }
+        }
+        assert p.total() == bytes
+        let missing: u64 = 0
+        for g in p.gaps(64) {
+            for i in g.start..g.end {
+                assert !written[i]
+                missing += 1
+            }
+        }
+        assert missing + bytes == 64
+    }
+}

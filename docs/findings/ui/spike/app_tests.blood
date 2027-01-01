@@ -1,0 +1,87 @@
+/// Headless checks: no window, no GPU, no fonts.
+namespace uispike
+
+pub const LINK: str = "https://example.test/a.bin"
+
+fn id_of(key: str) -> ui.Id { ui.key("root").child(key) }
+
+fn replay(mut w: ui.Scene<Msg>, mut s: State, move steps: Vec<ui.Input>) -> ui.FakeShell {
+    let sh = ui.FakeShell {}
+    let tape = ui.Tape { steps: move steps }
+    let _ = tape.run_with(mut w, mut s, mut sh, ui.OutlineText {}, draw) { mut s, move msg, move cmds =>
+        on(mut s, move msg, mut cmds)
+        move cmds
+    }
+    sh
+}
+
+test "a tape types a link and presses Add" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(256, 560.0, 480.0)
+    let field = id_of("top").child("link")
+    let add = id_of("top").child("add")
+    let sh = replay(mut w, mut s, [.Tick { now_ns: 1 }, .Focus { id: field }, .Commit { text: LINK }])
+    assert sh.presented >= 1
+    assert s.link == LINK
+    assert w.a11y.speak(field) == "Link, text field, https://example.test/a.bin"
+    assert w.a11y.speak(add) == "Add, button"
+    let _ = replay(mut w, mut s, [.Activate { id: add }, .Tick { now_ns: 2 }])
+    assert s.added.len() == 1 && s.added[0] == LINK && s.link == ""
+    assert w.a11y.speak(id_of("status")) == "0 of 100 MB, 1 added, text"
+}
+
+test "only visible rows are drawn, and a wheel turn moves them" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(256, 560.0, 480.0)
+    let _ = replay(mut w, mut s, [.Tick { now_ns: 1 }])
+    let list = id_of("files")
+    assert w.node_count() < 80
+    assert w.a11y.speak(list.index(0).child("name")) == "file-0.bin, text"
+    let _ = replay(mut w, mut s, [.Wheel { x: 200.0, y: 300.0, dy: 140000.0 }, .Tick { now_ns: 2 }])
+    assert s.offset == 140000.0
+    assert w.node_count() < 80
+    assert w.a11y.speak(list.index(5000).child("name")) == "file-5000.bin, text"
+    assert w.a11y.speak(list.index(0).child("name")) == ""
+    let _ = replay(mut w, mut s, [.Wheel { x: 200.0, y: 300.0, dy: 9000000.0 }, .Tick { now_ns: 3 }])
+    assert w.a11y.speak(list.index(9999).child("name")) == "file-9999.bin, text"
+}
+
+test "the progress bar is readable" {
+    let s = State { report: Report { done: 42 } }
+    let w = ui.Scene.open<Msg>(256, 560.0, 480.0)
+    let _ = replay(mut w, mut s, [.Tick { now_ns: 1 }])
+    assert w.a11y.speak(id_of("progress")) == "Progress, 42 of 100, image"
+    assert w.a11y.speak(id_of("status")) == "42 of 100 MB, 0 added, text"
+}
+
+test "the field cuts and pastes" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(256, 560.0, 480.0)
+    let cmd = ui.Mods { cmd: true }
+    let _ = replay(mut w, mut s, [
+        .Tick { now_ns: 1 }, .Focus { id: id_of("top").child("link") }, .Commit { text: LINK }
+        .Key { key: .Char { ch: 'a' }, mods: cmd }, .Key { key: .Char { ch: 'x' }, mods: cmd }
+    ])
+    assert s.link == ""
+    let _ = replay(mut w, mut s, [.Key { key: .Char { ch: 'v' }, mods: cmd }])
+    assert s.link == LINK
+}
+
+/// Every node as a screen reader would say it, so a step can look for "Add, button".
+fn spoken(mut w: ui.Scene<Msg>) -> Vec<str> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    [w.a11y.speak(ui.Id { bits: n.id }) for n in nodes]
+}
+
+test "a step can find a control by its words" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(256, 560.0, 480.0)
+    let _ = replay(mut w, mut s, [.Tick { now_ns: 1 }])
+    let all = spoken(mut w)
+    for words in ["Link, text field", "Add, button", "list", "list item, 1 of 10000", "file-0.bin, text"] {
+        assert all.contains(words)
+    }
+}

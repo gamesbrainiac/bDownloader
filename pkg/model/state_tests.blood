@@ -1,0 +1,201 @@
+namespace bd.model
+
+fn phases() -> Vec<Phase> {
+    [
+        .Waiting,
+        .Running,
+        .Paused { reason: .User },
+        .WaitingFor { need: .Captcha },
+        .Finished { checked: false },
+        .Failed { reason: .NotFound },
+    ]
+}
+
+/// One short word for a phase, so that a table row stays readable.
+fn code(p: Phase) -> str {
+    match p {
+        .Waiting => "W",
+        .Running => "R",
+        .Paused { reason } => "P(${reason.words()})",
+        .WaitingFor { .. } => "B",
+        .Finished { .. } => "F",
+        .Failed { .. } => "X",
+    }
+}
+
+fn outcome(state: State, event: Event) -> str {
+    let s = next(state, event) catch { Refused { .. } => return "-" }
+    let mark = if s.disabled { "*" } else { "" }
+    "${code(s.phase)}$mark"
+}
+
+struct Row {
+    event: Event
+    /// Expected result from Waiting, Running, Paused, WaitingFor, Finished, Failed; `-` is refused.
+    enabled: str
+    disabled: str
+}
+
+fn table() -> Vec<Row> {
+    [
+        Row { event: .Run, enabled: "R - - - - -", disabled: "- - - - - -" },
+        Row {
+            event: .Pause { reason: .User },
+            enabled: "P(paused) P(paused) - P(paused) - -",
+            disabled: "P(paused)* - - P(paused)* - -",
+        },
+        Row {
+            event: .Pause { reason: .Stopped },
+            enabled: "P(stopped) P(stopped) - P(stopped) - -",
+            disabled: "P(stopped)* - - P(stopped)* - -",
+        },
+        Row {
+            event: .Pause { reason: .Skipped },
+            enabled: "P(skipped) P(skipped) - P(skipped) - -",
+            disabled: "P(skipped)* - - P(skipped)* - -",
+        },
+        Row {
+            event: .Pause { reason: .DiskFull },
+            enabled: "- P(disk full) - - - -",
+            disabled: "- - - - - -",
+        },
+        Row {
+            event: .Pause { reason: .FileChanged },
+            enabled: "- P(file changed) - - - -",
+            disabled: "- - - - - -",
+        },
+        Row {
+            event: .Block { need: .Account },
+            enabled: "B B - B - -",
+            disabled: "- - - - - -",
+        },
+        Row { event: .Unblock, enabled: "- - - W - -", disabled: "- - - W* - -" },
+        Row { event: .Finish { checked: true }, enabled: "- F - - - -", disabled: "- - - - - -" },
+        Row {
+            event: .Fail { reason: .Proxy },
+            enabled: "- X - X - -",
+            disabled: "- - - X* - -",
+        },
+        Row { event: .Start, enabled: "- - W W - W", disabled: "- - W* W* - W*" },
+        Row { event: .Reset, enabled: "W W W W W W", disabled: "W* W* W* W* W* W*" },
+        Row { event: .Restart, enabled: "W W P(paused) B F X", disabled: "W* W* P(paused)* B* F* X*" },
+        Row { event: .Disable, enabled: "W* W* P(paused)* B* F* X*", disabled: "W* W* P(paused)* B* F* X*" },
+        Row { event: .Enable, enabled: "W R P(paused) B F X", disabled: "W W P(paused) B F X" },
+    ]
+}
+
+/// Names each variant, so a new event cannot be added without a row in the table.
+fn kind(e: Event) -> u64 {
+    match e {
+        .Run => 0,
+        .Pause { .. } => 1,
+        .Block { .. } => 2,
+        .Unblock => 3,
+        .Finish { .. } => 4,
+        .Fail { .. } => 5,
+        .Start => 6,
+        .Reset => 7,
+        .Restart => 8,
+        .Disable => 9,
+        .Enable => 10,
+    }
+}
+
+// A disabled download is never running, so `disabled` rows start from `Running` only to
+// show that even a damaged saved state does not stay running.
+fn check_row(event: Event, disabled: bool, want: str) needs { std.test.Asserts } {
+    let got: Vec<str> = []
+    for phase in phases() {
+        got.push(outcome(State { phase, disabled }, event))
+    }
+    std.test.assert_eq("event ${kind(event)} disabled $disabled", std.text.join(got, " "), want)
+}
+
+test "every state with every event" {
+    let seen: Set<u64> = Set.new()
+    for row in table() {
+        seen.insert(kind(row.event))
+        check_row(row.event, false, row.enabled)
+        check_row(row.event, true, row.disabled)
+    }
+    assert seen.len() == 11
+}
+
+test "a refusal says what was refused" {
+    let state = State { phase: .Running, disabled: false }
+    let r = try next(state, .Run)
+    assert r == .Err(Refused { state, event: .Run })
+}
+
+test "reasons use the words of the specs" {
+    let r: FailReason = .NotSecure
+    assert r.words() == "connection is not secure enough"
+    let c: FailReason = .ChecksumFailed
+    assert c.words() == "checksum failed"
+    let i: FailReason = .Incomplete
+    assert i.words() == "incomplete"
+    let d: PauseReason = .DiskFull
+    assert d.words() == "disk full"
+    let n: FailReason = .NotFound
+    assert n.words() == "not found"
+    let t: FailReason = .Certificate
+    assert t.words() == "certificate"
+    let p: FailReason = .Proxy
+    assert p.words() == "proxy"
+}
+
+fn any_need(mut t: std.Tape) -> Need {
+    match t.pick(3) {
+        0 => .Captcha,
+        1 => .Time { until_ms: t.int_span(-5, 5) },
+        _ => .Account,
+    }
+}
+
+fn any_event(mut t: std.Tape) -> Event {
+    let pauses: [PauseReason; 5] = [.User, .Stopped, .Skipped, .DiskFull, .FileChanged]
+    let fails_for: [FailReason; 3] = [.NotFound, .ChecksumFailed, .Server { status: 500 }]
+    match t.pick(11) {
+        0 => .Run,
+        1 => .Pause { reason: pauses[t.pick(5)] },
+        2 => .Block { need: any_need(mut t) },
+        3 => .Unblock,
+        4 => .Finish { checked: t.bool() },
+        5 => .Fail { reason: fails_for[t.pick(3)] },
+        6 => .Start,
+        7 => .Reset,
+        8 => .Restart,
+        9 => .Disable,
+        _ => .Enable,
+    }
+}
+
+test "no sequence of events reaches an invalid state" (seed: u64, mut t: std.Tape) {
+    let d = Download.new(
+        DownloadId { n: 1 },
+        Link { url: "https://files.test/a", size: .Some(100), source: .User },
+    )
+    for _ in 0..600 {
+        if t.pick(3) == 0 {
+            if d.state.phase == .Running {
+                let a = t.uint_span(0, 100)
+                d.progress.add(a, t.uint_span(a, 100))
+                if t.pick(4) == 0 {
+                    d.progress.add(0, 100)
+                }
+            }
+        }
+        let before = d.state
+        let event = any_event(mut t)
+        d.apply(event) catch {
+            Refused { .. } => {
+                assert d.state == before
+            }
+        }
+        assert !(d.state.disabled && d.state.phase == .Running)
+        if d.state.phase is .Finished {
+            assert d.progress.is_complete(100)
+        }
+        assert d.progress.is_valid()
+    }
+}

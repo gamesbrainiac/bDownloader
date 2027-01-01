@@ -32,5 +32,15 @@ Each turns a link to a supported host into a direct link. The service sees that 
 
 The services' APIs must be read from their official documentation before code is written (task 1.2). We have only seen second-hand descriptions. Tests use recorded, cleaned answers. The owner checks each service by hand with a real account before release. No credentials are ever in the repository or in CI.
 
+## What the services ask for
+From their official pages, in `docs/protocols/`. Details there win over this summary.
+| | Real-Debrid | TorBox | Premiumize |
+|---|---|---|---|
+| Sign-in | Device flow with its shared client ID for open-source apps | Device flow | API key |
+| Too many requests | 429, no wait documented | 429 with `Retry-After` | 200 with `rate_limit_reached`, no wait documented |
+| Connections for one file | Its `chunks` field | 4, our choice | 4, our choice |
+
+**TorBox forbids public applications without its written permission**, and asks for published terms and a privacy policy. Only the owner can ask for it. Until then the plugin is built and tested with a scripted service, but is not in releases.
+
 ## Test layers
 Acceptance with the scripted `Transfer` layer for all four. Container tests use the fake host for accounts and captchas. Real services are a manual check.

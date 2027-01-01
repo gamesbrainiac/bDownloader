@@ -19,8 +19,9 @@
 
 - [ ] 3.1 [model:sonnet] [after:1.1] Use dialogs, notifications and the clipboard on macOS, with replacements on Linux; verify: tests pass with `Host.Memory` and with `Unsupported`
 - [ ] 3.2 [model:sonnet] [after:1.1] Write the command line. Cover "Commands" and "Only the same user"; verify: those scenarios pass, and a container test uses two users
+- [ ] 3.3 [model:opus] [after:phase-1-foundation#2.3] Patch a pinned copy of Blood's `ui` so that the window has a title bar on Wayland desktops that draw none. Cover "Title bar"; verify: those scenarios pass in a container on Weston, and the patch applies cleanly to the official source
 
 ## 4. Gate
 
 - [ ] 4.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,2.5,2.6,2.7] Check keyboard use and names in every view. Cover "Keyboard and readability"; verify: those scenarios pass
-- [ ] 4.2 [model:opus] [after:3.1,3.2,4.1] Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view; verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change
+- [ ] 4.2 [model:opus] [after:3.1,3.2,3.3,4.1] Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view; verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change

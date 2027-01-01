@@ -27,6 +27,19 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **WHEN** the user scrolls
 - **THEN** only visible rows are drawn
 
+### Requirement: Title bar
+The window SHALL always have a title bar with which the user can move, maximise, minimise and close it.
+
+#### Scenario: Desktop that draws no title bar
+- **GIVEN** a Wayland desktop that leaves the title bar to the app
+- **WHEN** the window opens
+- **THEN** it has a bar with its title and buttons to minimise, maximise and close, and dragging the bar moves the window
+
+#### Scenario: Desktop that draws a title bar
+- **GIVEN** a desktop that draws title bars itself
+- **WHEN** the window opens
+- **THEN** it has only the desktop's bar
+
 ### Requirement: Adding links
 The user SHALL be able to add links by pasting them anywhere or through a dialog.
 

@@ -3,7 +3,7 @@
 ## 1. Base
 
 - [ ] 1.1 [model:haiku] [after:phase-3-link-grabber#5.1] Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,premiumize}`, and the four suites, each with an empty World; verify: `scripts/verify` exits 0
-- [ ] 1.2 [model:sonnet] [after:-] Read the official API documentation of Real-Debrid, TorBox and Premiumize, and record sign-in, supported hosts, link requests, errors and limits in `docs/protocols/`. Check each service's terms for use by third-party apps; verify: every claim links to an official page, and open points are listed for the owner
+- [x] 1.2 [model:sonnet] [after:-] Read the official API documentation of Real-Debrid, TorBox and Premiumize, and record sign-in, supported hosts, link requests, errors and limits in `docs/protocols/`. Check each service's terms for use by third-party apps; verify: every claim links to an official page, and open points are listed for the owner
 - [ ] 1.3 [model:opus] [after:phase-2-engine#6.2] Design the plugin interface in `pkg/plugin` and the worker process that runs it, and a harness that runs a plugin against a script. Measure the worker's cost and check a memory limit; verify: a sample plugin with a wait, a captcha and an account passes, in the worker and in the harness
 
 ## 2. Plugin host
@@ -30,7 +30,8 @@
 - [ ] 5.2 [model:sonnet] [after:5.1] Write the Real-Debrid plugin. Cover "Link through Real-Debrid"; verify: it passes with recorded answers
 - [ ] 5.3 [model:sonnet] [after:5.1] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
 - [ ] 5.4 [model:sonnet] [after:5.1] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
+- [ ] 5.5 [model:sonnet] [after:5.3] Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission; verify: a release build without that record has no TorBox plugin, and a test build has it
 
 ## 6. Gate
 
-- [ ] 6.1 [model:opus] [after:4.1,5.2,5.3,5.4] Review secrets, plugin limits and redirects for security, and fix what is found; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [ ] 6.1 [model:opus] [after:4.1,5.2,5.3,5.4,5.5] Review secrets, plugin limits and redirects for security, and fix what is found; verify: `scripts/verify --docker` exits 0 with trace strict for this change

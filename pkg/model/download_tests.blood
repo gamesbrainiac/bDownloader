@@ -1,0 +1,111 @@
+namespace bd.model
+
+fn sample(size: Option<u64>) -> Download {
+    Download.new(
+        DownloadId { n: 7 },
+        Link { url: "https://files.test/a.zip", size, source: .User },
+    )
+}
+
+test "a new download waits with nothing written" {
+    let d = sample(.Some(10))
+    assert d.state == State { phase: .Waiting, disabled: false }
+    assert d.priority == .Normal
+    assert d.progress.total() == 0
+}
+
+test "it finishes only when every byte is written" {
+    let d = sample(.Some(10))
+    d.apply(.Run)?
+    d.progress.add(0, 9)
+    assert (try d.apply(.Finish { checked: false })).is_err()
+    assert d.state.phase == .Running
+    d.progress.add(9, 10)
+    d.apply(.Finish { checked: false })?
+    assert d.state.phase == .Finished { checked: false }
+}
+
+test "unknown and empty sizes can finish" {
+    let sizes: Vec<Option<u64>> = [.None, .Some(0)]
+    for size in sizes {
+        let d = sample(size)
+        d.apply(.Run)?
+        d.apply(.Finish { checked: false })?
+    }
+}
+
+test "reset forgets what was downloaded" {
+    let d = sample(.Some(10))
+    d.apply(.Run)?
+    d.progress.add(0, 5)
+    d.file_name = .Some("a.zip")
+    d.validator = .Some(.ETag("\"v1\""))
+    d.resumable = .Some(true)
+    d.apply(.Reset)?
+    assert d.progress.total() == 0
+    assert d.file_name.is_none()
+    assert d.validator.is_none()
+    assert d.resumable.is_none()
+    assert d.link.size == .Some(10)
+}
+
+test "starting again after a failed checksum downloads everything again" {
+    let d = sample(.Some(10))
+    d.apply(.Run)?
+    d.progress.add(0, 10)
+    d.apply(.Fail { reason: .ChecksumFailed })?
+    d.apply(.Start)?
+    assert d.progress.total() == 0
+}
+
+test "starting again after another failure keeps the progress" {
+    let d = sample(.Some(10))
+    d.apply(.Run)?
+    d.progress.add(0, 4)
+    d.apply(.Fail { reason: .Incomplete })?
+    d.apply(.Start)?
+    assert d.progress.total() == 4
+}
+
+test "a restart keeps everything but running, and cuts progress to the size" {
+    let d = sample(.Some(10))
+    d.apply(.Run)?
+    d.progress.add(0, 20)
+    d.apply(.Restart)?
+    assert d.state.phase == .Waiting
+    assert d.progress.total() == 10
+}
+
+test "everything saved survives JSON" {
+    let d = sample(.Some(10))
+    d.link.name = .Some("a.zip")
+    d.link.checksum = .Some(Checksum { algorithm: .Sha256, hex: "ab" })
+    d.link.source = .Page { address: "https://page.test/" }
+    d.priority = .High
+    d.apply(.Run)?
+    d.progress.add(0, 3)
+    d.apply(.Block { need: .Time { until_ms: 12 } })?
+    d.apply(.Disable)?
+    d.validator = .Some(.LastModified("x"))
+    let text = std.json.encode(d)
+    let back = std.json.decode<Download>(text)?
+    assert std.json.encode(back) == text
+    assert back.state == d.state
+
+    let pack = Package {
+        id: .{ n: 1 },
+        name: "film",
+        folder: "/dl/film",
+        password: .Some("pw"),
+        downloads: [d.id],
+    }
+    let packed = std.json.encode(pack)
+    assert std.json.encode(std.json.decode<Package>(packed)?) == packed
+}
+
+test "the host of a link" {
+    let link = Link { url: "https://FILES.test:8443/a?b#c", source: .User }
+    assert link.host() == .Some("files.test")
+    let bad = Link { url: "not a link", source: .User }
+    assert bad.host().is_none()
+}

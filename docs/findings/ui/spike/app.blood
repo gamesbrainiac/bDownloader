@@ -1,0 +1,87 @@
+/// The spike window: a list of 10,000 rows, a progress bar, a text field and a button.
+/// `draw` and `on` are the same functions in the tests and in the real window.
+namespace uispike
+
+pub const ROWS: u64 = 10000
+pub const ROW_H: f32 = 28.0
+pub const LIST_H: f32 = 336.0
+
+/// What the background task reports. Plain data, so it can cross threads.
+@derive(Copy, Eq)
+pub struct Report { pub done: u64 = 0, pub total: u64 = 100 }
+
+pub enum Msg {
+    SetLink { text: str }
+    Add
+    Scroll { dy: f32 }
+    Woken
+    /// Paste with no text field in focus. Only the window can read the clipboard.
+    PasteAnywhere
+    Pasted { text: str }
+}
+
+pub struct State {
+    pub link: str = ""
+    pub added: Vec<str> = []
+    pub offset: f32 = 0.0
+    pub report: Report = Report {}
+}
+
+pub fn max_offset() -> f32 { ROWS.to_f32() * ROW_H - LIST_H }
+
+/// The rows to draw: only those inside the viewport. Every row has the same height, so the
+/// first one is a division, and nothing is stored per row.
+pub fn visible(offset: f32) -> ui.ListAt {
+    let first = (offset / ROW_H).to_u64()
+    let last = ((offset + LIST_H) / ROW_H).to_u64() + 1
+    ui.ListAt {
+        first, end: if last > ROWS { ROWS } else { last }
+        anchor: first, top: first.to_f32() * ROW_H - offset
+        sticky: .None, count: ROWS
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let field = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0, pad: ui.Insets.xy(10.0, 8.0) })
+    let list = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, clip_children: true })
+    let odd = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(10.0, 0.0) })
+    let even = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let report = s.report
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.field("link", "Link", s.link, ui.FieldSpec { style: field }) { move text => .SetLink { text } }
+            ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Add)
+        }
+        v.text("status", "${report.done} of ${report.total} MB, ${s.added.len()} added", muted)
+        ui.kit.progress_bar(mut v, "progress", report.done.to_f32() / report.total.to_f32(), 0.0, .Dark)
+        // The bar alone reads as "grid", and `describe_range` changes nothing on the desktop.
+        v.describe_image("Progress, ${report.done} of ${report.total}")
+        let at = visible(s.offset)
+        v.list("files", ui.Box { h: .Fixed(LIST_H), style: list }, at) { mut v =>
+            for i in at.first..at.end {
+                v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, style: if i % 2 == 0 { even } else { odd } }) { mut v =>
+                    v.text("name", "file-${i}.bin", ui.StyleId.none())
+                    v.space()
+                    v.text("size", "${i % 900 + 100} MB", muted)
+                }
+            }
+        }
+        v.on_input { move e => if e.kind is .Wheel { dy, .. } { .Send(.Scroll { dy }) } else { .Pass } }
+    }
+    v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .PasteAnywhere)
+    v.key(.PageDown, ui.Mods {}, .Scroll { dy: LIST_H })
+    v.key(.PageUp, ui.Mods {}, .Scroll { dy: -LIST_H })
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .SetLink { text } => s.link = text
+        .Add => if !s.link.is_empty() { s.added.push(std.mem.take(mut s.link)) }
+        .Scroll { dy } => s.offset = std.num.clamp(s.offset + dy, 0.0, max_offset())
+        .Pasted { text } => s.added.push(move text)
+        .Woken | .PasteAnywhere => ()
+    }
+}

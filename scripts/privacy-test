@@ -1,0 +1,11 @@
+#!/bin/sh
+# Checks that a program sends nothing, in containers with no route out. Needs Docker and Node.
+#
+#   scripts/privacy-test                      the three scenarios with stand-ins, and the proofs
+#                                             that the harness fails when it should
+#   scripts/privacy-test [--seconds N] [--crash --crash-file PATH] -- COMMAND...
+#                                             one program; the checkout is at /work, read-only
+#
+# Exit: 0 nothing recorded, 1 something was sent (or a proof failed), 2 could not check.
+set -eu
+exec node "$(cd "$(dirname "$0")/.." && pwd)/tools/privacy/cli.mjs" "$@"
