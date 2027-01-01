@@ -22,7 +22,8 @@ Feature: Finding links
   Scenario: Link that is already downloaded
     Given a finished download of `https://files.test/a.zip`
     When the user pastes `https://files.test/a.zip`
-    Then the grabber marks it as already downloaded and lets the user decide
+    Then the grabber marks it as already downloaded
+    And it stays in the grabber, and no download is added
 
   Scenario: Very large paste
     When the user pastes 5 MiB of text with 10,000 links

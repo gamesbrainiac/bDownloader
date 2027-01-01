@@ -211,6 +211,32 @@ test "the file's link may be anywhere, but without secrets" {
     assert private.private && private.url.expose() == "https://files.test/a?k=s3cr%2Bt%2Fkey"
 }
 
+test "the links in a link are checked and limited" {
+    let found = FoundLink { url: "https://CDN.test/a", name: .Some("a\nb"), size: .Some(0) }
+    let next = first(.Download { url: PAGE }, .Ok(.Links { links: [found.clone()] }))
+    let .Done { outcome } = next else { assert false; return }
+    assert outcome == .Links { links: [FoundLink { url: "https://cdn.test/a", name: .Some("a b") }] }
+    let many: Vec<FoundLink> = Vec.filled(LINKS_LIMIT + 1, found.clone())
+    let cases: Vec<Vec<FoundLink>> = [[], many, [FoundLink { url: PAGE }], [FoundLink { url: "https://a:b@cdn.test/" }], [FoundLink { url: "file:///x" }]]
+    for links in cases {
+        assert fault(mut downloading(), .Links { links: links.clone() }) is .Some(.BadStep { .. })
+    }
+    assert fault(mut doing(.SignIn), .Links { links: [found] }) is .Some(.BadStep { .. })
+}
+
+test "a short secret is hidden everywhere, and a shorter one stops the run" {
+    let short = Job { task: .CheckAccount, account: "files/1", secrets: [Secret { name: "password", value: std.Redacted.new("abc") }] }
+    let run = Run.new(manifest(), short.clone())
+    let _ = run.start()
+    let gate = gate()
+    let next = after(mut run, mut gate, get(PAGE), Response { status: 200, body: std.bytes.of_str("pw%3Dabc xabcx") })
+    let .Call { call: Call { event: .Answered { answer }, .. } } = next else { assert false; return }
+    assert answer.body == "pw%3D(secret) x(secret)x"
+    short.secrets = [Secret { name: "password", value: std.Redacted.new("ab") }]
+    let shorter = Run.new(manifest(), short)
+    assert fault_of(shorter.start()) == .Some(.SecretTooShort { name: "password" })
+}
+
 test "a step that belongs to another task is refused" {
     let account: Step = .Account { account: AccountInfo { premium: true, kind: "" } }
     assert fault(mut downloading(), account) is .Some(.BadStep { .. })

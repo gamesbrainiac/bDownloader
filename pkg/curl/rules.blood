@@ -112,6 +112,7 @@ fn proxy_url(proxy: bd.engine.Transfer.Proxy) -> str fails { bd.engine.Transfer.
 fn header_lines(request: bd.engine.Transfer.Request) -> str fails { bd.engine.Transfer.Error } {
     let lines = ""
     let accepts = false
+    let typed = request.method is .Get
     for header in request.all_headers() {
         if !is_token(header.name) {
             fail .Invalid { detail: "bad header name" }
@@ -124,6 +125,9 @@ fn header_lines(request: bd.engine.Transfer.Request) -> str fails { bd.engine.Tr
         if std.text.eq_ignore_ascii_case(header.name, "Accept") {
             accepts = true
         }
+        if std.text.eq_ignore_ascii_case(header.name, "Content-Type") {
+            typed = true
+        }
         // For curl, `Name:` means to leave the header out, and `Name;` to send it empty.
         if header.value.trim().is_empty() {
             lines.push("${header.name};\n")
@@ -133,6 +137,13 @@ fn header_lines(request: bd.engine.Transfer.Request) -> str fails { bd.engine.Tr
     }
     if !accepts {
         lines.push("Accept:\n")
+    }
+    if request.method is .Post { .. } {
+        // Otherwise curl adds these two by itself.
+        lines.push("Expect:\n")
+        if !typed {
+            lines.push("Content-Type:\n")
+        }
     }
     lines
 }

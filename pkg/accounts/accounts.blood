@@ -1,0 +1,344 @@
+// The list of accounts: adding, checking, disabling and removing them.
+//
+// The package does no I/O of its own. To add or check an account it hands the app a [[bd.plugin.Run]],
+// the app drives it until it is done, and gives the [[bd.plugin.Outcome]] back. The credentials of
+// each account are one secret in the [[bd.secrets.Vault]], under the account's id.
+namespace bd.accounts
+
+/// What is kept of an account besides its credentials. It holds no secret and no user name.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Account {
+    /// `<service>/<number>`, which is also its name at the gate and in the vault.
+    pub id: str
+    /// The plugin's id.
+    pub service: str
+    pub enabled: bool
+    pub premium: bool
+    /// What the service calls the account's type, such as `Pro`.
+    pub kind: str
+    /// When it ends, in seconds since 1970, if the service says.
+    pub until: Option<i64> = .None
+}
+
+@derive(std.Json)
+struct Saved {
+    last: u64
+    accounts: Vec<Account>
+}
+
+/// The accounts that the user has.
+pub struct List {
+    priv accounts: Vec<Account>
+    /// The number of the last id that was given out, so that a removed one is not used again.
+    priv last: u64
+}
+
+pub fn List.new() -> List {
+    List { accounts: [], last: 0 }
+}
+
+/// The list as JSON, for the app to save. It holds the fields of [[Account]] and the last number.
+pub fn List.saved(list: List) -> str {
+    std.json.encode(Saved { last: list.last, accounts: list.accounts.clone() })
+}
+
+/// Brings back a list made by [[List.saved]]. Then call [[List.admit]].
+pub fn List.restore(saved: str) -> List fails { std.json.Bad } {
+    let found = std.json.decode<Saved>(saved)?
+    List { accounts: found.accounts.clone(), last: found.last }
+}
+
+/// Tells the gate about every listed account of these plugins, when the app starts.
+pub fn List.admit(list: List, mut gate: bd.consent.Gate, manifests: Vec<bd.plugin.Manifest>) {
+    for account in list.accounts {
+        for manifest in manifests {
+            if manifest.id == account.service { gate.add_account(account.id, manifest.hosts) }
+        }
+    }
+}
+
+pub fn List.accounts(list: List) -> Vec<Account> {
+    list.accounts.clone()
+}
+
+pub fn List.get(list: List, id: str) -> Option<Account> {
+    for account in list.accounts {
+        if account.id == id { return .Some(account.clone()) }
+    }
+    .None
+}
+
+/// Why a change to the accounts was not made.
+@derive(std.Eq, std.Show)
+pub enum Error {
+    /// There is no such account, such as one that was removed while it was checked.
+    NotFound { id: str }
+    /// The plugin given is not the account's.
+    WrongService { id: str }
+    /// The credentials could not be read or saved.
+    Secrets { error: bd.secrets.Error }
+    /// The credentials could not be deleted, so the account is still listed.
+    NotRemoved { error: bd.secrets.Error }
+    /// What the vault holds for the account cannot be read.
+    BadCredentials { id: str }
+}
+
+/// The words that the user sees.
+pub fn Error.words(e: Error) -> str {
+    match e {
+        .NotFound { id } => "There is no account $id.",
+        .WrongService { id } => "The account $id belongs to another service.",
+        .Secrets { error } => error.words(),
+        .NotRemoved { error } => {
+            "The account was not removed, because its credentials could not be deleted. ${error.words()}"
+        },
+        .BadCredentials { id } => "The saved credentials of $id cannot be read. Remove the account and add it again.",
+    }
+}
+
+/// Why nothing is known about an account. None of these says that it is wrong.
+@derive(std.Eq, std.Show)
+pub enum Trouble {
+    NoAnswer
+    /// The service cannot tell now, with its own text.
+    Service { message: str }
+    Captcha
+    PluginError
+}
+
+/// What adding or checking an account found.
+@derive(std.Eq, std.Show)
+pub enum Verdict {
+    /// It works, and the list has what the service says about it.
+    Valid { account: Account }
+    /// The service refused it. `reason` is the service's own text.
+    Rejected { reason: str }
+    /// Sign in again with [[List.begin_sign_in_again]].
+    SessionEnded
+    /// It could not be checked. The user can try again.
+    Unchecked { trouble: Trouble }
+}
+
+/// The words that the user sees.
+pub fn Verdict.words(v: Verdict) -> str {
+    match v {
+        .Valid { .. } => "The account works.",
+        .Rejected { reason } => "The service did not accept the account: $reason",
+        .SessionEnded => "The session has ended.",
+        .Unchecked { trouble } => match trouble {
+            .NoAnswer => "The service did not answer, so the account could not be checked. Try again.",
+            .Service { message } => "The account could not be checked now. Try again later. $message",
+            .Captcha => "The captcha was not solved, so the account could not be checked. Try again.",
+            .PluginError => "The account could not be checked because of a plugin error. Try again.",
+        },
+    }
+}
+
+/// An account that is being added or checked.
+pub struct Pending {
+    /// Drive it until it is `Done`.
+    pub run: bd.plugin.Run
+    priv id: str
+    priv service: str
+}
+
+pub fn Pending.id(pending: Pending) -> str {
+    pending.id.clone()
+}
+
+/// Starts to sign in to a new account with what the user typed, which is nothing for a code. Nothing
+/// is saved yet. Give the outcome to [[List.finish_add]].
+pub fn List.begin_add(
+    mut list: List,
+    mut gate: bd.consent.Gate,
+    move manifest: bd.plugin.Manifest,
+    move typed: Vec<bd.plugin.Secret>,
+) -> Pending {
+    list.last += 1
+    let service = manifest.id.clone()
+    let id = "$service/${list.last}"
+    gate.add_account(id, manifest.hosts)
+    let job = bd.plugin.Job { task: .SignIn, account: id.clone(), secrets: typed }
+    Pending { run: bd.plugin.Run.new(move manifest, move job), id, service }
+}
+
+/// Saves the account if the service accepted it: first its credentials, then its entry. Otherwise
+/// nothing is saved, and the gate forgets it.
+pub fn List.finish_add(
+    mut list: List,
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+    move pending: Pending,
+    outcome: bd.plugin.Outcome,
+) -> Verdict needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let .Account { account: info } = outcome else {
+        gate.remove_account(pending.id)
+        return refusal(outcome)
+    }
+    let secrets = pending.run.secrets()
+    match try save(mut vault, pending.id, secrets) {
+        .Ok(()) => {},
+        .Err(e) => {
+            gate.remove_account(pending.id)
+            fail e
+        },
+    }
+    let account = Account {
+        id: pending.id.clone(),
+        service: pending.service.clone(),
+        enabled: true,
+        premium: info.premium,
+        kind: without_secrets(info.kind, secrets),
+        until: info.until,
+    }
+    list.accounts.push(account.clone())
+    .Valid { account }
+}
+
+/// Starts to check a listed account with its saved credentials. Give the outcome to
+/// [[List.finish_check]].
+pub fn List.begin_check(
+    list: List,
+    vault: bd.secrets.Vault,
+    id: str,
+    move manifest: bd.plugin.Manifest,
+) -> Pending needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    list.resume(vault, id, move manifest, .CheckAccount)?
+}
+
+/// Starts to sign in again to a listed account whose session has ended. Give the outcome to
+/// [[List.finish_check]].
+pub fn List.begin_sign_in_again(
+    list: List,
+    vault: bd.secrets.Vault,
+    id: str,
+    move manifest: bd.plugin.Manifest,
+) -> Pending needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    list.resume(vault, id, move manifest, .SignIn)?
+}
+
+fn List.resume(
+    list: List,
+    vault: bd.secrets.Vault,
+    id: str,
+    move manifest: bd.plugin.Manifest,
+    move task: bd.plugin.Task,
+) -> Pending needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let account = list.get(id) ?? fail Error.NotFound { id: id.clone() }
+    if account.service != manifest.id { fail Error.WrongService { id: id.clone() } }
+    let secrets = load(vault, id)?
+    let job = bd.plugin.Job { task, account: id.clone(), secrets }
+    Pending { run: bd.plugin.Run.new(move manifest, move job), id: id.clone(), service: account.service.clone() }
+}
+
+/// Saves new secrets from a renewed session, however the run ended, and updates the entry if the
+/// account works. A verdict that is not `Valid` leaves the entry as it was.
+pub fn List.finish_check(
+    mut list: List,
+    mut vault: bd.secrets.Vault,
+    move pending: Pending,
+    outcome: bd.plugin.Outcome,
+) -> Verdict needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    // Removed while it ran: its credentials must not come back.
+    if list.get(pending.id).is_none() { fail Error.NotFound { id: pending.id.clone() } }
+    let secrets = pending.run.secrets()
+    if pending.run.has_new_secrets() { save(mut vault, pending.id, secrets)? }
+    let .Account { account: info } = outcome else { return refusal(outcome) }
+    for account in mut list.accounts {
+        if account.id != pending.id { continue }
+        account.premium = info.premium
+        account.kind = without_secrets(info.kind, secrets)
+        account.until = info.until
+    }
+    .Valid { account: list.get(pending.id) ?? fail Error.NotFound { id: pending.id.clone() } }
+}
+
+/// A disabled account stays listed with its credentials, and is not to be used for downloads.
+pub fn List.set_enabled(mut list: List, id: str, enabled: bool) fails { Error } {
+    for account in mut list.accounts {
+        if account.id == id {
+            account.enabled = enabled
+            return
+        }
+    }
+    fail Error.NotFound { id: id.clone() }
+}
+
+/// Deletes the account's credentials and then its entry, and takes it from the gate. If the
+/// credentials cannot be deleted, nothing changes.
+pub fn List.remove(
+    mut list: List,
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+    id: str,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    if list.get(id).is_none() { fail Error.NotFound { id: id.clone() } }
+    vault.remove(id) catch { e => fail Error.NotRemoved { error: e } }
+    list.accounts = [account.clone() for account in list.accounts if account.id != id]
+    gate.remove_account(id)
+}
+
+/// What an outcome other than an account means.
+fn refusal(outcome: bd.plugin.Outcome) -> Verdict {
+    match outcome {
+        .Failed { reason } => match reason {
+            .WrongLogin { message } | .Refused { message } => .Rejected { reason: message.clone() },
+            .AccountExpired => .Rejected { reason: "The account is no longer premium." },
+            .SessionEnded => .SessionEnded,
+            .TryLater { message } | .NotSupported { message } => {
+                .Unchecked { trouble: .Service { message: message.clone() } }
+            },
+            .TooManyRequests { .. } | .Limit { .. } | .TrafficUsedUp { .. } => {
+                .Unchecked { trouble: .Service { message: "" } }
+            },
+            .Gone | .NeedAccount | .CaptchaNotSupported | .OutOfDate { .. } => .Unchecked { trouble: .PluginError },
+        },
+        .Unreachable => .Unchecked { trouble: .NoAnswer },
+        .CaptchaWrong => .Unchecked { trouble: .Captcha },
+        .Account { .. } | .Ready { .. } | .Links { .. } | .Hosts { .. } | .Broken { .. } => .Unchecked { trouble: .PluginError },
+    }
+}
+
+/// One secret of an account, as the vault holds it.
+@derive(std.Json)
+struct Stored {
+    name: str
+    value: str
+    hidden: bool
+}
+
+fn save(
+    mut vault: bd.secrets.Vault,
+    id: str,
+    secrets: Vec<bd.plugin.Secret>,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let all: Vec<Stored> = []
+    for secret in secrets {
+        all.push(Stored { name: secret.name.clone(), value: secret.value.expose().to_owned(), hidden: secret.hidden })
+    }
+    let text = std.Redacted.new(std.json.encode(all))
+    vault.set(id, text) catch { e => fail Error.Secrets { error: e } }
+}
+
+fn load(
+    vault: bd.secrets.Vault,
+    id: str,
+) -> Vec<bd.plugin.Secret> needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let text = vault.get(id) catch { e => fail Error.Secrets { error: e } }
+    let all = std.json.decode<Vec<Stored>>(text.expose()) catch { _ => fail Error.BadCredentials { id: id.clone() } }
+    bd.secrets.wipe(move text)
+    let secrets: Vec<bd.plugin.Secret> = []
+    for stored in all {
+        secrets.push(bd.plugin.Secret { name: stored.name.clone(), value: std.Redacted.new(stored.value.clone()), hidden: stored.hidden })
+    }
+    secrets
+}
+
+/// The account's type without a secret or user name that the service put into it.
+fn without_secrets(kind: str, secrets: Vec<bd.plugin.Secret>) -> str {
+    for secret in secrets {
+        let value = secret.value.expose().to_owned()
+        if value.len() >= 3 && kind.contains(value) { return "" }
+    }
+    kind.clone()
+}

@@ -23,7 +23,8 @@ The grabber SHALL find every HTTP and HTTPS link in text, whatever surrounds it.
 #### Scenario: Link that is already downloaded
 - **GIVEN** a finished download of `https://files.test/a.zip`
 - **WHEN** the user pastes `https://files.test/a.zip`
-- **THEN** the grabber marks it as already downloaded and lets the user decide
+- **THEN** the grabber marks it as already downloaded
+- **AND** it stays in the grabber, and no download is added
 
 #### Scenario: Very large paste
 - **WHEN** the user pastes 5 MiB of text with 10,000 links

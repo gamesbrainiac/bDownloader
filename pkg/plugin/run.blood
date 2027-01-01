@@ -15,8 +15,16 @@ pub const BODY_LIMIT: u64 = 2_097_152
 const WRONG_CAPTCHAS: u64 = 3
 const LONGEST_WAIT: u64 = 3_600
 const LONGEST_LIMIT: u64 = 604_800
-/// Shorter secrets are not looked for in answers, because they match ordinary text.
-const SHORTEST_SECRET: u64 = 6
+/// The most links that a plugin can find in one.
+pub const LINKS_LIMIT: u64 = 500
+/// Shorter secrets cannot be told from ordinary text, so a run with one does not start.
+///
+/// For reviewers: every longer one is taken out wherever it stands, also inside a word. So a password such
+/// as `name` can take the words away that a plugin looks for. Then the link fails as `OutOfDate`, and
+/// the password still stays hidden. The app should advise against passwords of less than 6 characters.
+pub const SHORTEST_SECRET: u64 = 3
+/// Services do not make tokens this short, so a shorter one is a mistake in the plugin's `keep`.
+const SHORTEST_KEPT: u64 = 6
 const LONGEST_MESSAGE: u64 = 300
 
 pub struct Secret {
@@ -81,6 +89,8 @@ pub struct Response {
 @derive(std.Eq, std.Show)
 pub enum Outcome {
     Ready { download: Download }
+    /// For the link grabber, as links that a web page gave. There is at least one.
+    Links { links: Vec<FoundLink> }
     Account { account: AccountInfo }
     /// Each is a host name that could be read, in lower case.
     Hosts { hosts: Vec<str> }
@@ -124,6 +134,9 @@ pub enum Fault {
     TooManySteps
     /// A step that makes no sense, such as an account at the end of a download.
     BadStep { why: str }
+    /// A secret of less than [[SHORTEST_SECRET]] characters, which could not be hidden from the plugin. The
+    /// user has to choose a longer one.
+    SecretTooShort { name: str }
     /// The answer is longer than a plugin may get.
     AnswerTooLong
     /// No step within 5 seconds.
@@ -134,6 +147,8 @@ pub enum Fault {
     BadMessage
     /// The plugin's process could not be started.
     NotStarted
+    /// The app stopped waiting for the step.
+    Cancelled
     /// The app called a function of [[Run]] that does not fit what the run waits for.
     WrongTurn
 }
@@ -176,6 +191,11 @@ pub fn Run.new(move manifest: Manifest, move job: Job) -> Run {
 }
 
 pub fn Run.start(mut run: Run) -> Next {
+    for known in run.job.secrets {
+        if known.hidden && known.value.expose().len() < SHORTEST_SECRET {
+            return run.broken(.SecretTooShort { name: known.name.clone() })
+        }
+    }
     run.call(.Start, "")
 }
 
@@ -238,7 +258,7 @@ fn Run.take(mut run: Run, mut gate: bd.consent.Gate, move step: Step) -> Next fa
         .ShowCode { page, code, seconds, then } => {
             if run.job.task != .SignIn || run.had_secrets { fail bad("a code that nobody asked for") }
             let url = parse(page)?
-            if url.scheme != "https" || !run.declares(url) || url.userinfo != "" {
+            if url.scheme != "https" || !run.manifest.declares(url) || url.userinfo != "" {
                 fail .NotAllowed { host: url.host.clone() }
             }
             run.waiting = .Time { then }
@@ -259,6 +279,11 @@ fn Run.take(mut run: Run, mut gate: bd.consent.Gate, move step: Step) -> Next fa
             if !(run.job.task is .Download { .. }) { fail bad("a file outside a download") }
             let download = run.download(move file)?
             run.done(.Ready { download })
+        }
+        .Links { links } => {
+            if !(run.job.task is .Download { .. }) { fail bad("links outside a download") }
+            let found = run.found(links)?
+            run.done(.Links { links: found })
         }
         .Account { account } => {
             if run.job.task != .SignIn && run.job.task != .CheckAccount { fail bad("an account from another task") }
@@ -291,9 +316,9 @@ fn parse(url: str) -> std.url.Url fails { Fault } {
     parsed
 }
 
-/// Whether the address is on a host of the manifest.
-fn Run.declares(run: Run, url: std.url.Url) -> bool {
-    for host in run.manifest.hosts {
+/// Whether the address is on a host that the plugin's requests may go to.
+pub fn Manifest.declares(manifest: Manifest, url: std.url.Url) -> bool {
+    for host in manifest.hosts {
         let declared: Option<std.url.Url> = try std.url.parse("${url.scheme}://$host/")
         if declared is .Some(d) && d.host == url.host && d.port == url.port { return true }
     }
@@ -366,6 +391,11 @@ fn Run.filled(run: Run, request: Request) -> Filled fails { Fault } {
         fail .NotAllowed { host: target.host.clone() }
     }
     Filled { url, headers, body, private }
+}
+
+/// Whether secrets and cookies may go to this address.
+pub fn Manifest.trusts(manifest: Manifest, url: std.url.Url) -> bool {
+    manifest.declares(url) && (url.scheme == "https" || manifest.plain_http)
 }
 
 fn header_allowed(name: str) -> bool {
@@ -493,7 +523,8 @@ fn redirected(request: Request, status: u16, to: str) -> Option<Request> {
     .Some(again)
 }
 
-fn same_origin(first: str, second: std.url.Url) -> bool {
+/// Whether two addresses have the same scheme, host and port.
+pub fn same_origin(first: str, second: std.url.Url) -> bool {
     let parsed: Option<std.url.Url> = try std.url.parse(first)
     let .Some(url) = parsed else { return false }
     url.scheme == second.scheme && url.host == second.host && url.port == second.port
@@ -506,7 +537,7 @@ fn Run.keep(mut run: Run, keep: Vec<Keep>, body: str) fails { Fault } {
     let .Some(json) = parsed else { return }
     for wanted in keep {
         let .Some(value) = at_path(json, wanted.path) else { continue }
-        if value.len() < SHORTEST_SECRET { fail bad("a secret that is too short to protect") }
+        if value.len() < SHORTEST_KEPT { fail bad("a secret that is too short to protect") }
         let fresh = Secret { name: wanted.secret.clone(), value: std.Redacted.new(value) }
         let found = false
         for known in mut run.job.secrets {
@@ -549,7 +580,7 @@ fn Run.without_secrets(run: Run, given: str) -> str {
     let out = given.clone()
     for known in run.job.secrets {
         let value = known.value.expose().to_owned()
-        if !known.hidden || value.len() < SHORTEST_SECRET { continue }
+        if !known.hidden { continue }
         let percent = ""
         std.url.encode_component(mut percent, value)
         let form = ""
@@ -608,28 +639,45 @@ pub fn Run.captcha_expired(mut run: Run) -> Next {
     run.call(.CaptchaExpired, then)
 }
 
+fn Run.found(run: Run, links: Vec<FoundLink>) -> Vec<FoundLink> fails { Fault } {
+    if links.is_empty() || links.len() > LINKS_LIMIT { fail bad("${links.len()} links") }
+    let out: Vec<FoundLink> = []
+    for link in links {
+        let url = parse(link.url)?
+        if url.userinfo != "" { fail bad("a link with a login") }
+        // It would only lead back here.
+        let own = if run.job.task is .Download { url: asked } { parse(asked)?.text == url.text } else { false }
+        if own { fail bad("a link that contains itself") }
+        out.push(FoundLink { url: url.text.clone(), name: file_name(link.name), size: file_size(link.size) })
+    }
+    out
+}
+
+fn file_name(given: Option<str>) -> Option<str> {
+    let .Some(name) = given else { return .None }
+    let shown = clean(name)
+    if shown.is_empty() { .None } else { .Some(shown) }
+}
+
+fn file_size(given: Option<u64>) -> Option<u64> {
+    if given == .Some(0) { .None } else { given }
+}
+
 fn Run.download(run: Run, move file: File) -> Download fails { Fault } {
     if file.request.body != .None || file.request.keep.len() > 0 { fail bad("a file link with a body") }
     let filled = run.filled(file.request)?
     let url = parse(filled.url)?
     if url.userinfo != "" { fail bad("a file link with a login") }
-    if (filled.private || filled.headers.len() > 0) && !run.declares(url) {
+    if (filled.private || filled.headers.len() > 0) && !run.manifest.declares(url) {
         fail .NotAllowed { host: url.host.clone() }
     }
     if file.connections is .Some(0) { fail bad("a file that allows no connection") }
-    let name: Option<str> = match file.name {
-        .Some(given) => {
-            let shown = clean(given)
-            if shown.is_empty() { .None } else { .Some(shown) }
-        }
-        .None => .None,
-    }
     Download {
         url: std.Redacted.new(filled.url),
         headers: std.Redacted.new(filled.headers),
         private: filled.private,
-        name,
-        size: if file.size == .Some(0) { .None } else { file.size },
+        name: file_name(file.name),
+        size: file_size(file.size),
         connections: file.connections,
     }
 }

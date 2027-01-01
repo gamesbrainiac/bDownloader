@@ -193,3 +193,38 @@ test('a different call changes the key', () => {
   const p = collectPairs(cart)[0];
   assert.notEqual(canonical({ ...p, call: 'other()' }), canonical(p));
 });
+
+test('a method is looked up where its value can come from', (t) => {
+  const steps = (body, extra = '') => `namespace p.steps
+
+/// @then it says:
+pub fn says(mut w: World, want: str) { ${body} }
+
+pub fn World.check(mut w: World, want: str) {}
+${extra}`;
+  const files = (own) => ({
+    ...docFiles(own),
+    'steps/other/a.blood': `namespace p.other
+
+pub fn World.check(mut w: World, want: str) {}
+
+pub fn World.only_there(mut w: World) {}
+`,
+    'pkg/app/a.blood': 'namespace app\n\n/// Of the app.\npub fn Cart.check(c: Cart, want: str) {}\n',
+  });
+  const names = (own) => {
+    const [pair] = collectPairs(temp(t, files(own)));
+    return [pair.helpers.map((h) => h.name), pair.uses.length];
+  };
+  // `w` is a `World` of this suite, which has the method: nothing else of that name can be meant.
+  assert.deepEqual(names(steps('w.check(want)')), [['p.steps.World.check'], 0]);
+  // The type of `w.cart` is not known. It can be one of the app, but not one of a suite that is not named.
+  assert.deepEqual(names(steps('w.cart.check(want)')), [['p.steps.World.check'], 1]);
+  assert.deepEqual(names(steps('w.only_there()')), [[], 0]);
+  // This suite names the other one, so its values can come from there, through a field too.
+  const named = 'pub struct World { pub far: p.other.World }\n';
+  assert.deepEqual(names(steps('w.far.only_there()', named)), [['p.other.World.only_there'], 0]);
+  assert.deepEqual(names(steps('w.far.check(want)', named)), [['p.other.World.check', 'p.steps.World.check'], 1]);
+  // A new `w` in the body can be of any type.
+  assert.deepEqual(names(steps('let w = other()\n    w.check(want)')), [['p.steps.World.check'], 1]);
+});

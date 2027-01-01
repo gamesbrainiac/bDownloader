@@ -27,18 +27,19 @@ A plugin SHALL have no access to files, network, processes, other plugins' data 
 
 #### Scenario: Request to an undeclared host
 - **GIVEN** a plugin that declares `fakehost.test`
-- **WHEN** it asks for a request to `tracker.test`
+- **WHEN** it asks the app for a page of `tracker.test`
 - **THEN** the request is refused, and the link fails with `plugin error`
 
 #### Scenario: Credentials stay with their host
-- **GIVEN** a final download link on another host
+- **GIVEN** a final download link on another host, `cdn.test`
 - **WHEN** the download starts
-- **THEN** the account's credentials and cookies are not sent to it
+- **THEN** the plugin's own host got the password
+- **AND** `cdn.test` got the request for the file, without the password and without a cookie
 
 #### Scenario: Redirect to another host
-- **GIVEN** a declared host that redirects to an undeclared one
+- **GIVEN** a page on a declared host that redirects to an undeclared host
 - **WHEN** the plugin's request follows it
-- **THEN** credentials and cookies are not sent on
+- **THEN** the declared host got the password and the cookie, and the undeclared host got neither
 
 #### Scenario: Endless plugin
 - **WHEN** a plugin asks for a 51st request for one link
@@ -46,8 +47,9 @@ A plugin SHALL have no access to files, network, processes, other plugins' data 
 
 #### Scenario: Plugin that never answers
 - **GIVEN** a plugin that runs in an endless loop
-- **WHEN** it has not answered for 5 seconds
-- **THEN** its link fails with `plugin error`, and links of other plugins go on
+- **WHEN** the app works on its link, on a link of another plugin and on a running download
+- **THEN** the app waits 5 seconds for its answer
+- **AND** its link fails with `plugin error`, and links of other plugins go on
 
 #### Scenario: Plugin crashes
 - **WHEN** a plugin crashes while it reads a page

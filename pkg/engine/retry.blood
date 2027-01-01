@@ -1,0 +1,106 @@
+/// How long a download waits before it tries again.
+namespace bd.engine
+
+/// The longest that one `Wait` command lasts, and so the longest before a caller can stop a wait.
+pub const WAIT_STEP_MS: u64 = 200
+
+/// The wait before the first retry. Each one after it waits twice as long.
+pub const FIRST_WAIT_MS: u64 = 1_000
+
+/// The longest wait that the engine chooses by itself.
+pub const MAX_WAIT_MS: u64 = 60_000
+
+/// The longest wait that a server can ask for with `Retry-After`. A longer one counts as this.
+pub const MAX_ASKED_WAIT_MS: u64 = 3_600_000
+
+/// Why a download is waiting, and how much longer it will.
+@derive(Copy, Eq)
+pub struct Waiting {
+    /// What went wrong.
+    pub reason: bd.model.FailReason
+    pub left_ms: u64
+}
+
+/// The words that the user sees, with the time left in whole seconds, rounded up.
+pub fn Waiting.words(w: Waiting) -> str {
+    "${w.reason.words()}, trying again in ${(w.left_ms + 999) / 1_000} s"
+}
+
+/// The wait before retry number `n`, counted from 1: 1, 2, 4, 8, 16, 32 and then always 60 seconds.
+fn backoff_ms(n: u64) -> u64 {
+    let wait = FIRST_WAIT_MS
+    for _ in 1..n {
+        if wait >= MAX_WAIT_MS { break }
+        wait *= 2
+    }
+    std.num.min(wait, MAX_WAIT_MS)
+}
+
+/// Whether a request that got this status may be made again.
+fn is_temporary_status(status: u16) -> bool {
+    match status {
+        408 | 429 | 500 | 502 | 503 | 504 => true,
+        _ => false,
+    }
+}
+
+/// How long the answer's `Retry-After` asks to wait, from 1 second to [[MAX_ASKED_WAIT_MS]]. It holds
+/// seconds or an HTTP date. A date counts from the answer's own `Date`, so that a wrong clock on this
+/// device does not matter, and else from `now_s`, in seconds since 1970. `.None` if the header is missing
+/// or cannot be read.
+fn asked_wait_ms(head: Transfer.Head, now_s: Option<i64>) -> Option<u64> {
+    let value = head.header("Retry-After")?
+    let seconds: u64 = if is_number(value) {
+        // A number too long to read is longer than any limit.
+        digits(value) ?? MAX_ASKED_WAIT_MS
+    } else {
+        let until = http_date_s(value)?
+        let sent: Option<i64> = match head.header("Date") {
+            .Some(date) => http_date_s(date),
+            .None => .None,
+        }
+        let from = match sent {
+            .Some(s) => s,
+            .None => now_s?,
+        }
+        if until > from { (until - from).to_u64() } else { 0 }
+    }
+    .Some(std.num.clamp(std.num.min(seconds, MAX_ASKED_WAIT_MS) * 1_000, FIRST_WAIT_MS, MAX_ASKED_WAIT_MS))
+}
+
+fn is_number(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' {
+            return false
+        }
+    }
+    !text.is_empty()
+}
+
+/// The seconds since 1970 of a date such as `Sun, 06 Nov 1994 08:49:37 GMT`, the one form that servers
+/// have to send.
+fn http_date_s(text: str) -> Option<i64> {
+    let words = text.split(" ")
+    if words.len() != 6 || words[5] != "GMT" || words[1].len() != 2 || words[3].len() != 4 {
+        return .None
+    }
+    let month = match words[2] {
+        "Jan" => "01",
+        "Feb" => "02",
+        "Mar" => "03",
+        "Apr" => "04",
+        "May" => "05",
+        "Jun" => "06",
+        "Jul" => "07",
+        "Aug" => "08",
+        "Sep" => "09",
+        "Oct" => "10",
+        "Nov" => "11",
+        "Dec" => "12",
+        _ => return .None,
+    }
+    let time = std.time.parse_rfc3339("${words[3]}-$month-${words[1]}T${words[4]}Z") catch {
+        std.Malformed { .. } => return .None
+    }
+    .Some(time.ns / 1_000_000_000)
+}

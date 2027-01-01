@@ -17,8 +17,8 @@ only; macOS and Linux arm64 were not tried. Each page says how to run it again a
 - A ranged, streamed GET over TLS 1.2 with cancellation works with six C functions and no callbacks
   into Blood. Drive `curl_multi` from Blood; a blocking handle occupies a pool thread.
 - The loop must check for cancellation itself, and set the proxy even when there is none.
-- For release, the recommendation is a static libcurl against the AWS-LC that `tls.awslc` uses. It
-  has not been built.
+- For release, `packaging/libcurl/build` makes a static libcurl 8.24.0 against the AWS-LC that
+  `tls.awslc` uses. Tried on Linux x86-64 only.
 
 ## Native UI on Linux ([full](findings/ui.md))
 - `ui` runs in headless tests and in real windows under X11 and Wayland, with a software Vulkan driver.

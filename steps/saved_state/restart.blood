@@ -77,18 +77,16 @@ fn one_running(folder: str, written: u64) -> bd.store.List fails { bd.model.Refu
     bd.store.List { packages: [package(1, folder, [1])], downloads: [d] }
 }
 
-/// 400 bytes are written and saved, and 300 more have arrived since.
-///
-/// @given a running download
-pub fn a_running_download(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused, bd.store.Newer } {
+/// @given a running download with {int} bytes saved and {int} more received
+pub fn a_running_download(mut w: World, saved: u64, more: u64) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused, bd.store.Newer } {
     let part = bd.store.part_path("/dl", "file.bin")
     std.sys.Fs.make_dir_all("/dl")?
-    receive(part, 0, 400)?
-    bd.store.save("/state", one_running("/dl", 400)?)?
-    receive(part, 400, 700)?
-    w.list = one_running("/dl", 700)?
+    receive(part, 0, saved)?
+    bd.store.save("/state", one_running("/dl", saved)?)?
+    receive(part, saved, saved + more)?
+    w.list = one_running("/dl", saved + more)?
     haemo.is_true("it is running", w.list.downloads[0].state.phase == .Running)?
-    haemo.equal("bytes on the disk", std.sys.Fs.stat(part)?.len, 700)?
+    haemo.equal("bytes on the disk", std.sys.Fs.stat(part)?.len, saved + more)?
 }
 
 /// The kill comes in the middle of saving, after the old copy was renamed and before the new one
@@ -119,17 +117,28 @@ fn continue_download(mut d: bd.model.Download) needs { std.sys.Fs } fails { std.
     std.sys.Fs.rename(part, "/dl/file.bin")?
 }
 
-/// @then the download continues, and the finished file is identical to the server's
-pub fn continues_to_the_same_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused } {
-    haemo.is_true("the app started again", w.loaded.is_some())?
-    if w.loaded is .Some(loaded) {
-        haemo.equal("downloads", loaded.list.downloads.len(), 1)?
-        let d = loaded.list.downloads.get_cloned(0)?? download(0, "")
-        haemo.equal("bytes it has already, so it does not start over", d.progress.total(), 400)?
-        continue_download(mut d)?
-        let finished_file = std.sys.Fs.read("/dl/file.bin")?
-        haemo.is_true("the finished file is identical to the server's", finished_file == server())?
-    }
+/// The one download of the list that the app read as it started.
+fn loaded_download(w: World) -> bd.model.Download fails { haemo.Mismatch } {
+    let loaded = haemo.some("the list that the app read", w.loaded.clone())?
+    haemo.equal("downloads", loaded.list.downloads.len(), 1)?
+    haemo.some("the download", loaded.list.downloads.get_cloned(0))?
+}
+
+/// @then the download has the {int} bytes that were saved
+pub fn has_saved_progress(mut w: World, saved: u64) fails { haemo.Mismatch } {
+    haemo.equal("bytes that the download has", loaded_download(w)?.progress.total(), saved)?
+}
+
+/// @when it continues until it is finished
+pub fn continues_until_finished(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.model.Refused } {
+    let d = loaded_download(w)?
+    continue_download(mut d)?
+    haemo.is_true("it is finished", d.state.phase == .Finished { checked: false })?
+}
+
+/// @then the finished file is identical to the server's
+pub fn identical_to_servers(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the finished file has the server's bytes", std.sys.Fs.read("/dl/file.bin")? == server())?
 }
 
 /// The moments in the work on one piece of 200 bytes: the data is written, it is flushed, each

@@ -37,6 +37,9 @@ pub enum Fetch.Command {
     Check
     /// Give the complete `.part` file its final name.
     Place
+    /// Let `ms` milliseconds pass, at most [[WAIT_STEP_MS]], before the download is tried again.
+    /// [[Fetch.waiting]] has what to show in the meantime.
+    Wait { ms: u64 }
     /// There is nothing more to do. The state of the download says how it ended.
     Stop
 }
@@ -66,6 +69,11 @@ pub enum Fetch.Event {
     /// The checksum cannot be compared: Blood cannot do this kind, or it is not a valid one.
     Uncheckable
     Placed { name: str }
+    /// This much time has passed, as `Wait` asked.
+    Waited { ms: u64 }
+    /// The wall-clock time, in seconds since 1970. It is needed only to read a `Retry-After` that is a
+    /// date, in an answer that does not say its own date, so send it before `Answered`.
+    Now { unix_s: i64 }
     /// The file could not be made, read, written or renamed.
     DiskFailed { full: bool }
     /// The caller wants to stop, and carries out none of the commands that are left. The download stays
@@ -137,12 +145,25 @@ pub struct Fetch.Limits {
 /// file. One that has finished its part takes half of the largest part that is left.
 ///
 /// A connection that fails gives its part back, and the others go on without it. Only when the last one
-/// fails does the download fail or try again.
+/// fails does the download fail or try again. A retry waits, longer each time, and then continues from
+/// the saved progress at the link's own address. In a file that arrives in parts, the
+/// count starts again after [[FLUSH_BYTES]] of progress. In one that does not, a retry begins at the first
+/// byte, so progress gives none back: else a bad connection could go on for ever.
 pub struct Fetch {
     priv download: bd.model.Download
     /// How many connections it may still use. The server can make it fewer.
     priv connections: u64
+    /// How many the user allows. A retry starts with these again.
+    priv allowed: u64
+    priv retries: u64
     priv retries_left: u64
+    /// The bytes that were flushed since the last time that all connections had failed.
+    priv gained: u64
+    priv waiting: Option<Waiting>
+    /// How long the answer that is being handled asks to wait, in milliseconds.
+    priv asked_ms: Option<u64>
+    /// The wall-clock time of that answer.
+    priv now_s: Option<i64>
     priv smallest_part: u64
     priv lines: Vec<Line>
     priv arriving: Arriving
@@ -172,7 +193,13 @@ pub fn Fetch.new(move download: bd.model.Download, limits: Fetch.Limits) -> Fetc
     let f = Fetch {
         download,
         connections,
+        allowed: connections,
+        retries: limits.retries,
         retries_left: limits.retries,
+        gained: 0,
+        waiting: .None,
+        asked_ms: .None,
+        now_s: .None,
         smallest_part: std.num.max(limits.smallest_part, READ_BYTES),
         lines,
         arriving: .Unknown,
@@ -220,6 +247,11 @@ pub fn Fetch.shown(f: Fetch) -> Shown {
     Shown { bytes, percent }
 }
 
+/// Why the download waits and how much longer, if it is waiting to try again.
+pub fn Fetch.waiting(f: Fetch) -> Option<Waiting> {
+    f.waiting
+}
+
 /// The next command. `.None` if there is nothing to do until a connection has news.
 pub fn Fetch.next(mut f: Fetch) -> Option<Fetch.Command> {
     let first: Option<Fetch.Command> = try f.commands.remove(0)
@@ -242,6 +274,7 @@ pub fn Fetch.on(mut f: Fetch, event: Fetch.Event) {
         .Ended { connection } => f.body_ended(connection),
         .Lost { connection, error } => f.lost(connection, error),
         .Flushed => {
+            f.gained += f.unflushed.total()
             for range in f.unflushed.ranges() {
                 f.download.progress.add(range.start, range.end)
             }
@@ -268,6 +301,8 @@ pub fn Fetch.on(mut f: Fetch, event: Fetch.Event) {
             f.end_with(.Finish { checked: f.checked })
         },
         .DiskFailed { full } => f.disk_failed(full),
+        .Waited { ms } => f.waited(ms),
+        .Now { unix_s } => f.now_s = .Some(unix_s),
         .Halted => f.stop_after(.Halt),
     }
 }
@@ -358,7 +393,7 @@ fn Fetch.first_answer(mut f: Fetch, c: u64, head: Transfer.Head) {
             f.begin_file(c, head, if head.size().is_some() { .InParts } else { .Whole { end: .Some(range.end) } })
         },
         416 if empty => f.begin_file(c, head, .Whole { end: .Some(0) }),
-        _ => f.connection_failed(c, status_reason(head.status), false),
+        _ => f.refused_by_status(c, head, status_reason(head.status)),
     }
 }
 
@@ -415,7 +450,7 @@ fn Fetch.part_answer(mut f: Fetch, c: u64, head: Transfer.Head) {
         // The body starts at byte 0, so it is of use only for starting from there.
         .Whole if f.busy() == 1 => f.begin_file(c, head, .Whole { end: head.size() }),
         .Whole => f.connection_failed(c, .Connection, false),
-        .Bad { reason } => f.connection_failed(c, reason, false),
+        .Bad { reason } => f.refused_by_status(c, head, reason),
     }
 }
 
@@ -539,21 +574,63 @@ fn Fetch.connection_failed(mut f: Fetch, c: u64, reason: bd.model.FailReason, te
     f.all_failed(reason, temporary)
 }
 
-/// No connection is left. Tries again if the failure is temporary and there are retries left.
-///
-/// It does so at once and from nothing. P2E-204 changes only this function and [[Fetch.retry]]: it waits
-/// first, and then continues from the last saved byte.
+/// The server's answer is of no use. Its status decides whether to ask again, and its `Retry-After` when.
+fn Fetch.refused_by_status(mut f: Fetch, c: u64, head: Transfer.Head, reason: bd.model.FailReason) {
+    let temporary = is_temporary_status(head.status)
+    if temporary {
+        f.asked_ms = asked_wait_ms(head, f.now_s)
+    }
+    f.connection_failed(c, reason, temporary)
+    f.asked_ms = .None
+}
+
+/// No connection is left. If the failure is temporary and there are retries left, what was written is
+/// saved, and the download waits and tries again.
 fn Fetch.all_failed(mut f: Fetch, reason: bd.model.FailReason, temporary: bool) {
+    if f.arriving is .InParts && f.gained + f.unflushed.total() >= FLUSH_BYTES {
+        f.retries_left = f.retries
+    }
+    f.gained = 0
     if temporary && f.retries_left > 0 {
         f.retries_left -= 1
+        let left_ms = f.asked_ms ?? backoff_ms(f.retries - f.retries_left)
+        f.waiting = .Some(.{ reason, left_ms })
         f.flush_then(.Retry)
     } else {
         f.end_with(.Fail { reason })
     }
 }
 
+/// Waits for the next step of what is left, or tries again if nothing is.
+fn Fetch.wait_on(mut f: Fetch) {
+    let left = match f.waiting {
+        .Some(waiting) => waiting.left_ms,
+        .None => 0,
+    }
+    if left > 0 {
+        f.commands.push(.Wait { ms: std.num.min(left, WAIT_STEP_MS) })
+    } else {
+        f.retry()
+    }
+}
+
+fn Fetch.waited(mut f: Fetch, ms: u64) {
+    let .Some(waiting) = f.waiting else { return }
+    f.waiting = .Some(.{ reason: waiting.reason, left_ms: waiting.left_ms - std.num.min(ms, waiting.left_ms) })
+    f.wait_on()
+}
+
+/// Asks the link's own address again, because a signed address can expire. It continues from the saved
+/// progress if the server can do that, with the same check of the version as when a download is resumed.
 fn Fetch.retry(mut f: Fetch) {
-    f.start_over()
+    f.waiting = .None
+    f.connections = f.allowed
+    f.found = Place { url: f.download.link.url.clone(), sent_by: .None }
+    if f.size_to_continue() is .Some(size) {
+        f.commands.push(.Reopen { size })
+    } else {
+        f.start_over()
+    }
 }
 
 fn Fetch.disk_failed(mut f: Fetch, full: bool) {
@@ -568,6 +645,7 @@ fn Fetch.end_with(mut f: Fetch, event: bd.model.Event) {
 /// Drops all that was still to do, and saves what was written.
 fn Fetch.stop_after(mut f: Fetch, last: AfterFlush) {
     f.commands = []
+    f.waiting = .None
     f.flushing = false
     f.flush_then(last)
 }
@@ -586,7 +664,7 @@ fn Fetch.proceed(mut f: Fetch) {
     match f.after_flush {
         .GoOn => {},
         .Place => f.commands.push(if f.download.link.checksum.is_some() { .Check } else { .Place }),
-        .Retry => f.retry(),
+        .Retry => f.wait_on(),
         .Halt => f.commands.push(.Stop),
         .End { event } => {
             // `new` made sure that it is running, and only this changes that, once.

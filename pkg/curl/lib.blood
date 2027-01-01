@@ -104,6 +104,13 @@ fn take(conns: std.sync.Shared<std.sync.Mutex<Map<u64, Conn>>>, id: u64) -> Opti
 
 fn Conn.start(request: bd.engine.Transfer.Request, options: Options) -> Conn
     needs { Sys, std.sys.Poll } fails { bd.engine.Transfer.Error } {
+    if !request.is_valid() {
+        fail .Invalid { detail: "a body that is too long, or with a range" }
+    }
+    let (post, sent): (i32, Vec<u8>) = match request.method {
+        .Get => (0, []),
+        .Post { body } => (1, body.clone()),
+    }
     let url = address(request.permit.url())?
     let headers = header_lines(request)?
     let proxy = ""
@@ -122,8 +129,8 @@ fn Conn.start(request: bd.engine.Transfer.Request, options: Options) -> Conn
     let poll = std.sys.Poll.open() catch { e => fail .Connect { detail: "no poller: ${e.kind}" } }
     let opened = Sys.open(
         std.bytes.of_str(url), std.bytes.of_str(headers), std.bytes.of_str(proxy), std.bytes.of_str(user),
-        std.bytes.of_str(password), options.roots, options.connect_ms.to_i64(),
-        if request.permit.allows_private() { 1 } else { 0 },
+        std.bytes.of_str(password), options.roots, sent, options.connect_ms.to_i64(),
+        if request.permit.allows_private() { 1 } else { 0 }, post,
     )
     let .Some(handle) = opened else {
         std.sys.Poll.close(mut poll) ?? ()

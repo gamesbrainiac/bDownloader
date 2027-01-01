@@ -22,7 +22,7 @@ pub fn Call.has(call: Call, secret: str) -> bool {
 
 @derive(std.Eq, std.Show, std.Json)
 pub enum Task {
-    /// Find the file behind this link. Ends in `Ready`. It also runs again when a file's link has
+    /// Find the file behind this link. Ends in `Ready`, or in `Links` if there are several files. It also runs again when a file's link has
     /// expired, so never return an old one.
     Download { url: str }
     /// Turn what the user typed, or a code, into secrets that work. Ends in `Account`. It also runs
@@ -97,6 +97,10 @@ pub enum Step {
     Captcha { picture: Request, kind: CaptchaKind, wrong: bool, seconds: Option<u64>, then: str }
     /// The end of `Download`.
     Ready { file: File }
+    /// The end of `Download` if the link is not one file but up to 500. The app puts them in the link
+    /// grabber in its place. Each is then treated as a link from a web page, with a plugin of its own if
+    /// there is one.
+    Links { links: Vec<FoundLink> }
     /// The end of `SignIn` and `CheckAccount`.
     Account { account: AccountInfo }
     /// The end of `ListHosts`. Leave out hosts that are down.
@@ -170,6 +174,15 @@ pub struct File {
     pub size: Option<u64> = .None
     /// The most connections that the site allows for this file.
     pub connections: Option<u64> = .None
+}
+
+/// A link to one file, which must work without the account's secrets.
+@derive(std.Eq, std.Show, std.Json)
+pub struct FoundLink {
+    pub url: str
+    pub name: Option<str> = .None
+    /// In bytes, if the site says. 0 counts as not said.
+    pub size: Option<u64> = .None
 }
 
 @derive(std.Eq, std.Show, std.Json)

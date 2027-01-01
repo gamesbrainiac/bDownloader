@@ -1,0 +1,85 @@
+namespace bd.plugin
+
+/// What a plugin in [[Programs.Pretend]] does with a call.
+pub enum Behaviour {
+    Answers { step: Step }
+    /// It runs in an endless loop.
+    Hangs
+    /// Its process ends before it answers.
+    Crashes
+}
+
+/// The plugins that [[Programs.Pretend]] runs. A test writes the layer.
+pub shareable service Pretended {
+    fn answer(plugin: str, call: Call) -> Behaviour
+}
+
+struct Pretence {
+    input: str = ""
+    output: str = ""
+    hangs: bool = false
+    ended: bool = false
+}
+
+/// Worker processes in memory, for tests. They read and write the same lines as real ones. Its time starts at
+/// 0, and waiting for a plugin that hangs moves it on at once.
+pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
+    let time: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let running: std.sync.Mutex<Map<u64, Pretence>> = std.sync.Mutex.new(Map.new())
+
+    fn start(_command: WorkerCommand) -> Program fails { std.sys.IoError } {
+        let program = Program.new()
+        let id = program.id
+        std.sync.Mutex.with(running) { mut all => all.insert(id, Pretence {}) }
+        program
+    }
+
+    fn ended(mut program: Program) -> bool {
+        let id = program.id
+        std.sync.Mutex.with(running) { mut all => (all.lookup(id) ?? Pretence { ended: true }).ended }
+    }
+
+    fn write(mut program: Program, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let id = program.id
+        let state = std.sync.Mutex.with(running) { mut all => all.lookup(id) } ?? Pretence { ended: true }
+        if state.ended { fail std.sys.IoError { kind: .BrokenPipe, path: "worker" } }
+        state.input.push(std.text.from_utf8_lossy(bytes))
+        if state.input.ends_with("\n") {
+            let question: Option<Question> = try std.json.decode<Question>(state.input)
+            state.input = ""
+            match question {
+                .None => state.ended = true,
+                .Some(asked) => match Pretended.answer(asked.plugin, asked.call) {
+                    .Answers { step } => state.output = "${std.json.encode(Reply { id: asked.id, step })}\n",
+                    .Hangs => state.hangs = true,
+                    .Crashes => state.ended = true,
+                },
+            }
+        }
+        std.sync.Mutex.with(running) { mut all => all.insert(id, state.clone()) }
+        bytes.len()
+    }
+
+    fn read(mut program: Program, mut into: std.bytes.Bytes, timeout_ns: u64) -> u64 fails { std.sys.IoError } {
+        let id = program.id
+        let state = std.sync.Mutex.with(running) { mut all => all.lookup(id) } ?? Pretence { ended: true }
+        if state.ended { return 0 }
+        if state.hangs || state.output.is_empty() {
+            let _ = std.sync.Atomic.fetch_add(time, timeout_ns, .SeqCst)
+            fail std.sys.IoError { kind: .TimedOut, path: "worker" }
+        }
+        into.push_str(state.output)
+        let count = state.output.len()
+        state.output = ""
+        std.sync.Mutex.with(running) { mut all => all.insert(id, state.clone()) }
+        count
+    }
+
+    fn stop(move program: Program) {
+        let id = Program.into_id(move program)
+        std.sync.Mutex.with(running) { mut all => { let _ = all.remove(id) } }
+    }
+
+    fn now() -> u64 { std.sync.Atomic.load(time, .SeqCst) }
+    fn pause() { let _ = std.sync.Atomic.fetch_add(time, 1_000_000, .SeqCst) }
+}

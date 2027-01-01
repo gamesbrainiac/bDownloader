@@ -20,8 +20,9 @@
 ///
 /// Test a plugin with [[play]]. `sample_tests.blood` is a whole plugin with its tests.
 ///
-/// For the app: [[Run]] takes one job through a plugin and decides what is allowed. [[Worker]] runs
-/// the plugin's function in another process, where [[serve]] is the whole program.
+/// For the app: `bd.pluginhost.Session` takes one job through a plugin and the network, up to what the user must do.
+/// Inside it, [[Run]] decides what is allowed, [[Steps.InWorkers]] runs the plugin's function in another
+/// process, where [[serve]] is the whole program, and `bd.engine.Transfer` sends the requests.
 namespace bd.plugin
 
 /// What the app must know of a plugin before it runs any of its code. It is a constant, so the

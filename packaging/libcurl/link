@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Makes a COPY of pkg/curl link the libcurl of ./build instead of the system's. It changes the copy:
+# never give it the checkout's own pkg/curl.
+#
+#   packaging/libcurl/link PKG_COPY LIBCURL
+set -euo pipefail
+copy=$1 built=$2
+[ -f "$copy/shim.c" ] && [ -f "$built/features.txt" ] || { echo "libcurl: link PKG_COPY LIBCURL" >&2; exit 2; }
+mkdir -p "$copy/vendor"
+cp -R "$built/include" "$built/lib" "$copy/vendor/"
+# The three lines of the system's libcurl become ours; anything unexpected fails.
+[ "$(grep -c '^ *libs: \["curl"\]$' "$copy/package.blood")" = 1 ] || { echo "libcurl: pkg/curl links in another way now" >&2; exit 2; }
+sed -i.orig 's|^\( *\)libs: \["curl"\]$|\1include_dirs: ["vendor/include"]\
+\1lib_dirs: ["vendor/lib"]\
+\1libs: ["curl", "anomaly_awslc_ssl", "anomaly_awslc_crypto", "dl"]|' "$copy/package.blood"
+sed -i.orig 's|"-O2"\]|"-O2", "-DCURL_STATICLIB"]|' "$copy/package.blood"
+if [ "$(uname -s)" = Darwin ]; then
+    sed -i.orig 's|^\( *\)lib_dirs: \["vendor/lib"\]$|&\
+\1frameworks: ["CoreFoundation", "SystemConfiguration"]|' "$copy/package.blood"
+fi
+rm "$copy/package.blood.orig"

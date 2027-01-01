@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# The container test of pkg/curl: the real libcurl against docker/fakehost and lab.mjs, under
-# AddressSanitizer with leak detection. Needs Docker, and Blood on PATH for docker/fakehost/up.
+# The container test of pkg/curl: the libcurl that we ship (packaging/libcurl) against docker/fakehost
+# and lab.mjs, under AddressSanitizer with leak detection. Needs Docker, curl, and Blood on PATH.
 #
 #   docker/curl/run
 #
-# IMAGE  the development image (default bdownloader-dev). If it is older than libcurl in
-#        docker/Dockerfile, run scripts/docker-build first.
+# IMAGE  the development image (default bdownloader-dev)
 #
 # Exit: 0 all passed, 1 a check failed, 2 could not run.
 set -euo pipefail
@@ -17,14 +16,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
-docker run --rm --network none "$image" test -f /usr/include/x86_64-linux-gnu/curl/curl.h -o -f /usr/include/aarch64-linux-gnu/curl/curl.h || {
-    echo "curl test: $image has no libcurl headers; run scripts/docker-build" >&2
-    exit 2
-}
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+# shellcheck source=../../packaging/libcurl/pin.sh
+. "$root/packaging/libcurl/pin.sh"
 
 # A workspace of its own with only the packages that the program needs.
 mkdir "$work/pkg"
 cp -r "$root"/pkg/{model,consent,engine,curl} "$work/pkg"
+"$root/packaging/libcurl/link" "$work/pkg/curl" "$libcurl"
 cp -r "$here" "$work/check"
 toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
 echo "Workspace { toolchain: \"$toolchain\", members: [\"pkg/*\", \"check\"] }" >"$work/workspace.blood"
@@ -45,6 +44,18 @@ if ! inside --network none "$image" blood build --asan --symbols curl_check.main
     exit 2
 fi
 
+# Without this, the checks below could pass with the distribution's libcurl.
+status=0
+# curl's functions are in the program itself, it loads no libcurl, and what was linked is our version.
+if inside --network none "$image" sh -c 'nm /work/curl_check && ldd /work/curl_check' >"$work/linked" &&
+    grep -q ' [Tt] curl_easy_init$' "$work/linked" && ! grep -q 'libcurl\.so' "$work/linked" &&
+    grep -qx "version $CURL_VERSION" "$libcurl/features.txt"; then
+    echo "ok   the program carries libcurl $CURL_VERSION and loads none from the system"
+else
+    echo "FAIL the program does not carry our libcurl $CURL_VERSION"
+    status=1
+fi
+
 # The fake host has fixed names and ports, so one run at a time.
 exec 9>/tmp/fakehost.lock
 flock 9
@@ -63,8 +74,13 @@ check() {
 # Stacks are not searched for pointers: one left behind on an old part of a stack would hide a leak. So
 # the report also has what Blood's own thread pool keeps, and only leaks of libcurl's memory count. A
 # transfer that is not closed always has some. The image has no symbolizer, so stacks show addresses.
-leaks() { grep -q 'LeakSanitizer: detected memory leaks' "$1" && grep -qE '^ +#[0-9]+ .*libcurl' "$1"; }
-status=0
+# libcurl is part of the program, so addr2line names the functions at those addresses.
+leaks() {
+    grep -q 'LeakSanitizer: detected memory leaks' "$1" || return 1
+    grep -E '^ +#[0-9]+ ' "$1" | grep -oE '/work/curl_check\+0x[0-9a-f]+' | sed 's/.*+//' |
+        inside -i --network none "$image" xargs -r addr2line -f -e /work/curl_check >"$work/frames"
+    grep -qE '^(curl_|Curl_)' "$work/frames"
+}
 check >"$work/run.txt" 2>&1 || :
 grep -E '^(ok  |FAIL) ' "$work/run.txt" || :
 if ! grep -qx '0 failed' "$work/run.txt" || grep -q 'ERROR: AddressSanitizer' "$work/run.txt" || leaks "$work/run.txt"; then

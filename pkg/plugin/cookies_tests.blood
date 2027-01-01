@@ -1,0 +1,70 @@
+namespace bd.plugin
+
+fn site() -> Manifest {
+    Manifest { id: "a", name: "A", hosts: ["files.test", "api.files.test", "other.test"] }
+}
+
+/// The cookies after an answer from `url` with these `Set-Cookie` headers.
+fn after_answer(mut cookies: Cookies, url: str, set: Vec<str>) fails { std.Malformed } {
+    let headers: Vec<bd.consent.Header> = []
+    for value in set { headers.push(bd.consent.Header { name: "set-cookie", value: value.clone() }) }
+    cookies.take(std.url.parse(url)?, headers)
+}
+
+fn sent(cookies: Cookies, url: str) -> str fails { std.Malformed } {
+    match cookies.header(site(), std.url.parse(url)?) {
+        .Some(header) => header.value.clone(),
+        .None => "",
+    }
+}
+
+test "a cookie goes back to its host only" {
+    let cookies = Cookies.new()
+    after_answer(mut cookies, "https://files.test/login", ["s=1; HttpOnly", "t=2"])?
+    assert sent(cookies, "https://files.test/x")? == "s=1; t=2"
+    assert sent(cookies, "https://api.files.test/")? == ""
+    assert sent(cookies, "https://other.test/")? == ""
+}
+
+test "a cookie for a domain reaches its hosts in the manifest, and no others" {
+    let cookies = Cookies.new()
+    after_answer(mut cookies, "https://api.files.test/", ["s=1; Domain=.files.test"])?
+    assert sent(cookies, "https://files.test/")? == "s=1"
+    assert sent(cookies, "https://cdn.files.test/")? == ""
+    after_answer(mut cookies, "https://files.test/", ["a=1; Domain=other.test", "b=1; Domain=test", "c=1; Domain=les.test"])?
+    assert sent(cookies, "https://other.test/")? == ""
+    assert sent(cookies, "https://files.test/")? == "s=1"
+}
+
+test "cookies are not sent over http" {
+    let cookies = Cookies.new()
+    after_answer(mut cookies, "https://files.test/", ["s=1"])?
+    assert sent(cookies, "http://files.test/")? == ""
+}
+
+test "a path limits a cookie" {
+    let cookies = Cookies.new()
+    after_answer(mut cookies, "https://files.test/a/login", ["s=1", "t=2; Path=/"])?
+    assert sent(cookies, "https://files.test/a")? == "s=1; t=2"
+    assert sent(cookies, "https://files.test/a/b")? == "s=1; t=2"
+    assert sent(cookies, "https://files.test/ab")? == "t=2"
+    assert sent(cookies, "https://files.test/")? == "t=2"
+}
+
+test "a cookie is replaced and deleted" {
+    let cookies = Cookies.new()
+    after_answer(mut cookies, "https://files.test/", ["s=1", "t=1"])?
+    after_answer(mut cookies, "https://files.test/", ["s=2", "t=; Max-Age=0"])?
+    assert sent(cookies, "https://files.test/")? == "s=2"
+    after_answer(mut cookies, "https://files.test/", ["s=; Expires=Thu, 01 Jan 1970 00:00:00 GMT"])?
+    assert cookies.is_empty()
+}
+
+test "odd cookies are left out, and there is a limit" {
+    let cookies = Cookies.new()
+    after_answer(mut cookies, "https://files.test/", ["", "novalue", "=x", "a=b\u{1}c", "x=${std.text.from_utf8_lossy(Vec.filled<u8>(5_000, 'a'))}"])?
+    assert cookies.is_empty()
+    for n in 0..60 { after_answer(mut cookies, "https://files.test/", ["c$n=1"])? }
+    let all = sent(cookies, "https://files.test/")?
+    assert all.split(";").len() == 50 && all.starts_with("c10=1;")
+}

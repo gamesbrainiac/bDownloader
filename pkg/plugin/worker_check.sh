@@ -85,11 +85,11 @@ fn bad(url: str) -> bd.plugin.Call {
 }
 
 /// How long a call with a page of `size` bytes takes, in microseconds.
-fn page(mut w: bd.plugin.Worker, size: u64) -> u64 needs { std.sys.Process, std.sys.Clock } {
+fn page(mut w: bd.plugin.Worker, size: u64) -> u64 needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock } {
     let answer = bd.plugin.Answer { status: 200, url: LINK, body: letters(size) }
     let call = bd.plugin.Call { task: .Download { url: LINK }, event: .Answered { answer }, then: "page" }
     let from = std.sys.Clock.now()
-    for _ in 0..50 { let _ = w.step("sample", call) }
+    for _ in 0..50 { let _ = w.step(call) }
     since(from) / 50
 }
 
@@ -102,73 +102,80 @@ pub fn main() -> u8 {
             }
             return 0
         }
-        let failed = false
-        let w = bd.plugin.Worker.new(args[0], ["worker", "plugins"], MEMORY)
-        defer bd.plugin.Worker.stop(move w)
-
-        let script = bd.plugin.Script {
-            replies: [
-                bd.plugin.reply("GET $LINK", 200, "wait=30"),
-                bd.plugin.reply("GET $LINK/captcha.png", 200, "picture"),
-                bd.plugin.reply_redirect("POST $LINK/free", "https://cdn.test/a"),
-            ],
-            user: [.Types { text: "cat" }],
-        }
-        let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
-        let free: Option<bd.plugin.Played> = try bd.plugin.play_with(bd.plugin.sample.MANIFEST, job, script) { call =>
-            w.step("sample", call)
-        }
-        let done = if free is .Some(p) { p.outcome is .Ready { .. } && p.shown == ["wait 30", "captcha text"] } else { false }
-        say(done, "sample: a wait and a captcha", mut failed)
-
-        let secrets: Vec<bd.plugin.Secret> = [
-            bd.plugin.Secret { name: "user", value: std.Redacted.new("alice"), hidden: false },
-            bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter2") },
-        ]
-        let login = bd.plugin.Script {
-            replies: [
-                bd.plugin.reply("POST https://api.sample.test/login", 200, "{\"data\":{\"token\":\"tok-123\"}}"),
-                bd.plugin.reply("GET https://api.sample.test/me", 200, "{\"premium\":true}"),
-            ],
-        }
-        let signing = bd.plugin.Job { task: .SignIn, account: "sample/1", secrets }
-        let signed: Option<bd.plugin.Played> = try bd.plugin.play_with(bd.plugin.sample.MANIFEST, signing, login) { call =>
-            w.step("sample", call)
-        }
-        let known = if signed is .Some(p) { p.outcome is .Account { .. } } else { false }
-        say(known, "sample: an account", mut failed)
-
-        let cases: Vec<(str, bd.plugin.Fault)> = [
-            ("index", .Crashed),
-            ("recursion", .Crashed),
-            ("memory", .Crashed),
-            ("long", .BadMessage),
-            ("loop", .NoAnswer),
-        ]
-        for (url, want) in cases {
-            let from = std.sys.Clock.now()
-            let got = w.step("bad", bad(url))
-            let took = since(from) / 1_000
-            let what = match got {
-                .Err(fault) => "$fault",
-                .Ok(_) => "an answer",
-            }
-            say(what == "$want", "$url: $what after $took ms", mut failed)
-            say(w.step("bad", bad("")).is_ok(), "  and the next link works", mut failed)
-        }
-
-        let starts: u64 = 0
-        for _ in 0..20 {
-            let fresh = bd.plugin.Worker.new(args[0], ["worker", "plugins"], MEMORY)
-            let from = std.sys.Clock.now()
-            let _ = fresh.step("bad", bad(""))
-            starts += since(from)
-            fresh.stop()
-        }
-        std.sys.Stdio.eprintln("start and first call: ${starts / 20} us")
-        std.sys.Stdio.eprintln("call: ${page(mut w, 100)} us, with 100 KB: ${page(mut w, 100_000)} us, with 2 MB: ${page(mut w, 2_000_000)} us")
-        if failed { 1 } else { 0 }
+        provide { bd.plugin.Programs.Live, bd.plugin.Pace.Live } { check(args[0]) }
     }
+}
+
+fn check(program: str) -> u8 needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock, std.sys.Stdio } {
+    let failed = false
+    let command = bd.plugin.WorkerCommand { program: program.clone(), args: ["worker", "plugins"], memory: MEMORY }
+    let sample = bd.plugin.Worker.new(command, "sample")
+    defer bd.plugin.Worker.stop(move sample)
+    let broken = bd.plugin.Worker.new(command, "bad")
+    defer bd.plugin.Worker.stop(move broken)
+
+    let script = bd.plugin.Script {
+        replies: [
+            bd.plugin.reply("GET $LINK", 200, "wait=30"),
+            bd.plugin.reply("GET $LINK/captcha.png", 200, "picture"),
+            bd.plugin.reply_redirect("POST $LINK/free", "https://cdn.test/a"),
+        ],
+        user: [.Types { text: "cat" }],
+    }
+    let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
+    let free: Option<bd.plugin.Played> = try bd.plugin.play_with(bd.plugin.sample.MANIFEST, job, script) { call =>
+        sample.step(call)
+    }
+    let done = if free is .Some(p) { p.outcome is .Ready { .. } && p.shown == ["wait 30", "captcha text"] } else { false }
+    say(done, "sample: a wait and a captcha", mut failed)
+
+    let secrets: Vec<bd.plugin.Secret> = [
+        bd.plugin.Secret { name: "user", value: std.Redacted.new("alice"), hidden: false },
+        bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter2") },
+    ]
+    let login = bd.plugin.Script {
+        replies: [
+            bd.plugin.reply("POST https://api.sample.test/login", 200, "{\"data\":{\"token\":\"tok-123\"}}"),
+            bd.plugin.reply("GET https://api.sample.test/me", 200, "{\"premium\":true}"),
+        ],
+    }
+    let signing = bd.plugin.Job { task: .SignIn, account: "sample/1", secrets }
+    let signed: Option<bd.plugin.Played> = try bd.plugin.play_with(bd.plugin.sample.MANIFEST, signing, login) { call =>
+        sample.step(call)
+    }
+    let known = if signed is .Some(p) { p.outcome is .Account { .. } } else { false }
+    say(known, "sample: an account", mut failed)
+
+    let cases: Vec<(str, bd.plugin.Fault)> = [
+        ("index", .Crashed),
+        ("recursion", .Crashed),
+        ("memory", .Crashed),
+        ("long", .BadMessage),
+        ("loop", .NoAnswer),
+    ]
+    for (url, want) in cases {
+        let from = std.sys.Clock.now()
+        let got = broken.step(bad(url))
+        let took = since(from) / 1_000
+        let what = match got {
+            .Err(fault) => "$fault",
+            .Ok(_) => "an answer",
+        }
+        say(what == "$want", "$url: $what after $took ms", mut failed)
+        say(broken.step(bad("")).is_ok(), "  and the next link works", mut failed)
+    }
+
+    let starts: u64 = 0
+    for _ in 0..20 {
+        let fresh = bd.plugin.Worker.new(command, "bad")
+        let from = std.sys.Clock.now()
+        let _ = fresh.step(bad(""))
+        starts += since(from)
+        fresh.stop()
+    }
+    std.sys.Stdio.eprintln("start and first call: ${starts / 20} us")
+    std.sys.Stdio.eprintln("call: ${page(mut sample, 100)} us, with 100 KB: ${page(mut sample, 100_000)} us, with 2 MB: ${page(mut sample, 2_000_000)} us")
+    if failed { 1 } else { 0 }
 }
 B
 cd "$tmp"

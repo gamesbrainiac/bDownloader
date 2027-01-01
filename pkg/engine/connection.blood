@@ -18,6 +18,8 @@ enum Connection.Arrived {
     End
     /// The request or the body failed. There is nothing more to read.
     Failed(Transfer.Error)
+    /// Only time has passed. It is about no connection.
+    Tick
 }
 
 /// What came of an order of this connection. `Close` has no answer.
@@ -38,7 +40,19 @@ fn Connection.run_all(
         for c in 0..Vec.len_linear(orders) {
             tasks.push_linear(fork { Connection.run(c, orders[c], news, limiter, ticket) })
         }
+        tasks.push_linear(fork { Connection.tick(news) })
         Vec.drain_with(move tasks) { move task => task.join_ok() }
+    }
+}
+
+/// Sends a `Tick` every [[WAIT_STEP_MS]] milliseconds, until the scope is cancelled.
+fn Connection.tick(news: std.sync.Channel<Connection.News>) needs { std.tasks.Tasks } {
+    loop {
+        std.tasks.sleep(std.time.millis(WAIT_STEP_MS.to_i64())) catch { std.tasks.Cancelled {} => return }
+        // While other news waits, the reader is not idle, and ticks must not pile up during a long wait.
+        if news.len() == 0 {
+            let _ = news.send(Connection.News { connection: 0, what: .Tick })
+        }
     }
 }
 

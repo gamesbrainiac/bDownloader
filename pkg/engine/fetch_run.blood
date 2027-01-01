@@ -11,9 +11,11 @@ pub struct Fetch.Target {
 ///
 /// `go_on` is asked before each request and each read, and before the `.part` file is emptied. That
 /// is the time to save the download, if its progress has changed. It is also asked before each part of the
-/// file that is read for a checksum. If it says no, or the task scope
-/// is cancelled, what was written is flushed and the download is still `Running` at the end. It is
-/// not asked while all connections wait for the server: to stop then, cancel the scope.
+/// file that is read for a checksum, and at least every [[WAIT_STEP_MS]] milliseconds while all
+/// connections wait for the server or the download waits to try again, when [[Fetch.waiting]] says why
+/// and for how long. If it says no, or the task scope is cancelled, what was written is flushed and the
+/// download is still `Running` at the end. To pause or cancel a download, say no: nothing else is needed,
+/// even if its server is silent.
 ///
 /// Every request and every redirect gets its own permit from `gate`. All connections together are one
 /// transfer for `limiter`, so a download gets no larger share of the speed by having more of them.
@@ -53,7 +55,7 @@ fn Fetch.lead(
     news: std.sync.Channel<Connection.News>,
     target: Fetch.Target,
     go_on: |Fetch| -> bool,
-) needs { std.sys.Fs } {
+) needs { std.sys.Fs, std.sys.Clock } {
     let part: Option<std.os.Fd> = .None
     defer close_part(move part)
     // What was received last. It is written before there is other news.
@@ -72,6 +74,7 @@ fn Fetch.lead(
             match move arrived.what {
                 .Head { head, permit } => {
                     permits[connection] = .Some(permit)
+                    f.on(.Now { unix_s: std.time.wall_ns() / 1_000_000_000 })
                     f.on(.Answered { connection, head })
                 },
                 .Data(bytes) => {
@@ -80,6 +83,8 @@ fn Fetch.lead(
                 },
                 .End => f.on(.Ended { connection }),
                 .Failed(error) => f.on(.Lost { connection, error }),
+                // Nothing may come from a silent server, so the caller is asked now and then.
+                .Tick => if !go_on(f) { f.on(.Halted) },
             }
             continue
         }
@@ -124,6 +129,14 @@ fn Fetch.lead(
                 // Windows does not rename an open file.
                 close_part(std.mem.replace(mut part, .None))
                 f.on(place_file(f.download, target))
+            },
+            .Wait { ms } => {
+                if std.tasks.scope_cancelled() || !go_on(f) {
+                    f.on(.Halted)
+                } else {
+                    std.time.sleep(std.time.millis(ms.to_i64()))
+                    f.on(.Waited { ms })
+                }
             },
             .Stop => return,
         }

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Builds the libcurl that bDownloader ships, from the pinned source in pin.sh and against the AWS-LC
+# that Blood's tls.awslc links. Prints the directory with include/, lib/ and licenses/. A build is kept
+# and used again until a file here changes.
+#
+#   packaging/libcurl/build
+#
+# Linux x86-64: tried. Linux arm64 and macOS arm64: written for, NOT tried. Linux builds in Docker;
+# macOS builds directly and needs cmake, clang and gpg.
+#
+# BD_LIBCURL_CACHE  where builds are kept (default ~/.cache/bdownloader/libcurl)
+# BUILD_CA_FILE, HTTPS_PROXY  as for scripts/docker-build
+#
+# Exit: 0 built, 1 the source or the build failed a check, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+# shellcheck source=pin.sh
+. "$here/pin.sh"
+cannot() { echo "libcurl: $1" >&2; exit 2; }
+
+case "$(uname -sm)" in
+    "Linux x86_64") target=linux-x64 sum=eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597 ;;
+    "Linux aarch64") target=linux-arm64 sum=8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699 ;;
+    "Darwin arm64") target=macos-arm64 sum=b9ff7f1cbf1bcceb60e4c78c48d214957379593a1989ffe4d21de87d210dc942 ;;
+    *) cannot "no build for $(uname -sm)" ;;
+esac
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+key=$(cd "$here" && cat build compile.sh pin.sh options.cmake protocols.c curl-key.asc Dockerfile | sha256)
+cache=${BD_LIBCURL_CACHE:-$HOME/.cache/bdownloader/libcurl}
+out=$cache/$target-$CURL_VERSION-${key:0:16}
+if [ -f "$out/features.txt" ]; then
+    echo "$out"
+    exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/in" "$work/out" "$cache"
+get() { curl -fsSL --proto '=https' --retry 3 -o "$2" "$1"; }
+url=https://github.com/curl/curl/releases/download/curl-${CURL_VERSION//./_}/curl-$CURL_VERSION.tar.xz
+get "$url" "$work/in/curl.tar.xz" || cannot "cannot download $url"
+get "$url.asc" "$work/in/curl.tar.xz.asc" || cannot "cannot download the signature"
+
+# AWS-LC: the archive in Blood's cache if it is there, else fetched and checked.
+pkgs=${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}
+awslc=$pkgs/native/$sum
+if [ ! -d "$awslc" ]; then
+    get "https://github.com/anomalyco/awslc/releases/download/v5.19.0-1/awslc-5.19.0-1-$target.tar.gz" "$work/awslc.tgz" ||
+        cannot "cannot download AWS-LC"
+    [ "$(sha256 <"$work/awslc.tgz")" = "$sum" ] || { echo "libcurl: AWS-LC has another SHA-256" >&2; exit 1; }
+    mkdir "$work/awslc"
+    tar -xzf "$work/awslc.tgz" -C "$work/awslc" --strip-components=1
+    awslc=$work/awslc
+fi
+
+if [ "$target" = macos-arm64 ]; then
+    "$here/compile.sh" "$work/in/curl.tar.xz" "$work/in/curl.tar.xz.asc" "$awslc" "$work/out" >&2
+else
+    command -v docker >/dev/null || cannot "Docker is not installed"
+    image=bdownloader-libcurl:${key:0:16}
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        args=(--file "$here/Dockerfile" --tag "$image")
+        proxy=${HTTPS_PROXY:-${https_proxy:-}}
+        if [ -n "$proxy" ]; then
+            args+=(--build-arg "HTTPS_PROXY=$proxy" --build-arg "https_proxy=$proxy" --build-arg APT_HTTPS=1)
+            case $proxy in *//127.0.0.1:* | *//localhost:*) args+=(--network host) ;; esac
+        fi
+        ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+        [ -z "$ca" ] || args+=(--secret "id=ca,src=$ca")
+        DOCKER_BUILDKIT=1 docker build "${args[@]}" "$here" >"$work/image.log" 2>&1 ||
+            { cat "$work/image.log" >&2; cannot "the build image does not build"; }
+    fi
+    docker run --rm --init --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$here:/recipe:ro" -v "$work/in:/in:ro" -v "$awslc:/awslc:ro" -v "$work/out:/out" \
+        "$image" /recipe/compile.sh /in/curl.tar.xz /in/curl.tar.xz.asc /awslc /out >&2
+fi
+mv "$work/out" "$out" 2>/dev/null || [ -f "$out/features.txt" ] # or another run was faster
+echo "$out"

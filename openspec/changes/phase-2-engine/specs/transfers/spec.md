@@ -83,7 +83,7 @@ A paused or interrupted download SHALL continue from its saved progress if the f
 - **THEN** the app first says that it will have to start again
 
 ### Requirement: Retries
-Temporary failures SHALL be retried with growing waits, and permanent failures SHALL NOT be retried.
+Temporary failures SHALL be retried with growing waits, and permanent failures SHALL NOT be retried. If the server can resume, the count of retries SHALL start again after 8 MiB of progress, so that a long download survives many short interruptions.
 
 #### Scenario: Connection lost
 - **GIVEN** a connection that drops in the middle of a segment
@@ -91,7 +91,8 @@ Temporary failures SHALL be retried with growing waits, and permanent failures S
 - **THEN** it continues from the last saved byte
 
 #### Scenario: Server asks for a wait
-- **GIVEN** an answer 503 with `Retry-After: 30`
+- **GIVEN** an answer 503
+- **AND** the answer has the header `Retry-After: 30`
 - **WHEN** the engine retries
 - **THEN** it waits 30 seconds first
 
@@ -104,6 +105,11 @@ Temporary failures SHALL be retried with growing waits, and permanent failures S
 - **GIVEN** a limit of 5 retries
 - **WHEN** a server keeps failing
 - **THEN** the download fails after 5 retries and shows the last error
+
+#### Scenario: Progress between interruptions
+- **GIVEN** a limit of 5 retries
+- **WHEN** the connection of an 80 MiB download drops 8 times, each after 9 MiB more
+- **THEN** the download finishes, and the file is identical to the server's
 
 ### Requirement: Backend choice
 Transfers SHALL use pure Blood. They SHALL use libcurl only through a proxy, or if the server has no TLS 1.3 or refuses the TLS 1.3 handshake before it shows a certificate.

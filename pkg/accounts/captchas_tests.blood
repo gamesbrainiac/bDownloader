@@ -1,0 +1,92 @@
+namespace bd.accounts
+
+fn number(n: u64) -> bd.model.DownloadId {
+    bd.model.DownloadId { n }
+}
+
+/// A queue with this many running downloads.
+fn running(count: u64) -> bd.engine.Queue {
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(count))
+    for n in 1..=count {
+        queue.add(bd.model.Download.new(number(n), bd.model.Link { url: "https://files.test/$n", source: .User }))
+    }
+    let _ = queue.fill()
+    queue
+}
+
+/// The number of the download whose captcha is shown, and how many are left. 0 for none.
+fn seen(turn: Captchas.Turn) -> (u64, u64) {
+    match turn {
+        .Nothing => (0, 0),
+        .Ask { download, left, .. } => (download.n, left),
+        .Renew { download, left } => (download.n, left),
+        .Loading { download, left } => (download.n, left),
+    }
+}
+
+fn asked(mut c: Captchas, mut queue: bd.engine.Queue, n: u64, seconds: Option<u64>, now_ms: i64) {
+    let refused: Option<Vec<bd.model.DownloadId>> = try c.ask(mut queue, number(n), [1], .Text, seconds, now_ms)
+    assert refused.is_some()
+}
+
+test "a new captcha after a wrong answer comes right after the one that is shown" {
+    let queue = running(3)
+    let c = Captchas.new()
+    for n in [1u64, 2, 3] {
+        asked(mut c, mut queue, n, .None, 0)
+    }
+    assert c.answer(queue, number(1), 0)
+    assert seen(c.show(queue, 0)) == (2, 2)
+    asked(mut c, mut queue, 1, .None, 0)
+    assert seen(c.show(queue, 0)) == (2, 3)
+    assert !c.answer(queue, number(1), 0)
+    assert c.answer(queue, number(2), 0)
+    assert seen(c.show(queue, 0)) == (1, 2)
+}
+
+test "a captcha that runs out before it is shown is renewed only once it is shown" {
+    let queue = running(2)
+    let c = Captchas.new()
+    asked(mut c, mut queue, 1, .None, 0)
+    asked(mut c, mut queue, 2, .Some(30), 0)
+    assert c.show(queue, 60_000) is .Ask { .. }
+    assert c.answer(queue, number(1), 60_000)
+    let first = c.show(queue, 60_000)
+    assert first is .Renew { .. }
+    assert seen(first) == (2, 1)
+    assert c.show(queue, 60_000) is .Loading { .. }
+    assert !c.answer(queue, number(2), 60_000)
+    asked(mut c, mut queue, 2, .Some(30), 60_000)
+    assert c.show(queue, 89_999) is .Ask { .. }
+    // The user was too late with the answer.
+    assert !c.answer(queue, number(2), 90_000)
+    assert c.show(queue, 90_000) is .Renew { .. }
+}
+
+test "a captcha goes with its download when the user pauses, disables or resets it" {
+    let queue = running(3)
+    let c = Captchas.new()
+    for n in [1u64, 2, 3] {
+        asked(mut c, mut queue, n, .None, 0)
+    }
+    let _ = queue.control([number(1)], .Pause)
+    let _ = queue.control([number(2)], .Disable)
+    assert seen(c.show(queue, 0)) == (3, 1)
+    let _ = queue.control([number(2)], .Enable)
+    assert seen(c.show(queue, 0)) == (2, 2)
+    let _ = queue.reset([number(2), number(3)], "downloads")
+    assert c.show(queue, 0) is .Nothing
+    let late: Option<Vec<bd.model.DownloadId>> = try c.ask(mut queue, number(1), [1], .Text, .None, 0)
+    assert late.is_none()
+    assert c.show(queue, 0) is .Nothing
+}
+
+test "a click is scaled to the picture's pixels, and one outside it counts for nothing" {
+    let shown = Size { width: 150, height: 50 }
+    let picture = Size { width: 300, height: 100 }
+    assert picture_point(0, 0, shown, picture) == .Some((0, 0))
+    assert picture_point(149, 49, shown, picture) == .Some((298, 98))
+    assert picture_point(150, 0, shown, picture) == .None
+    assert picture_point(0, 50, shown, picture) == .None
+    assert picture_point(0, 0, Size { width: 0, height: 0 }, picture) == .None
+}

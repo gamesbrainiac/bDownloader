@@ -3,87 +3,120 @@ namespace bd.plugin
 /// How long a plugin may take for one step.
 pub const STEP_SECONDS: u64 = 5
 
-/// The process that runs plugins. It starts with the first call, and again after a fault.
+const IDLE_WORKERS: u64 = 8
+
+/// Runs the steps of plugins. A test that needs no process writes a layer that calls the plugins:
 ///
-/// It takes one call at a time. Close it with [[Worker.stop]].
+///     layer Mine: bd.plugin.Steps {
+///         fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { .Ok(step(call).clone()) }
+///     }
+pub shareable service Steps {
+    /// Asks the plugin with this id.
+    fn step(plugin: str, call: Call) -> Result<Step, Fault>
+}
+
+/// Runs each step in a worker process. A process only ever runs one plugin, and one step at a time, so a
+/// plugin that hangs or crashes holds up no other link, and no plugin shares memory with another.
+///
+/// Processes are kept for the next step, and all end with this layer.
+pub layer Steps.InWorkers(command: WorkerCommand): Steps needs { Programs, Pace } {
+    let idle: std.sync.Channel<Worker> = std.sync.Channel.new(IDLE_WORKERS)
+    defer stop_all(move idle)
+
+    fn step(plugin: str, call: Call) -> Result<Step, Fault> {
+        let worker = take_idle(idle, command, plugin)
+        let result = worker.step(call)
+        keep_idle(idle, move worker)
+        result
+    }
+}
+
+/// An idle worker of this plugin, or a new one.
+fn take_idle(idle: std.sync.Channel<Worker>, command: WorkerCommand, plugin: str) -> Worker needs { Programs } {
+    for _ in 0..IDLE_WORKERS {
+        match move idle.try_recv() {
+            .Ok(worker) => {
+                if worker.plugin == plugin { return move worker }
+                keep_idle(idle, move worker)
+            }
+            .Err(_) => break,
+        }
+    }
+    Worker.new(command, plugin)
+}
+
+fn keep_idle(idle: std.sync.Channel<Worker>, move worker: Worker) needs { Programs } {
+    match move idle.try_send(move worker) {
+        .Ok(_) => {},
+        .Err(.Full { item }) => item.stop(),
+        .Err(.Closed { item }) => item.stop(),
+    }
+}
+
+fn stop_all(move idle: std.sync.Channel<Worker>) needs { Programs } {
+    std.sync.Channel.close_drain(move idle) { move worker => worker.stop() }
+}
+
+/// The process that runs one plugin. It starts with the first call, and again after a fault.
+///
+/// It takes one call at a time. End it with [[Worker.stop]].
 pub linear struct Worker {
-    priv command: std.sys.Command
+    priv command: WorkerCommand
+    priv plugin: str
     /// None or one.
-    priv running: Vec<std.sys.IoChild>
+    priv running: Vec<Program>
     priv next_id: u64
 }
 
-/// A worker that runs `program`, by its full path, with `args`. That program calls [[serve]] and
-/// does nothing else. It gets an empty environment.
-///
-/// `memory` is the most address space that it may have, in bytes. Where the system
-/// cannot set this limit, only macOS goes on without it.
-pub fn Worker.new(program: str, args: Vec<str>, memory: u64) -> Worker {
-    let command = std.sys.command("/bin/sh")
-    std.sys.arg(mut command, "-c")
-    std.sys.arg(mut command, "ulimit -v \"$1\" 2>/dev/null || [ \"$(uname)\" = Darwin ] || exit 1; shift; exec \"$@\"")
-    std.sys.arg(mut command, "sh")
-    std.sys.arg(mut command, "${memory / 1024}")
-    std.sys.arg(mut command, program)
-    for arg in args { std.sys.arg(mut command, arg) }
-    command.env = .Some([])
-    Worker { command, running: Vec.new_linear<std.sys.IoChild>(), next_id: 1 }
+pub fn Worker.new(command: WorkerCommand, plugin: str) -> Worker {
+    Worker { command: command.clone(), plugin: plugin.clone(), running: Vec.new_linear<Program>(), next_id: 1 }
 }
 
-/// Runs one step of a plugin. After a fault the process is gone, and the next call starts another.
-pub fn Worker.step(mut w: Worker, plugin: str, call: Call) -> Result<Step, Fault>
-needs { std.sys.Process, std.sys.Clock } {
-    let deadline = std.sys.Clock.now() + STEP_SECONDS * 1_000_000_000
+/// Runs one step. After a fault the process is gone, and the next call starts another.
+pub fn Worker.step(mut w: Worker, call: Call) -> Result<Step, Fault> needs { Programs, Pace } {
     let id = w.next_id
     w.next_id += 1
-    let line = "${std.json.encode(Question { id, plugin: plugin.clone(), call: call.clone() })}\n"
-    let .Some(child) = w.take() else { return .Err(.NotStarted) }
-    let result = exchange(mut child, id, line, deadline)
+    let line = "${std.json.encode(Question { id, plugin: w.plugin.clone(), call: call.clone() })}\n"
+    let program = w.take() catch { std.sys.IoError { .. } => return .Err(.NotStarted) }
+    let result = exchange(mut program, id, line, Pace.now() + STEP_SECONDS * 1_000_000_000)
     if result.is_ok() {
-        w.running.push_linear(move child)
+        w.running.push_linear(move program)
     } else {
-        child.abort()
+        Programs.stop(move program)
     }
     result
 }
 
 /// The running process, or a new one if there is none or if it ended between two calls.
-fn Worker.take(mut w: Worker) -> Option<std.sys.IoChild> needs { std.sys.Process } {
-    if w.running.len_linear() > 0 {
-        let child = w.running.pop_linear() catch { NotFound {} => return .None }
-        let exit: Option<std.sys.Exit> = child.try_wait() catch { std.sys.IoError { .. } => .Some(.Unknown) }
-        if exit is .None { return .Some(move child) }
-        child.abort()
+fn Worker.take(mut w: Worker) -> Program needs { Programs } fails { std.sys.IoError } {
+    while !w.running.is_empty_linear() {
+        let program = w.running.pop_linear() catch { NotFound {} => break }
+        if !Programs.ended(mut program) { return move program }
+        Programs.stop(move program)
     }
-    let options = std.sys.SpawnOptions.piped()
-    // What a crash prints can hold parts of a page, so nobody reads it.
-    options.stderr = .Null
-    let child = std.sys.spawn_io(w.command, options) catch { std.sys.IoError { .. } => return .None }
-    .Some(move child)
+    Programs.start(w.command)?
 }
 
 /// Sends one line and reads one line, both before the deadline.
-fn exchange(mut child: std.sys.IoChild, id: u64, line: str, deadline: u64) -> Result<Step, Fault>
-needs { std.sys.Clock } {
+fn exchange(mut program: Program, id: u64, line: str, deadline: u64) -> Result<Step, Fault> needs { Programs, Pace } {
     let bytes = std.bytes.of_str(line)
     let sent: u64 = 0
     while sent < bytes.len() {
-        if std.sys.Clock.now() >= deadline { return .Err(.NoAnswer) }
-        let wrote = child.write_some(bytes.view_of()[sent..bytes.len()]) catch {
+        if Pace.now() >= deadline { return .Err(.NoAnswer) }
+        sent += Programs.write(mut program, bytes.view_of()[sent..bytes.len()]) catch {
             std.sys.IoError { kind, .. } => {
                 if kind != .WouldBlock { return .Err(.Crashed) }
-                std.sys.Clock.sleep(std.time.nanos(200_000))
+                Pace.pause()
                 0
             }
         }
-        sent += wrote
     }
     let input = std.bytes.Bytes.new()
     while true {
-        let now = std.sys.Clock.now()
+        let now = Pace.now()
         if now >= deadline { return .Err(.NoAnswer) }
         let before = input.len()
-        let got = child.read_stdout_within(mut input, deadline - now) catch {
+        let got = Programs.read(mut program, mut input, deadline - now) catch {
             std.sys.IoError { kind, .. } => return .Err(if kind == .TimedOut { .NoAnswer } else { .Crashed })
         }
         if got == 0 { return .Err(.Crashed) }
@@ -103,7 +136,7 @@ needs { std.sys.Clock } {
 }
 
 /// Ends the process.
-pub fn Worker.stop(move w: Worker) needs { std.sys.Process } {
+pub fn Worker.stop(move w: Worker) needs { Programs } {
     let Worker { running, .. } = move w
-    for child in move running { child.abort() }
+    std.Vec.drain_with(move running) { move program => Programs.stop(move program) }
 }

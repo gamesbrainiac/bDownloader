@@ -127,13 +127,13 @@ priv fn case_23() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std
     // 25: When it is added, used and fails
     try { acceptance.steps.accounts.added_used_and_fails(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:25", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/accounts/protected.feature:25", 1, "failed with bd.secrets.Error or bd.store.Newer or bd.model.Refused or std.sys.IoError")
+        _ => fail haemo.step_failure("features/accounts/protected.feature:25", 1, "failed with bd.accounts.Error or bd.secrets.Error or bd.store.Newer or bd.model.Refused or std.sys.IoError")
     }
     // 26: Then the log names the account, and does not have `hunter2`
     try { acceptance.steps.accounts.not_in_log(mut w, "hunter2")? } catch {
         e => fail haemo.step_failure("features/accounts/protected.feature:26", 2, "$e")
     }
-    // 27: And the saved state has the download, and does not have `hunter2`
+    // 27: And the saved state has the download and the account, and does not have `hunter2`
     try { acceptance.steps.accounts.not_in_saved_state(mut w, "hunter2")? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:27", 3, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/accounts/protected.feature:27", 3, "$e")

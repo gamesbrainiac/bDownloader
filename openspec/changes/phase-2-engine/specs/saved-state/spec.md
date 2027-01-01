@@ -9,9 +9,11 @@ The list, progress and settings SHALL be the same after the app closes and start
 - **THEN** each has the same place, state and progress
 
 #### Scenario: App is killed
-- **GIVEN** a running download
+- **GIVEN** a running download with 400 bytes saved and 300 more received
 - **WHEN** the app is killed and starts again
-- **THEN** the download continues, and the finished file is identical to the server's
+- **THEN** the download has the 400 bytes that were saved
+- **WHEN** it continues until it is finished
+- **THEN** the finished file is identical to the server's
 
 #### Scenario: Progress is never ahead of the data
 - **WHEN** the app is killed at any moment

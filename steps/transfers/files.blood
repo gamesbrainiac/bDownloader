@@ -86,8 +86,10 @@ fn run_while(
     provide { bd.engine.Transfer.Fake } {
         bd.engine.Transfer.FakeControl.serve(URL, files.server.clone())
         if files.closes_after is .Some(after) {
-            for _ in 0..RETRIES + 1 {
-                bd.engine.Transfer.FakeControl.plan(URL, .CutFile { after, error: .Incomplete })
+            bd.engine.Transfer.FakeControl.plan(URL, .CutFile { after, error: .Incomplete })
+            // A retry asks only for what is missing, and gets none of it.
+            for _ in 0..RETRIES {
+                bd.engine.Transfer.FakeControl.plan(URL, .CutFile { after: 0, error: .Incomplete })
             }
         }
         if files.third_answer is .Some(head) {

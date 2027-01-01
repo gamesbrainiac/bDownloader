@@ -4,7 +4,7 @@
 /// It is in `bd.engine` because every package can depend on this one: it needs no host access.
 namespace bd.engine
 
-/// Streams responses to GET requests.
+/// Streams responses to GET and POST requests.
 ///
 /// Use it like this, and read only when there is room for the data:
 ///
@@ -19,7 +19,9 @@ namespace bd.engine
 /// Every layer keeps these rules:
 /// - It requests the permit's URL, with the headers of [[Transfer.Request.all_headers]], and adds
 ///   only those that HTTP needs.
-/// - It never follows a redirect, never retries and never answers a login request.
+/// - It never follows a redirect, never retries and never answers a login request. A POST can have an
+///   effect each time it arrives, so it is sent at most once.
+/// - It refuses a request that is not [[Transfer.Request.is_valid]], with `Invalid`.
 /// - It uses the request's proxy or fails. It never connects directly instead, and never takes a
 ///   proxy from the environment.
 /// - It has time limits for connecting and for silence, but none for the whole transfer.
@@ -37,7 +39,18 @@ pub shareable service Transfer {
     fn close(move body: Transfer.Body)
 }
 
-/// One GET request. Its URL is the permit's, so there is no request without a reason.
+/// The longest body that a request may have.
+pub const POST_LIMIT: u64 = 1_048_576
+
+/// What to do at the URL.
+@derive(Eq)
+pub enum Transfer.Method {
+    Get
+    /// Sends this body, which may hold a login, so never log it. Its `Content-Type` is among the headers.
+    Post { body: Vec<u8> }
+}
+
+/// One request. Its URL is the permit's, so there is no request without a reason.
 ///
 /// A permit is for one request: get a new one for each segment, retry and redirect. Only the
 /// router may open a request twice, when the first backend could not agree on TLS.
@@ -47,6 +60,15 @@ pub struct Transfer.Request {
     pub headers: Vec<bd.consent.Header>
     pub range: Option<Transfer.Range> = .None
     pub proxy: Option<Transfer.Proxy> = .None
+    pub method: Transfer.Method = .Get
+}
+
+/// Whether a layer may send it: a body has at most [[POST_LIMIT]] bytes, and no range goes with it.
+pub fn Transfer.Request.is_valid(request: Transfer.Request) -> bool {
+    match request.method {
+        .Get => true,
+        .Post { body } => body.len() <= POST_LIMIT && request.range is .None,
+    }
 }
 
 /// A direct request for the whole file, with the headers that `bd.consent` allows by default.

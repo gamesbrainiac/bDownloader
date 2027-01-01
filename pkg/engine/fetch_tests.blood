@@ -162,7 +162,9 @@ test "only temporary failures are tried again" {
         let first = to_do(mut f)
         let commands = after(mut f, .Lost { connection: 0, error: error.clone() })
         if temporary {
-            assert commands == closed(first)
+            assert commands == closed([.Wait { ms: WAIT_STEP_MS }])
+            let (again, waited) = wait_out(mut f)
+            assert again == first && waited == FIRST_WAIT_MS
             commands = after(mut f, .Lost { connection: 0, error: error.clone() })
         }
         assert commands == [.Stop]
@@ -666,4 +668,189 @@ test "without a checksum nothing is compared" {
     let _ = to_do(mut f)
     let _ = after(mut f, .Answered { connection: 0, head: ok_head(0) })
     assert after(mut f, .Prepared { name: "a.bin" }) == closed([.Check])
+}
+
+/// Lets all waits pass. Gives the commands that follow them, and how long they were.
+fn wait_out(mut f: Fetch) -> (Vec<Fetch.Command>, u64) {
+    let waited: u64 = 0
+    loop {
+        let left = if f.waiting() is .Some(w) { w.left_ms } else { 0 }
+        if left == 0 { return (to_do(mut f), waited) }
+        let ms = std.num.min(left, WAIT_STEP_MS)
+        waited += ms
+        f.on(.Waited { ms })
+        if f.waiting().is_some() {
+            assert to_do(mut f) == [.Wait { ms: std.num.min(left - ms, WAIT_STEP_MS) }]
+        }
+    }
+}
+
+fn answer(status: u16, headers: [bd.consent.Header]) -> Fetch.Event {
+    .Answered { connection: 0, head: .{ status, headers: headers.to_vec() } }
+}
+
+test "the waits grow up to a limit, and retries are not given back" {
+    let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 8 })
+    let first = to_do(mut f)
+    for seconds in [1u64, 2, 4, 8, 16, 32, 60, 60] {
+        let _ = after(mut f, answer(503, []))
+        let (again, waited) = wait_out(mut f)
+        assert again == first && waited == seconds * 1_000
+    }
+    assert after(mut f, answer(502, [])) == [.Stop]
+    assert phase(f) == .Failed { reason: .Server { status: 502 } }
+
+    // Progress between two failures gives no retry back.
+    f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Answered { connection: 0, head: part_head(0, 100, 100, "v1") })
+    let _ = after(mut f, .Prepared { name: "a.bin" })
+    let _ = take(mut f, 0, 60)
+    let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
+    let _ = after(mut f, .Flushed)
+    assert wait_out(mut f).0 == [.Reopen { size: 100 }]
+    let _ = after(mut f, .Reopened { bytes: 60 })
+    let _ = after(mut f, .Answered { connection: 0, head: part_head(60, 100, 100, "v1") })
+    let _ = take(mut f, 0, 20)
+    let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
+    assert after(mut f, .Flushed) == [.Stop]
+    assert phase(f) == .Failed { reason: .Connection }
+}
+
+test "only some statuses are tried again" {
+    for status in [408u16, 429, 500, 502, 503, 504] {
+        let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+        let _ = to_do(mut f)
+        assert after(mut f, answer(status, [])) == closed([.Wait { ms: WAIT_STEP_MS }])
+    }
+    for status in [401u16, 403, 404, 410, 400, 501, 505] {
+        let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+        let _ = to_do(mut f)
+        assert after(mut f, answer(status, [])) == [.Stop]
+        assert f.waiting().is_none()
+    }
+}
+
+test "Retry-After is read as seconds and as a date, with a maximum" {
+    let day = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let later = "Sun, 06 Nov 1994 08:50:07 GMT"
+    // 1994-11-06T08:49:07Z
+    let now: i64 = 784_111_747
+    let cases: Vec<(str, Option<str>, Option<u64>)> = [
+        ("30", .None, .Some(30_000)),
+        ("0", .None, .Some(1_000)),
+        ("999999999999999999999999", .None, .Some(MAX_ASKED_WAIT_MS)),
+        ("86400", .None, .Some(MAX_ASKED_WAIT_MS)),
+        (later.clone(), .Some(day.clone()), .Some(30_000)),
+        (day.clone(), .None, .Some(30_000)),
+        (day.clone(), .Some(later.clone()), .Some(1_000)),
+        ("soon", .None, .None),
+        ("-5", .None, .None),
+        ("", .None, .None),
+    ]
+    for (value, date, want) in cases {
+        let headers: Vec<bd.consent.Header> = [.{ name: "Retry-After", value: value.clone() }]
+        if date is .Some(sent) { headers.push(.{ name: "Date", value: sent.clone() }) }
+        assert asked_wait_ms(.{ status: 503, headers }, .Some(now)) == want
+    }
+    assert asked_wait_ms(.{ status: 503, headers: [.{ name: "Retry-After", value: later.clone() }] }, .None) == .None
+    let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+    let _ = to_do(mut f)
+    f.on(.Now { unix_s: now })
+    let _ = after(mut f, answer(429, [.{ name: "Retry-After", value: later.clone() }]))
+    assert wait_out(mut f).1 == 60_000
+}
+
+test "a wait shows why and how long, and can be stopped" {
+    let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, answer(503, [.{ name: "Retry-After", value: "30" }]))
+    let waiting = f.waiting()
+    assert waiting is .Some(w) && w.words() == "server error 503, trying again in 30 s"
+    let _ = after(mut f, .Waited { ms: 200 })
+    assert f.waiting() is .Some(w) && w.left_ms == 29_800 && w.words().ends_with("30 s")
+    assert after(mut f, .Halted) == [.Stop]
+    assert f.waiting().is_none()
+    assert phase(f) == .Running
+}
+
+test "a retry asks the link's own address for what is not saved" {
+    let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Answered { connection: 0, head: redirect_to(MIRROR) })
+    let _ = after(mut f, .Answered { connection: 0, head: part_head(0, 100, 100, "v1") })
+    let _ = after(mut f, .Prepared { name: "a.bin" })
+    let _ = take(mut f, 0, 40)
+    let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
+    let _ = after(mut f, .Flushed)
+    assert wait_out(mut f).0 == [.Reopen { size: 100 }]
+    assert after(mut f, .Reopened { bytes: 40 }) == [ask(0, 40, 100)]
+    // The file changed while it waited.
+    assert after(mut f, .Answered { connection: 0, head: part_head(40, 100, 100, "v2") }) == [.Stop]
+    assert phase(f) == .Paused { reason: .FileChanged }
+}
+
+fn end_silence(move never: std.sync.Channel<u64>) {
+    std.sync.Channel.release(move never)
+}
+
+/// A server that never answers.
+layer Silent: Transfer {
+    /// Nothing is ever sent on it, so a receive ends only when the scope is cancelled.
+    let never: std.sync.Channel<u64> = std.sync.Channel.unbounded<u64>()
+    defer end_silence(move never)
+    fn open(request: Transfer.Request) -> (Transfer.Head, Transfer.Body) fails { Transfer.Error } {
+        let _ = try never.recv()
+        fail .Cancelled
+    }
+    fn read(mut body: Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { Transfer.Error } { .None }
+    fn close(move body: Transfer.Body) {
+        let _ = Transfer.Body.into_id(move body)
+    }
+}
+
+test "the caller is asked while the server is silent, and its no ends the download" {
+    provide { Silent, std.sys.MemFs, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let asked: u64 = 0
+        let (download, _) = run_while(running(.None)?, .{ connections: 1, retries: 5 }, .Number) { _ =>
+            asked += 1
+            asked < 5
+        }
+        assert asked == 5
+        assert download.state.phase == .Running
+        // Long before the server's own hour.
+        assert std.sys.Clock.now() < 5_000_000_000
+    }
+}
+
+test "saying no ends a long wait at once" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        serve_source()
+        Transfer.FakeControl.plan(SOURCE, .Answer { head: .{ status: 503, headers: [.{ name: "Retry-After", value: "3600" }] } })
+        let asked: u64 = 0
+        let (download, _) = run_while(running(.None)?, .{ connections: 1, retries: 5 }, .Number) { now =>
+            if now.waiting().is_some() { asked += 1 }
+            asked < 3
+        }
+        assert asked == 3
+        assert download.state.phase == .Running
+        assert std.sys.Clock.now() < 1_000_000_000
+        assert Transfer.FakeControl.seen().len() == 1
+    }
+}
+
+test "progress gives retries back only where the server can resume" {
+    for (head, left) in [(part_head(0, 4 * FLUSH_BYTES, 4 * FLUSH_BYTES, "v1"), true), (ok_head(4 * FLUSH_BYTES), false)] {
+        let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
+        let _ = to_do(mut f)
+        let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
+        let _ = wait_out(mut f)
+        let _ = after(mut f, .Answered { connection: 0, head: head.clone() })
+        let _ = after(mut f, .Prepared { name: "a.bin" })
+        let _ = take(mut f, 0, FLUSH_BYTES)
+        let _ = after(mut f, .Flushed)
+        let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
+        assert f.waiting().is_some() == left
+        assert (phase(f) is .Failed { .. }) != left
+    }
 }

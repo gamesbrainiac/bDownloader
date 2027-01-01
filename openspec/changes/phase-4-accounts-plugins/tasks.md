@@ -9,7 +9,7 @@
 ## 2. Plugin host
 
 - [x] 2.1 [model:sonnet] [after:1.1,1.3] Choose plugins and generate the registry. Cover "Choosing a plugin"; verify: those scenarios pass
-- [ ] 2.2 [model:opus] [after:2.1,2.5] Run plugins in the worker and within their limits. Cover "Limited plugins", apart from the manifest; verify: those scenarios pass, and a container test kills the worker during a download
+- [x] 2.2 [model:opus] [after:2.1,2.5] Run plugins in the worker and within their limits. Cover "Limited plugins", apart from the manifest; verify: those scenarios pass, and a container test kills the worker during a download
 - [x] 2.5 [model:sonnet] [after:1.1] Add the manifest rules for plugins to `tools/access.mjs`. Cover "Plugin that widens its own access"; verify: a test breaks each rule once, with the cases from `docs/findings/plugins/run.sh`
 - [x] 2.3 [model:sonnet] [after:1.1] Extend `apps/fakehost` with pages, waits, limits, accounts and captchas; verify: a script walks through each
 - [ ] 2.4 [model:sonnet] [after:2.2,2.3] Write the fake host's plugin. Cover "Clear results"; verify: those scenarios pass
@@ -17,12 +17,12 @@
 ## 3. Accounts
 
 - [x] 3.1 [model:opus] [after:1.1] Write `bd.secrets` for Keychain and file, with the passphrase. Cover "Credentials are protected"; verify: those scenarios pass, and a container test checks the file's mode
-- [ ] 3.2 [model:sonnet] [after:1.3,3.1] Manage accounts. Cover "Managing accounts"; verify: those scenarios pass
+- [x] 3.2 [model:sonnet] [after:1.3,3.1] Manage accounts. Cover "Managing accounts"; verify: those scenarios pass
 - [ ] 3.3 [model:sonnet] [after:2.4,3.2] Use accounts for downloads. Cover "Using accounts"; verify: those scenarios pass
 
 ## 4. Captchas
 
-- [ ] 4.1 [model:sonnet] [after:1.3] Write the captcha queue. Cover both captcha requirements; verify: those scenarios pass
+- [x] 4.1 [model:sonnet] [after:1.3] Write the captcha queue. Cover both captcha requirements; verify: those scenarios pass
 
 ## 5. Services
 

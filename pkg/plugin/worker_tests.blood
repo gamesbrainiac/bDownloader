@@ -1,0 +1,117 @@
+namespace bd.plugin
+
+layer Actors: Pretended {
+    fn answer(plugin: str, call: Call) -> Behaviour {
+        match call.then {
+            "hang" => .Hangs,
+            "crash" => .Crashes,
+            _ => .Answers { step: .Failed { reason: .OutOfDate { missing: "$plugin ${call.then}" } } },
+        }
+    }
+}
+
+fn one_step(mut w: Worker, then: str) -> Result<Step, Fault> needs { Programs, Pace } {
+    w.step(Call { task: .SignIn, event: .Start, then: then.clone() })
+}
+
+fn said(text: str) -> Result<Step, Fault> {
+    .Ok(.Failed { reason: .OutOfDate { missing: text.clone() } })
+}
+
+fn command() -> WorkerCommand { WorkerCommand { program: "/app", args: [], memory: 0 } }
+
+test "a plugin that hangs is given up after 5 seconds, and works again for the next link" {
+    provide { Actors, Programs.Pretend } {
+        let worker = Worker.new(command(), "a")
+        defer worker.stop()
+        assert one_step(mut worker, "1") == said("a 1")
+        let before = Pace.now()
+        assert one_step(mut worker, "hang") == .Err(.NoAnswer)
+        assert Pace.now() - before == 5_000_000_000
+        assert one_step(mut worker, "2") == said("a 2")
+    }
+}
+
+test "a crash fails one call only" {
+    provide { Actors, Programs.Pretend } {
+        let worker = Worker.new(command(), "a")
+        defer worker.stop()
+        assert one_step(mut worker, "crash") == .Err(.Crashed)
+        assert one_step(mut worker, "1") == said("a 1")
+    }
+}
+
+/// Says the same as another program, but for the next question.
+layer Late: Programs needs { Programs } {
+    fn read(mut program: Program, mut into: std.bytes.Bytes, timeout_ns: u64) -> u64 fails { std.sys.IoError } {
+        let _ = Programs.read(mut program, mut into, timeout_ns)?
+        let text = (into.to_str() ?? "").replace("\"id\":1,", "\"id\":2,")
+        into.clear()
+        into.push_str(text)
+        text.len()
+    }
+    ..
+}
+
+test "an answer to another question is refused" {
+    provide { Actors, Programs.Pretend } {
+        provide { Late } {
+            let worker = Worker.new(command(), "a")
+            defer worker.stop()
+            assert one_step(mut worker, "1") == .Err(.BadMessage)
+        }
+    }
+}
+
+/// Counts the processes.
+shareable service Count {
+    fn start()
+    fn stop()
+    fn started() -> u64
+    fn stopped() -> u64
+}
+
+layer Count.Memory: Count {
+    let starts: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let stops: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn start() { let _ = std.sync.Atomic.fetch_add(starts, 1, .SeqCst) }
+    fn stop() { let _ = std.sync.Atomic.fetch_add(stops, 1, .SeqCst) }
+    fn started() -> u64 { std.sync.Atomic.load(starts, .SeqCst) }
+    fn stopped() -> u64 { std.sync.Atomic.load(stops, .SeqCst) }
+}
+
+layer Counted: Programs needs { Programs, Count } {
+    fn start(command: WorkerCommand) -> Program fails { std.sys.IoError } {
+        Count.start()
+        Programs.start(command)?
+    }
+    fn stop(move program: Program) {
+        Count.stop()
+        Programs.stop(move program)
+    }
+    ..
+}
+
+fn ask_plugin(plugin: str, then: str) -> Result<Step, Fault> needs { Steps } {
+    Steps.step(plugin, Call { task: .SignIn, event: .Start, then: then.clone() })
+}
+
+test "each plugin keeps a process of its own, and all of them end" {
+    provide { Actors, Count.Memory, Programs.Pretend } {
+        provide { Counted } {
+            provide { Steps.InWorkers(command()) } {
+                for _ in 0..3 {
+                    assert ask_plugin("a", "1") == said("a 1")
+                    assert ask_plugin("b", "1") == said("b 1")
+                }
+                assert Count.started() == 2 && Count.stopped() == 0
+                assert ask_plugin("a", "crash") == .Err(.Crashed)
+                assert Count.stopped() == 1
+                assert ask_plugin("b", "2") == said("b 2")
+                assert ask_plugin("a", "2") == said("a 2")
+                assert Count.started() == 3
+            }
+            assert Count.stopped() == Count.started()
+        }
+    }
+}

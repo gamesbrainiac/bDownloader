@@ -59,6 +59,22 @@ test "the fake streams a file in parts, and says why it was asked" {
     }
 }
 
+test "a POST arrives with its body, and one that is too long or wants a range is not sent" {
+    provide { Transfer.Fake } {
+        let request = request_for(FILE)?
+        request.method = .Post { body: std.bytes.of_str("a=1") }
+        let _ = fetch(request, 100)?
+        assert Transfer.FakeControl.seen()[0].post == .Some(std.bytes.of_str("a=1"))
+
+        request.range = .Some(.{ start: 0 })
+        assert failure(request) is .Some(.Invalid { .. })
+        request.range = .None
+        request.method = .Post { body: Vec.filled(POST_LIMIT + 1, 'a') }
+        assert failure(request) is .Some(.Invalid { .. })
+        assert Transfer.FakeControl.seen().len() == 1
+    }
+}
+
 test "the fake answers ranges as a server does" {
     provide { Transfer.Fake } {
         Transfer.FakeControl.serve(FILE, Transfer.File { bytes: ten_bytes() })

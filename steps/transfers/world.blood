@@ -8,6 +8,7 @@ pub struct World {
     pub segments: SegmentsWorld
     pub resume: ResumeWorld
     pub network: NetworkWorld
+    pub retries: RetriesWorld
 }
 
 pub fn World.new() -> World {
@@ -17,5 +18,6 @@ pub fn World.new() -> World {
         segments: SegmentsWorld.new(),
         resume: ResumeWorld.new(),
         network: NetworkWorld.new(),
+        retries: RetriesWorld.new(),
     }
 }

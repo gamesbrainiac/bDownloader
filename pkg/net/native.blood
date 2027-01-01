@@ -157,7 +157,13 @@ fn wire_request(request: bd.engine.Transfer.Request, limits: Limits) -> http.Cli
     if request.proxy is .Some(_) {
         fail .Invalid { detail: "the native layer cannot use a proxy" }
     }
-    let wire = http.ClientRequest.get(request.permit.url())
+    if !request.is_valid() {
+        fail .Invalid { detail: "a body that is too long, or with a range" }
+    }
+    let wire = match request.method {
+        .Get => http.ClientRequest.get(request.permit.url()),
+        .Post { body } => http.ClientRequest.post(request.permit.url()).with_bytes_body(body.clone()),
+    }
     for header in request.all_headers() {
         wire = wire.with_added_header(header.name, header.value) catch {
             _ => fail .Invalid { detail: "a header is not valid" }

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# The container test of plugins: real worker processes and requests, against apps/fakehost. It kills the
+# workers during a download, lets a plugin hang, and measures a worker.
+# Needs Docker, Blood and curl on PATH.
+#
+#   docker/plugins/run
+#
+# The test and the fake host share a network of their own without a way out. Its addresses are from a
+# public range, because a plugin may not reach private ones.
+#
+# IMAGE         the development image (default bdownloader-dev)
+# FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+name=bd-plugins-$$
+subnet=44.128.77.0/24
+work=$(mktemp -d)
+clean() {
+    docker rm -f "$name-host" >/dev/null 2>&1 || :
+    docker network rm "$name" >/dev/null 2>&1 || :
+    rm -rf "$work"
+}
+trap clean EXIT
+
+arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null) || {
+    echo "plugin test: there is no image $image; run scripts/docker-build" >&2
+    exit 2
+}
+case $arch in
+    amd64) awslc=linux-x64 ;;
+    arm64) awslc=linux-arm64 ;;
+    *) echo "plugin test: no AWS-LC for $arch" >&2; exit 2 ;;
+esac
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/ws/pkg"
+cp -r "$root"/pkg/{model,consent,engine,net,curl,plugin,pluginhost} "$work/ws/pkg/"
+cp -r "$here" "$work/ws/check"
+cp "$root/docker/net/package.lock" "$work/ws/"
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+cat >"$work/ws/workspace.blood" <<BLOOD
+Workspace {
+    toolchain: "$toolchain"
+    members: ["check", "pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+
+# The build has no network, so the packages come from here.
+build() {
+    "$root/docker/net/awslc" "$awslc" || return
+    (cd "$work/ws" && blood pkg fetch) || return
+    if [ -n "${FAKEHOST_BIN:-}" ]; then
+        cp "$FAKEHOST_BIN" "$work/ws/fakehost"
+    else
+        (cd "$root" && blood build -o "$work/ws/fakehost" apps/fakehost/loop.blood) || return
+    fi
+    docker run --rm --init --user "$(id -u):$(id -g)" --network none -v "$work/ws:/work" \
+        -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs \
+        "$image" sh -c 'blood lint check && blood build plugins_check.main -o /work/plugins_check'
+}
+if ! build >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi
+
+{
+    docker network create --internal --subnet "$subnet" "$name"
+    docker run -d --name "$name-host" --network "$name" --network-alias fakehost.test --network-alias cdn.test \
+        --user "$(id -u):$(id -g)" -v "$work/ws/fakehost:/fakehost:ro" "$image" /fakehost
+} >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; exit 2; }
+
+inside() {
+    docker run --rm --init --network "$name" --user "$(id -u):$(id -g)" \
+        -v "$work/ws:/work:ro" "$image" "$@"
+}
+inside curl -fsS -o /dev/null --retry 50 --retry-delay 1 --retry-connrefused http://fakehost.test:8080/health || {
+    docker logs "$name-host" >&2
+    exit 2
+}
+
+status=0
+inside timeout 120 /work/plugins_check /work/plugins_check >"$work/out.txt" 2>&1 || status=1
+grep -qx '0 failed' "$work/out.txt" || status=1
+cat "$work/out.txt"
+# shellcheck disable=SC2016
+inside sh -c '
+    mkfifo /tmp/in
+    /work/plugins_check worker </tmp/in &
+    exec 3>/tmp/in
+    sleep 1
+    echo "an idle worker:"; grep -E "^(VmPeak|VmRSS|Threads)" "/proc/$(pgrep -x -f "/work/plugins_check worker")/status"' || status=1
+
+if [ "$status" = 0 ]; then echo "plugin test: passed"; else echo "plugin test: FAILED"; fi
+exit "$status"

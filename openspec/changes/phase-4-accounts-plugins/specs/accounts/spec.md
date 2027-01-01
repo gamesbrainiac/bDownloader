@@ -12,11 +12,12 @@ The user SHALL be able to add, check, disable and remove accounts for each servi
 - **THEN** it is not saved, and the service's reason is shown
 
 #### Scenario: Service not reachable
-- **WHEN** an account cannot be checked because the service does not answer
+- **WHEN** the user adds an account, and the service does not answer
 - **THEN** it is not called invalid, and the user can try again
 
 #### Scenario: Removed account
-- **WHEN** the user removes an account
+- **GIVEN** an account whose credentials are on the device
+- **WHEN** the user removes it
 - **THEN** its credentials are deleted from the device
 
 ### Requirement: Using accounts
@@ -71,6 +72,6 @@ Credentials SHALL be stored in the system's keychain, or in a file that only the
 - **GIVEN** an account with the password `hunter2`
 - **WHEN** it is added, used and fails
 - **THEN** the log names the account, and does not have `hunter2`
-- **AND** the saved state has the download, and does not have `hunter2`
+- **AND** the saved state has the download and the account, and does not have `hunter2`
 - **AND** the user is told of the failure, and no message has `hunter2`
 - **AND** the only file with `hunter2` is the credentials file

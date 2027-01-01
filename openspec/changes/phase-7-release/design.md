@@ -54,7 +54,7 @@ The question is whether bDownloader is as fast as JDownloader and how much it ne
 
 The report says where JDownloader is better. The numbers hold for Linux in a container, and only for direct links. JDownloader is only run, and its code is not read.
 
-It needs JDownloader's own servers to install, so the environment has to allow them.
+It runs on a GitHub runner, started by hand, because JDownloader's installer needs servers that only offer plain HTTP (owner's decision, 2027-01-01). The logs are public, so they have only the numbers and our own made-up data.
 
 ## Test layers
 - `website`: Node tests, because these test a page and not Blood code.

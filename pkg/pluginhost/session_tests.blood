@@ -1,0 +1,98 @@
+namespace bd.pluginhost
+
+const FOUND: str = "https://files.test/f/1"
+
+fn shop() -> bd.plugin.Manifest {
+    bd.plugin.Manifest { id: "shop", name: "Shop", links: ["files.test"], hosts: ["files.test", "login.test"] }
+}
+
+/// Logs in, then asks for the page, and takes the address in it.
+layer Shop: bd.plugin.Steps {
+    fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+        .Ok(match call.event {
+            .Answered { answer } if call.then == "page" => .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: answer.body.clone() } } },
+            .Answered { .. } => .Ask { request: bd.plugin.Request { url: FOUND }, then: "page" },
+            _ => .Ask {
+                request: bd.plugin.Request { url: "https://files.test/login", body: .Form { fields: [bd.plugin.secret("pw", "password")] } },
+                then: "login",
+            },
+        })
+    }
+}
+
+fn buyer() -> Session {
+    let secrets: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter2") }]
+    Session.new(shop(), bd.plugin.Job { task: .Download { url: FOUND }, link: 1, account: "shop/1", secrets })
+}
+
+fn shop_gate() -> std.sync.Shared<std.sync.Mutex<bd.consent.Gate>> {
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin("shop", shop().hosts)
+    gate.add_account("shop/1", shop().hosts)
+    gate.add_link(1, FOUND)
+    std.sync.Shared.new_mutex<bd.consent.Gate>(gate)
+}
+
+fn no_cookies() -> std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>> { std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new()) }
+
+fn answers(url: str, move head: bd.engine.Transfer.Head, body: str) needs { bd.engine.Transfer.FakeControl } {
+    bd.engine.Transfer.FakeControl.plan(url, .Answer { head, body: std.bytes.of_str(body) })
+}
+
+fn cookie_of(headers: Vec<bd.consent.Header>) -> str {
+    for header in headers { if header.name == "Cookie" { return header.value.clone() } }
+    ""
+}
+
+test "a session logs in, keeps the cookie, and gives the file without it to another host" {
+    provide { std.sys.Clock.Test, bd.engine.Transfer.Fake, Shop } {
+        let set: Vec<bd.consent.Header> = [bd.consent.Header { name: "Set-Cookie", value: "sid=abc" }]
+        answers("https://files.test/login", bd.engine.Transfer.Head { status: 200, headers: set }, "welcome")
+        answers(FOUND, bd.engine.Transfer.Head { status: 200 }, "https://cdn.test/file")
+        let gate = shop_gate()
+        defer std.sync.Shared.release_mutex(move gate)
+        let cookies = no_cookies()
+        defer std.sync.Shared.release_mutex(move cookies)
+        let session = buyer()
+        let .Done { outcome: .Ready { download } } = session.go(.Started, gate, cookies) else { assert false; return }
+
+        let seen = bd.engine.Transfer.FakeControl.seen()
+        assert seen[0].post == .Some(std.bytes.of_str("pw=hunter2")) && cookie_of(seen[0].headers) == ""
+        assert seen[1].post is .None && cookie_of(seen[1].headers) == "sid=abc"
+
+        let file = session.file_request(download, gate, cookies)?
+        assert file.permit.url() == "https://cdn.test/file"
+        assert file.headers == bd.consent.default_headers(file.permit)
+        let back = session.file_redirect(file, download, "https://files.test/own", gate, cookies)?
+        assert cookie_of(back.headers) == "sid=abc" && back.permit.reason() == .Account { account: "shop/1" }
+        let gone: Result<bd.engine.Transfer.Request, bd.consent.Refused> =
+            try session.file_redirect(back, download, "http://192.168.1.1/", gate, cookies)
+        assert gone is .Err(.PrivateAddress)
+    }
+}
+
+test "a server that does not answer, and one that sends too much" {
+    for (reply, want) in [
+        (bd.engine.Transfer.Reply.Fail { error: .TimedOut }, bd.plugin.Outcome.Unreachable),
+        (
+            bd.engine.Transfer.Reply.Answer {
+                head: bd.engine.Transfer.Head { status: 200 },
+                body: Vec.filled(bd.plugin.BODY_LIMIT + 70_000, 'a'),
+            },
+            bd.plugin.Outcome.Broken { fault: .AnswerTooLong },
+        ),
+    ] {
+        provide { std.sys.Clock.Test, bd.engine.Transfer.Fake, Shop } {
+            bd.engine.Transfer.FakeControl.plan("https://files.test/login", reply.clone())
+            let gate = shop_gate()
+            defer std.sync.Shared.release_mutex(move gate)
+            let cookies = no_cookies()
+            defer std.sync.Shared.release_mutex(move cookies)
+            let session = buyer()
+            let .Done { outcome } = session.go(.Started, gate, cookies) else { assert false; return }
+            assert outcome == want
+            assert bd.engine.Transfer.FakeControl.bytes_read() <= bd.plugin.BODY_LIMIT + 1
+            assert bd.engine.Transfer.FakeControl.open_bodies() == 0
+        }
+    }
+}

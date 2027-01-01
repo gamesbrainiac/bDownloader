@@ -1,0 +1,233 @@
+/// Runs plugins in real worker processes, with real requests, against the fake host. docker/plugins/run
+/// starts it in a network of its own. With the argument `worker` it is a worker process.
+namespace plugins_check
+
+const SITE: str = "http://fakehost.test:8080"
+const MEMORY: u64 = 536_870_912
+const SLOW_SIZE: u64 = 6_000_000
+/// So the slow file takes 3 seconds.
+const SLOW_RATE: u64 = 2_000_000
+
+@derive(Copy)
+struct Report { failed: u64 }
+
+fn Report.check(mut r: Report, name: str, ok: bool, got: str) needs { std.sys.Stdio } {
+    if !ok { r.failed += 1 }
+    std.sys.Stdio.write_out(if ok { "ok   $name\n" } else { "FAIL $name: $got\n" }) ?? ()
+}
+
+/// How a link ended.
+struct Ended {
+    outcome: Option<bd.plugin.Outcome> = .None
+    bytes: Vec<u8> = []
+    /// Why the file did not arrive.
+    trouble: str = ""
+    ms: u64 = 0
+}
+
+fn Ended.text(e: Ended) -> str { "${std.text.show(e.outcome)}, ${e.bytes.len()} bytes, ${e.trouble}, ${e.ms} ms" }
+
+fn Ended.failed_with(e: Ended, fault: bd.plugin.Fault) -> bool { e.outcome == .Some(.Broken { fault: fault.clone() }) }
+
+fn Ended.has_file(e: Ended, size: u64, hash: str) -> bool {
+    e.trouble == "" && e.bytes.len() == size && std.enc.hex_str(std.crypto.sha256(e.bytes)) == hash
+}
+
+/// The bytes of slow downloads that have arrived so far.
+shareable service Progress {
+    fn add(bytes: u64)
+    fn total() -> u64
+}
+
+layer Progress.Memory: Progress {
+    let all: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn add(bytes: u64) { let _ = all.fetch_add(bytes, .SeqCst) }
+    fn total() -> u64 { all.load(.SeqCst) }
+}
+
+/// Runs the plugin for this link, and downloads the file that it finds.
+fn link(manifest: bd.plugin.Manifest, url: str) -> Ended
+    needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, Progress } {
+    let from = std.sys.Clock.now()
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin(manifest.id, manifest.hosts)
+    gate.add_account("account", manifest.hosts)
+    gate.add_link(1, url)
+    let shared_gate = std.sync.Shared.new_mutex<bd.consent.Gate>(gate)
+    defer std.sync.Shared.release_mutex(move shared_gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let secrets: Vec<bd.plugin.Secret> = [
+        bd.plugin.Secret { name: "user", value: std.Redacted.new("premium"), hidden: false },
+        bd.plugin.Secret { name: "password", value: std.Redacted.new("premium-pass") },
+    ]
+    let job = bd.plugin.Job { task: .Download { url: url.clone() }, link: 1, account: "account", secrets }
+    let session = bd.pluginhost.Session.new(manifest.clone(), job)
+    let ended = Ended {}
+    if session.go(.Started, shared_gate, cookies) is .Done { outcome } {
+        if outcome is .Ready { download } {
+            match try session.file_request(download, shared_gate, cookies) {
+                .Ok(request) => receive(request, mut ended) catch { error => { ended.trouble = std.text.show(error) } },
+                .Err(refused) => ended.trouble = std.text.show(refused),
+            }
+        }
+        ended.outcome = .Some(outcome)
+    }
+    ended.ms = (std.sys.Clock.now() - from) / 1_000_000
+    ended
+}
+
+fn receive(request: bd.engine.Transfer.Request, mut into: Ended)
+    needs { bd.engine.Transfer, Progress } fails { bd.engine.Transfer.Error } {
+    let (head, body) = bd.engine.Transfer.open(request)?
+    defer bd.engine.Transfer.close(move body)
+    if head.status != 200 { into.trouble = "HTTP ${head.status}" }
+    while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) {
+        Progress.add(part.len())
+        into.bytes.push_bytes(part)
+    }
+}
+
+/// A page or answer of the fake host itself.
+fn words(path: str) -> str needs { bd.engine.Transfer, Progress } {
+    let url = "$SITE$path"
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url)
+    let permit = gate.permit(.UserLink { link: 1, url: url.clone() }, url) catch { refused => return std.text.show(refused) }
+    let got = Ended {}
+    receive(bd.engine.Transfer.Request.new(permit), mut got) catch { error => return std.text.show(error) }
+    std.text.from_utf8(got.bytes) ?? ""
+}
+
+/// The SHA-256 of a file, from the fake host.
+fn hash(size: u64, name: str) -> str needs { bd.engine.Transfer, Progress } { words("/sha256/$size/$name").trim().clone() }
+
+fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+/// The ids of the worker processes, as the system sees them.
+fn workers(program: str) -> Vec<u64> needs { std.sys.Process } {
+    let list = std.sys.command("/usr/bin/pgrep")
+    for arg in ["-x", "-f", "$program worker"] { std.sys.arg(mut list, arg) }
+    // It fails if there are none.
+    let result: Option<std.sys.Output> = try std.sys.Process.run(list)
+    let .Some(output) = result else { return [] }
+    let ids: Vec<u64> = []
+    for line in output.stdout.split("\n") {
+        if !line.is_empty() { ids.push(std.num.parse_u64(line) ?? 0) }
+    }
+    ids
+}
+
+/// Waits up to 5 seconds until this many workers run.
+fn wait_for_workers(program: str, count: u64) needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..250 {
+        if workers(program).len() >= count { return }
+        pause(20)
+    }
+}
+
+/// Kills every worker, one of them busy, while a file downloads that a plugin found.
+fn killed_during_a_download(mut r: Report, program: str)
+    needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, Progress } {
+    let want = hash(SLOW_SIZE, "file-slow.bin")
+    let before = Progress.total()
+    let (slow, killed, at_kill, found, left) = scope {
+        let slow = fork { link(GOOD, "$SITE/f/slow?size=$SLOW_SIZE&dl=rate%3D$SLOW_RATE") }
+        for _ in 0..250 {
+            if Progress.total() > before { break }
+            pause(20)
+        }
+        let hanging = fork { link(LOOPS, "$SITE/f/2") }
+        wait_for_workers(program, 2)
+        pause(300)
+        let found = workers(program)
+        let at_kill = Progress.total() - before
+        for id in found { std.sys.Process.kill(id, 9) ?? () }
+        pause(100)
+        let left = workers(program).filter { id => found.contains(id) }
+        (std.tasks.Task.join_ok(move slow), std.tasks.Task.join_ok(move hanging), at_kill, found, left)
+    }
+    r.check("a worker for each plugin ran, and both were killed", found.len() == 2 && left.is_empty(), "$found, then $left")
+    r.check("the download was under way", at_kill > 0 && at_kill < SLOW_SIZE, "$at_kill bytes")
+    r.check("the link whose worker was killed fails at once", killed.failed_with(.Crashed) && killed.ms < 3_000, killed.text())
+    r.check("the download goes on and its file is right", slow.has_file(SLOW_SIZE, want), slow.text())
+    let next = link(GOOD, "$SITE/f/next?size=1000")
+    r.check("the next link gets a new worker", next.has_file(1_000, hash(1_000, "file-next.bin")), next.text())
+}
+
+/// While one plugin hangs, links of another one work.
+fn one_hangs(mut r: Report)
+    needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Progress } {
+    let (hanging, others) = scope {
+        let hanging = fork { link(LOOPS, "$SITE/f/1") }
+        pause(200)
+        let others = [link(GOOD, "$SITE/f/a?size=1000"), link(GOOD, "$SITE/f/b?size=1000")]
+        (std.tasks.Task.join_ok(move hanging), others)
+    }
+    r.check("a plugin that hangs fails its link after 5 seconds",
+        hanging.failed_with(.NoAnswer) && hanging.ms >= 5_000 && hanging.ms < 6_000, hanging.text())
+    let names = ["a", "b"]
+    for i in 0..2 {
+        let name = names[i]
+        let other = others[i]
+        let fine = other.has_file(1_000, hash(1_000, "file-$name.bin")) && other.ms < 2_000
+        r.check("link $name of another plugin works in the meantime", fine, other.text())
+    }
+}
+
+/// The login goes to the plugin's host only.
+fn cookies(mut r: Report) needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Stdio, Progress } {
+    let _ = words("/log/reset")
+    let got = link(GOOD, "$SITE/f/far?size=1000&host=cdn.test:8080")
+    r.check("a file on another host arrives", got.has_file(1_000, hash(1_000, "file-far.bin")), got.text())
+    let log = words("/log")
+    let lines = log.split("{\"method\"")
+    let page = lines.filter { line => line.contains("/f/far") }
+    let file = lines.filter { line => line.contains("/dl/") }
+    r.check("the plugin's host gets the session", page.len() == 1 && page[0].contains("session="), log)
+    r.check("the other host does not", file.len() == 1 && file[0].contains("\"host\":\"cdn.test:8080\"") && !file[0].contains("session="), log)
+}
+
+fn measure(program: str) needs { bd.plugin.Programs, bd.plugin.Pace, std.sys.Clock, std.sys.Stdio } {
+    let all: Vec<u64> = []
+    for _ in 0..20 {
+        let worker = bd.plugin.Worker.new(command(program), "good")
+        let from = std.sys.Clock.now()
+        let step = worker.step(bd.plugin.Call { task: .Download { url: "$SITE/f/1" }, event: .Start })
+        if step.is_ok() { all.push((std.sys.Clock.now() - from) / 1_000) }
+        worker.stop()
+    }
+    std.sys.Stdio.write_out("start and first call, in microseconds: $all\n") ?? ()
+}
+
+fn command(program: str) -> bd.plugin.WorkerCommand {
+    bd.plugin.WorkerCommand { program: program.clone(), args: ["worker"], memory: MEMORY }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "worker" {
+            bd.plugin.serve(registry())?
+            return 0
+        }
+        let program = args[0]
+        let r = Report { failed: 0 }
+        provide { std.tasks.PoolTasks, bd.curl.Sys, bd.curl.Live(.{ roots: [] }), bd.engine.CurlTransfer.Over, Progress.Memory } {
+            provide { tls.Disabled, http.DnsLookup, http.Client.Reactor(bd.net.reactor_config()), bd.net.OwnNetwork.Over, bd.net.Native(.{}) } {
+                provide { bd.engine.Transfer.Routed, bd.plugin.Programs.Live, bd.plugin.Pace.Live } {
+                    provide { bd.plugin.Steps.InWorkers(command(program)) } {
+                        killed_during_a_download(mut r, program)
+                        one_hangs(mut r)
+                        cookies(mut r)
+                        r.check("workers stay for the next links", workers(program).len() > 0, "none")
+                    }
+                    r.check("no worker is left at the end", workers(program).is_empty(), "${workers(program)}")
+                    measure(program)
+                }
+            }
+        }
+        std.sys.Stdio.write_out("${r.failed} failed\n")?
+        if r.failed == 0 { 0 } else { 1 }
+    }
+}

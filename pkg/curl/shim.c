@@ -127,11 +127,12 @@ void bd_curl_close(bd_curl *t) {
 /* headers: "Name: value\n" lines. proxy: "" for none, or http:// or socks5h:// with host and port.
  * user: "" for no proxy login. ca: PEM, the only trusted roots. NULL if a value is refused.
  * allow_private: 0 to refuse private addresses. With a proxy only the proxy is connected to, and the
- * user chose that, so then it has no effect. */
+ * user chose that, so then it has no effect.
+ * post: 0 for GET, 1 for POST with body, which may be empty and is copied. */
 bd_curl *bd_curl_open(const char *url, size_t url_n, const char *headers, size_t headers_n,
                       const char *proxy, size_t proxy_n, const char *user, size_t user_n,
                       const char *password, size_t password_n, const char *ca, size_t ca_n,
-                      int64_t connect_ms, int32_t allow_private) {
+                      const char *body, size_t body_n, int64_t connect_ms, int32_t allow_private, int32_t post) {
     pthread_once(&once, global_init);
     if (global_result != CURLE_OK) return NULL;
     bd_curl *t = calloc(1, sizeof *t);
@@ -165,7 +166,14 @@ bd_curl *bd_curl_open(const char *url, size_t url_n, const char *headers, size_t
         SET(CURLOPT_HEADEROPT, (long)CURLHEADER_SEPARATE);
         SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
         SET(CURLOPT_FOLLOWLOCATION, 0L);
-        SET(CURLOPT_NETRC, (long)CURL_NETRC_IGNORED);
+        if (post) {
+            SET(CURLOPT_POST, 1L);
+            SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body_n); /* before the copy, which uses it */
+            SET(CURLOPT_COPYPOSTFIELDS, body_n ? body : "");
+        }
+        /* the libcurl that we ship is built without netrc, and then does not know the option */
+        CURLcode netrc = curl_easy_setopt(t->easy, CURLOPT_NETRC, (long)CURL_NETRC_IGNORED);
+        bad = bad || (netrc != CURLE_OK && netrc != CURLE_UNKNOWN_OPTION);
         SET(CURLOPT_NOSIGNAL, 1L);
         SET(CURLOPT_CONNECTTIMEOUT_MS, (long)connect_ms);
         /* cancel must not wait for getaddrinfo */
@@ -192,7 +200,8 @@ bd_curl *bd_curl_open(const char *url, size_t url_n, const char *headers, size_t
         /* without these, the build's default bundle and directory are trusted as well */
         SET(CURLOPT_CAINFO, NULL);
         SET(CURLOPT_CAPATH, NULL);
-        SET(CURLOPT_CAINFO_BLOB, &roots);
+        /* 8.24 refuses an empty blob; without one, and with the two above, nothing is trusted */
+        if (ca_n) SET(CURLOPT_CAINFO_BLOB, &roots);
 #if LIBCURL_VERSION_NUM >= 0x081400
         bad = bad || curl_multi_setopt(t->multi, CURLMOPT_QUICK_EXIT, 1L) != CURLM_OK;
 #endif

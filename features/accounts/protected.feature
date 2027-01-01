@@ -24,6 +24,6 @@ Feature: Credentials are protected
     Given an account with the password `hunter2`
     When it is added, used and fails
     Then the log names the account, and does not have `hunter2`
-    And the saved state has the download, and does not have `hunter2`
+    And the saved state has the download and the account, and does not have `hunter2`
     And the user is told of the failure, and no message has `hunter2`
     And the only file with `hunter2` is the credentials file

@@ -4,6 +4,7 @@
 #   docker/net/check        the native layer
 #   docker/curl/run         the curl layer, with AddressSanitizer
 #   docker/net/route/run    the two together, and the user's own network
+#   docker/plugins/run      plugins in worker processes (this one has a fake host of its own)
 #
 #   scripts/net-test
 #
@@ -35,14 +36,16 @@ stop() {
     rm -rf "$work"
 }
 trap stop EXIT
-# Once for all three. They would each build it again.
+# Once for all of them. They would each build it again.
 (cd "$root" && blood build -o "$work/fakehost" apps/fakehost/loop.blood) >"$work/build" 2>&1 || {
     cat "$work/build" >&2
     cannot "the fake host does not build"
 }
 export FAKEHOST_BIN=$work/fakehost
+# The same for libcurl: the curl, route and plugin tests link the one that we ship.
+"$root/packaging/libcurl/build" >/dev/null || cannot "libcurl does not build"
 
-tests=(docker/net/check docker/curl/run docker/net/route/run)
+tests=(docker/net/check docker/curl/run docker/net/route/run docker/plugins/run)
 for i in "${!tests[@]}"; do
     "$root/${tests[i]}" </dev/null >"$work/$i" 2>&1 &
     pids+=("$!")

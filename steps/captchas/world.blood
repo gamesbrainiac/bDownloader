@@ -1,10 +1,133 @@
 namespace acceptance.steps.captchas
 
+/// The one host of the suite.
+const HOST: str = "files.test"
+/// The text in every text captcha.
+pub const RIGHT_TEXT: str = "7b3kq"
+/// The size of the picture of a click captcha.
+pub const PICTURE: bd.accounts.Size = bd.accounts.Size { width: 300, height: 100 }
+/// How long each captcha is valid.
+pub const VALID_SECONDS: u64 = 60
+
+fn captcha(then: str, wrong: bool) -> bd.plugin.Step {
+    let kind: bd.plugin.CaptchaKind = if then == "click" { .Click } else { .Text }
+    let picture = bd.plugin.Request { url: "https://$HOST/captcha" }
+    .Captcha { picture, kind, wrong, seconds: .Some(VALID_SECONDS), then: then.clone() }
+}
+
+fn file() -> bd.plugin.Step {
+    .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: "https://$HOST/file" } } }
+}
+
+/// The plugin of [[HOST]]. The link says what captcha the host asks for: `text`, `click`, or `puzzle`,
+/// which is not a picture. The right text is [[RIGHT_TEXT]], and the right pixel is (150, 40).
+fn host_step(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.event {
+        .Start => {
+            let bd.plugin.Task.Download { url } = call.task else { return .Failed { reason: .Gone } }
+            if url.contains("puzzle") { return .Failed { reason: .CaptchaNotSupported } }
+            captcha(if url.contains("click") { "click" } else { "text" }, false)
+        }
+        .Typed { text } => if text == RIGHT_TEXT { file() } else { captcha(call.then, true) },
+        .Clicked { x, y } => if x == 150 && y == 40 { file() } else { captcha(call.then, true) },
+        .CaptchaExpired => captcha(call.then, false),
+        .Answered { .. } | .Waited => .Failed { reason: .Gone },
+    }
+}
+
 /// The state shared by the steps of the captchas suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    /// One place, so that a download that took it would keep the others waiting.
+    pub queue: bd.engine.Queue
+    pub captchas: bd.accounts.Captchas
+    /// The run of download `n` is at `n - 1`.
+    pub runs: Vec<bd.plugin.Run>
+    pub gate: bd.consent.Gate
+    pub now_ms: i64
+    /// How many pictures the host has sent, which makes each one differ.
+    pub pictures: u64
+    /// What the user was shown before acting.
+    pub before: Vec<u8>
+    /// What the runs got from the user.
+    pub sent: Vec<bd.plugin.Event>
+}
 
 pub fn World.new() -> World {
-    World {}
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin("files", [HOST])
+    World {
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(1)),
+        captchas: bd.accounts.Captchas.new(),
+        runs: [],
+        gate,
+        now_ms: 0,
+        pictures: 0,
+        before: [],
+        sent: [],
+    }
+}
+
+/// Puts a download of a link of this kind at the end of the list.
+pub fn World.add(mut w: World, kind: str) -> bd.model.DownloadId {
+    let n = w.runs.len() + 1
+    let id = bd.model.DownloadId { n }
+    let url = "https://$HOST/$kind/$n"
+    w.gate.add_link(n, url)
+    let manifest = bd.plugin.Manifest { id: "files", name: "Files", links: [HOST], hosts: [HOST] }
+    w.runs.push(bd.plugin.Run.new(manifest, bd.plugin.Job { task: .Download { url: url.clone() }, link: n }))
+    w.queue.add(bd.model.Download.new(id, bd.model.Link { url, source: .User }))
+    id
+}
+
+/// Does what a run asks for, as the app does, until it needs the user or is over.
+pub fn World.follow(mut w: World, id: bd.model.DownloadId, move next: bd.plugin.Next) fails { NotFound, bd.model.Refused, haemo.Mismatch } {
+    match move next {
+        .Call { call } => {
+            w.sent.push(call.event.clone())
+            let after = w.runs[id.n - 1].stepped(mut w.gate, .Ok(host_step(call)))
+            w.follow(id, move after)?
+        }
+        .Send { send: _ } => {
+            w.pictures += 1
+            let picture: Vec<u8> = [w.pictures.to_u8()]
+            let after = w.runs[id.n - 1].received(mut w.gate, bd.plugin.Response { status: 200, body: picture })
+            w.follow(id, move after)?
+        }
+        .Captcha { picture, kind, seconds } => {
+            let started = w.captchas.ask(mut w.queue, id, move picture, kind, seconds, w.now_ms)?
+            w.begin(started)?
+        }
+        .Done { outcome } => {
+            // The download itself may run again, now for its file, and its plugin is done.
+            let started = w.captchas.over(mut w.queue, id, outcome)?
+            w.begin(started.filter { other => other != id })?
+        }
+        .Wait { .. } | .ShowCode { .. } => haemo.equal("what the run asks for", "to wait", "a captcha or an end")?,
+    }
+}
+
+/// Runs the plugin of each download that the queue has just started.
+pub fn World.begin(mut w: World, started: Vec<bd.model.DownloadId>) fails { NotFound, bd.model.Refused, haemo.Mismatch } {
+    for id in started {
+        let next = w.runs[id.n - 1].start()
+        w.follow(id, move next)?
+    }
+}
+
+/// Lets the queue start what it may, and runs the plugin for each that starts.
+pub fn World.start(mut w: World) fails { NotFound, bd.model.Refused, haemo.Mismatch } {
+    let started = w.queue.fill()
+    w.begin(started)?
+}
+
+/// The user types this into the captcha of this download, and the run goes on.
+pub fn World.type_in(mut w: World, id: bd.model.DownloadId, text: str) fails { NotFound, bd.model.Refused, haemo.Mismatch } {
+    haemo.is_true("the answer is taken", w.captchas.answer(w.queue, id, w.now_ms))?
+    let next = w.runs[id.n - 1].typed(text)
+    w.follow(id, move next)?
+}
+
+pub fn World.phase(w: World, id: bd.model.DownloadId) -> bd.model.Phase fails { NotFound } {
+    w.queue.get(id)?.state.phase
 }

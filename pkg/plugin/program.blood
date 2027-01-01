@@ -1,0 +1,137 @@
+/// The process of a worker, apart from the worker's rules, so that tests can put another in its place.
+namespace bd.plugin
+
+/// What to start as the worker: `program`, by its full path, with `args`. That program calls [[serve]]
+/// and does nothing else.
+///
+/// All of it must come from the app itself, and nothing from a user, a file or a server.
+pub struct WorkerCommand {
+    pub program: str
+    pub args: Vec<str>
+    /// The most address space that it may have, in bytes. Where the system cannot set this limit, only macOS
+    /// goes on without it.
+    pub memory: u64
+}
+
+/// A running worker process, with pipes to and from it. Only the layer that started it can use it.
+pub linear struct Program {
+    priv id: u64
+}
+
+/// For layers: a program with an id that nothing else in this process has.
+pub fn Program.new() -> Program { Program { id: std.sync.next_unique_id() } }
+
+/// For layers: the key for what the layer knows about this program.
+pub fn Program.id(program: Program) -> u64 { program.id }
+
+/// For layers: takes the program back in `stop`.
+pub fn Program.into_id(move program: Program) -> u64 {
+    let Program { id } = move program
+    id
+}
+
+/// The time that waiting for a worker takes. It is not `std.sys.Clock` itself, so that tests can move it on
+/// without host access.
+pub shareable service Pace {
+    /// Nanoseconds from some fixed point.
+    fn now() -> u64
+    /// Waits a moment before the next try to write.
+    fn pause()
+}
+
+pub layer Pace.Live: Pace needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn pause() { std.sys.Clock.sleep(std.time.nanos(200_000)) }
+}
+
+/// Starts and stops worker processes.
+pub shareable service Programs {
+    fn start(command: WorkerCommand) -> Program fails { std.sys.IoError }
+    /// Whether it has ended by itself.
+    fn ended(mut program: Program) -> bool
+    /// Writes what fits into the pipe now. Fails with `WouldBlock` if nothing does.
+    fn write(mut program: Program, bytes: [u8]) -> u64 fails { std.sys.IoError }
+    /// Waits for output, and adds it to `into`. 0 is the end of the output. Fails with `TimedOut`.
+    fn read(mut program: Program, mut into: std.bytes.Bytes, timeout_ns: u64) -> u64 fails { std.sys.IoError }
+    /// Ends it at once.
+    fn stop(move program: Program)
+}
+
+/// Real processes.
+///
+/// Blood cannot limit a process's memory, so a shell sets the limit and then becomes the program.
+pub layer Programs.Live: Programs needs { std.sys.Process } {
+    let children: std.sync.Mutex<Children> = std.sync.Mutex.new<Children>(Children { keys: Map.new(), all: std.SlotMap.new<std.sys.IoChild>() })
+    defer stop_children(move children)
+
+    fn start(command: WorkerCommand) -> Program fails { std.sys.IoError } {
+        let shell = std.sys.command("/bin/sh")
+        std.sys.arg(mut shell, "-c")
+        std.sys.arg(mut shell, "ulimit -v \"$1\" 2>/dev/null || [ \"$(uname)\" = Darwin ] || exit 1; shift; exec \"$@\"")
+        std.sys.arg(mut shell, "sh")
+        std.sys.arg(mut shell, "${command.memory / 1024}")
+        std.sys.arg(mut shell, command.program)
+        for arg in command.args { std.sys.arg(mut shell, arg) }
+        shell.env = .Some([])
+        let options = std.sys.SpawnOptions.piped()
+        // What a crash prints can hold parts of a page, so nobody reads it.
+        options.stderr = .Null
+        let child = std.sys.spawn_io(shell, options)?
+        let program = Program.new()
+        let id = program.id
+        std.sync.Mutex.with(children, |mut c: Children| { c.put(id, move child) })
+        program
+    }
+
+    // Each takes the process out of the list while it waits, so that the others can go on.
+
+    fn ended(mut program: Program) -> bool {
+        let id = program.id
+        let .Some(child) = move std.sync.Mutex.with(children, |mut c: Children| { c.take(id) }) else { return true }
+        let exit: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.try_wait()
+        std.sync.Mutex.with(children, |mut c: Children| { c.put(id, move child) })
+        !(exit is .Ok(.None))
+    }
+
+    fn write(mut program: Program, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let id = program.id
+        let .Some(child) = move std.sync.Mutex.with(children, |mut c: Children| { c.take(id) }) else { fail not_here() }
+        let wrote: Result<u64, std.sys.IoError> = try child.write_some(bytes)
+        std.sync.Mutex.with(children, |mut c: Children| { c.put(id, move child) })
+        wrote?
+    }
+
+    fn read(mut program: Program, mut into: std.bytes.Bytes, timeout_ns: u64) -> u64 fails { std.sys.IoError } {
+        let id = program.id
+        let .Some(child) = move std.sync.Mutex.with(children, |mut c: Children| { c.take(id) }) else { fail not_here() }
+        let got: Result<u64, std.sys.IoError> = try child.read_stdout_within(mut into, timeout_ns)
+        std.sync.Mutex.with(children, |mut c: Children| { c.put(id, move child) })
+        got?
+    }
+
+    fn stop(move program: Program) {
+        let id = Program.into_id(move program)
+        let found = std.sync.Mutex.with(children, |mut c: Children| { c.take(id) })
+        if move found is .Some(child) { child.abort() }
+    }
+}
+
+fn not_here() -> std.sys.IoError { std.sys.IoError { kind: .Invalid, path: "worker" } }
+
+/// The running processes, by the id of their [[Program]].
+struct Children {
+    keys: Map<u64, std.SlotMap.Key<std.sys.IoChild>>
+    all: std.SlotMap<std.sys.IoChild>
+}
+
+fn Children.put(mut c: Children, id: u64, move child: std.sys.IoChild) { c.keys.insert(id, c.all.insert(move child)) }
+
+fn Children.take(mut c: Children, id: u64) -> Option<std.sys.IoChild> {
+    let .Some(key) = c.keys.remove(id) else { return .None }
+    c.all.remove(key)
+}
+
+fn stop_children(move children: std.sync.Mutex<Children>) needs { std.sys.Process } {
+    let Children { keys: _, all } = std.sync.Mutex.into_inner<Children>(move children)
+    for child in move std.SlotMap.into_values(move all) { child.abort() }
+}

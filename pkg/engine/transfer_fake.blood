@@ -28,6 +28,8 @@ pub struct Transfer.Seen {
     pub url: str
     pub reason: bd.consent.Reason
     pub range: Option<Transfer.Range>
+    /// The body of a POST. `.None` for a GET.
+    pub post: Option<Vec<u8>> = .None
     /// All that a server would get, with `Range`.
     pub headers: Vec<bd.consent.Header>
     /// The proxy as `host:port`.
@@ -137,10 +139,15 @@ pub layer Transfer.Fake: Transfer, Transfer.FakeControl {
 
 fn FakeState.open(mut s: FakeState, id: u64, request: Transfer.Request) -> Result<Transfer.Head, Transfer.Error> {
     let url = request.permit.url()
+    if !request.is_valid() { return .Err(.Invalid { detail: "not a request that may be sent" }) }
     s.seen.push(Transfer.Seen {
         url: url.clone(),
         reason: request.permit.reason(),
         range: request.range,
+        post: match request.method {
+            .Get => .None,
+            .Post { body } => .Some(body.clone()),
+        },
         headers: request.all_headers(),
         proxy: match request.proxy {
             .Some(proxy) => .Some("${proxy.host}:${proxy.port}"),

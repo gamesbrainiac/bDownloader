@@ -7,9 +7,11 @@ Feature: State survives a restart
     Then each has the same place, state and progress
 
   Scenario: App is killed
-    Given a running download
+    Given a running download with 400 bytes saved and 300 more received
     When the app is killed and starts again
-    Then the download continues, and the finished file is identical to the server's
+    Then the download has the 400 bytes that were saved
+    When it continues until it is finished
+    Then the finished file is identical to the server's
 
   Scenario: Progress is never ahead of the data
     When the app is killed at any moment

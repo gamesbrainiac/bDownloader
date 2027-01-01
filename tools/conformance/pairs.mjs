@@ -225,10 +225,13 @@ function calls(tokens, out = []) {
 const isTypeName = (part) => /^\p{Lu}/u.test(part ?? '');
 
 // The step functions that a call may reach, in any file: Blood has no imports, so another file's
-// function is called by its namespace's path. A call on a value (`w.check(…)`) may reach any method
-// of that name, because types are not known here.
+// function is called by its namespace's path. A call on a parameter reaches the method of its type, if
+// `fn`'s namespace has one. Another call on a value (`w.cart.check(…)`) may reach any method of that
+// name, because types are not known here.
 function targets(call, fn, all) {
   const parts = call.name.split('.');
+  const own = ownMethod(call, fn, all);
+  if (own) return [own];
   const last = parts.at(-1);
   const exact = all.filter((f) => f.name === call.name || f.name === `${fn.space}.${call.name}`);
   if (exact.length && !call.method) return exact;
@@ -238,6 +241,30 @@ function targets(call, fn, all) {
     const own = f.name.split('.');
     return own.at(-1) === last && isTypeName(own.at(-2));
   });
+}
+
+// The method that a call such as `w.check(…)` reaches, if `w` is a parameter and its type is of the same
+// namespace and has that method.
+function ownMethod(call, fn, all) {
+  const [value, method, ...more] = call.name.split('.');
+  if (!method || more.length || call.method) return undefined;
+  if (fn.body.some((t, i) => t.text === value && fn.body[i - 1]?.text === 'let')) return undefined;
+  const code = lex(fn.head, fn.file).filter((t) => t.kind !== 'comment');
+  const at = code.findIndex((t, i) => t.text === value && code[i + 1]?.text === ':');
+  const [type] = at < 0 ? [''] : dotted(code, at + 2);
+  return all.find((f) => f.name === `${fn.space}.${type}.${method}`);
+}
+
+// The namespaces in steps/ that a value in each of them can come from: itself, those that its files
+// name, and those that these name.
+function reachable(texts) {
+  const names = [...texts.keys()];
+  const near = new Map(names.map((a) => [a, names.filter((b) => b === a || texts.get(a).includes(`${b}.`))]));
+  return new Map(names.map((a) => {
+    const found = new Set([a]);
+    for (const b of found) for (const c of near.get(b)) found.add(c);
+    return [a, found];
+  }));
 }
 
 function helpersOf(fn, all, parsers) {
@@ -260,8 +287,10 @@ function helpersOf(fn, all, parsers) {
 
 // What the app says about the functions that `fns` call. Their bodies are left out: a step is judged
 // by what it asks the app to do, not by how the app does it.
-function usesOf(fns, app) {
-  const found = new Set(fns.flatMap((f) => calls(f.body).flatMap((c) => targets(c, f, app))));
+function usesOf(fns, app, steps) {
+  const found = new Set(fns.flatMap((f) => calls(f.body)
+    .filter((c) => !ownMethod(c, f, steps))
+    .flatMap((c) => targets(c, f, app))));
   return [...found].sort((a, b) => (a.name < b.name ? -1 : 1)).map((f) => f.head);
 }
 
@@ -321,11 +350,15 @@ export function collectPairs(root) {
   if (!existsSync(root)) throw new Error(`${root}: there is no such folder`);
 
   const functions = new Map();
+  const texts = new Map();
   for (const file of filesUnder(root, 'steps', '.blood')) {
-    for (const f of functionsOf(read(root, file), file)) {
+    const text = read(root, file);
+    for (const f of functionsOf(text, file)) {
       functions.set(f.name, [...(functions.get(f.name) ?? []), f]);
+      if (!texts.get(f.space)?.includes(text)) texts.set(f.space, `${texts.get(f.space) ?? ''}${text}\n`);
     }
   }
+  const from = reachable(texts);
   const lookup = (name, place) => {
     const found = functions.get(name) ?? [];
     if (found.length === 1) return found[0];
@@ -407,7 +440,8 @@ export function collectPairs(root) {
         if (argument !== undefined && argument < old.argument) old.argument = argument;
         continue;
       }
-      const helpers = helpersOf(fn, every, parsers);
+      const near = from.get(fn.space);
+      const helpers = helpersOf(fn, every.filter((f) => near.has(f.space)), parsers);
       pairs.set(key, {
         keyword,
         step,
@@ -418,7 +452,7 @@ export function collectPairs(root) {
         fnLine: fn.line,
         source: fn.source,
         helpers: helpers.map(({ name, source }) => ({ name, source })),
-        uses: usesOf([fn, ...helpers], app),
+        uses: usesOf([fn, ...helpers], app, every),
         call,
         ...(argument === undefined ? {} : { argument }),
       });

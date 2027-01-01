@@ -84,10 +84,15 @@ priv fn case_22() fails { haemo.StepFailure } {
     }
     // 24: When the user pastes `https://files.test/a.zip`
     acceptance.steps.link_grabber.user_pastes(mut w, "https://files.test/a.zip")
-    // 25: Then the grabber marks it as already downloaded and lets the user decide
-    try { acceptance.steps.link_grabber.marked_and_kept(mut w)? } catch {
+    // 25: Then the grabber marks it as already downloaded
+    try { acceptance.steps.link_grabber.marked(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/link_grabber/finding.feature:25", 2, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/link_grabber/finding.feature:25", 2, "$e")
+    }
+    // 26: And it stays in the grabber, and no download is added
+    try { acceptance.steps.link_grabber.stays_in_grabber(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/link_grabber/finding.feature:26", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/link_grabber/finding.feature:26", 3, "$e")
     }
 }
 
@@ -99,19 +104,19 @@ test "Finding links > Link that is already downloaded" {
 }
 
 // acceptance.steps.link_grabber.pastes_large_text needs std.sys.Clock.
-priv fn case_27() needs { std.sys.Clock } fails { haemo.StepFailure } {
+priv fn case_28() needs { std.sys.Clock } fails { haemo.StepFailure } {
     let w = acceptance.steps.link_grabber.World.new()
-    // 28: When the user pastes 5 MiB of text with 10,000 links
+    // 29: When the user pastes 5 MiB of text with 10,000 links
     acceptance.steps.link_grabber.pastes_large_text(mut w)
-    // 29: Then all 10,000 are found within 2 seconds
+    // 30: Then all 10,000 are found within 2 seconds
     try { acceptance.steps.link_grabber.all_found_in_time(mut w)? } catch {
-        e => fail haemo.step_failure("features/link_grabber/finding.feature:29", 1, "$e")
+        e => fail haemo.step_failure("features/link_grabber/finding.feature:30", 1, "$e")
     }
 }
 
 @tag("link-grabber")
 test "Finding links > Very large paste" {
     provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
-        try { case_27()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:27")) }
+        try { case_28()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/finding.feature:28")) }
     }
 }

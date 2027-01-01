@@ -1,0 +1,100 @@
+namespace acceptance.steps.captchas
+
+fn first() -> bd.model.DownloadId {
+    bd.model.DownloadId { n: 1 }
+}
+
+/// @given a download that needs a text captcha
+pub fn needs_text(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = w.add("text")
+    w.start()?
+    let turn = w.captchas.show(w.queue, w.now_ms)
+    haemo.is_true("a text captcha of the download is shown", turn is .Ask { kind: .Text, .. })?
+    haemo.is_true("the download waits for it", w.phase(id)? == (bd.model.Phase.WaitingFor { need: .Captcha }))?
+}
+
+/// @when the user types the right answer
+pub fn type_right_answer(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.type_in(first(), RIGHT_TEXT)?
+}
+
+/// @then the download starts
+pub fn download_starts(mut w: World) fails { haemo.Mismatch, NotFound } {
+    haemo.is_true("the download runs", w.phase(first())? == .Running)?
+}
+
+/// @given a captcha that asks for a point in a picture
+pub fn asks_for_point(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.add("click")
+    w.start()?
+    let turn = w.captchas.show(w.queue, w.now_ms)
+    haemo.is_true("a captcha to click is shown", turn is .Ask { kind: .Click, .. })?
+}
+
+/// @when the picture is shown at twice its size, and the user clicks at {int}, {int}
+pub fn click_it(mut w: World, x: u64, y: u64) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = first()
+    let shown = bd.accounts.Size { width: 2 * PICTURE.width, height: 2 * PICTURE.height }
+    let point = haemo.some("the pixel under the click", bd.accounts.picture_point(x, y, shown, PICTURE))?
+    haemo.is_true("the answer is taken", w.captchas.answer(w.queue, id, w.now_ms))?
+    let next = w.runs[0].clicked(point.0, point.1)
+    w.follow(id, move next)?
+}
+
+/// @then the plugin gets the picture's own pixel {int}, {int}
+pub fn sent_in_pixels(mut w: World, x: u64, y: u64) fails { haemo.Mismatch } {
+    haemo.is_true("the plugin got pixel $x, $y", w.sent.contains(.Clicked { x, y }))?
+}
+
+/// @when the answer is wrong
+pub fn answer_wrong(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = w.add("text")
+    w.start()?
+    let .Ask { picture, .. } = w.captchas.show(w.queue, w.now_ms) else {
+        haemo.equal("shown", "no captcha", "a captcha")?
+        return
+    }
+    w.before = picture
+    w.type_in(id, "wrong")?
+}
+
+/// A new captcha follows the first, second and third wrong answer, and none the fourth.
+///
+/// @then a new captcha is shown, up to {int} times
+pub fn new_captcha_up_to(mut w: World, times: u64) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = first()
+    let last = w.before.clone()
+    for replaced in 1..=times {
+        let .Ask { picture, download, .. } = w.captchas.show(w.queue, w.now_ms) else {
+            haemo.equal("shown after wrong answer $replaced", "no captcha", "a new captcha")?
+            return
+        }
+        haemo.is_true("it is for the same download", download == id)?
+        haemo.is_true("it is a new one after wrong answer $replaced", picture != last)?
+        last = picture
+        w.type_in(id, "wrong")?
+    }
+    haemo.is_true("no further captcha is shown", w.captchas.show(w.queue, w.now_ms) is .Nothing)?
+    haemo.is_true("the download has failed", w.phase(id)? == (bd.model.Phase.Failed { reason: .WrongCaptcha }))?
+}
+
+/// @given a host that uses a captcha we cannot show
+pub fn host_with_puzzle(mut w: World) fails { haemo.Mismatch } {
+    let step = host_step(bd.plugin.Call { task: .Download { url: "https://files.test/puzzle/1" }, event: .Start })
+    haemo.is_true("the host's captcha is not one we can show", step == (bd.plugin.Step.Failed { reason: .CaptchaNotSupported }))?
+}
+
+/// @when a download needs it
+pub fn download_needs_puzzle(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.add("puzzle")
+    w.start()?
+}
+
+/// @then the link fails with `captcha not supported`, and the user can open the page in a browser
+pub fn fails_not_supported(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let download = w.queue.get(first())?
+    let words = if download.state.phase is .Failed { reason } { reason.words() } else { "not failed" }
+    haemo.equal("why the link failed", words, "captcha not supported")?
+    let page = haemo.some("the page to open in a browser", bd.accounts.page_to_open(download.to_owned()))?
+    haemo.equal("the page", page, "https://files.test/puzzle/1")?
+}

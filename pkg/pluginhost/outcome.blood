@@ -1,0 +1,14 @@
+namespace bd.pluginhost
+
+/// Why the download failed, if this outcome fails it for good. `.None` if it is a file, or if there is more to
+/// do first, such as to wait, sign in or try another service.
+pub fn fail_reason(outcome: bd.plugin.Outcome) -> Option<bd.model.FailReason> {
+    match outcome {
+        .Broken { .. } => .Some(.PluginError),
+        .Unreachable => .Some(.Connection),
+        .CaptchaWrong => .Some(.WrongCaptcha),
+        .Failed { reason: .Gone } => .Some(.NotFound),
+        .Failed { reason: .CaptchaNotSupported } => .Some(.CaptchaNotSupported),
+        .Failed { .. } | .Ready { .. } | .Links { .. } | .Account { .. } | .Hosts { .. } => .None,
+    }
+}

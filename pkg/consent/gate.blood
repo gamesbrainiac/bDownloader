@@ -190,6 +190,11 @@ pub fn Gate.add_account(mut g: Gate, account: str, hosts: Vec<str>) {
     g.accounts.push(service(account, hosts))
 }
 
+/// Takes a removed account away again. Requests for it are refused from then on.
+pub fn Gate.remove_account(mut g: Gate, account: str) {
+    g.accounts = [service(known.id, known.hosts) for known in g.accounts if known.id != account]
+}
+
 /// Adds a plugin, with the hosts it may use besides the host of the link it works on.
 pub fn Gate.add_plugin(mut g: Gate, plugin: str, hosts: Vec<str>) {
     g.plugins.push(service(plugin, hosts))

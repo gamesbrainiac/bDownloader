@@ -102,7 +102,12 @@ kept busy, several runs. The program is small: it has no window and no TLS.
 
 After each failure the next call works, in a new process.
 
-**Keep one worker running**, since a start costs about as much as 100 calls. Blood's `Process` cannot set a
+`docker/plugins/run` (P4AP-202) has the same in a program with curl, AWS-LC and the network layers, as the
+app will have. A start with the first call takes 1.6 to 2.2 ms, once 4.8 ms, and an idle worker has 2.8 MB in
+use, 8.2 MB of addresses and one thread. So 512 MB of addresses are plenty there. It also kills the workers during a
+download: the busy worker's link fails at once, and the download goes on.
+
+**Keep workers running**, since a start costs about as much as 100 calls. Blood's `Process` cannot set a
 memory limit, so the worker starts through `/bin/sh` with `ulimit -v`, which limits addresses and not
 memory in use. macOS was not tried. As far as we know it does not enforce this limit, so there a plugin
 could fill the memory for up to 5 seconds.
@@ -110,8 +115,7 @@ could fill the memory for up to 5 seconds.
 ## Unchecked
 
 - macOS, and what its `/bin/sh` does with `ulimit -v`.
-- The cost and the address space of the worker in the real app's binary, which also has the window
-  and TLS. Measure both before the 512 MB are kept.
+- The worker in the real app's binary, which also has the window. Measure it there again.
 - `ld_flags`, `archives` and `@export`/`@c_fn` from an `ffi` package, with or without `allow_ffi`.
 - Packages fetched from Git (they get no access by default, per `blood guide packages`).
 - That the deriver `needs` message is a deliberate refusal: it reads like a compiler limitation.

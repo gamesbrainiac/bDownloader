@@ -165,52 +165,55 @@ pub fn account_with_password(mut w: World, password: str) {
     w.protected.password = std.Redacted.new(password.clone())
 }
 
-/// A service that refuses every sign-in, and says whether it was sent the right password.
-fn sign_in(sent: std.Redacted<str>, right: std.Redacted<str>) -> (u64, bool) {
-    (403, sent.eq_str(right.expose()))
-}
-
 /// @when it is added, used and fails
 pub fn added_used_and_fails(
     mut w: World,
-) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error, bd.store.Newer, bd.model.Refused, std.sys.IoError } {
-    // Added.
-    open_credentials(mut w, .Linux)?
-    let vault = w.vault()?
-    vault.set(ACCOUNT, w.protected.password)?
-    w.protected.log.write("added $ACCOUNT with ${w.protected.password}")
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error, bd.secrets.Error, bd.store.Newer, bd.model.Refused, std.sys.IoError } {
+    let password = w.protected.password.expose().to_owned()
 
-    // Used for a download.
-    let used = vault.get(ACCOUNT)?
-    w.protected.log.write("signing in to $ACCOUNT with $used")
+    // Added: the service accepts it.
+    add(mut w, password, accepting())?
+    for account in w.managing.list.accounts() { w.protected.log.write("added ${account.id} ${std.text.show(account)}") }
+    std.sys.Fs.write("$STATE/accounts.json", std.bytes.of_str(w.managing.list.saved()))?
+
+    // Used: its saved credentials are sent to the service again, which now refuses them and
+    // repeats the password in its reason.
+    let vault = w.vault()?
+    let pending = w.managing.list.begin_sign_in_again(vault, FIRST, manifest())?
+    let outcome = drive(mut pending.run, mut w.managing.gate, [bd.plugin.reply(LOGIN, 403, "server error 403: bad password $password")])?
+    let verdict = w.managing.list.finish_check(mut vault, move pending, outcome)?
+    haemo.is_true("the service refused the account", verdict is .Rejected { .. })?
+
+    // Fails: the download that wanted the account fails.
     let download = bd.model.Download.new(
         bd.model.DownloadId { n: 1 },
         bd.model.Link { url: "https://files.test/a.zip", source: .User },
     )
     download.apply(.Run)?
-    let (status, was_right) = sign_in(used, w.protected.password)
-    haemo.is_true("the account's password was used", was_right)?
-
-    // Fails, because the service refuses the sign-in.
-    let reason: bd.model.FailReason = .Server { status }
+    let reason: bd.model.FailReason = .Server { status: 403 }
     download.apply(.Fail { reason })?
-    w.protected.messages.push(reason.words())
-    w.protected.log.write("signing in to $ACCOUNT failed: ${reason.words()}")
+    w.protected.messages.push(verdict.words())
+    w.protected.log.write("signing in to $FIRST failed: ${verdict.words()} ${std.text.show(w.managing.gate.activity().to_vec())}")
+    std.sys.Fs.write("$STATE/accounts.json", std.bytes.of_str(w.managing.list.saved()))?
     bd.store.save(STATE, bd.store.List { packages: [], downloads: [download] })?
 }
 
 /// @then the log names the account, and does not have `{}`
 pub fn not_in_log(mut w: World, password: str) fails { haemo.Mismatch } {
     let log = std.text.join(w.protected.log.lines().to_vec(), "\n")
-    haemo.contains_text("the log", log, "added $ACCOUNT")?
+    haemo.contains_text("the log", log, "added $FIRST")?
+    haemo.contains_text("the log", log, "signing in to $FIRST failed")?
     haemo.is_false("the log has the password", log.contains(password))?
 }
 
-/// @then the saved state has the download, and does not have `{}`
+/// @then the saved state has the download and the account, and does not have `{}`
 pub fn not_in_saved_state(mut w: World, password: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
     let state = std.text.from_utf8_lossy(std.sys.Fs.read("$STATE/downloads.json")?)
     haemo.contains_text("the saved state", state, "https://files.test/a.zip")?
-    haemo.is_false("the saved state has the password", state.contains(password))?
+    haemo.is_false("the saved downloads have the password", state.contains(password))?
+    let accounts = std.text.from_utf8_lossy(std.sys.Fs.read("$STATE/accounts.json")?)
+    haemo.contains_text("the saved accounts", accounts, FIRST)?
+    haemo.is_false("the saved accounts have the password", accounts.contains(password))?
 }
 
 /// @then the user is told of the failure, and no message has `{}`

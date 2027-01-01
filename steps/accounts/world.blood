@@ -4,8 +4,9 @@ namespace acceptance.steps.accounts
 /// @world
 pub struct World {
     pub protected: ProtectedWorld
+    pub managing: ManagingWorld
 }
 
 pub fn World.new() -> World {
-    World { protected: ProtectedWorld.new() }
+    World { protected: ProtectedWorld.new(), managing: ManagingWorld.new() }
 }

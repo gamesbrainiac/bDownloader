@@ -69,7 +69,7 @@ Do not rely on the value 1. Treat any code 60 as a certificate failure, and use 
 - Each transfer holds about 320 KiB of buffers, plus curl's own.
 - HTTP/1.1 only, which is what segmented downloads want.
 
-## Linking for release (recommendation, not built)
+## Linking for release (the recommendation)
 **Build a static libcurl from a pinned, checksummed source, against the same AWS-LC archives that `tls.awslc` uses.** That leaves one TLS library to update.
 
 - **Prefixed symbols should not be a problem.** The archives' headers include `boringssl_prefix_symbols.h`, which renames each call when curl is compiled. The libraries include TLS 1.2. Use the headers from the same archive, and never mix in system OpenSSL headers.
@@ -83,9 +83,23 @@ Do not rely on the value 1. Treat any code 60 as a certificate failure, and use 
 
 If that build fails, use a static OpenSSL 3 for curl only. AWS-LC may also support fewer old TLS 1.2 ciphers than OpenSSL, so task 1.1 of phase 7 should try both against an old server.
 
+## Built for release (P7R-101)
+`packaging/libcurl/build` builds curl 8.24.0 from the pinned source against AWS-LC 5.19.0, after it checks
+the SHA-256 and curl's signature. The release key is the one in Ubuntu's curl source package
+(`debian/upstream/signing-key.asc`), because curl.se and daniel.haxx.se cannot be reached here.
+On Linux x86-64, `scripts/net-test` runs the curl and route tests with this library, and they pass.
+
+Two differences from Ubuntu's 8.5.0 needed a change in `shim.c`: built without netrc, curl does not know
+`CURLOPT_NETRC`, and 8.24.0 refuses an empty CA blob.
+
+`node tools/libcurl-check.mjs` refuses a release if curl's list (`curl-www`, `docs/vuln.pm`) has a
+problem above "low" for the version. It does not cover AWS-LC.
+
+`pkg/curl` itself still names the system's libcurl: `packaging/libcurl/link` changes a copy of it. Not
+tried: Linux arm64, macOS, and a server that has only old TLS 1.2 ciphers.
+
 ## Not checked
 - macOS and Linux arm64.
-- libcurl built against AWS-LC, and any version other than 8.5.0.
 - Plain HTTP through a proxy, a proxy that is itself HTTPS, and a SOCKS5 login.
 - AddressSanitizer inside libcurl. It covers Blood, the shim and every allocation, but Ubuntu's libcurl is not instrumented.
 

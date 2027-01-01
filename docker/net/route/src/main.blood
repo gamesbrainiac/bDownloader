@@ -233,6 +233,27 @@ fn own_network(mut r: Report, backend: str) needs { bd.engine.Transfer, std.sys.
     nothing_sent(mut r, "$backend, a redirect")?
 }
 
+fn post(url: str, body: str) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let r = request(url, .User)?
+    r.method = .Post { body: std.bytes.of_str(body) }
+    r
+}
+
+/// The server reads the form, over TLS and plain, and gets each POST once.
+fn posts(mut r: Report, backend: str) needs { bd.engine.Transfer, std.sys.Stdio } fails { bd.consent.Refused } {
+    for base in ["https://localhost:18443", PLAIN] {
+        let _ = words("$PLAIN/log/reset")?
+        let right = fetch(post("$base/api/login", "user=premium&password=premium-pass")?)
+        r.check("$backend, $base: a POST with the right password", right.fine() && right.body.len() > 0, right.text())
+        let log = words("$PLAIN/log")?
+        r.check("$backend, $base: it came once", log.split("\"method\":\"POST\"").len() == 2, log)
+        let wrong = fetch(post("$base/api/login", "user=free&password=wrong")?)
+        r.check("$backend, $base: a POST with a wrong password", wrong.status == 401, wrong.text())
+        let empty = fetch(post("$base/api/login", "")?)
+        r.check("$backend, $base: an empty POST is answered", empty.status >= 400 && empty.error is .None, empty.text())
+    }
+}
+
 /// Names that docker/net/route/run gives an address in each kind of private network, or a public one. The
 /// variable's ending is empty for IPv4 and `6` for IPv6.
 fn ranges(mut r: Report, backend: str, ending: str) needs { bd.engine.Transfer, std.sys.Stdio, std.sys.Env } fails { bd.consent.Refused } {
@@ -268,7 +289,10 @@ pub fn main() -> u8 fails { std.sys.IoError, bd.consent.Refused } {
         provide { bd.curl.Live(.{ roots: roots.clone() }) } {
             provide { bd.engine.CurlTransfer.Over, WatchedCurl } {
                 provide { OnlyCurl } {
-                    if reach { ranges(mut r, "curl", "")? } else { own_network(mut r, "curl")? }
+                    if reach { ranges(mut r, "curl", "")? } else {
+                        own_network(mut r, "curl")?
+                        posts(mut r, "curl")?
+                    }
                 }
                 provide { OnlyThisCa(roots), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, WatchedLookup } {
                     provide { http.Client.Reactor(bd.net.own_network_config()) } {
@@ -282,6 +306,7 @@ pub fn main() -> u8 fails { std.sys.IoError, bd.consent.Refused } {
                                         servers(mut r)?
                                         proxies(mut r)?
                                         own_network(mut r, "native")?
+                                        posts(mut r, "native")?
                                     }
                                 }
                             }

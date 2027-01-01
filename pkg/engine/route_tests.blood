@@ -46,6 +46,22 @@ test "a server that needs curl is remembered by host and port" {
     }
 }
 
+test "a POST goes to curl only if the server never got it" {
+    let login = request_for(OLD)?
+    login.method = .Post { body: std.bytes.of_str("user=a") }
+    for error in [Transfer.Error.NoTls13, .HandshakeRefused] {
+        let routed = route(OLD, [error.clone()], [login.clone()])
+        assert routed.native.len() == 1 && routed.curl.len() == 1
+        assert routed.ended == [.None]
+    }
+    // The server may have got it before these, so nothing sends it again.
+    for error in [Transfer.Error.Lost { detail: "" }, .TimedOut, .BadResponse { detail: "" }, .Incomplete] {
+        let routed = route(OLD, [error.clone()], [login.clone()])
+        assert routed.native.len() == 1 && routed.curl.is_empty()
+        assert routed.ended == [.Some(error.clone())]
+    }
+}
+
 test "the choice ends with the layer" {
     assert route(OLD, [.NoTls13], [request_for(OLD)?]).curl.len() == 1
     let next = route(OLD, [], [request_for(OLD)?])

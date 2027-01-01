@@ -1,0 +1,105 @@
+namespace acceptance.steps.captchas
+
+/// @given a download that waits for a captcha
+pub fn waits_for_captcha(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = w.add("text")
+    w.start()?
+    haemo.is_true("it waits for a captcha", w.phase(id)? == (bd.model.Phase.WaitingFor { need: .Captcha }))?
+}
+
+/// @when others are ready
+pub fn others_ready(mut w: World) {
+    for n in [2u64, 3] {
+        let id = bd.model.DownloadId { n }
+        w.queue.add(bd.model.Download.new(id, bd.model.Link { url: "https://other.test/$n", source: .User }))
+    }
+}
+
+/// The queue has one place, so the others start one after the other.
+///
+/// @then they start
+pub fn others_start(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let second = bd.model.DownloadId { n: 2 }
+    let third = bd.model.DownloadId { n: 3 }
+    haemo.is_true("the first of them starts", w.queue.fill() == [second])?
+    haemo.is_true("the other starts once that one finished", w.queue.apply(second, .Finish { checked: false })? == [third])?
+    haemo.is_true("the captcha still waits", w.phase(bd.model.DownloadId { n: 1 })? == (bd.model.Phase.WaitingFor { need: .Captcha }))?
+}
+
+/// @given three downloads that need captchas
+pub fn three_need_captchas(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    for _ in 0..3 { w.add("text") }
+    w.start()?
+    for n in [1u64, 2, 3] {
+        let phase = w.phase(bd.model.DownloadId { n })?
+        haemo.is_true("download $n waits for a captcha", phase == (bd.model.Phase.WaitingFor { need: .Captcha }))?
+    }
+}
+
+/// @when the user answers one
+pub fn answers_one(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.type_in(bd.model.DownloadId { n: 1 }, RIGHT_TEXT)?
+}
+
+/// @then the captcha of the second download is shown, with {int} captchas left
+pub fn next_and_number_left(mut w: World, number: u64) fails { haemo.Mismatch } {
+    let .Ask { download, left, .. } = w.captchas.show(w.queue, w.now_ms) else {
+        haemo.equal("shown", "no captcha", "the next captcha")?
+        return
+    }
+    haemo.equal("the download whose captcha is shown", download.n, 2)?
+    haemo.equal("captchas left", left, number)?
+}
+
+/// @when the user skips a captcha
+pub fn skips(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = w.add("text")
+    w.start()?
+    haemo.is_true("its captcha is shown", w.captchas.show(w.queue, w.now_ms) is .Ask { .. })?
+    let _ = w.captchas.skip(mut w.queue, id)
+}
+
+/// @then that download is passed over until the user starts it again
+pub fn passed_over_until_started(mut w: World) fails { haemo.Mismatch, NotFound } {
+    let id = bd.model.DownloadId { n: 1 }
+    haemo.is_true("it is skipped", w.phase(id)? == (bd.model.Phase.Paused { reason: .Skipped }))?
+    haemo.is_true("its captcha is not shown", w.captchas.show(w.queue, w.now_ms) is .Nothing)?
+    haemo.is_true("the queue does not start it", w.queue.fill().is_empty())?
+    let _ = w.queue.control([id], .Start)
+    haemo.is_true("it runs once the user starts it", w.phase(id)? == .Running)?
+}
+
+/// @given a captcha that is shown after two wrong answers
+pub fn shown_after_two_wrong(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = w.add("text")
+    w.start()?
+    w.type_in(id, "wrong")?
+    w.type_in(id, "wrong")?
+    let .Ask { picture, .. } = w.captchas.show(w.queue, w.now_ms) else {
+        haemo.equal("shown", "no captcha", "a captcha")?
+        return
+    }
+    w.before = picture
+}
+
+/// @when the time in which it is valid runs out
+pub fn runs_out(mut w: World) {
+    w.now_ms += VALID_SECONDS.to_i64() * 1000
+}
+
+/// A third wrong answer still brings a captcha, so the one that ran out did not count.
+///
+/// @then it is replaced by a new one, without counting as a wrong answer
+pub fn replaced_without_counting(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    let id = bd.model.DownloadId { n: 1 }
+    haemo.is_true("the old one is to be renewed", w.captchas.show(w.queue, w.now_ms) is .Renew { .. })?
+    let next = w.runs[0].captcha_expired()
+    w.follow(id, move next)?
+    let .Ask { picture, .. } = w.captchas.show(w.queue, w.now_ms) else {
+        haemo.equal("shown", "no captcha", "a new captcha")?
+        return
+    }
+    haemo.is_true("it is a new one", picture != w.before)?
+    w.type_in(id, "wrong")?
+    haemo.is_true("a third wrong answer still brings a captcha", w.captchas.show(w.queue, w.now_ms) is .Ask { .. })?
+}

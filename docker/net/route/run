@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The container test of bd.engine's Transfer.Routed: the real native and curl layers together, against
 # docker/fakehost, and then in a container without a network, for private addresses of every kind.
+# curl is the libcurl that we ship (packaging/libcurl).
 # Needs Docker, curl, and Blood on PATH.
 #
 #   docker/net/route/run
@@ -32,6 +33,8 @@ mkdir -p "$work/ws/pkg"
 cp -r "$root"/pkg/{model,consent,engine,net,curl} "$work/ws/pkg/"
 cp -r "$here" "$work/ws/route"
 cp "$root/docker/net/package.lock" "$work/ws/"
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
 toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
 cat >"$work/ws/workspace.blood" <<BLOOD
 Workspace {
@@ -51,7 +54,9 @@ build() {
     (cd "$work/ws" && blood pkg fetch)
     inside --network none -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs \
         "$image" sh -c 'blood lint route && blood build --dev route_check.main -o /work/route_check &&
-            clang -std=c11 -Wall -Wextra -Werror route/addresses.c -o addresses -lcurl'
+            clang -std=c11 -Wall -Wextra -Werror -DCURL_STATICLIB -Ipkg/curl/vendor/include route/addresses.c -o addresses \
+                pkg/curl/vendor/lib/libcurl.a pkg/curl/vendor/lib/libanomaly_awslc_ssl.a \
+                pkg/curl/vendor/lib/libanomaly_awslc_crypto.a -lpthread -ldl'
 }
 if ! build >"$work/build.log" 2>&1; then
     cat "$work/build.log" >&2

@@ -110,6 +110,8 @@ test "only the request's headers are sent" {
     request.headers = []
     request.range = .None
     assert header_lines(request)? == "Accept:\n"
+    request.method = .Post { body: [] }
+    assert header_lines(request)? == "Accept:\nExpect:\nContent-Type:\n"
 }
 
 test "a header cannot add another" {

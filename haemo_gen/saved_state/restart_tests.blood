@@ -32,8 +32,8 @@ test "State survives a restart > Normal restart" {
 // acceptance.steps.saved_state.a_running_download needs std.sys.Fs.
 priv fn case_9() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.saved_state.World.new()
-    // 10: Given a running download
-    try { acceptance.steps.saved_state.a_running_download(mut w)? } catch {
+    // 10: Given a running download with 400 bytes saved and 300 more received
+    try { acceptance.steps.saved_state.a_running_download(mut w, 400, 300)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/saved_state/restart.feature:10", 0, "failed with std.sys.IoError or bd.model.Refused or bd.store.Newer")
     }
@@ -41,10 +41,19 @@ priv fn case_9() needs { std.sys.Fs } fails { haemo.StepFailure } {
     try { acceptance.steps.saved_state.killed_and_started(mut w)? } catch {
         _ => fail haemo.step_failure("features/saved_state/restart.feature:11", 1, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 12: Then the download continues, and the finished file is identical to the server's
-    try { acceptance.steps.saved_state.continues_to_the_same_file(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:12", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/saved_state/restart.feature:12", 2, "failed with std.sys.IoError or bd.model.Refused")
+    // 12: Then the download has the 400 bytes that were saved
+    try { acceptance.steps.saved_state.has_saved_progress(mut w, 400)? } catch {
+        e => fail haemo.step_failure("features/saved_state/restart.feature:12", 2, "$e")
+    }
+    // 13: When it continues until it is finished
+    try { acceptance.steps.saved_state.continues_until_finished(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:13", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/saved_state/restart.feature:13", 3, "failed with std.sys.IoError or bd.model.Refused")
+    }
+    // 14: Then the finished file is identical to the server's
+    try { acceptance.steps.saved_state.identical_to_servers(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:14", 4, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/saved_state/restart.feature:14", 4, "$e")
     }
 }
 
@@ -56,47 +65,47 @@ test "State survives a restart > App is killed" {
 }
 
 // acceptance.steps.saved_state.killed_at_any_moment needs std.sys.Fs.
-priv fn case_14() needs { std.sys.Fs } fails { haemo.StepFailure } {
+priv fn case_16() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.saved_state.World.new()
-    // 15: When the app is killed at any moment
+    // 17: When the app is killed at any moment
     try { acceptance.steps.saved_state.killed_at_any_moment(mut w)? } catch {
-        _ => fail haemo.step_failure("features/saved_state/restart.feature:15", 0, "failed with std.sys.IoError or bd.model.Refused or bd.store.Newer")
+        _ => fail haemo.step_failure("features/saved_state/restart.feature:17", 0, "failed with std.sys.IoError or bd.model.Refused or bd.store.Newer")
     }
-    // 16: Then the saved progress covers only data that is on the disk
+    // 18: Then the saved progress covers only data that is on the disk
     try { acceptance.steps.saved_state.only_data_on_disk(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:16", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/saved_state/restart.feature:16", 1, "failed with std.sys.IoError or bd.store.Newer")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:18", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/saved_state/restart.feature:18", 1, "failed with std.sys.IoError or bd.store.Newer")
     }
 }
 
 @tag("saved-state")
 test "State survives a restart > Progress is never ahead of the data" {
     provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
-        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:14")) }
+        try { case_16()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:16")) }
     }
 }
 
 // acceptance.steps.saved_state.restart needs std.sys.Fs.
-priv fn case_18() needs { std.sys.Fs } fails { haemo.StepFailure } {
+priv fn case_20() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.saved_state.World.new()
-    // 19: Given a user who changed the number of downloads at once
+    // 21: Given a user who changed the number of downloads at once
     try { acceptance.steps.saved_state.changed_downloads_at_once(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:19", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/saved_state/restart.feature:19", 0, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/restart.feature:21", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/saved_state/restart.feature:21", 0, "$e")
     }
-    // 20: When the app restarts
+    // 22: When the app restarts
     try { acceptance.steps.saved_state.restart(mut w)? } catch {
-        _ => fail haemo.step_failure("features/saved_state/restart.feature:20", 1, "failed with std.sys.IoError or bd.store.Newer")
+        _ => fail haemo.step_failure("features/saved_state/restart.feature:22", 1, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 21: Then the number of downloads at once is the user's, and every other setting has its first value
+    // 23: Then the number of downloads at once is the user's, and every other setting has its first value
     try { acceptance.steps.saved_state.users_value_and_first_values(mut w)? } catch {
-        e => fail haemo.step_failure("features/saved_state/restart.feature:21", 2, "$e")
+        e => fail haemo.step_failure("features/saved_state/restart.feature:23", 2, "$e")
     }
 }
 
 @tag("saved-state")
 test "State survives a restart > Settings after a restart" {
     provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
-        try { case_18()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:18")) }
+        try { case_20()? } catch { e => std.test.fail_msg(e.report("features/saved_state/restart.feature:20")) }
     }
 }

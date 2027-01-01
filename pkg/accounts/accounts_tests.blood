@@ -1,0 +1,181 @@
+namespace bd.accounts
+
+const API: str = "https://api.test/me"
+
+layer Device = {
+    std.sys.MemFs,
+    bd.secrets.FakeRandom,
+    crypto.Unaudited,
+    bd.secrets.SystemStore.Fake,
+}
+
+fn site() -> bd.plugin.Manifest {
+    bd.plugin.Manifest { id: "site", name: "Site", hosts: ["api.test"] }
+}
+
+fn typed() -> Vec<bd.plugin.Secret> {
+    [
+        bd.plugin.Secret { name: "username", value: std.Redacted.new("dana"), hidden: false },
+        bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter22") },
+    ]
+}
+
+fn good(kind: str) -> bd.plugin.Outcome {
+    .Account { account: bd.plugin.AccountInfo { premium: true, kind: kind.clone(), until: .Some(7) } }
+}
+
+fn vault() -> bd.secrets.Vault needs { std.sys.Fs } fails { bd.secrets.Error } {
+    let bd.secrets.Opened { vault, .. } = bd.secrets.open(.System { name: "the store" }, "/state")?
+    vault
+}
+
+/// A list with the one account `site/1`.
+fn with_one(
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+) -> List needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let list = List.new()
+    let pending = list.begin_add(mut gate, site(), typed())
+    let _ = list.finish_add(mut vault, mut gate, move pending, good("Pro"))?
+    list
+}
+
+fn entry(list: List, id: str) -> Account fails { Error } {
+    list.get(id) ?? fail Error.NotFound { id: id.clone() }
+}
+
+fn permits(mut gate: bd.consent.Gate, id: str) -> bool {
+    let permit = try gate.permit(.Account { account: id.clone() }, API)
+    permit is .Ok(_)
+}
+
+test "a disabled account stays listed with its credentials" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = with_one(mut v, mut gate)?
+        list.set_enabled("site/1", false)?
+        assert entry(list, "site/1")?.enabled == false
+        assert bd.secrets.SystemStore.FakeControl.held("site/1").is_some()
+        list.set_enabled("site/1", true)?
+        assert entry(list, "site/1")?.enabled
+        let unknown = try list.set_enabled("site/9", false)
+        assert unknown is .Err(Error.NotFound { .. })
+    }
+}
+
+test "an account stays when its credentials cannot be deleted, and the user is told" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = with_one(mut v, mut gate)?
+        bd.secrets.SystemStore.FakeControl.refuse(.Some(.Denied))
+        let removed = try list.remove(mut v, mut gate, "site/1")
+        let .Err(e) = removed else { assert false
+            return }
+        assert e.words().starts_with("The account was not removed, because its credentials could not be deleted.")
+        assert list.get("site/1").is_some()
+        assert permits(mut gate, "site/1")
+        bd.secrets.SystemStore.FakeControl.refuse(.None)
+        list.remove(mut v, mut gate, "site/1")?
+        assert list.accounts() == []
+        assert bd.secrets.SystemStore.FakeControl.held("site/1") == .None
+        assert !permits(mut gate, "site/1")
+    }
+}
+
+test "a failed save of credentials lists nothing" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = List.new()
+        let pending = list.begin_add(mut gate, site(), typed())
+        bd.secrets.SystemStore.FakeControl.refuse(.Some(.Failed))
+        let added = try list.finish_add(mut v, mut gate, move pending, good("Pro"))
+        assert added is .Err(Error.Secrets { .. })
+        assert list.accounts() == []
+        assert !permits(mut gate, "site/1")
+    }
+}
+
+/// Signs in again with a service that renews the session and then cannot say more.
+fn renew_then_fail(mut run: bd.plugin.Run, mut gate: bd.consent.Gate) -> bd.plugin.Outcome {
+    let _ = run.start()
+    let request = bd.plugin.Request { url: API, keep: [bd.plugin.Keep { path: "token", secret: "token" }] }
+    let _ = run.stepped(mut gate, .Ok(.Ask { request, then: "renewed" }))
+    let response = bd.plugin.Response { status: 200, body: std.bytes.of_str("{\"token\":\"renewed-token\"}") }
+    let _ = run.received(mut gate, move response)
+    let next = run.stepped(mut gate, .Ok(.Failed { reason: .TryLater { message: "busy" } }))
+    match move next {
+        .Done { outcome } => outcome,
+        _ => .Unreachable,
+    }
+}
+
+test "a renewed session is saved although the run fails" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = with_one(mut v, mut gate)?
+        let pending = list.begin_sign_in_again(v, "site/1", site())?
+        let outcome = renew_then_fail(mut pending.run, mut gate)
+        let verdict = list.finish_check(mut v, move pending, outcome)?
+        assert verdict == .Unchecked { trouble: .Service { message: "busy" } }
+        assert bd.secrets.SystemStore.FakeControl.held("site/1").map { move held => held.contains("renewed-token") } == .Some(true)
+        assert entry(list, "site/1")?.kind == "Pro"
+    }
+}
+
+test "a check of a removed account does not bring its credentials back" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = with_one(mut v, mut gate)?
+        let pending = list.begin_check(v, "site/1", site())?
+        list.remove(mut v, mut gate, "site/1")?
+        let checked = try list.finish_check(mut v, move pending, good("Pro"))
+        assert checked is .Err(Error.NotFound { .. })
+        assert bd.secrets.SystemStore.FakeControl.held("site/1") == .None
+    }
+}
+
+test "a check changes the entry only when the account works" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = with_one(mut v, mut gate)?
+        let refused: bd.plugin.Outcome = .Failed { reason: .WrongLogin { message: "no" } }
+        let pending = list.begin_check(v, "site/1", site())?
+        assert list.finish_check(mut v, move pending, refused)? == .Rejected { reason: "no" }
+        assert entry(list, "site/1")?.kind == "Pro"
+        let again = list.begin_check(v, "site/1", site())?
+        let _ = list.finish_check(mut v, move again, good("Ultra"))?
+        assert entry(list, "site/1")?.kind == "Ultra"
+        let other = try list.begin_check(v, "site/1", bd.plugin.Manifest { id: "other", name: "Other", hosts: ["other.test"] })
+        assert other is .Err(Error.WrongService { .. })
+    }
+}
+
+test "the saved list has no secret or user name and brings the accounts back" {
+    provide { Device } {
+        let v = vault()?
+        let gate = bd.consent.Gate.new()
+        let list = List.new()
+        let pending = list.begin_add(mut gate, site(), typed())
+        let _ = list.finish_add(mut v, mut gate, move pending, good("dana's plan"))?
+        assert entry(list, "site/1")?.kind == ""
+        let saved = list.saved()
+        assert !saved.contains("hunter22")
+        assert !saved.contains("dana")
+        let restored = List.restore(saved)?
+        assert restored.accounts() == list.accounts()
+        let fresh = bd.consent.Gate.new()
+        restored.admit(mut fresh, [site()])
+        assert permits(mut fresh, "site/1")
+        // A removed account's id is not given out again.
+        restored.remove(mut v, mut fresh, "site/1")?
+        let reopened = List.restore(restored.saved())?
+        let next = reopened.begin_add(mut fresh, site(), typed())
+        assert next.id() == "site/2"
+    }
+}

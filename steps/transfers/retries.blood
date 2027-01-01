@@ -1,0 +1,218 @@
+/// The steps of features/transfers/retries.feature. The server is the scripted one of `bd.engine`. The
+/// time is that of `std.sys.Clock.Test`, which moves only when something sleeps, so no step waits.
+namespace acceptance.steps.transfers
+
+const RETRY_URL: str = "https://files.test/retry.bin"
+
+pub struct RetriesWorld {
+    /// The file on the server.
+    pub server: bd.engine.Transfer.File
+    /// The answers of the server to the first requests. After them it sends the file.
+    pub answers: Vec<bd.engine.Transfer.Reply>
+    /// How often the engine may try again.
+    pub limit: u64
+    /// Where the server cut the connection.
+    pub cut: u64
+    /// The download after it ran.
+    pub download: Option<bd.model.Download>
+    /// The requests that the server got.
+    pub seen: Vec<bd.engine.Transfer.Seen>
+    /// When each request was made, in nanoseconds of the clock.
+    pub asked_at: Vec<u64>
+    /// When the download ended, in nanoseconds of the clock.
+    pub ended_at: u64
+    /// The first progress above zero that the download had saved.
+    pub saved: u64
+}
+
+pub fn RetriesWorld.new() -> RetriesWorld {
+    RetriesWorld {
+        server: .{ bytes: [] },
+        answers: [],
+        limit: 5,
+        cut: 0,
+        download: .None,
+        seen: [],
+        asked_at: [],
+        ended_at: 0,
+        saved: 0,
+    }
+}
+
+/// The server gives these answers to the first requests, one each. After them it sends the file.
+fn RetriesWorld.answer_first(mut w: RetriesWorld, move answers: Vec<bd.engine.Transfer.Reply>, move file: bd.engine.Transfer.File) {
+    w.answers = answers
+    w.server = file
+}
+
+/// When the requests were made.
+pub shareable service Asked {
+    fn at(time: u64)
+    fn times() -> Vec<u64>
+}
+
+pub layer Asked.Memory: Asked {
+    let list: std.sync.Shared<std.sync.Mutex<Vec<u64>>> = std.sync.Shared.new_mutex<Vec<u64>>([])
+    fn at(time: u64) { std.sync.Shared.with_mutex(list, |mut l: Vec<u64>| { l.push(time) }) }
+    fn times() -> Vec<u64> { std.sync.Shared.with_mutex(list, |mut l: Vec<u64>| { l.clone() }) }
+}
+
+/// Notes the time of each request of the [[Transfer]] around it.
+pub layer Timed: bd.engine.Transfer needs { bd.engine.Transfer, Asked, std.sys.Clock } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        Asked.at(std.sys.Clock.now())
+        bd.engine.Transfer.open(request)?
+    }
+    ..
+}
+
+/// Runs a download of the server's file on one connection until the engine stops, on a clock that starts at 0.
+fn download_with_retries(mut world: RetriesWorld) needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.Mismatch } {
+    provide { std.sys.Clock.Test } { download_on_clock(mut world)? }
+}
+
+fn download_on_clock(mut world: RetriesWorld) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: RETRY_URL, source: .User })
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, RETRY_URL)
+    let shared_gate = std.sync.Shared.new_mutex(gate)
+    defer std.sync.Shared.release_mutex(move shared_gate)
+    let no_limit = std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move no_limit)
+    let fetch = bd.engine.Fetch.new(download, .{ connections: 1, retries: world.limit })
+    provide { Asked.Memory, bd.engine.Transfer.Fake, Timed } {
+        bd.engine.Transfer.FakeControl.serve(RETRY_URL, world.server.clone())
+        for answer in world.answers {
+            bd.engine.Transfer.FakeControl.plan(RETRY_URL, answer.clone())
+        }
+        fetch.run(shared_gate, no_limit, .{ folder: FOLDER, if_taken: .Number }) { now =>
+                if world.saved == 0 {
+                    world.saved = now.download().progress.total()
+                }
+                true
+            }
+        world.seen = bd.engine.Transfer.FakeControl.seen()
+        world.asked_at = Asked.times()
+        world.ended_at = std.sys.Clock.now()
+    }
+    world.download = .Some(bd.engine.Fetch.into_download(move fetch))
+}
+
+/// The connection drops after 1 MiB of a file of 4 MiB, which one connection asks for as one segment.
+///
+/// @given a connection that drops in the middle of a segment
+pub fn connection_drops(mut w: World) fails { haemo.Mismatch } {
+    w.retries.cut = MIB
+    let drop: bd.engine.Transfer.Reply = .CutFile { after: w.retries.cut, error: .Lost { detail: "reset" } }
+    w.retries.answer_first(move [drop], move .{ bytes: numbered(4 * MIB), validator: .Some(.ETag("\"first\"")) })
+    haemo.is_true("it drops inside the file", w.retries.cut > 0 && w.retries.cut < w.retries.server.bytes.len())?
+}
+
+/// @given an answer {int}
+pub fn answer_status(mut w: World, status: u64) fails { haemo.Mismatch } {
+    w.retries.answer_first(move [.Answer { head: .{ status: status.to_u16() } }], move .{ bytes: numbered(KIB) })
+    haemo.equal("answers planned", w.retries.answers.len(), 1)?
+}
+
+/// @given the answer has the header `{word}: {word}`
+pub fn answer_has_header(mut w: World, name: str, value: str) fails { haemo.Mismatch } {
+    let .Answer { head } = w.retries.answers[0].clone() else {
+        fail haemo.Mismatch { what: "the answer", want: "a status and headers", got: "something else" }
+    }
+    head.headers.push(.{ name: name.clone(), value: value.clone() })
+    haemo.equal("the header of the answer", head.header(name), .Some(value.clone()))?
+    w.retries.answers = [.Answer { head }]
+}
+
+/// @given a limit of {int} retries
+pub fn retry_limit(mut w: World, limit: u64) fails { haemo.Mismatch } {
+    w.retries.limit = limit
+    haemo.equal("the limit of retries", w.retries.limit, limit)?
+}
+
+/// The engine runs, and asks a second time by itself.
+///
+/// @when the engine retries
+pub fn engine_retries(mut w: World) needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.Mismatch } {
+    download_with_retries(mut w.retries)?
+    haemo.equal("requests: the first and one retry", w.retries.seen.len(), 2)?
+}
+
+/// @when the download starts
+pub fn download_starts(mut w: World) needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.Mismatch } {
+    download_with_retries(mut w.retries)?
+}
+
+/// Every request is answered with an error: the first ones with 503, and all from the sixth on with 500.
+///
+/// @when a server keeps failing
+pub fn server_keeps_failing(mut w: World) needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.retries.server = .{ bytes: numbered(KIB) }
+    for i in 0..20 {
+        let status: u16 = if i < 5 { 503 } else { 500 }
+        w.retries.answers.push(.Answer { head: .{ status } })
+    }
+    download_with_retries(mut w.retries)?
+}
+
+/// @then it continues from the last saved byte
+pub fn continues_from_saved(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("bytes saved when it was cut", w.retries.saved, w.retries.cut)?
+    let second = haemo.some("the second request", w.retries.seen.get_cloned(1))?
+    let range = haemo.some("its range", second.range)?
+    haemo.equal("the first byte asked for again", range.start, w.retries.saved)?
+    haemo.is_true("the file has the server's bytes", std.sys.Fs.read("$FOLDER/retry.bin")? == w.retries.server.bytes)?
+}
+
+/// @then it waits {int} seconds first
+pub fn waits_first(mut w: World, seconds: u64) fails { haemo.Mismatch } {
+    haemo.equal("requests", w.retries.asked_at.len(), 2)?
+    let waited = w.retries.asked_at[1] - w.retries.asked_at[0]
+    haemo.equal("nanoseconds between the answer and the next request", waited, seconds * 1_000_000_000)?
+}
+
+/// @then it fails at once with `{}`
+pub fn fails_at_once(mut w: World, words: str) fails { haemo.Mismatch } {
+    let download = haemo.some("the download", w.retries.download.clone())?
+    let .Failed { reason } = download.state.phase else {
+        fail haemo.Mismatch { what: "the download", want: "failed", got: "another state" }
+    }
+    haemo.equal("the reason", reason.words(), words)?
+    haemo.equal("requests", w.retries.seen.len(), 1)?
+    haemo.equal("time that passed", w.retries.ended_at, 0)?
+}
+
+/// @then the download fails after {int} retries and shows the last error
+pub fn fails_after_retries(mut w: World, retries: u64) fails { haemo.Mismatch } {
+    haemo.equal("requests: the first and the retries", w.retries.seen.len(), 1 + retries)?
+    let download = haemo.some("the download", w.retries.download.clone())?
+    let .Failed { reason } = download.state.phase else {
+        fail haemo.Mismatch { what: "the download", want: "failed", got: "another state" }
+    }
+    // The last request was the sixth, which was answered with 500.
+    haemo.equal("the reason shown", reason.words(), "server error 500")?
+}
+
+/// @when the connection of an {int} MiB download drops {int} times, each after {int} MiB more
+pub fn drops_often(
+    mut w: World,
+    size: u64,
+    times: u64,
+    more: u64,
+) needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.retries.server = .{ bytes: numbered(size * MIB), validator: .Some(.ETag("\"first\"")) }
+    for _ in 0..times {
+        w.retries.answers.push(.CutFile { after: more * MIB, error: .Lost { detail: "reset" } })
+    }
+    download_with_retries(mut w.retries)?
+    haemo.equal("requests: the first and one after each drop", w.retries.seen.len(), 1 + times)?
+}
+
+/// @then the download finishes, and the file is identical to the server's
+pub fn finishes_identical(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let download = haemo.some("the download", w.retries.download.clone())?
+    haemo.is_true("the download has finished", download.state.phase is .Finished { .. })?
+    haemo.is_true("the file has the server's bytes", std.sys.Fs.read("$FOLDER/retry.bin")? == w.retries.server.bytes)?
+}

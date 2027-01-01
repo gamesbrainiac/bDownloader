@@ -10,6 +10,8 @@ pub struct Script {
     /// Values in the replies that the plugin must never see, such as the tokens of a sign-in. The
     /// job's secrets and those that the plugin has the app keep are always checked.
     pub private: Vec<str> = []
+    /// The cookies at the start, such as those that a sign-in left in [[Played]].
+    pub cookies: Cookies = Cookies.new()
 }
 
 /// One request and its answer.
@@ -47,6 +49,8 @@ pub struct Played {
     pub shown: Vec<str>
     /// The secrets at the end, such as new ones after `SignIn`.
     pub secrets: Vec<Secret>
+    /// The cookies at the end.
+    pub cookies: Cookies
 }
 
 @derive(std.Eq, std.Show)
@@ -113,6 +117,7 @@ pub fn play_with(
     gate.add_plugin(manifest.id, manifest.hosts)
     if job.account != "" { gate.add_account(job.account, manifest.hosts) }
     if job.task is .Download { url } { gate.add_link(job.link, url) }
+    let cookies = script.cookies.clone()
     let run = Run.new(manifest.clone(), move job)
     let sent: Vec<Sent> = []
     let shown: Vec<str> = []
@@ -134,8 +139,15 @@ pub fn play_with(
                 if script.replies[at].request != line {
                     fail .Unexpected { got: line, want: script.replies[at].request.clone() }
                 }
-                sent.push(Sent { request: line, headers: send.headers, body: send.body ?? "" })
-                run.received(mut gate, script.replies[at].response.clone())
+                let response = script.replies[at].response.clone()
+                let headers = send.headers.clone()
+                let to: Option<std.url.Url> = try std.url.parse(send.permit.url())
+                if to is .Some(url) && manifest.trusts(url) {
+                    if cookies.header(manifest, url) is .Some(cookie) { headers.push(cookie.clone()) }
+                    cookies.take(url, response.headers)
+                }
+                sent.push(Sent { request: line, headers, body: send.body ?? "" })
+                run.received(mut gate, move response)
             }
             .Wait { seconds, why } => {
                 shown.push(match why {
@@ -165,7 +177,7 @@ pub fn play_with(
                     fail .Unused { what: script.replies[sent.len()].request.clone() }
                 }
                 if users < script.user.len() { fail .Unused { what: "an answer of the user" } }
-                return Played { outcome, sent, shown, secrets: run.secrets() }
+                return Played { outcome, sent, shown, secrets: run.secrets(), cookies }
             }
         }
     }

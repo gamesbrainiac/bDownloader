@@ -1,0 +1,191 @@
+/// Takes a job through the plugin's process and the network. The user's part is left to the caller.
+namespace bd.pluginhost
+
+/// How long an answer to a plugin's request may take in all.
+const ANSWER_SECONDS: u64 = 120
+
+
+/// What the caller does next. After all but `Done`, call [[Session.go]] with what happened.
+pub enum Halt {
+    /// Show the time that is left, and go on with `TimeOver`.
+    Wait { seconds: u64, why: bd.plugin.Why }
+    /// Show the code until the session ends, and after this time go on with `TimeOver`.
+    ShowCode { page: str, code: str, seconds: u64 }
+    /// Go on with `Typed` or `Clicked`. If `seconds` pass first, go on with `CaptchaExpired` once the user is
+    /// there to see the new one. The picture is from the site, in any format.
+    Captcha { picture: Vec<u8>, kind: bd.plugin.CaptchaKind, seconds: Option<u64> }
+    Done { outcome: bd.plugin.Outcome }
+    /// The task scope was cancelled. Start again with a new session.
+    Cancelled
+}
+
+pub enum Did {
+    Started
+    TimeOver
+    Typed { text: str }
+    /// In the picture's own pixels, from its top left corner.
+    Clicked { x: u64, y: u64 }
+    CaptchaExpired
+}
+
+/// One job, such as finding the file of a link.
+///
+///     let session = bd.pluginhost.Session.new(manifest, job)
+///     let halt = session.go(.Started, gate, cookies)
+///     // until it is `Done`: show what `halt` says, and call `go` again
+///
+/// All sessions of an account share its cookies. A session without an account has its own.
+pub struct Session {
+    priv run: bd.plugin.Run
+    priv manifest: bd.plugin.Manifest
+    priv account: str
+    priv link: u64
+}
+
+/// The gate must know the plugin and the account, each with `manifest.hosts`, and the link.
+pub fn Session.new(move manifest: bd.plugin.Manifest, move job: bd.plugin.Job) -> Session {
+    let (account, link) = (job.account.clone(), job.link)
+    Session { run: bd.plugin.Run.new(manifest.clone(), job), manifest, account, link }
+}
+
+/// See [[bd.plugin.Run.secrets]].
+pub fn Session.secrets(s: Session) -> Vec<bd.plugin.Secret> { s.run.secrets() }
+
+/// See [[bd.plugin.Run.has_new_secrets]].
+pub fn Session.has_new_secrets(s: Session) -> bool { s.run.has_new_secrets() }
+
+/// Goes on until the user or the clock is needed, or the job is done.
+pub fn Session.go(
+    mut s: Session,
+    did: Did,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> Halt needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let next = match did {
+        .Started => s.run.start(),
+        .TimeOver => s.run.waited(),
+        .Typed { text } => s.run.typed(text),
+        .Clicked { x, y } => s.run.clicked(x, y),
+        .CaptchaExpired => s.run.captcha_expired(),
+    }
+    while true {
+        if std.tasks.scope_cancelled() { return .Cancelled }
+        next = match move next {
+            .Call { call } => {
+                let step = bd.plugin.Steps.step(s.manifest.id, call)
+                std.sync.Shared.with_mutex(gate) { mut g => s.run.stepped(mut g, step) }
+            }
+            .Send { send } => match move s.exchange(move send, cookies) {
+                .Ok(response) => std.sync.Shared.with_mutex(gate) { mut g => s.run.received(mut g, response.clone()) },
+                .Err(.Cancelled) => return .Cancelled,
+                .Err(_) => s.run.unreachable(),
+            },
+            .Wait { seconds, why } => return .Wait { seconds, why },
+            .ShowCode { page, code, seconds } => return .ShowCode { page, code, seconds },
+            .Captcha { picture, kind, seconds } => return .Captcha { picture, kind, seconds },
+            .Done { outcome } => return .Done { outcome },
+        }
+    }
+    .Cancelled
+}
+
+/// Sends one request and reads its whole answer.
+fn Session.exchange(
+    s: Session,
+    move send: bd.plugin.Send,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> Result<bd.plugin.Response, bd.engine.Transfer.Error> needs { bd.engine.Transfer, std.sys.Clock } {
+    let url: Option<std.url.Url> = try std.url.parse(send.permit.url())
+    let .Some(to) = url else { return .Err(.Invalid { detail: "the address" }) }
+    let headers = send.headers.clone()
+    add_cookies(mut headers, s.manifest, to, cookies)
+    let request = bd.engine.Transfer.Request { permit: send.permit, headers }
+    if send.body is .Some(body) { request.method = .Post { body: std.bytes.of_str(body) } }
+    let result: Result<bd.plugin.Response, bd.engine.Transfer.Error> = try answer_to(request)
+    if result is .Ok(response) && s.manifest.trusts(to) {
+        std.sync.Shared.with_mutex(cookies) { mut c => c.take(to, response.headers) }
+    }
+    result
+}
+
+fn add_cookies(
+    mut headers: Vec<bd.consent.Header>,
+    manifest: bd.plugin.Manifest,
+    to: std.url.Url,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) {
+    let header: Option<bd.consent.Header> = std.sync.Shared.with_mutex(cookies) { mut c => c.header(manifest, to) }
+    if header is .Some(found) { headers.push(found.clone()) }
+}
+
+/// Reads at most one byte more than a plugin may get, so that [[bd.plugin.Run]] sees when there is too much.
+fn answer_to(request: bd.engine.Transfer.Request) -> bd.plugin.Response
+    needs { bd.engine.Transfer, std.sys.Clock } fails { bd.engine.Transfer.Error } {
+    let deadline = std.sys.Clock.now() + ANSWER_SECONDS * 1_000_000_000
+    let (head, body) = bd.engine.Transfer.open(request)?
+    defer bd.engine.Transfer.close(move body)
+    let response = bd.plugin.Response { status: head.status, headers: head.headers }
+    while response.body.len() <= bd.plugin.BODY_LIMIT {
+        if std.sys.Clock.now() >= deadline { fail .TimedOut }
+        let room = std.num.min(bd.plugin.BODY_LIMIT + 1 - response.body.len(), 65_536)
+        let .Some(data) = bd.engine.Transfer.read(mut body, room)? else { break }
+        response.body.push_bytes(data)
+    }
+    response
+}
+
+/// A request for the file that this session found, with a permit of its own: one for each segment and retry.
+/// Secrets and cookies only go to a host of the manifest.
+pub fn Session.file_request(
+    s: Session,
+    download: bd.plugin.Download,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    s.request_to(download.url.expose().to_owned(), download.headers.expose().to_owned(), gate, cookies)?
+}
+
+/// The request after the server redirected `last`, which has to be from this session, to `to`. Another
+/// server gets none of the headers.
+pub fn Session.file_redirect(
+    s: Session,
+    last: bd.engine.Transfer.Request,
+    download: bd.plugin.Download,
+    to: str,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let url = std.url.parse(to) catch { std.Malformed { .. } => fail bd.consent.Refused.BadUrl }
+    let first = download.url.expose().to_owned()
+    let same = bd.plugin.same_origin(last.permit.url(), url) && bd.plugin.same_origin(first, url)
+    s.request_to(to, if same { download.headers.expose().to_owned() } else { [] }, gate, cookies)?
+}
+
+fn Session.request_to(
+    s: Session,
+    url: str,
+    own: Vec<bd.consent.Header>,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> bd.engine.Transfer.Request fails { bd.consent.Refused } {
+    let to = std.url.parse(url) catch { std.Malformed { .. } => fail bd.consent.Refused.BadUrl }
+    let account = s.account != "" && s.manifest.declares(to)
+    let answer: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
+        if account { try g.permit(.Account { account: s.account.clone() }, url) } else { try page_permit(mut g, s.link, url) }
+    }
+    let request = bd.engine.Transfer.Request.new(answer?)
+    for header in own { request.headers.push(header.clone()) }
+    add_cookies(mut request.headers, s.manifest, to, cookies)
+    request
+}
+
+/// A permit for an address that the user did not choose: it cannot lead into a private network.
+fn page_permit(mut gate: bd.consent.Gate, link: u64, url: str) -> bd.consent.Permit fails { bd.consent.Refused } {
+    let reason: bd.consent.Reason = .UserLink { link, url: url.clone() }
+    let known: Result<bd.consent.Permit, bd.consent.Refused> = try gate.permit(reason.clone(), url)
+    if known is .Err(.LinkNotAdded) {
+        gate.add_page_link(link, url)
+        return gate.permit(reason, url)?
+    }
+    known?
+}

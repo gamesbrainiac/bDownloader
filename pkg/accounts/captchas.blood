@@ -1,0 +1,223 @@
+/// The captchas that wait for the user.
+///
+/// Every captcha belongs to one download, which waits for it in the download queue and so takes no
+/// place there. The app keeps each download's [[bd.plugin.Run]] and does:
+/// - `Next.Captcha`: [[Captchas.ask]].
+/// - What [[Captchas.show]] says. For `Renew`, call `captcha_expired` on the download's run.
+/// - The user's answer: [[Captchas.answer]], and if it says so, `typed` or `clicked` on the run.
+/// - The user skips: [[Captchas.skip]], and drop the run.
+/// - `Next.Done`: [[Captchas.over]].
+///
+/// It has no clock: `now_ms` is any clock in milliseconds, the same one for every call. The run counts
+/// the wrong answers.
+namespace bd.accounts
+
+/// What the user sees now.
+pub enum Captchas.Turn {
+    /// No captcha waits.
+    Nothing
+    /// Show this one. `left` counts the captchas that wait, with this one.
+    Ask { download: bd.model.DownloadId, picture: Vec<u8>, kind: bd.plugin.CaptchaKind, left: u64 }
+    /// The one to show is no longer valid. Have its run make a new one, which comes to [[Captchas.ask]].
+    /// This is said once, and `Loading` until the new one is there.
+    Renew { download: bd.model.DownloadId, left: u64 }
+    Loading { download: bd.model.DownloadId, left: u64 }
+}
+
+struct Waiting {
+    download: bd.model.DownloadId
+    picture: Vec<u8>
+    kind: bd.plugin.CaptchaKind
+    /// `.None` if the site does not say how long the captcha is valid.
+    until_ms: Option<i64>
+    renewing: bool
+}
+
+/// The captchas in the order in which they are shown.
+pub struct Captchas {
+    priv list: Vec<Waiting>
+    /// Downloads whose answer the site is checking. A new captcha for one of them is the next shown.
+    priv checking: Set<bd.model.DownloadId>
+}
+
+/// The longest time that a captcha counts as valid, whatever the site says.
+const LONGEST_SECONDS: u64 = 86_400
+
+pub fn Captchas.new() -> Captchas {
+    Captchas { list: [], checking: Set.new() }
+}
+
+/// Takes a captcha of a run, and has its download wait for it. Returns what started in the place that
+/// became free. Refused if the download cannot wait, such as one that the user has paused: then drop
+/// the run.
+pub fn Captchas.ask(
+    mut c: Captchas,
+    mut queue: bd.engine.Queue,
+    download: bd.model.DownloadId,
+    move picture: Vec<u8>,
+    kind: bd.plugin.CaptchaKind,
+    seconds: Option<u64>,
+    now_ms: i64,
+) -> Vec<bd.model.DownloadId> fails { NotFound, bd.model.Refused } {
+    let until_ms: Option<i64> = if seconds is .Some(given) {
+        .Some(now_ms + std.num.min(given, LONGEST_SECONDS).to_i64() * 1_000)
+    } else {
+        .None
+    }
+    let started = queue.apply(download, .Block { need: .Captcha })?
+    let waiting = Waiting { download, picture, kind, until_ms, renewing: false }
+    let checked = c.checking.remove(download)
+    if c.position(download) is .Some(at) {
+        c.list[at] = waiting
+    } else {
+        c.list.push(waiting)
+        // A new captcha after a wrong answer comes before those that have not been answered yet.
+        if checked {
+            let at = c.list.len() - 1
+            let second = std.num.min(1, at)
+            for i in 0..at - second {
+                c.list.swap(at - i, at - i - 1)
+            }
+        }
+    }
+    started
+}
+
+/// What to show. Captchas of downloads that no longer wait for one, such as stopped or reset ones, are
+/// dropped. That of a disabled download is kept, but neither shown nor counted.
+pub fn Captchas.show(mut c: Captchas, queue: bd.engine.Queue, now_ms: i64) -> Captchas.Turn {
+    c.prune(queue)
+    let left: u64 = 0
+    for waiting in c.list {
+        if !disabled(queue, waiting.download) { left += 1 }
+    }
+    let .Some(at) = c.front(queue) else { return .Nothing }
+    let download = c.list[at].download
+    if c.list[at].renewing { return .Loading { download, left } }
+    if expired(c.list[at], now_ms) {
+        c.list[at].renewing = true
+        return .Renew { download, left }
+    }
+    .Ask { download, picture: c.list[at].picture.clone(), kind: c.list[at].kind, left }
+}
+
+/// Whether to give the user's answer to the run. Not if the captcha is not the one shown, or if it is no
+/// longer valid: then [[Captchas.show]] says to renew it.
+pub fn Captchas.answer(mut c: Captchas, queue: bd.engine.Queue, download: bd.model.DownloadId, now_ms: i64) -> bool {
+    c.prune(queue)
+    let .Some(at) = c.front(queue) else { return false }
+    if c.list[at].download != download || c.list[at].renewing || expired(c.list[at], now_ms) {
+        return false
+    }
+    c.drop_download(download)
+    c.checking.insert(download)
+    true
+}
+
+/// Passes the download over until the user starts it again.
+pub fn Captchas.skip(mut c: Captchas, mut queue: bd.engine.Queue, download: bd.model.DownloadId) -> bd.engine.Queue.Changes {
+    c.drop_download(download)
+    let _ = c.checking.remove(download)
+    queue.control([download], .Skip)
+}
+
+/// A download's run is over. A file lets the download go on, and a captcha that could not be shown or
+/// was answered wrong too often fails it. Other outcomes only drop the captcha: the app handles them.
+/// Returns what started.
+pub fn Captchas.over(
+    mut c: Captchas,
+    mut queue: bd.engine.Queue,
+    download: bd.model.DownloadId,
+    outcome: bd.plugin.Outcome,
+) -> Vec<bd.model.DownloadId> fails { NotFound, bd.model.Refused } {
+    c.drop_download(download)
+    let _ = c.checking.remove(download)
+    let phase = queue.get(download)?.state.phase
+    let waits = phase == (bd.model.Phase.WaitingFor { need: .Captcha })
+    let event: Option<bd.model.Event> = match outcome {
+        .Ready { .. } => if waits { .Some(.Unblock) } else { .None },
+        .CaptchaWrong => .Some(.Fail { reason: .WrongCaptcha }),
+        .Failed { reason } => if reason == .CaptchaNotSupported { .Some(.Fail { reason: .CaptchaNotSupported }) } else { .None },
+        .Account { .. } | .Hosts { .. } | .Links { .. } | .Unreachable | .Broken { .. } => .None,
+    }
+    let .Some(change) = event else { return [] }
+    // A download that the user has paused or reset in the meantime stays as it is.
+    if !waits && phase != .Running { return [] }
+    queue.apply(download, change)?
+}
+
+fn Captchas.position(c: Captchas, download: bd.model.DownloadId) -> Option<u64> {
+    for i in 0..c.list.len() {
+        if c.list[i].download == download { return .Some(i) }
+    }
+    .None
+}
+
+/// The captcha that is shown: the first of a download that is not disabled.
+fn Captchas.front(c: Captchas, queue: bd.engine.Queue) -> Option<u64> {
+    for i in 0..c.list.len() {
+        if !disabled(queue, c.list[i].download) { return .Some(i) }
+    }
+    .None
+}
+
+/// Takes the captcha of a download out of the list, and keeps the order of the others.
+fn Captchas.drop_download(mut c: Captchas, download: bd.model.DownloadId) {
+    let .Some(at) = c.position(download) else { return }
+    for i in at..c.list.len() - 1 {
+        c.list.swap(i, i + 1)
+    }
+    let _ = c.list.pop() catch { NotFound {} => return }
+}
+
+/// Drops the captchas of downloads that no longer wait for one.
+fn Captchas.prune(mut c: Captchas, queue: bd.engine.Queue) {
+    let gone: Vec<bd.model.DownloadId> = []
+    for waiting in c.list {
+        if !waits_for_captcha(queue, waiting.download) { gone.push(waiting.download) }
+    }
+    for download in c.checking.items_view() {
+        if !waits_for_captcha(queue, download) { gone.push(download) }
+    }
+    for download in gone {
+        c.drop_download(download)
+        let _ = c.checking.remove(download)
+    }
+}
+
+fn waits_for_captcha(queue: bd.engine.Queue, download: bd.model.DownloadId) -> bool {
+    let phase: Option<bd.model.Phase> = try { queue.get(download)?.state.phase }
+    phase == .Some(.WaitingFor { need: .Captcha })
+}
+
+fn disabled(queue: bd.engine.Queue, download: bd.model.DownloadId) -> bool {
+    let off: Option<bool> = try { queue.get(download)?.state.disabled }
+    off == .Some(true)
+}
+
+fn expired(waiting: Waiting, now_ms: i64) -> bool {
+    if waiting.until_ms is .Some(end) { now_ms >= end } else { false }
+}
+
+/// The page that the user can open in a browser, for a download that failed because its captcha cannot
+/// be shown. It is the link itself. Nothing is opened here.
+pub fn page_to_open(download: bd.model.Download) -> Option<str> {
+    if download.state.phase != (bd.model.Phase.Failed { reason: .CaptchaNotSupported }) {
+        return .None
+    }
+    .Some(download.link.url.clone())
+}
+
+/// A width and a height in pixels.
+@derive(Copy, Eq, std.Show)
+pub struct Size {
+    pub width: u64
+    pub height: u64
+}
+
+/// The pixel of the picture under a click at `x`, `y` from the top left corner of the picture as it is
+/// shown, which may be larger or smaller than the picture. `.None` outside the shown picture.
+pub fn picture_point(x: u64, y: u64, shown: Size, picture: Size) -> Option<(u64, u64)> {
+    if x >= shown.width || y >= shown.height { return .None }
+    .Some((x * picture.width / shown.width, y * picture.height / shown.height))
+}

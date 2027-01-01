@@ -32,6 +32,7 @@ agents:
   sonnet-15: { model: sonnet, role: features }
   sonnet-16: { model: sonnet, role: features }
   sonnet-17: { model: sonnet, role: features }
+  opus-9: { model: opus, role: engine }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -458,12 +459,11 @@ Log:
 - 2027-01-01T15:02:34Z opus-1: done
 
 ### P2E-204 Add retries and waits
-status: doing
+status: done
 agent: sonnet-17
-lease: 2027-01-01T15:49:08Z
 depends: P2E-203
 group: phase-2-engine
-updated: 2027-01-01T15:04:08Z
+updated: 2027-01-01T15:19:24Z
 x-model: sonnet
 x-openspec: phase-2-engine#2.4
 
@@ -473,6 +473,7 @@ verify: those scenarios pass with a fixed clock
 
 Log:
 - 2027-01-01T15:04:08Z sonnet-17: claimed
+- 2027-01-01T15:19:24Z sonnet-17: done
 
 ### P2E-205 Choose file names in their own module
 status: done
@@ -659,10 +660,12 @@ Log:
 - 2027-01-01T14:20:36Z sonnet-5: done
 
 ### P2E-601 Run engine, queue, backends and state together in a headless program for tests
-status: ready
+status: doing
+agent: opus-9
+lease: 2027-01-01T16:05:41Z
 depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501, P2E-503
 group: phase-2-engine
-updated: 2027-01-01T13:50:50Z
+updated: 2027-01-01T15:20:41Z
 x-model: opus
 x-openspec: phase-2-engine#6.1
 
@@ -672,6 +675,7 @@ verify: in the container, 50 downloads survive 20 random kills and every file is
 
 Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:20:41Z opus-9: claimed
 
 ### P2E-602 Close the phase
 status: ready
@@ -976,12 +980,11 @@ Log:
 - 2027-01-01T14:53:53Z sonnet-12: done
 
 ### P4AP-202 Run plugins within their limits
-status: doing
+status: done
 agent: opus-7
-lease: 2027-01-01T15:56:11Z
 depends: P4AP-201, P4AP-205
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:11:11Z
+updated: 2027-01-01T15:20:41Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#2.2
 
@@ -995,6 +998,12 @@ Log:
 - 2027-01-01T15:02:59Z opus-7: heartbeat
 - 2027-01-01T15:09:57Z opus-7: heartbeat
 - 2027-01-01T15:11:11Z opus-7: heartbeat
+- 2027-01-01T15:12:56Z opus-7: heartbeat
+- 2027-01-01T15:15:53Z opus-7: heartbeat
+- 2027-01-01T15:16:19Z opus-7: heartbeat
+- 2027-01-01T15:18:38Z opus-7: heartbeat
+- 2027-01-01T15:19:48Z opus-7: heartbeat
+- 2027-01-01T15:20:41Z opus-7: done
 
 ### P4AP-203 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
 status: done
@@ -1043,12 +1052,11 @@ Log:
 - 2027-01-01T14:50:57Z opus-5: done
 
 ### P4AP-302 Manage accounts
-status: doing
+status: done
 agent: sonnet-13
-lease: 2027-01-01T15:39:02Z
 depends: P4AP-103, P4AP-301
 group: phase-4-accounts-plugins
-updated: 2027-01-01T14:54:02Z
+updated: 2027-01-01T15:19:47Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#3.2
 
@@ -1059,6 +1067,8 @@ verify: those scenarios pass
 Log:
 - 2027-01-01T14:53:32Z architect: dependencies changed to match tasks.md
 - 2027-01-01T14:54:02Z sonnet-13: claimed
+- 2027-01-01T15:19:09Z sonnet-13: heartbeat
+- 2027-01-01T15:19:47Z sonnet-13: done
 
 ### P4AP-303 Use accounts for downloads
 status: ready
@@ -1072,12 +1082,11 @@ Use accounts for downloads. Cover "Using accounts"
 verify: those scenarios pass
 
 ### P4AP-401 Write the captcha queue
-status: doing
+status: done
 agent: sonnet-14
-lease: 2027-01-01T15:39:05Z
 depends: P4AP-103
 group: phase-4-accounts-plugins
-updated: 2027-01-01T14:54:05Z
+updated: 2027-01-01T15:18:54Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#4.1
 
@@ -1088,6 +1097,8 @@ verify: those scenarios pass
 Log:
 - 2027-01-01T14:53:32Z architect: dependencies changed to match tasks.md
 - 2027-01-01T14:54:05Z sonnet-14: claimed
+- 2027-01-01T15:18:50Z sonnet-14: heartbeat
+- 2027-01-01T15:18:54Z sonnet-14: done
 
 ### P4AP-501 Choose between services, show the notice and keep to limits
 status: ready
@@ -1170,10 +1181,10 @@ Log:
 ### P5EI-102 Describe JDownloader's settings and list files in…
 status: doing
 agent: sonnet-8
-lease: 2027-01-01T15:36:34Z
+lease: 2027-01-01T16:04:44Z
 depends: P1F-501
 group: phase-5-extraction-import
-updated: 2027-01-01T14:51:34Z
+updated: 2027-01-01T15:19:44Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#1.2
 
@@ -1190,6 +1201,10 @@ Log:
 - 2027-01-01T14:30:14Z sonnet-8: released
 - 2027-01-01T14:35:11Z sonnet-8: claimed
 - 2027-01-01T14:51:34Z sonnet-8: heartbeat
+- 2027-01-01T15:11:55Z sonnet-8: heartbeat
+- 2027-01-01T15:12:11Z sonnet-8: Blocked: forwarder (HTTP to HTTPS, certificates checked) got files from cdn10 only; cdn1,4,7,8,9,11,12 serve a certificate for another name or fail, cdn6 resets. The updater self-test asks cdn4 in 11 of 11 tries, so the install never completes. No doc, fixtures or script.
+- 2027-01-01T15:12:11Z sonnet-8: released
+- 2027-01-01T15:19:44Z sonnet-8: claimed
 
 ### P5EI-201 Unpack zip and tar formats through a staging folder
 status: done
@@ -1463,8 +1478,9 @@ Log:
 
 ### P7R-102 Build the Linux archives in Docker with licences
 status: ready
-depends: P7R-101
+depends: P7R-101, P6DA-402
 group: phase-7-release
+updated: 2027-01-01T15:20:25Z
 x-model: sonnet
 x-openspec: phase-7-release#1.2
 
@@ -1472,16 +1488,23 @@ Build the Linux archives in Docker with licences. Cover the rest of "Archives"
 
 verify: those scenarios pass in empty containers on both architectures
 
+Log:
+- 2027-01-01T15:20:25Z architect: dependencies changed to match tasks.md
+
 ### P7R-103 Write the release job for macOS, with optional signing
 status: ready
-depends: P7R-101
+depends: P7R-101, P6DA-402
 group: phase-7-release
+updated: 2027-01-01T15:20:25Z
 x-model: sonnet
 x-openspec: phase-7-release#1.3
 
 Write the release job for macOS, with optional signing
 
 verify: a run by hand builds an archive that starts
+
+Log:
+- 2027-01-01T15:20:25Z architect: dependencies changed to match tasks.md
 
 ### P7R-104 Add the update check
 status: ready

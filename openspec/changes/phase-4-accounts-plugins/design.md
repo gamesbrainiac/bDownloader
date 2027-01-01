@@ -3,7 +3,7 @@
 ## Plugins
 A plugin is a package with `caps: []`, a constant `MANIFEST` and a function `step(Call) -> Step`. `pkg/plugin/lib.blood` is the guide for authors, and `sample_tests.blood` a whole plugin. A call says what the task is and what happened last. The step says what is next:
 - Go on with: `Ask` (a request), `Wait`, `NotReady` (the service still fetches the file), `ShowCode` (sign-in on a page), `Captcha`
-- End with: `Ready` (the file), `Account`, `Hosts`, `Failed` with a reason that says what the app does next
+- End with: `Ready` (the file), `Links` (up to 500, each with its name and size if known, for the link grabber), `Account`, `Hosts`, `Failed` with a reason that says what the app does next
 
 The tasks are `Download`, `SignIn`, `CheckAccount` and `ListHosts`. A plugin keeps nothing between calls: what it needs goes into the step's `then`, which comes back. So any worker can take any call, and no link's data stays in it.
 
@@ -11,13 +11,15 @@ The tasks are `Download`, `SignIn`, `CheckAccount` and `ListHosts`. A plugin kee
 - Requests go to the hosts in the manifest and to the link's own host. Redirects between them are followed. A redirect elsewhere goes back to the plugin as an answer, which is often the file's link.
 - Only the final download link may be on any host, because services hand out links on hosts that change.
 - A plugin names a secret, and the app puts it into the URL, a header or the body when it sends the request, over `https` and only to a host of the manifest. After a redirect to another host, no secret, header or body goes along.
-- In a sign-in the plugin says where the answer has secrets. The app stores them, and the plugin gets `(secret)`. Known secrets of 6 characters or more are also taken out of every answer and message. Cookies never reach a plugin.
+- In a sign-in the plugin says where the answer has secrets. The app stores them, and the plugin gets `(secret)`. Known secrets are also taken out of every answer and message: passwords and keys of 3 characters or more, and values that a plugin keeps of 6 or more. With a shorter password the plugin does not run, because hiding one or two letters would spoil every page. A password that is a common word can make a page unreadable for the plugin, but is never shown to it. Cookies never reach a plugin.
 - A picture for a captcha is fetched by the app and never goes through the plugin.
 - While a service fetches a file, the app asks after 10 seconds and then less and less often, up to every 15 minutes, so that 50 requests are enough for about 8 hours.
 
 The registry is a generated file that lists the packages in `plugins/`. Its entries have the type `fn(Call) -> Step`, and the compiler refuses a function there that needs any service. `Call` and `Step` are plain data, never functions, because a function would carry the host's access with it.
 
-**One worker process.** Plugins run in a second process of the same program, which has no access to credentials it is not given. Inside one process, Blood can neither stop an endless loop nor survive a crash such as an index out of range, and a changed web page can cause both. Calls and steps go through pipes as JSON, never through arguments, which other users can see. If a step takes over 5 seconds or the worker crashes, that link fails, and the worker starts again with the next call. It starts in about 5 ms, a call takes well under 1 ms, and on Linux it may use 512 MB of addresses. Expect no such limit on macOS, which was not tried. The worker gets an empty environment, and what it prints to stderr is dropped, because a crash can print parts of a page.
+**Worker processes.** Plugins run in other processes of the same program, which have no access to credentials they are not given. Inside one process, Blood can neither stop an endless loop nor survive a crash such as an index out of range, and a changed web page can cause both. A process runs one plugin and one step at a time, so a plugin that hangs holds up no other link. Up to 8 idle ones are kept for the next steps, and all end with the app. Calls and steps go through pipes as JSON, never through arguments, which other users can see. If a step takes over 5 seconds or the worker crashes, that link fails, and the next call starts a new worker. That takes about 2 ms, a call takes well under 1 ms, and on Linux a worker may use 512 MB of addresses. Expect no such limit on macOS, which was not tried. A worker gets an empty environment, and what it prints to stderr is dropped, because a crash can print parts of a page.
+
+**Running a job.** `bd.pluginhost.Session` makes the requests of a job with `bd.engine.Transfer` and stops when the user or the clock is needed. It also makes the requests for the file that a plugin found, each with a permit of its own. Cookies are kept in memory for each account, or for the link without one, and only go to hosts of the manifest. A POST has at most 1 MB and is sent to curl after the native layer only if the server never got it.
 
 **Manifest rules**, checked before any code runs: `caps: []`, no `test_caps`, `ffi` or `src`, dependencies only from a short list, no `allow_ffi` or `allow_callbacks` on the way to a plugin, only the plugin's own namespace, and no `dbg`, which could print credentials.
 
