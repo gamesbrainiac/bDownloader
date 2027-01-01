@@ -26,7 +26,8 @@ fn Plugins.all(plugins: Plugins, built_in: Vec<bd.plugin.Manifest>) -> Vec<bd.pl
     all
 }
 
-/// The plugin that takes this link, or none for a direct link.
+/// The plugin that takes this link, or none for a direct link. It is the first that the user has not chosen another one
+/// over. With three plugins the answers can go round in a circle, and then it is the first of all that take the link.
 pub fn Plugins.handler(plugins: Plugins, built_in: Vec<bd.plugin.Manifest>, url: str) -> Option<bd.plugin.Manifest> {
     let taking = plugins.all(built_in).filter { manifest => manifest.takes(url) }
     for one in taking {
@@ -34,7 +35,7 @@ pub fn Plugins.handler(plugins: Plugins, built_in: Vec<bd.plugin.Manifest>, url:
         for other in taking { if plugins.choice(one.id, other.id) is .Some(id) { if id != one.id { wanted = false } } }
         if wanted { return .Some(one.clone()) }
     }
-    .None
+    taking.get_cloned(0)
 }
 
 /// What the user chose for these two plugins.
