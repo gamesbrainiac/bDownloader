@@ -182,11 +182,3 @@ test "while the question before closing is open, Tab reaches only its buttons" {
         assert w.focused() == "Keep downloading, button" || w.focused() == "Close anyway, button"
     }
 }
-
-test "a long name keeps its start and its ending" {
-    assert short("short.bin") == "short.bin"
-    let long = "An extraordinarily long name of a holiday film that nobody could read whole.mkv"
-    let cut = short(long)
-    assert cut.starts_with("An extraordinarily long name of ") && cut.ends_with("read whole.mkv") && cut.contains("…")
-    let _ = short("ääääääääääääääääääääääääääääääääääääääää.bin")
-}

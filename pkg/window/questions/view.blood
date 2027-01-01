@@ -36,7 +36,7 @@ pub struct PasswordAsked {
     pub archive: str
 }
 
-/// The longest name or host that is shown whole.
+/// The longest name or host that is shown whole, in characters.
 const LONGEST: u64 = 48
 
 /// What the window shows of the questions. `turn` is what the captcha queue says now, and `picture` its
@@ -54,14 +54,14 @@ pub fn Shown.of(
         .Renew { download, left } | .Loading { download, left } =>
             .Some(CaptchaAsked { download, host: host_of(list, download), left, kind: .Text, picture: .None }),
     }
-    let asked = [PasswordAsked { id: p.id, package: short(p.package), archive: short(p.archive) } for p in passwords]
+    let asked = [PasswordAsked { id: p.id, package: bd.window.parts.shorten(p.package, LONGEST), archive: bd.window.parts.shorten(p.archive, LONGEST) } for p in passwords]
     let running: u64 = 0
     let restarting: Vec<str> = []
     for d in list {
         if d.state.phase != .Running { continue }
         running += 1
         if d.resumable == .Some(false) {
-            restarting.push(short(d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url)))
+            restarting.push(bd.window.parts.shorten(d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url), LONGEST))
         }
     }
     Shown { captcha, passwords: asked, click_n_load: web_links == .NotAsked, running, restarting }
@@ -69,17 +69,9 @@ pub fn Shown.of(
 
 fn host_of(list: [bd.model.Download], id: bd.model.DownloadId) -> str {
     for d in list {
-        if d.id == id { return short(d.link.host() ?? "an unknown site") }
+        if d.id == id { return bd.window.parts.shorten(d.link.host() ?? "an unknown site", LONGEST) }
     }
     "an unknown site"
-}
-
-/// A long text with its middle left out, so that its start and its ending can be read.
-fn short(text: str) -> str {
-    if text.len() <= LONGEST { return text.clone() }
-    let head = text.floor_char_boundary(LONGEST * 2 / 3)
-    let tail = text.floor_char_boundary(text.len() - LONGEST / 3)
-    "${text[0..head]}…${text[tail..text.len()]}"
 }
 
 /// The kinds of question, and which one of its kind.

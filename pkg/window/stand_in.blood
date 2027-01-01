@@ -99,6 +99,18 @@ pub fn StandIn.put(mut e: StandIn, name: str, urls: [str]) -> Vec<bd.model.Downl
     ids
 }
 
+/// Takes over the packages of an import, and the downloads that it added, so that later ids do not repeat.
+pub fn StandIn.take_over(mut e: StandIn, move packages: Vec<bd.model.Package>, added: Vec<bd.model.Download>) {
+    for d in added {
+        e.last_download = std.num.max(e.last_download, d.id.n)
+        if d.link.size is .Some(size) { e.sizes.insert(d.link.url.clone(), size) }
+        e.queue.add(d.clone())
+        if d.state.phase is .Finished { .. } { e.write(d.id, d.link.size ?? 0) }
+    }
+    for p in packages { e.last_package = std.num.max(e.last_package, p.id.n) }
+    e.packages = move packages
+}
+
 /// Moves a package from the grabber to the download list. One that is not there is passed over.
 pub fn StandIn.start_package(mut e: StandIn, id: bd.model.PackageId) {
     let moved = e.grabber.start_package(id, mut e.queue, e.last_download + 1) catch { NotFound {} => return }

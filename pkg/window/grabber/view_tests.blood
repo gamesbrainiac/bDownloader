@@ -191,7 +191,7 @@ test "a long name is cut in the middle, and said in full" {
     assert w.says("a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv, text")
     let row = Shown.of(w.engine.grabber, w.engine.for_grabber.checks, .None).packages[0].links[0].title.clone()
     assert row.len() == 32 && row.contains("…") && row.ends_with(".mkv")
-    assert cut("ää", 30) == "ää"
+    assert bd.window.parts.shorten("ää", 30) == "ää"
 }
 
 test "lines are found past closed packages" {

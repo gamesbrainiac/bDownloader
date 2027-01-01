@@ -1,0 +1,81 @@
+/// What the engine shows of an import from JDownloader.
+namespace bd.window.importing
+
+/// The longest line of the preview, in characters, before its middle is cut out. It fits two lines of a row.
+const LINE_CHARS: u64 = 200
+
+pub struct Shown {
+    /// A JDownloader folder that was found on this computer. Empty if none.
+    pub suggested: str = ""
+    /// How many times a folder was read, or refused. The window waits until it goes up.
+    pub reads: u64 = 0
+    pub stage: Stage = .Folder { wrong: "" }
+}
+
+/// Which step of the import the engine is at.
+pub enum Stage {
+    /// No folder is read. `wrong` says why the last one was not, and is empty otherwise.
+    Folder { wrong: str }
+    Preview { preview: PreviewShown }
+    Imported { packages: u64, links: u64, settings: u64 }
+}
+
+/// What an import would change.
+pub struct PreviewShown {
+    pub folder: str
+    pub packages: u64
+    pub links: u64
+    pub already_there: u64
+    /// How many settings would change.
+    pub settings: u64
+    /// The settings that change, and what is not imported, each group under a heading.
+    pub lines: Vec<Line>
+}
+
+pub struct Line {
+    pub text: str
+    /// `text`, cut to fit its row.
+    pub title: str
+    pub heading: bool = false
+}
+
+pub fn Shown.of(suggested: str, reads: u64, stage: Stage) -> Shown {
+    Shown { suggested: suggested.clone(), reads, stage: stage.clone() }
+}
+
+/// The step after `folder` was read.
+pub fn Stage.previewed(folder: str, p: bd.importer.Preview) -> Stage {
+    let lines: Vec<Line> = []
+    if p.settings.is_empty() {
+        lines.push(heading("No settings change"))
+    } else {
+        lines.push(heading("Settings that change"))
+        for change in p.settings { lines.push(line(change.words())) }
+    }
+    lines.push(heading("What is not imported, and what to know"))
+    for note in p.notes { lines.push(line(note.words())) }
+    .Preview {
+        preview: PreviewShown {
+            folder: folder.clone(),
+            packages: p.packages,
+            links: p.links,
+            already_there: p.already_there,
+            settings: p.settings.len(),
+            lines,
+        },
+    }
+}
+
+/// What the user is told when the folder could not be read at all. The other reasons have their own words:
+/// [[bd.importer.CloseFirst.words]] and [[bd.importer.NotJDownloader.words]].
+pub fn unreadable(folder: str) -> str {
+    "$folder cannot be read. Check that you may open it."
+}
+
+fn heading(text: str) -> Line {
+    Line { text: text.clone(), title: text.clone(), heading: true }
+}
+
+fn line(text: str) -> Line {
+    Line { title: bd.window.parts.shorten(text, LINE_CHARS), text: text.clone() }
+}

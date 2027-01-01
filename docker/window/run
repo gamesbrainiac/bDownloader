@@ -29,7 +29,7 @@ image() {
 
 # A workspace of its own, because only the app may open a window.
 mkdir -p "$work/ws/pkg"
-cp -r "$root"/pkg/{model,consent,engine,grabber,plugin,secrets,accounts,window} "$work/ws/pkg/"
+cp -r "$root"/pkg/{model,consent,engine,grabber,importer,plugin,secrets,accounts,window} "$work/ws/pkg/"
 mkdir "$work/ws/blood-ui"
 cp -r "$root/third_party/blood-ui/src/ui" "$work/ws/blood-ui/"
 cp -r "$here/preview" "$here/package.lock" "$work/ws/"

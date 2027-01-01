@@ -26,3 +26,17 @@ test "the time that is left is rounded up" {
     assert duration(7500) == "2 h 5 min"
     assert duration(90000) == "1 d 1 h"
 }
+
+test "a long text loses its middle, and counts characters and not bytes" {
+    assert shorten("holiday-in-the-hills.mkv", 12) == "holiday….mkv"
+    assert shorten("ééééééé", 7) == "ééééééé"
+    assert shorten("éééééééé", 6) == "ééé…éé"
+}
+
+test "a long name keeps its start and its ending" {
+    assert shorten("short.bin", 48) == "short.bin"
+    let long = "An extraordinarily long name of a holiday film that nobody could read whole.mkv"
+    let cut = shorten(long, 48)
+    assert cut == "An extraordinarily long name of…d read whole.mkv"
+    let _ = shorten("ääääääääääääääääääääääääääääääääääääääää.bin", 48)
+}

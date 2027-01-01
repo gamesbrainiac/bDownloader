@@ -55,9 +55,9 @@ pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: O
             places.insert(member, (packages.len(), links.len()))
             links.push(LinkRow {
                 id: member,
-                title: cut(seen.name, LINK_NAME_CHARS),
+                title: bd.window.parts.shorten(seen.name, LINK_NAME_CHARS),
                 name: seen.name.clone(),
-                host: cut(entry.link.host() ?? "", HOST_CHARS),
+                host: bd.window.parts.shorten(entry.link.host() ?? "", HOST_CHARS),
                 size: seen.size.clone(),
                 state: checks.state(member),
                 already_downloaded: entry.already_downloaded,
@@ -65,24 +65,11 @@ pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: O
         }
         let size = if all_sized { bd.grabber.size_words(total) } else { "" }
         let count = links.len()
-        packages.push(PackageRow { id: p.id, name: p.name.clone(), title: cut(p.name, PACKAGE_NAME_CHARS), size, links, before })
+        packages.push(PackageRow { id: p.id, name: p.name.clone(), title: bd.window.parts.shorten(p.name, PACKAGE_NAME_CHARS), size, links, before })
         before += count
     }
     let words = if added is .Some(a) { a.words() } else { "" }
     Shown { packages, added: words, places }
-}
-
-/// The text with `…` in place of its middle, if it has more than `most` characters. The end stays,
-/// which tells files of one name apart.
-fn cut(text: str, most: u64) -> str {
-    let starts: Vec<u64> = []
-    for i in 0..text.len() {
-        if text.is_char_boundary(i) { starts.push(i) }
-    }
-    if starts.len() <= most { return text.clone() }
-    let tail = most / 3
-    let head = most - tail - 1
-    "${text[0..starts[head]]}…${text[starts[starts.len() - tail]..text.len()]}"
 }
 
 /// The place of the package with this id, if it is there.
