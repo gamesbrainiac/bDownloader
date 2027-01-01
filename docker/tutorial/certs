@@ -1,0 +1,15 @@
+#!/bin/sh
+# An authority that only the test trusts, and its certificate for the two hosts: FOLDER/ca.pem, cert.pem and key.pem.
+set -eu
+cd "$1"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=tutorial test" -keyout ca-key.pem -out ca.pem \
+    -addext keyUsage=critical,keyCertSign
+openssl req -newkey rsa:2048 -nodes -subj /CN=fakehost.test -keyout key.pem -out request.pem
+cat >extensions <<'X'
+subjectAltName=DNS:fakehost.test,DNS:github.com
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+authorityKeyIdentifier=keyid
+X
+openssl x509 -req -in request.pem -CA ca.pem -CAkey ca-key.pem -set_serial 2 -days 2 -extfile extensions -out cert.pem

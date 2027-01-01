@@ -8,7 +8,7 @@
   (the test itself did not work, so it says nothing about Windows).
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('install', 'packages', 'programs', 'window', 'curl', 'report')][string]$Part,
+    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'report')][string]$Part,
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$Work
 )
@@ -29,6 +29,8 @@ $AwslcName = 'awslc-5.19.0-1-windows-x64'
 $AwslcSum = '8abe41202f62287f19b816838cccf3aa258d0e39f399bf1a2a77abac702524b3'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+# What each program or part needs of this repository. tools/windows-trial.mjs checks the same workspaces on Linux.
+$Workspaces = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'workspaces.json') | ConvertFrom-Json -AsHashtable
 New-Item -ItemType Directory -Force -Path $Out, $Work | Out-Null
 $Out = (Resolve-Path $Out).Path
 $Work = (Resolve-Path $Work).Path
@@ -156,11 +158,40 @@ function Add-Measure([string]$Name, [string]$File) {
     Add-Result 'note' "DLLs of $Name that Windows may not have" $(if ($extra) { $extra -join ', ' } else { 'none' }) $run.Log
 }
 
-# Builds a trial program from a copy outside the repository, so that it is a project of its own.
-function Build-Trial([string]$Name) {
+# A second workspace with copies of some folders of the repository, without the members that it cannot have.
+function New-Workspace([string]$Name) {
     $folder = Join-Path $Work $Name
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination $folder -Recurse
+    foreach ($path in $Workspaces[$Name].folders) {
+        $to = Join-Path $folder $path
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Root $path) -Destination $to -Recurse
+    }
+    $drop = @($Workspaces[$Name].without | ForEach-Object { "`"$_`"" })
+    $lines = Get-Content -LiteralPath (Join-Path $Root 'workspace.blood') | Where-Object { $_.Trim() -notin $drop }
+    Set-Content -LiteralPath (Join-Path $folder 'workspace.blood') -Value $lines -Encoding utf8NoBOM
+    Copy-Item -LiteralPath (Join-Path $Root 'package.lock') -Destination $folder
+    $folder
+}
+
+# Builds a trial program from a copy outside the repository, so that it is a project of its own. It gets copies of the
+# packages that workspaces.json names for it, and $Change can change the copies first.
+function Build-Trial([string]$Name, [scriptblock]$Change = {}) {
+    $Packages = @(if ($Workspaces.ContainsKey($Name)) { $Workspaces[$Name].packages })
+    $folder = Join-Path $Work $Name
+    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+    if ($Packages) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $folder 'pkg') | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination (Join-Path $folder 'trial') -Recurse
+        foreach ($package in $Packages) { Copy-Item -LiteralPath (Join-Path $Root "pkg/$package") -Destination (Join-Path $folder 'pkg') -Recurse }
+        & $Change $folder
+        Set-Content -LiteralPath (Join-Path $folder 'workspace.blood') -Value "Workspace { toolchain: `"$BloodVersion`", members: [`"trial`", `"pkg/*`"] }" -Encoding utf8NoBOM
+        Copy-Item -LiteralPath (Join-Path $Root 'package.lock') -Destination $folder
+        $run = Invoke-Tool 'blood' @('pkg', 'lock') 180 "lock $Name" $folder
+        if ($run.Code -ne 0) { Add-Run "lock the packages of '$Name'" $run; return $null }
+    } else {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination $folder -Recurse
+    }
     $exe = Join-Path $folder "trial$Name.exe"
     $build = { Invoke-Tool 'blood' @('build', '--release', "trial$Name.main", '-o', $exe) 420 "build $Name" $folder }
     $run = & $build
@@ -225,13 +256,10 @@ function Invoke-PackagesPart {
     # A second workspace without the acceptance suites, so that Haemoglobin cannot get in the way.
     $copy = Join-Path $Work 'packages'
     Ask 'a workspace of our own packages' {
-        New-Item -ItemType Directory -Force -Path $copy | Out-Null
-        foreach ($folder in 'pkg', 'apps') { Copy-Item -LiteralPath (Join-Path $Root $folder) -Destination $copy -Recurse }
-        $text = Get-Content -Raw -LiteralPath (Join-Path $Root 'workspace.blood')
-        Set-Content -LiteralPath (Join-Path $copy 'workspace.blood') -Value ($text -replace '(?m)^\s*"\."\r?\n', '') -Encoding utf8NoBOM
+        [void](New-Workspace 'packages')
         Add-Run 'lock our own packages alone' (Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock' $copy)
     }
-    foreach ($folder in Get-ChildItem -Path (Join-Path $copy 'pkg/*'), (Join-Path $copy 'apps/*') -Directory) {
+    foreach ($folder in Get-ChildItem -Path (Join-Path $copy 'pkg/*'), (Join-Path $copy 'plugins/*'), (Join-Path $copy 'apps/*') -Directory) {
         $name = "$($folder.Parent.Name)/$($folder.Name)"
         Ask $name {
             $run = Invoke-Tool 'blood' @('check', $name) 180 "check $name" $copy
@@ -402,6 +430,141 @@ function Invoke-ProgramsPart {
     }
 }
 
+# One question with yes or no for an answer.
+function Add-Check([bool]$Good, [string]$Question, [string]$Detail, [string]$Log = '') {
+    Add-Result $(if ($Good) { 'yes' } else { 'no' }) $Question $Detail $Log
+}
+
+function New-TrialZip([string]$File, [string[]]$Names) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::Open($File, 'Create')
+    try {
+        foreach ($name in $Names) {
+            $writer = [System.IO.StreamWriter]::new($zip.CreateEntry($name).Open())
+            try { $writer.Write("the text of $name") } finally { $writer.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+}
+
+# Our own packages, with the layers that the app gets on Windows.
+function Invoke-PartsPart {
+    $script:partsExe = $null
+    Ask 'build the parts' {
+        $script:partsExe = Build-Trial 'parts'
+    }
+    $exe = $script:partsExe
+    if (-not $exe) { return }
+    # The place and the name of the app's own folder, with its permissions. A runner has none of the app's.
+    $data = Join-Path $env:LOCALAPPDATA 'bDownloader'
+    if (Test-Path -LiteralPath $data) { Add-Result 'unknown' 'the parts' "$data is already there, and this test would delete it"; return }
+    $files = Join-Path $Work 'parts-files'
+    New-Item -ItemType Directory -Force -Path $files | Out-Null
+    $public = Join-Path $env:PUBLIC 'bdownloader-parts'
+    New-Item -ItemType Directory -Force -Path $public | Out-Null
+    $second = $null
+    try { $second = New-SecondUser } catch { Add-Result 'unknown' 'a second user for the parts' $_.Exception.Message }
+    try {
+        Ask 'the parts in one process' { Add-Reported 'parts' (Invoke-Tool $exe @('all', $data) 120 'run parts') }
+
+        Ask 'the credentials' {
+            $mine = (Invoke-Tool $exe @('get', $data) 30 'get credentials').Code
+            Add-Check ($mine -eq 0) 'another process of the user can read the credentials' "code $mine"
+            if ($second) {
+                Copy-Item -LiteralPath $exe -Destination $public -Force
+                Copy-Item -LiteralPath (Join-Path $data 'credentials') -Destination $public -Recurse -Force
+                $other = Invoke-SecondUser $second (Join-Path $public 'trialparts.exe') @('get', $public)
+                # 4 means that the program ran and Windows refused.
+                $answer = if ($mine -eq 0 -and $other -eq 4) { 'yes' } elseif ($other -eq 0) { 'no' } else { 'unknown' }
+                Add-Result $answer 'a copy of the credentials is useless to another user' "the other user: code $other"
+            }
+        }
+
+        Ask 'the pipe' {
+            $run = Invoke-Tool $exe @('ask', $data, 'hello') 20 'ask nobody'
+            Add-Check ($run.Code -eq 3) 'a command notices that no app runs' "code $($run.Code)" $run.Log
+            $server = Start-Tool $exe @('serve', $data, '40')
+            try {
+                Start-Sleep -Seconds 2
+                $run = Invoke-Tool $exe @('ask', $data, 'hello') 20 'ask the app'
+                Add-Check ($run.Code -eq 0) 'a command gets the whole answer of the app' "code $($run.Code), $($run.Text)" $run.Log
+                $run = Invoke-Tool $exe @('ask', $data.ToUpperInvariant(), 'hello') 20 'ask the app in capitals'
+                Add-Check ($run.Code -eq 0) 'the same folder in other letter case leads to the same app' "code $($run.Code)" $run.Log
+                # Eight commands at once. The app answers one after the other.
+                $many = @(1..8 | ForEach-Object { Start-Tool $exe @('ask', $data, "hello$_") })
+                $codes = @($many | ForEach-Object { (Wait-Tool $_ 30 'ask at once').Code })
+                Add-Check (@($codes | Where-Object { $_ -ne 0 }).Count -eq 0) 'eight commands at once all get their own answer' "codes $($codes -join ', ')"
+                $run = Invoke-Tool $exe @('serve', $data, '1') 20 'a second app'
+                Add-Check ($run.Text -match 'in use') 'a second app on the folder ends' $run.Text $run.Log
+            } finally {
+                if (-not $server.Process.HasExited) { $server.Process.Kill($true) }
+                [void](Wait-Tool $server 10 'serve')
+            }
+            # Killed, so nothing was given back by the app itself.
+            $run = Invoke-Tool $exe @('serve', $data, '1') 20 'the app after a kill'
+            Add-Check ($run.Text -match 'served') 'after a kill the next app has the folder and the pipe' $run.Text $run.Log
+        }
+
+        Ask 'saving' {
+            $run = Invoke-Tool $exe @('save', $data) 30 'save'
+            Add-Check ($run.Code -eq 0) 'the list of downloads is saved' $run.Text $run.Log
+            foreach ($case in @(
+                    @{ Ms = 1000; Code = 0; Question = 'saving waits for a program that has the list open for a second' },
+                    @{ Ms = -1; Code = 1; Question = 'saving says so after 2 seconds if a program keeps the list open' })) {
+                $handle = [System.IO.File]::Open((Join-Path $data 'downloads.json'), 'Open', 'Read', 'Read')
+                try {
+                    $tool = Start-Tool $exe @('save', $data)
+                    if ($case.Ms -ge 0) { Start-Sleep -Milliseconds $case.Ms; $handle.Dispose() }
+                    $run = Wait-Tool $tool 30 'save over an open file'
+                    Add-Check ($run.Code -eq $case.Code) $case.Question $run.Text $run.Log
+                } finally { $handle.Dispose() }
+            }
+        }
+
+        Ask 'archives' {
+            $deep = (@('a-folder-with-a-name-of-forty-characters') * 8) -join '/'
+            New-TrialZip (Join-Path $files 'good.zip') @('a/b.txt', 'c.txt')
+            New-TrialZip (Join-Path $files 'device.zip') @('a.txt', 'NUL.txt')
+            New-TrialZip (Join-Path $files 'stream.zip') @('a.txt', 'a.txt:b')
+            New-TrialZip (Join-Path $files 'case.zip') @('Read.txt', 'read.TXT')
+            New-TrialZip (Join-Path $files 'long.zip') @("$deep/file.txt")
+            $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+            $want = [ordered]@{
+                'good.zip' = 'Unpacked'; 'long.zip' = 'Unpacked'; 'device.zip' = 'UnsafeName'; 'stream.zip' = 'UnsafeName'; 'case.zip' = 'SameName'
+            }
+            if (Test-Path -LiteralPath $seven) {
+                $inside = New-Item -ItemType Directory -Force -Path (Join-Path $files 'inside/folder')
+                Set-Content -LiteralPath (Join-Path $inside 'file.txt') -Value 'x'
+                $run = Invoke-Tool $seven @('a', (Join-Path $files 'seven.7z'), (Join-Path $files 'inside')) 30 'make a 7z'
+                if ($run.Code -eq 0) { $want['seven.7z'] = 'Unpacked' }
+            } else { Add-Result 'note' '7-Zip on the runner' "not at $seven, so only what the app says without it is tried" }
+            if (-not $want.Contains('seven.7z')) {
+                Copy-Item -LiteralPath (Join-Path $files 'good.zip') -Destination (Join-Path $files 'seven.7z')
+                $want['seven.7z'] = 'NeedsSevenZip'
+            }
+            foreach ($name in $want.Keys) {
+                $run = Invoke-Tool $exe @('unpack', $files, $name) 60 "unpack $name"
+                Add-Check ($run.Text -match $want[$name]) "the archive $name ends as $($want[$name])" $run.Text $run.Log
+            }
+        }
+
+        # The last one, because nothing is left after it.
+        Ask 'deleting all app data' {
+            $handle = [System.IO.File]::Open((Join-Path $data 'downloads.json'), 'Open', 'Read', 'Read')
+            try {
+                $run = Invoke-Tool $exe @('erase', $HOME, $data) 60 'erase with an open file'
+                Add-Check ($run.Text -match 'Not everything was deleted') 'deletion says so if a program keeps a file open' $run.Text $run.Log
+            } finally { $handle.Dispose() }
+            $run = Invoke-Tool $exe @('next', $HOME, $data) 60 'the next start'
+            Add-Check ($run.Text.Trim() -eq 'done') 'the next start finishes the deletion, with the app''s own claim still open' $run.Text $run.Log
+            $left = if (Test-Path -LiteralPath $data) { @(Get-ChildItem -LiteralPath $data -Recurse -Force | ForEach-Object FullName) -join ', ' } else { 'the folder is gone' }
+            Add-Check (-not (Test-Path -LiteralPath $data)) 'nothing is left of the app''s folder' $left
+        }
+    } finally {
+        if ($second) { try { Remove-LocalUser -Name 'bd-trial' } catch { Write-Host "could not remove the second user: $($_.Exception.Message)" } }
+        Remove-Item -LiteralPath $public, $data -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Save-Picture([IntPtr]$Window, [string]$Name) {
     $box = [Trial.Win+Rect]::new()
     [void][Trial.Win]::GetWindowRect($Window, [ref]$box)
@@ -432,7 +595,7 @@ function Save-Picture([IntPtr]$Window, [string]$Name) {
     }
 }
 
-function Invoke-WindowPart {
+function Initialize-Pictures {
     Add-Type -AssemblyName System.Drawing
     Add-Type -Namespace Trial -Name Win -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
@@ -442,6 +605,10 @@ function Invoke-WindowPart {
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 '@
     [void][Trial.Win]::SetProcessDPIAware()
+}
+
+function Invoke-WindowPart {
+    Initialize-Pictures
     $script:windowExe = $null
     Ask 'build the window' { $script:windowExe = Build-Trial 'window' }
     $exe = $script:windowExe
@@ -482,6 +649,21 @@ function Invoke-WindowPart {
             }
         }
     }
+}
+
+# Makes the copy of pkg/curl in $Folder link the libcurl of the part 'curl', as packaging/libcurl/link does on the other systems.
+function Use-OurCurl([string]$Folder) {
+    $lib = Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' | Select-Object -First 1
+    $source = Join-Path $Work "curl-$CurlVersion"
+    $vendor = New-Item -ItemType Directory -Force -Path (Join-Path $Folder 'pkg/curl/vendor/lib')
+    Copy-Item -LiteralPath (Join-Path $source 'include') -Destination (Join-Path $Folder 'pkg/curl/vendor') -Recurse
+    Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $vendor 'curl.lib')
+    Copy-Item -Path (Join-Path $Work 'openssl/lib/*.lib') -Destination $vendor
+    $file = Join-Path $Folder 'pkg/curl/package.blood'
+    $text = Get-Content -Raw -LiteralPath $file
+    $new = $text.Replace('libs: ["curl"]', 'include_dirs: ["vendor/include"], lib_dirs: ["vendor/lib"], libs: ["curl", "libssl", "libcrypto", "ws2_32", "crypt32", "advapi32", "bcrypt", "iphlpapi", "secur32", "user32"]').Replace('"-O2"]', '"-O2", "-DCURL_STATICLIB"]')
+    if ($new -eq $text) { throw 'pkg/curl links in another way now' }
+    Set-Content -LiteralPath $file -Value $new -Encoding utf8NoBOM
 }
 
 function Invoke-CurlPart {
@@ -537,6 +719,90 @@ function Invoke-CurlPart {
         $run = Invoke-Tool 'clang' @('-std=c11', '-DCURL_STATICLIB', '-c', '-I', (Join-Path $source 'include'), (Join-Path $Root 'pkg/curl/shim.c'), '-o', $object) 60 'shim'
         Add-Run 'pkg/curl/shim.c compiles as it is' $run
     }
+    Ask 'our curl package' {
+        $lib = Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' | Select-Object -First 1
+        if (-not $lib) { Add-Result 'unknown' 'our curl package' 'there is no libcurl with AWS-LC to link'; return }
+        $exe = Build-Trial 'transfer' {
+            param($folder)
+            Use-OurCurl $folder
+        }
+        if (-not $exe) { return }
+        $roots = Join-Path $Work 'roots.pem'
+        $pem = Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot | Sort-Object Thumbprint -Unique | ForEach-Object { $_.ExportCertificatePem() }
+        Set-Content -LiteralPath $roots -Value ($pem -join "`n") -Encoding utf8NoBOM
+        Add-Result 'note' "certificates in Windows' store" "$(@($pem).Count)"
+        # It takes connections and never answers.
+        $silent = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $silent.Start(64)
+        try {
+            $port = $silent.LocalEndpoint.Port
+            Add-Reported 'transfer' (Invoke-Tool $exe @($roots, 'https://github.com/robots.txt', "http://127.0.0.1:$port/") 120 'run transfer')
+        } finally { $silent.Stop() }
+    }
+}
+
+# The app itself. It needs the libcurl of the part 'curl', and the folder of this user for its data, which it deletes.
+function Invoke-AppPart {
+    $folder = Join-Path $Work 'app'
+    if (-not (Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' -ErrorAction SilentlyContinue)) {
+        Add-Result 'unknown' 'the app' 'there is no libcurl with AWS-LC to link'
+        return
+    }
+    $script:appExe = $null
+    Ask 'build the app' {
+        [void](New-Workspace 'app')
+        Use-OurCurl $folder
+        $run = Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock the app' $folder
+        if ($run.Code -ne 0) { Add-Run 'lock the packages of the app' $run; return }
+        $exe = Join-Path $folder 'bdownloader.exe'
+        $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $exe) 600 'build the app' $folder
+        Add-Run 'the app builds' $run
+        if ($run.Code -eq 0) { Add-Measure 'the app' $exe; $script:appExe = $exe }
+    }
+    $exe = $script:appExe
+    if (-not $exe) { return }
+    $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
+    Ask 'commands without the app' {
+        $run = Invoke-Tool $exe @('--help') 30 'app help'
+        Add-Check ($run.Code -eq 0 -and $run.Text -match '(?m)^Usage: bdownloader') '`--help` says how to use it' "code $($run.Code)" $run.Log
+        $run = Invoke-Tool $exe @('status') 30 'app status alone'
+        Add-Check ($run.Code -eq 3) 'a command says that no app is running' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+        $run = Invoke-Tool $exe @('plugin', 'check', (Join-Path $Root 'docker/pluginfiles/kept/sdk-1.0.wasm')) 30 'app plugin check'
+        Add-Check ($run.Code -eq 1 -and $run.Text -match 'do not work on Windows yet') 'a plugin file is refused with words' $run.Text.Trim() $run.Log
+    }
+    Ask 'the app and its window' {
+        $tool = Start-Tool $exe
+        try {
+            $window = [IntPtr]::Zero
+            for ($i = 0; $i -lt 60 -and -not $tool.Process.HasExited -and $window -eq [IntPtr]::Zero; $i++) {
+                Start-Sleep -Milliseconds 500
+                $tool.Process.Refresh()
+                $window = $tool.Process.MainWindowHandle
+            }
+            Add-Check ($window -ne [IntPtr]::Zero) 'the app opens its window' "after about $($i * 500) ms, ended: $($tool.Process.HasExited)"
+            if ($tool.Process.HasExited) { return }
+            Start-Sleep -Seconds 3
+            if ($window -ne [IntPtr]::Zero) { Initialize-Pictures; [void][Trial.Win]::SetForegroundWindow($window); Save-Picture $window 'app' }
+            $run = Invoke-Tool $exe @('status') 30 'app status'
+            Add-Check ($run.Code -eq 0) 'a command gets an answer from the app' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+            $run = Invoke-Tool $exe @('add', 'https://example.com/a.bin') 30 'app add'
+            Add-Check ($run.Code -eq 0) 'a command adds a link' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+            $run = Invoke-Tool $exe @('https://example.com/b.bin') 30 'app second start'
+            Start-Sleep -Seconds 2
+            $status = Invoke-Tool $exe @('status') 30 'app status later'
+            Add-Check ($run.Code -eq 0 -and $status.Text -match 'link grabber: 2') 'a second start gives its link to the first' "$($status.Text.Trim()) (code $($run.Code))" $run.Log
+            $before = $tool.Process.TotalProcessorTime
+            Start-Sleep -Seconds 10
+            $tool.Process.Refresh()
+            $used = ($tool.Process.TotalProcessorTime - $before).TotalMilliseconds
+            Add-Result 'note' 'the app while nobody uses it' ('{0:n0} ms of processor time in 10 s, {1:n0} MB' -f $used, ($tool.Process.WorkingSet64 / 1MB))
+            [void]$tool.Process.CloseMainWindow()
+        } finally {
+            $run = Wait-Tool $tool 30 'run the app'
+            Add-Check ($run.Code -eq 0) 'the app ends when its window is closed' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+            Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Format-Cell([string]$Text) {
@@ -553,7 +819,7 @@ function Invoke-ReportPart {
     [void]$text.AppendLine("Commit ``$env:GITHUB_SHA``, run $env:GITHUB_RUN_ID, $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm')) UTC.`n")
     $count = @('yes', 'no', 'unknown', 'note' | ForEach-Object { $a = $_; "$(@($answers | Where-Object { $_.answer -eq $a }).Count) $a" }) -join ', '
     [void]$text.AppendLine("$count. ``unknown`` means that the test itself did not work.`n")
-    foreach ($name in 'install', 'packages', 'programs', 'window', 'curl') {
+    foreach ($name in 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app') {
         $mine = @($rows | Where-Object { $_.part -eq $name })
         [void]$text.AppendLine("## $name`n")
         if (-not ($mine | Where-Object { $_.answer -eq 'end' })) { [void]$text.AppendLine("**This part did not finish, so answers are missing.**`n") }
@@ -574,6 +840,8 @@ function Invoke-ReportPart {
     }
     $report = $text.ToString()
     Set-Content -LiteralPath (Join-Path $Out 'report.md') -Value $report -Encoding utf8NoBOM
+    # Into the log too, so that the whole answer can be read without the artifact.
+    Write-Host $report
     if ($env:GITHUB_STEP_SUMMARY) {
         # GitHub drops a summary of more than 1 MiB.
         $short = if ($report.Length -gt 300000) { $report.Substring(0, 300000) + "`n~~~~~~`n`nCut here. The artifact has the rest." } else { $report }
@@ -585,10 +853,12 @@ if ($Part -eq 'report') { Invoke-ReportPart; exit 0 }
 Add-Result 'start' $Part
 switch ($Part) {
     'install' { Invoke-InstallPart }
+    'parts' { Invoke-PartsPart }
     'packages' { Invoke-PackagesPart }
     'programs' { Invoke-ProgramsPart }
     'window' { Invoke-WindowPart }
     'curl' { Invoke-CurlPart }
+    'app' { Invoke-AppPart }
 }
 Add-Result 'end' $Part
 exit 0

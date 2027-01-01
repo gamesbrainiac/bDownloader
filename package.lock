@@ -64,6 +64,15 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
+      name: "image"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:8aaa27cadfc5679d94e1f2318e46d7585da73fc8a3e0a0219c65487ca7d1b53b"
+      path: "pkg/image"
+    }
+    LockedDep {
       name: "motion"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -99,6 +108,18 @@ Lock {
       hash: "blake3:c13f4fcedee3fb697a130c0b7a02a5f3550895fb3d218006c265e3d5d39fece2"
       path: "pkg/tls"
       caps: [.Fs]
+    }
+    LockedDep {
+      name: "tls.awslc"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:70f6932549cb9aac752579cc8c17755558d76675528038942efd020097e15c0a"
+      path: "pkg/tls/awslc"
+      deps: ["tls"]
+      caps: [.Fs, .Random]
+      allow_ffi: true
     }
     LockedDep {
       name: "tls.io"

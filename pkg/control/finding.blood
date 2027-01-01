@@ -1,0 +1,307 @@
+/// Downloads of links that a plugin takes: the file is found before the transfer, and requested as the plugin says.
+namespace bd.control
+
+/// A direct link that the site refuses is found again if it is older than this. A younger one is really gone.
+const LINK_AGE_MS: u64 = 30_000
+
+/// How long a download waits if a service says to try later, and the least that it waits for a service that is not
+/// ready.
+const LATER_SECONDS: u64 = 300
+const NOT_READY_SECONDS: u64 = 10
+
+/// Asks the plugins and services for the file behind each link before its transfer.
+pub layer FindFiles: bd.runner.Before needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    fn find(download: bd.model.Download) -> bd.runner.Go { find_for(download) }
+}
+
+/// What looking for a file came to.
+struct Looked {
+    manifest: bd.plugin.Manifest
+    account: str
+    halt: bd.pluginhost.Halt
+    session: bd.pluginhost.Session
+    cookies: bd.plugin.Cookies
+}
+
+enum Look {
+    /// No plugin takes the link.
+    Direct
+    Plugin { looked: Looked }
+    /// Nobody can be asked before then.
+    Later { until_ms: i64, why: str }
+}
+
+fn find_for(download: bd.model.Download) -> bd.runner.Go needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let n = download.id.n
+    // Found after a captcha.
+    let file: Option<bd.plugin.Download> = std.sync.Shared.with_mutex(held.board) { mut b =>
+        let _ = b.files.remove(n)
+        match b.ready.remove(n) {
+            .Some(found) => {
+                let file = found.file.clone()
+                b.files.insert(n, found)
+                .Some(file)
+            }
+            .None => .None,
+        }
+    }
+    if file is .Some(found) { return start(found) }
+    let looked = look(download.id, download.link.url, download.link.source)
+    std.sync.Shared.with_mutex(held.board) { mut b => let _ = b.notes.remove(n) }
+    match move looked {
+        .Direct => .Start { name: .None, size: .None, connections: .None },
+        .Later { until_ms, why } => {
+            hold(download.id, until_ms, why)
+            .End { event: .None }
+        }
+        .Plugin { looked: found } => settle(download, move found),
+    }
+}
+
+fn start(file: bd.plugin.Download) -> bd.runner.Go {
+    .Start { name: file.name.clone(), size: file.size, connections: file.connections }
+}
+
+/// Looks for the file with the accounts first, and then for free.
+fn look(id: bd.model.DownloadId, url: str, source: bd.model.Source) -> Look needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let built_in = Ways.built_in()
+    let own: Option<bd.plugin.Manifest> = std.sync.Shared.with_mutex(held.plugins) { mut p => p.handler(built_in, url) }
+    let services = [m.clone() for m in manifests() if m.links.is_empty()]
+    let own_id = if own is .Some(m) { m.id.clone() } else { "" }
+    let ids = [m.id.clone() for m in services]
+    let candidates: u64 = std.sync.Shared.with_mutex(held.board) { mut b => b.accounts.candidates(own_id, ids).len() }
+    if candidates == 0 {
+        let .Some(manifest) = own else { return .Direct }
+        return .Plugin { looked: look_for_free(id, url, manifest) }
+    }
+    let request = bd.pluginhost.Request { own: own.clone(), services, link: id.n, url: url.clone(), now_ms: wall_ms() }
+    look_with_accounts(request, own)
+}
+
+/// Without an account, each download has its own session and waits by itself.
+fn look_for_free(id: bd.model.DownloadId, url: str, manifest: bd.plugin.Manifest) -> Looked
+    needs { Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let job = bd.plugin.Job { task: .Download { url: url.clone() }, link: id.n }
+    let session = bd.pluginhost.Session.new(manifest.clone(), move job)
+    let jar = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move jar)
+    let halt = session.find(gate, jar) { left, why =>
+        note_wait(held.board, id, manifest.name, left, why)
+        bd.runner.goes_on(id)
+    }
+    let cookies: bd.plugin.Cookies = std.sync.Shared.with_mutex(jar) { mut c => c.clone() }
+    Looked { manifest: manifest.clone(), account: "", halt, session, cookies }
+}
+
+/// One at a time, because they share the accounts. A service that is still fetching a file does not hold up the
+/// others: if somebody waits, it is asked again later.
+fn look_with_accounts(request: bd.pluginhost.Request, own: Option<bd.plugin.Manifest>) -> Look needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let id = bd.model.DownloadId { n: request.link }
+    let not_ready: Option<u64> = .None
+    std.sync.Shared.with_mutex(held.waiting) { mut n => n += 1 }
+    let looked: Look = std.sync.Shared.with_mutex(held.people) { mut p =>
+        std.sync.Shared.with_mutex(held.waiting) { mut n => n -= 1 }
+        let found = bd.pluginhost.find_file(mut p.list, mut p.vault, mut p.jars, mut p.services, request, gate) { left, why =>
+            note_wait(held.board, id, "", left, why)
+            if why is .NotReady { .. } && std.sync.Shared.with_mutex(held.waiting, |mut n: u64| { n > 0 }) {
+                not_ready = .Some(std.num.max(left, NOT_READY_SECONDS))
+                return false
+            }
+            bd.runner.goes_on(id)
+        }
+        publish(p.list, held.board)
+        match move found {
+            .Direct { notices } => {
+                tell_all(notices)
+                .Direct
+            }
+            .Waits { until_ms, why, notices } => {
+                tell_all(notices)
+                .Later { until_ms, why }
+            }
+            .Through { resolved } => {
+                tell_all(resolved.notices)
+                let account = resolved.account.clone()
+                let service = if p.list.get(account) is .Some(a) { a.service.clone() } else { "" }
+                let manifest = own.clone()
+                for m in request.services { if m.id == service { manifest = .Some(m.clone()) } }
+                let cookies = p.jars.lookup(account) ?? bd.plugin.Cookies.new()
+                match manifest {
+                    .Some(m) => .Plugin { looked: Looked { manifest: m.clone(), account, halt: resolved.halt.clone(), session: resolved.session.clone(), cookies } },
+                    .None => .Direct,
+                }
+            }
+        }
+    }
+    if not_ready is .Some(seconds) {
+        return .Later { until_ms: wall_ms() + seconds.to_i64() * 1_000, why: "the service is still fetching the file" }
+    }
+    looked
+}
+
+fn tell_all(notices: Vec<str>) needs { Ways } {
+    for words in notices { Ways.tell(.Told { words: words.clone() }) }
+}
+
+/// Shows what the download waits for.
+fn note_wait(board: std.sync.Shared<std.sync.Mutex<Board>>, id: bd.model.DownloadId, site: str, left: u64, why: bd.plugin.Why) {
+    let words = match why {
+        .Site => "the site lets you wait $left s",
+        .NotReady { percent: .Some(percent) } => "the service is fetching the file, $percent%",
+        .NotReady { percent: .None } => "the service is fetching the file",
+    }
+    std.sync.Shared.with_mutex(board) { mut b => b.notes.insert(id.n, if site.is_empty() { words } else { "$site: $words" }) }
+}
+
+/// Makes the download wait until then.
+fn hold(id: bd.model.DownloadId, until_ms: i64, why: str) needs { Ways, bd.runner.Runner } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    bd.runner.with_queue { mut q =>
+        std.sync.Shared.with_mutex(held.board) { mut b => b.holds.hold(mut q, id, until_ms, why) }
+    }
+    Ways.tell(.Changed { part: .Downloads })
+}
+
+/// What the download does after its plugin.
+fn settle(download: bd.model.Download, move looked: Looked) -> bd.runner.Go needs { Ways, bd.runner.Runner, std.sys.Clock } {
+    let id = download.id
+    match looked.halt {
+        .Done { outcome: .Ready { download: file } } => {
+            let go = start(file)
+            let held = Ways.held()
+            defer Held.release(move held)
+            let found = Found { file: file.clone(), session: looked.session.clone(), cookies: looked.cookies.clone(), found_ms: now_ms() }
+            std.sync.Shared.with_mutex(held.board) { mut b => b.files.insert(id.n, found.clone()) }
+            go
+        }
+        .Done { outcome } => .End { event: after(download, looked.manifest, outcome) },
+        .Captcha { picture, kind, seconds } => {
+            ask(id, picture.clone(), kind, seconds, looked)
+            .End { event: .None }
+        }
+        // No plugin shows a code for a download.
+        .ShowCode { .. } => .End { event: .Some(.Fail { reason: .PluginError }) },
+        // The user or the end of the app stopped it.
+        .Wait { .. } | .Cancelled => .End { event: .None },
+    }
+}
+
+/// What becomes of a download whose plugin found no file. `.None` if it already has its new state.
+fn after(download: bd.model.Download, manifest: bd.plugin.Manifest, outcome: bd.plugin.Outcome) -> Option<bd.model.Event>
+    needs { Ways, bd.runner.Runner, std.sys.Clock } {
+    let id = download.id
+    let limited = false
+    bd.runner.with_queue { mut q => limited = bd.pluginhost.hold_for_limit(mut q, manifest, id, outcome, wall_ms()) }
+    if limited {
+        Ways.tell(.Changed { part: .Downloads })
+        return .None
+    }
+    if bd.pluginhost.fail_reason(outcome) is .Some(reason) {
+        // Only this one says more than the download's own line.
+        if reason == .PluginOutOfDate && bd.pluginhost.fail_words(manifest, outcome) is .Some(words) { Ways.tell(.Told { words: words.clone() }) }
+        return .Some(.Fail { reason })
+    }
+    match outcome {
+        .Links { links } => {
+            Ways.tell(.FoundLinks { from: download.link.url.clone(), links: links.clone() })
+            bd.runner.Runner.remove([id])
+            .None
+        }
+        .Failed { reason } => {
+            let (words, seconds): (str, u64) = match reason {
+                .TryLater { message } => (message.clone(), LATER_SECONDS),
+                .TooManyRequests { seconds } => ("too many requests", seconds ?? LATER_SECONDS),
+                .TrafficUsedUp { seconds } => ("the account's traffic is used up", seconds ?? bd.pluginhost.LIMIT_SECONDS),
+                .NeedAccount => ("this file needs an account of the site", 0),
+                .AccountExpired => ("the account is no longer premium", 0),
+                .SessionEnded => ("signing in did not work", 0),
+                .WrongLogin { message } | .Refused { message } | .NotSupported { message } => (message.clone(), 0),
+                .Gone | .Limit { .. } | .CaptchaNotSupported | .OutOfDate { .. } => ("", 0),
+            }
+            if seconds > 0 {
+                hold(id, wall_ms() + seconds.to_i64() * 1_000, "${manifest.name}: $words")
+                return .None
+            }
+            // The user has to do something first, and starts it again then.
+            Ways.tell(.Told { words: "${manifest.name}: $words. The download is stopped: ${short(download.link.url)}" })
+            .Some(.Pause { reason: .Stopped })
+        }
+        _ => .Some(.Fail { reason: .PluginError }),
+    }
+}
+
+/// The address without its query, which can hold a secret.
+fn short(url: str) -> str { bd.consent.redact(url) }
+
+/// Requests the files that plugins found as they say. Every other request passes through.
+pub layer FoundFiles: bd.engine.Transfer needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        open_file(request)?
+    }
+    ..
+}
+
+fn open_file(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body) needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} fails { bd.engine.Transfer.Error } {
+    let .UserLink { link, url } = request.permit.reason() else { return bd.engine.Transfer.open(request)? }
+    let held = Ways.held()
+    defer Held.release(move held)
+    let found: Option<Found> = std.sync.Shared.with_mutex(held.board) { mut b => b.files.get_cloned(link) }
+    let .Some(first) = found else { return bd.engine.Transfer.open(request)? }
+    let (head, body) = open_found(first, request)?
+    let refused = head.status == 401 || head.status == 403 || head.status == 404 || head.status == 410
+    if !refused || now_ms() < first.found_ms + LINK_AGE_MS { return (head, move body) }
+    // The direct link has run out. Only one connection of the download looks for a new one.
+    let again: Option<Found> = .None
+    match look(.{ n: link }, url, .User) {
+        .Plugin { looked } => if looked.halt is .Done { outcome: .Ready { download: file } } {
+            let next = Found { file: file.clone(), session: looked.session.clone(), cookies: looked.cookies.clone(), found_ms: now_ms() }
+            std.sync.Shared.with_mutex(held.board) { mut b => b.files.insert(link, next.clone()) }
+            again = .Some(next)
+        },
+        .Direct | .Later { .. } => {},
+    }
+    let .Some(newer) = again else { return (head, move body) }
+    bd.engine.Transfer.close(move body)
+    open_found(newer, request)?
+}
+
+fn open_found(found: Found, request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+    needs { bd.runner.Runner, bd.engine.Transfer } fails { bd.engine.Transfer.Error } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(found.cookies.clone())
+    defer std.sync.Shared.release_mutex(move cookies)
+    provide { bd.pluginhost.FetchFile(found.session.clone(), found.file.clone(), gate, cookies) } { bd.engine.Transfer.open(request)? }
+}

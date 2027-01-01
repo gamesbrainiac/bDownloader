@@ -3,8 +3,9 @@
 ///
 ///   headless add STATE FOLDER LINKS   adds a package to the saved list. Each line of the file LINKS is
 ///                                     `user|page URL`
-///   headless run STATE CA SPEED       downloads until nothing is left to do, and then prints the list. SPEED is
-///                                     the limit in bytes per second
+///   headless run STATE CA SPEED [CONNECTIONS]
+///                                     downloads until nothing is left to do, and then prints the list. SPEED is
+///                                     the limit in bytes per second, and CONNECTIONS is for each file
 ///   headless hold STATE CA            opens the saved list, and stays until it is killed: for bench/, which measures
 ///                                     what the program needs while nothing happens
 ///   headless links STATE CA WATCH DOWNLOADS PASTED SECONDS [keep]
@@ -109,7 +110,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
         let roots = std.sys.Fs.read(args[2])?
         let settings = bd.model.Settings.new()
         let values = settings.values()
-        if args[0] == "run" { values.speed_limit = std.num.parse_u64(args[3]) ?? 0 }
+        if args[0] == "run" {
+            values.speed_limit = std.num.parse_u64(args[3]) ?? 0
+            if args.len() > 4 { values.connections_per_file = std.num.parse_u64(args[4]) ?? 4 }
+        }
         if args[0] == "links" {
             values.start_automatically = true
             values.click_n_load = .Allowed

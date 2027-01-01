@@ -1,0 +1,64 @@
+/// What the app asks of the system besides its window and the network.
+namespace bd.app
+
+/// The app's folders on this system, or why there are none.
+fn places() -> Result<bd.control.Places, str> needs { std.sys.Env } {
+    if on_windows() { return bd.control.Places.on_windows(std.sys.Env.var("USERPROFILE") ?? "", std.sys.Env.var("LOCALAPPDATA") ?? "") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { return .Err("HOME is not set to a full path") }
+    let data = match std.os.target() {
+        .MacOs => std.path.join(home, "Library/Application Support"),
+        // A relative path there counts as not set, as the XDG rules say.
+        _ => match std.sys.Env.var("XDG_DATA_HOME") {
+            .Some(path) if path.starts_with("/") => path,
+            _ => std.path.join(home, ".local/share"),
+        },
+    }
+    let state = std.path.join(data, "bdownloader")
+    .Ok(bd.control.Places { state, downloads: std.path.join(home, "Downloads"), watch: std.path.join(state, "watch"), home })
+}
+
+/// Makes the folder for the app's data, which only the user can open.
+fn make_private(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(folder)? { return }
+    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), folder) ?? "/")?
+    // 0700
+    std.sys.Fs.create_dir_mode(folder, 448)?
+}
+
+/// Starts the app for a command, without a tie to the terminal.
+layer StartApp(program: str): bd.cli.Launch needs { std.sys.Process } {
+    fn start() fails { bd.cli.Refusal } {
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+        let child = std.sys.spawn_io(std.sys.command(program), options) catch { e => fail bd.cli.Refusal { words: "${e.kind}" } }
+        runs_on(move child)
+    }
+}
+
+/// Lets this process run on by itself.
+fn runs_on(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match child.detach() {
+        .Ok(_) => {},
+        .Err(e) => {
+            let std.sys.IoDetachError { child: same, .. } = move e
+            // It cannot be told to go on, so it is waited for. How it ended does not matter.
+            let _ = same.wait() catch { std.sys.IoError { .. } => std.sys.Exit.Unknown }
+        }
+    }
+}
+
+/// The certificates that this system trusts, as PEM for curl.
+fn trusted_pem() -> Vec<u8> needs { std.sys.TlsRoots } fails { std.sys.IoError } {
+    match std.sys.TlsRoots.system_roots()? {
+        .Pem { bytes } => bytes.view_of().to_vec(),
+        // `denied` is for the native client, which looks at the whole path. curl gets none of those that are in it.
+        .Der { certs, denied, .. } => {
+            let pem = ""
+            for cert in certs {
+                if denied.contains(cert) { continue }
+                pem.push("-----BEGIN CERTIFICATE-----\n${std.enc.base64_str(cert, .Standard)}\n-----END CERTIFICATE-----\n")
+            }
+            std.bytes.of_str(pem)
+        }
+    }
+}

@@ -1,0 +1,21 @@
+/// What bDownloader needs on Windows only. The app provides these layers there, and the rest of the app does not change:
+///
+/// - [[SealedStore]] keeps credentials, encrypted by Windows for this user;
+/// - [[PatientDisk]] waits a little for files that another program holds;
+/// - [[Pipe]] and [[listen]] are the way of the command line to the running app.
+///
+/// [[Sys]] is the C code behind them. On other systems all of it fails, and the app does not use it.
+namespace bd.windows
+
+/// The functions in `windows.c`. They give a Windows error as a negative number.
+pub shareable extern service Sys {
+    priv fn seal(secret: [u8], about: [u8], mut to: [u8]) -> i64 = "bd_windows_seal"
+    priv fn open(sealed: [u8], about: [u8], mut to: [u8]) -> i64 = "bd_windows_open"
+    priv fn pipe_listen(name: [u8]) -> i64 = "bd_windows_pipe_listen"
+    priv fn pipe_accept(pipe: i64, ms: u32) -> i64 = "bd_windows_pipe_accept"
+    priv fn pipe_connect(name: [u8], ms: u32) -> i64 = "bd_windows_pipe_connect"
+    priv fn pipe_read(pipe: i64, mut to: [u8], ms: u32) -> i64 = "bd_windows_pipe_read"
+    priv fn pipe_write(pipe: i64, from: [u8], ms: u32) -> i64 = "bd_windows_pipe_write"
+    priv fn pipe_hang_up(pipe: i64) = "bd_windows_pipe_hang_up"
+    priv fn pipe_close(pipe: i64) = "bd_windows_pipe_close"
+}

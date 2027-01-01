@@ -1,0 +1,67 @@
+/// The commands for authors of plugins: `bdownloader plugin new` and `bdownloader plugin check`. Neither needs the
+/// running app, and neither uses the network.
+namespace bd.author
+
+/// Runs the command. `here` is the folder that the author is in, and `sdk` the commit of this repository that a new plugin
+/// takes the SDK from.
+pub fn run(task: bd.cli.PluginTask, here: str, sdk: str, json: bool) -> bd.cli.Outcome needs { std.sys.Fs, bd.worker.Describer } {
+    match task {
+        .New { name } => match make(here, name, sdk) {
+            .None => bd.cli.done(made_words(name), std.json.encode(MadeOut { made: name.clone() }), json),
+            .Some(why) => bd.cli.not_done(why, json),
+        },
+        .Check { file } => check(std.path.join_in(std.path.host_flavor(), here, file), json),
+    }
+}
+
+@derive(std.Json)
+struct MadeOut {
+    made: str
+}
+
+@derive(std.Json)
+struct CheckedOut {
+    name: str
+    version: str
+    author: str
+    sdk: str
+    hosts: Vec<str>
+}
+
+fn made_words(name: str) -> str {
+    """
+Made a plugin in the folder $name. To try it:
+
+  cd $name
+  blood pkg lock
+  blood test
+
+"""
+}
+
+/// Says what the app would say about the file before the user agrees to it, and why it would refuse it.
+fn check(path: str, json: bool) -> bd.cli.Outcome needs { std.sys.Fs, bd.worker.Describer } {
+    let file = read_at_most(path, bd.pluginstore.FILE_LIMIT + 1) catch {
+        std.sys.IoError { kind, .. } => return bd.cli.not_done("The file could not be read: $kind", json)
+    }
+    let chosen = bd.pluginstore.choose(file) catch { refused => {
+        let why = bd.pluginstore.refusal_words(refused)
+        // The app's user sees only the first part. This one is for the author.
+        if refused is .NotAPlugin { why: reason } { why.push(": $reason") }
+        if refused is .AsksForAccess { what } { why.push(": $what") }
+        return bd.cli.not_done(why, json)
+    } }
+    let about = chosen.details
+    let sdk = "${about.sdk.major}.${about.sdk.minor}"
+    let text = "Name:    ${about.manifest.name}\nVersion: ${about.version}\nAuthor:  ${about.author}\nSDK:     $sdk\nHosts:   ${std.text.join(chosen.hosts(), ", ")}\n"
+    let out = CheckedOut {
+        name: about.manifest.name.clone(), version: about.version.clone(), author: about.author.clone(), sdk, hosts: chosen.hosts(),
+    }
+    bd.cli.done(text, std.json.encode(out), json)
+}
+
+/// The file, or `limit` zeros if it has more bytes than that, so that a wrong file of many gigabytes is not read.
+fn read_at_most(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.stat(path)?.len >= limit { return Vec.filled(limit, 0) }
+    std.sys.Fs.read(path)?
+}

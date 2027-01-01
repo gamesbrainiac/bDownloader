@@ -134,17 +134,40 @@ fn read_state<T: std.Json>(folder: str, name: str) -> Found<T> needs { std.sys.F
     }
 }
 
+/// The two copies as this process left them after its last save, or nothing. Until something else changes one of
+/// them, they need not be read again before the next save. Reading a long list takes longer than writing it.
+pub struct Known { priv copies: Option<(std.sys.Stat, Option<std.sys.Stat>)> }
+
+pub fn Known.nothing() -> Known { Known { copies: .None } }
+
+/// The two files as they are now. Another length, time or file shows in it.
+fn copies_now(current: str, previous: str) -> Option<(std.sys.Stat, Option<std.sys.Stat>)> needs { std.sys.Fs }
+    fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(current)? { return .None }
+    .Some((std.sys.Fs.stat(current)?, if std.sys.Fs.exists(previous)? { .Some(std.sys.Fs.stat(previous)?) } else { .None }))
+}
+
 /// Replaces the current copy: write a temporary file, flush it, keep the current copy as the
 /// previous one, rename the temporary file into place, flush the folder. Stopping after any of
 /// these leaves a copy that can be read. Only the first `steps` of them are done.
-fn write_state<T: std.Json>(folder: str, name: str, move data: T, steps: u64) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+fn write_state<T: std.Json>(folder: str, name: str, move data: T, steps: u64, mut known: Known) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
     let current_path = std.path.join(folder, "$name.json")
     let previous_path = std.path.join(folder, "$name.previous.json")
     let temp_path = std.path.join(folder, "$name.tmp")
     // Read before writing anything: a newer file is not touched, and a damaged one must not
     // replace a good previous copy.
-    let current = read_copy<T>(current_path)?
-    let _ = read_copy<T>(previous_path)?
+    let before = std.mem.replace(mut known.copies, .None)
+    let (there, damaged): (bool, Option<str>) = if before.is_some() && before == copies_now(current_path, previous_path)? {
+        (true, .None)
+    } else {
+        let current = read_copy<T>(current_path)?
+        let _ = read_copy<T>(previous_path)?
+        match move current {
+            .Good(_) => (true, .None),
+            .Damaged(path) => (false, .Some(path)),
+            .Missing => (false, .None),
+        }
+    }
     if steps == 0 { return }
 
     std.sys.Fs.make_dir_all(folder)?
@@ -159,17 +182,13 @@ fn write_state<T: std.Json>(folder: str, name: str, move data: T, steps: u64) ne
     std.sys.Fs.sync(fd, .Stable)?
     if steps == 2 { return }
 
-    match current {
-        .Good(_) => std.sys.Fs.rename(current_path, previous_path)?,
-        .Damaged(path) => {
-            let _ = set_aside(path)?
-        },
-        .Missing => {},
-    }
+    if there { std.sys.Fs.rename(current_path, previous_path)? }
+    if damaged is .Some(path) { let _ = set_aside(path)? }
     if steps == 3 { return }
 
     std.sys.Fs.rename(temp_path, current_path)?
     if steps == 4 { return }
 
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
+    known.copies = copies_now(current_path, previous_path)?
 }

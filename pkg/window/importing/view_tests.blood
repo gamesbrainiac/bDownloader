@@ -188,3 +188,28 @@ test "the limit of downloads at once that was imported holds from then on" {
     w.refresh()
     assert w.says("5 running, 2 waiting")
 }
+
+test "folders outside the download folder come first, each in full" {
+    let w = open_view()?
+    read(mut w, FOUND)?
+    assert w.says("Folders outside your download folder that will be used: 2")
+    assert w.says("/media/downloads/Summer holiday") && w.says("/media/downloads/Camera manuals")
+    let long = "/media/${"deep/".repeat(90)}end"
+    let rows = whole(long)
+    assert rows.len() == 3 && std.text.join(rows, "") == long
+    // No piece is cut when it is drawn.
+    for row in rows { assert line(row).title == row }
+}
+
+test "only the preview that the user saw is imported, and a setting changed since stays" {
+    let w = open_view()?
+    read(mut w, FOUND)?
+    serve(mut w.engine, .Agree { reads: w.engine.for_importing.reads - 1 })
+    assert w.engine.packages.is_empty() && w.engine.for_importing.stage is .Preview { .. }
+    let values = w.engine.settings.values()
+    values.downloads_at_once = 2
+    w.engine.settings.change(move values)?
+    w.press("Import now, button")?
+    assert w.says("2 settings changed.") && w.says("Left as they are, because you changed them after the preview: downloads at once.")
+    assert w.engine.settings.values().downloads_at_once == 2
+}

@@ -12,7 +12,7 @@ jobs:
   trial:
     name: macOS arm64
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +41,12 @@ jobs:
         continue-on-error: true
         timeout-minutes: 6
         run: docs/findings/macos/trial worker macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Open the app
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: docs/findings/macos/trial app macos-trial "$RUNNER_TEMP/trial"
 
       - name: Delete all app data
         if: ${{ !cancelled() }}

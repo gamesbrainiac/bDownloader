@@ -11,6 +11,8 @@ Commands:
   start [ID...]   start these downloads, or all
   pause [ID...]   pause these downloads, or all
   status          show how many downloads there are, and the speed
+  plugin new NAME     make a folder with a small plugin, for authors
+  plugin check FILE   say what a plugin file is, or why it would be refused
 
 `--` ends the options. Without a command, bDownloader opens its window.
 Exit code: 0 done, 1 refused or failed, 2 wrong use, 3 not running.
@@ -86,13 +88,11 @@ struct ProgressOut {
     size: Option<u64>
 }
 
-/// Runs what [[read]] found. [[Asked.Window]] is for the app, and gives nothing here.
+/// Runs what [[read]] found. [[Asked.Window]] and [[Asked.Plugin]] are for the app, and give nothing here.
 pub fn run(asked: Asked) -> Outcome needs { Line, Launch, std.sys.Clock } {
     match asked {
-        .Window { .. } => Outcome { code: 0 },
+        .Window { .. } | .Plugin { .. } => Outcome { code: 0 },
         .Help => Outcome { code: 0, out: HELP.clone() },
-        // The plugin commands go here.
-        .Plugin { json } => failure(.Usage, "`plugin` is not there yet.", json),
         .Wrong { why, json } => failure(.Usage, why, json),
         .Send { command, json } => send(command, json),
     }
@@ -125,6 +125,13 @@ fn send(command: Command, json: bool) -> Outcome needs { Line, Launch, std.sys.C
         .Err(.Broken { why }) => failure(.Failed, why, json),
     }
 }
+
+/// For a command that is not in this package: it was done. `text` is for people, and `data` is one JSON document for
+/// `--json`.
+pub fn done(text: str, data: str, json: bool) -> Outcome { ok(if json { document(data) } else { text.clone() }) }
+
+/// The same for one that was refused, or that failed.
+pub fn not_done(why: str, json: bool) -> Outcome { failure(.Failed, why, json) }
 
 fn failure(kind: Failure, why: str, json: bool) -> Outcome {
     let (code, word) = kind.code()
@@ -221,7 +228,8 @@ fn list_json(downloads: Vec<Entry>) -> str {
 }
 
 /// The app's side: answers one request. What it cannot read is refused with words, and does nothing.
-fn answer(request: [u8]) -> Vec<u8> needs { App } {
+/// For an app that hears requests in its own way. Others use [[listen]].
+pub fn answer(request: [u8]) -> Vec<u8> needs { App } {
     let reply: Reply = match decode_request(request) {
         .Ok(command) => act(command),
         .Err(.TooLarge) => .Refused { why: "The request is too large." },

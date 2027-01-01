@@ -13,6 +13,14 @@ pub struct Unpacking {
     pub delete: Vec<str> = []
 }
 
+/// Why an archive is not tried again by itself: the same would happen.
+@derive(Copy, Eq, std.Json)
+pub enum UnpackProblem {
+    /// No known password opens it.
+    Password
+    Damaged
+}
+
 /// What happens to an archive that is being unpacked. Each has to be on disk before the next thing is done.
 pub enum UnpackStep {
     /// Its files are about to move.
@@ -21,4 +29,6 @@ pub enum UnpackStep {
     Unpacked(Unpacking)
     /// They did not move, or were taken back.
     NotMoved(Unpacking)
+    /// These parts stay as they are until the user does something.
+    Failed { parts: Vec<DownloadId>, problem: UnpackProblem }
 }

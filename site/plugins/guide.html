@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<!-- Made by tools/site-pages.mjs from docs/plugins/guide.md. Do not edit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Guide for authors of plugins - bDownloader</title>
+<meta name="description" content="How plugins for bDownloader do what file hosts need: waits, captchas, accounts, link lists and errors.">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="28" height="28"> bDownloader</a>
+    <nav aria-label="Plugins"><a href="tutorial.html">Tutorial</a> <a href="guide.html" aria-current="page">Guide</a> <a href="https://github.com/gamesbrainiac/bDownloader/blob/main/docs/plugins/reference.md">Reference</a></nav>
+  </div>
+</header>
+<main id="main" class="wrap doc" tabindex="-1">
+<h1>Guide for authors of plugins</h1>
+<p class="small"><strong>In development.</strong> bDownloader has no release yet. This page is for when there is one.</p>
+<nav aria-label="On this page">
+<ul>
+<li><a href="#waits-and-captchas">Waits and captchas</a></li>
+<li><a href="#remembering-where-you-are">Remembering where you are</a></li>
+<li><a href="#reading-answers">Reading answers</a></li>
+<li><a href="#accounts">Accounts</a></li>
+<li><a href="#api-keys">API keys</a></li>
+<li><a href="#signing-in-with-a-code">Signing in with a code</a></li>
+<li><a href="#folders-and-link-lists">Folders and link lists</a></li>
+<li><a href="#services-for-other-hosts">Services for other hosts</a></li>
+<li><a href="#the-file">The file</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#limits">Limits</a></li>
+<li><a href="#testing">Testing</a></li>
+<li><a href="#privacy">Privacy</a></li>
+<li><a href="#publishing">Publishing</a></li>
+</ul>
+</nav>
+<p>How to do the things that file hosts need, one by one. Start with <a href="tutorial.html">the tutorial</a>. Every type and function is in <a href="https://github.com/gamesbrainiac/bDownloader/blob/main/docs/plugins/reference.md">the reference</a>.</p>
+<p>The code is from four small plugins in <a href="https://github.com/gamesbrainiac/bdownloader/tree/main/examples"><code>examples/</code></a>, which are built and tested: <code>fakehost</code> is the tutorial's, <code>locker</code> is a host with accounts, <code>relay</code> is a service that downloads from other hosts, and <code>shelf</code> has an API key and a picture to click.</p>
+<h2 id="waits-and-captchas">Waits and captchas</h2>
+<p>Return <code>.Wait</code> if the site makes the user wait. An hour is the most; for more, end with the reason <code>Limit</code>, and the app tries again when the time is over.</p>
+<p>Return <code>.Captcha</code> with the request for its picture, and the app shows it:</p>
+<pre><code>.Captcha {
+    picture: bd.plugin.Request { url: ticket.picture.clone() },
+    kind: .Text,
+    wrong,
+    seconds: .None,
+    then: then.clone(),
+}</code></pre>
+<ul>
+<li>With the kind <code>.Text</code>, the answer comes as <code>.Typed { text }</code>. With <code>.Click</code>, it comes as <code>.Clicked { x, y }</code>, in the pixels of the picture.</li>
+<li>Set <code>wrong</code> if the site refused the last answer. After the fourth wrong one the app gives up.</li>
+<li>If the site says how long the captcha is valid, set <code>seconds</code>. When they are over you get <code>.CaptchaExpired</code>: show a new one, with <code>wrong: false</code>.</li>
+<li>For a captcha that is not a picture, end with the reason <code>CaptchaNotSupported</code>.</li>
+</ul>
+<p>A click goes to the site as text, because all values in a form or a JSON body are text:</p>
+<pre><code>fn send_click(key: str, turn: str, x: u64, y: u64) -&gt; bd.plugin.Step {
+    let body: bd.plugin.Body = .Json {
+        fields: [
+            bd.plugin.text("key", key),
+            bd.plugin.text("turn", turn),
+            bd.plugin.text("x", "$x"),
+            bd.plugin.text("y", "$y"),
+        ]
+    }
+    ask(bd.plugin.Request { url: "$API/unlock", body }, .Unlocking { key: key.clone(), clicked: true })
+}</code></pre>
+<h2 id="remembering-where-you-are">Remembering where you are</h2>
+<p><code>then</code> is a text, and comes back with the next call. For two or three steps, a word such as <code>"page"</code> is enough. For more, use an enum with what each place needs:</p>
+<pre><code>@derive(std.Json)
+enum Doing {
+    /// Getting the page of an item.
+    Page
+    /// Waiting until the item with this key can be unlocked.
+    Waiting { key: str }
+    /// Unlocking it. `clicked` says whether the request had the user's click.
+    Unlocking { key: str, clicked: bool }
+    /// Showing a puzzle.
+    Puzzle { key: str, turn: str }
+    /// Getting the file of a paid member.
+    Direct
+    /// Getting the page of a collection.
+    Collection
+}</code></pre>
+<p><code>std.json.encode(doing)</code> makes the text, and <code>std.json.decode&lt;Doing&gt;(call.then)</code> reads it.</p>
+<h2 id="reading-answers">Reading answers</h2>
+<p>Blood can read JSON into your own types. Fields that the type does not name are left out. If one field says which form an answer has, such as <code>{"state":"busy","retry":120}</code>, use an enum with a <code>tag</code>:</p>
+<pre><code>/// What the site says after the wait or a click.
+@derive(std.Json)
+@std.Json(tag: "state", rename_all: "lowercase")
+enum Unlocked {
+    Ready { href: str, filename: str, bytes: u64 }
+    Puzzle { image: str, turn: str }
+    Busy { retry: u64 }
+}</code></pre>
+<p>For a date, such as the end of an account, use <code>std.time.parse_rfc3339</code>. The app wants seconds, and Blood has nanoseconds:</p>
+<pre><code>let time: Option&lt;std.time.Timestamp&gt; = try std.time.parse_rfc3339(member.ends ?? "")
+let until: Option&lt;i64&gt; = if time is .Some(end) { .Some(end.ns / 1_000_000_000) } else { .None }</code></pre>
+<p>Text from a page can have entities, such as <code>&amp;amp;</code>. Neither Blood nor the SDK replaces them, so copy this if you need it:</p>
+<pre><code>/// Text from HTML with its usual entities as characters. `&amp;amp;` is last, so that `&amp;amp;lt;` becomes `&amp;lt;`.
+fn unescaped(html: str) -&gt; str {
+    html.replace("&amp;lt;", "&lt;")
+        .replace("&amp;gt;", "&gt;")
+        .replace("&amp;quot;", "\"")
+        .replace("&amp;#34;", "\"")
+        .replace("&amp;#39;", "'")
+        .replace("&amp;#x27;", "'")
+        .replace("&amp;apos;", "'")
+        .replace("&amp;amp;", "&amp;")
+}</code></pre>
+<p>To see what else Blood has, use <code>blood map --sig std.url</code> for a part of its library, and <code>blood show std.url.resolve --docs</code> for one function.</p>
+<h2 id="accounts">Accounts</h2>
+<p>List the ways to sign in, the best one first. For a user name and password:</p>
+<pre><code>sign_in: [.Form {
+    fields: [
+        bd.plugin.SignInField { secret: "user", label: "User name", hidden: false },
+        bd.plugin.SignInField { secret: "password", label: "Password" },
+    ]
+}]</code></pre>
+<p><strong>Your plugin never sees a secret.</strong> It knows only names, such as <code>password</code>. The app puts the value in when it sends the request, and only to a host of your manifest over <code>https</code>. In an answer, the plugin gets <code>(secret)</code> in its place, also where a page writes it as HTML, in an address, in JSON or as base64. A password of 3 characters or more is hidden wherever it stands, so one such as <code>name</code> can take away words that you look for. With a shorter one the plugin does not run.</p>
+<p>An account brings two more tasks. <code>SignIn</code> turns what the user typed into secrets that work, such as a token. Name every secret that the answer has in <code>keep</code>, and the app takes it out and stores it:</p>
+<pre><code>fn sign_in(call: bd.plugin.Call) -&gt; bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        let request = bd.plugin.Request {
+            url: "$API/login",
+            body: .Json { fields: [bd.plugin.secret("user", "user"), bd.plugin.secret("password", "password")] },
+            keep: [bd.plugin.Keep { path: "session.token", secret: "token" }],
+        }
+        return .Ask { request, then: "login" }
+    }
+    if call.then == "account" { return account(answer) }
+    // Here a 401 means the password, and not an old session.
+    if answer.status == 401 { return .Failed { reason: .WrongLogin { message: "Wrong user name or password." } } }
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    ask_account()
+}</code></pre>
+<p><code>CheckAccount</code> asks whether the account still works. Both end in <code>.Account</code>:</p>
+<pre><code>fn check_account(call: bd.plugin.Call) -&gt; bd.plugin.Step {
+    if !call.has("token") { return .Failed { reason: .SessionEnded } }
+    let .Answered { answer } = call.event else { return ask_account() }
+    account(answer)
+}
+
+fn ask_account() -&gt; bd.plugin.Step {
+    let request = bd.plugin.Request { url: "$API/account", headers: [bd.plugin.bearer("token")] }
+    .Ask { request, then: "account" }
+}
+
+@derive(std.Json)
+struct Member {
+    plan: str
+    paid_until: i64
+    bytes_left: u64
+}
+
+fn account(answer: bd.plugin.Answer) -&gt; bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option&lt;Member&gt; = try std.json.decode&lt;Member&gt;(answer.body)
+    let .Some(member) = decoded else { return missing("the account") }
+    let info = bd.plugin.AccountInfo {
+        premium: member.plan != "Free",
+        kind: member.plan,
+        until: .Some(member.paid_until),
+        traffic_left: .Some(member.bytes_left),
+    }
+    .Account { account: info }
+}</code></pre>
+<p>If the site has no tokens and uses cookies, keep nothing. The app keeps the cookies of your manifest's hosts for each account, and sends them along.</p>
+<p>In a download, <code>call.has("token")</code> says whether there is an account. When a session has ended, end with <code>SessionEnded</code>: the app runs <code>SignIn</code> again, and then starts the download over. On that run the kept secrets are there too.</p>
+<p>An account is used for downloads even if its <code>premium</code> is false. If the site gives it no file, end with <code>AccountExpired</code>. After <code>AccountExpired</code>, <code>TrafficUsedUp</code> or <code>WrongLogin</code> the app goes on with the next account, and in the end without one.</p>
+<h2 id="api-keys">API keys</h2>
+<p>An API key is a form with one field. What the user typed stays stored, so there is nothing to <code>keep</code>, and <code>SignIn</code> only has to see whether the key works. <code>SignIn</code> and <code>CheckAccount</code> can then be the same function:</p>
+<pre><code>/// Signing in and checking are the same here: the key either works or not, and there is no session.
+fn account(call: bd.plugin.Call) -&gt; bd.plugin.Step {
+    if !call.has("key") { return wrong_key() }
+    let .Answered { answer } = call.event else {
+        let headers: Vec&lt;bd.plugin.Field&gt; = [bd.plugin.secret("X-Api-Key", "key")]
+        return .Ask { request: bd.plugin.Request { url: "$API/me", headers }, then: "me" }
+    }
+    if answer.status == 401 { return wrong_key() }</code></pre>
+<p><code>bd.plugin.secret</code> puts the key into a header here, and works the same in a query or a body. If the site refuses the key, end with <code>WrongLogin</code>, also in a download. <code>SessionEnded</code> is for secrets that a new sign-in replaces.</p>
+<h2 id="signing-in-with-a-code">Signing in with a code</h2>
+<p>Some services show the user a code to enter on their website. The manifest then has <code>sign_in: [.Code]</code>. Ask for the code, show it with <code>.ShowCode</code>, and ask every few seconds whether the user has entered it:</p>
+<pre><code>fn sign_in(call: bd.plugin.Call) -&gt; bd.plugin.Step {
+    match call.event {
+        .Start =&gt; {
+            // With a token, the session has ended. This service cannot renew one, so the user must sign in again.
+            if call.has("token") { return .Failed { reason: .WrongLogin { message: "Please sign in again." } } }
+            let keep: Vec&lt;bd.plugin.Keep&gt; = [bd.plugin.Keep { path: "device", secret: "device" }]
+            .Ask { request: bd.plugin.Request { url: "$API/code", body: .Form { fields: [] }, keep }, then: "code" }
+        }
+        .Waited =&gt; {
+            let body: bd.plugin.Body = .Form { fields: [bd.plugin.secret("device", "device")] }
+            let keep: Vec&lt;bd.plugin.Keep&gt; = [bd.plugin.Keep { path: "token", secret: "token" }]
+            .Ask { request: bd.plugin.Request { url: "$API/token", body, keep }, then: "token" }
+        }
+        .Answered { answer } =&gt; match call.then {
+            "code" =&gt; show_code(answer),
+            "token" =&gt; if answer.status == 200 {
+                ask_account()
+            } else if answer.status == 202 {
+                // The user has not entered it yet.
+                .Wait { seconds: PAUSE, then: "shown" }
+            } else {
+                .Failed { reason: .WrongLogin { message: "The code was not entered in time." } }
+            },
+            _ =&gt; account(answer),
+        },
+        _ =&gt; missing("a step for this"),
+    }
+}
+
+fn show_code(answer: bd.plugin.Answer) -&gt; bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option&lt;Code&gt; = try std.json.decode&lt;Code&gt;(answer.body)
+    let .Some(shown) = decoded else { return missing("the code") }
+    .ShowCode { page: shown.page, code: shown.code, seconds: PAUSE, then: "shown" }
+}</code></pre>
+<p>Return <code>.ShowCode</code> once only. The code stays on the screen until the run ends, and to look again you use <code>.Wait</code>. The page must be <code>https</code> on a host of your manifest. If the service gives a token for renewing a session, keep it, and use it when <code>SignIn</code> starts with it.</p>
+<h2 id="folders-and-link-lists">Folders and link lists</h2>
+<p>If a link is a folder, end with <code>.Links</code>. The app puts the files in the link grabber, where the user chooses:</p>
+<pre><code>let links: Vec&lt;bd.plugin.FoundLink&gt; = []
+// Each part after the first starts with the address of one file.
+let parts = answer.body.split("&lt;a class=\"file\" href=\"")
+for part in parts[1..parts.len()] {
+    let link: Option&lt;std.url.Url&gt; = try std.url.resolve(answer.url, part.split("\"")[0])
+    if link is .Some(found) { links.push(bd.plugin.FoundLink { url: found.text.clone() }) }
+}
+if links.is_empty() { return missing("the files of the folder") }
+.Links { links }</code></pre>
+<p>Each link is then treated like any other, so it may go to your plugin again. Give links to the files' pages, and not addresses that work only for a short time. The folder itself may not be among them. The app refuses a list of more than 500 links as a whole, so give it the first 500.</p>
+<h2 id="services-for-other-hosts">Services for other hosts</h2>
+<p>A service, such as a multi-host premium account, takes links of other hosts. Leave out <code>links</code> in the manifest, and say which hosts it can fetch from when the app asks:</p>
+<pre><code>fn list_hosts(call: bd.plugin.Call) -&gt; bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        return .Ask { request: bd.plugin.Request { url: "$API/hosts" }, then: "hosts" }
+    }
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let hosts: Option&lt;Vec&lt;str&gt;&gt; = try std.json.decode&lt;Vec&lt;str&gt;&gt;(answer.body)
+    let .Some(found) = hosts else { return missing("the list of hosts") }
+    .Hosts { hosts: found }
+}</code></pre>
+<p>If the service must fetch the file first, return <code>.NotReady</code>. The app shows the percentage and comes back:</p>
+<pre><code>fn job(answer: bd.plugin.Answer) -&gt; bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option&lt;Job&gt; = try std.json.decode&lt;Job&gt;(answer.body)
+    let .Some(job) = decoded else { return missing("the job") }
+    if job.url == "" { return .NotReady { percent: .Some(job.percent), seconds: 10, then: job.id } }
+    .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: job.url } } }
+}</code></pre>
+<h2 id="the-file">The file</h2>
+<p><code>.Ready</code> ends a download. Its request has no body, and may go to any host. If you know the name, the size or how many connections the site allows, say so:</p>
+<pre><code>.Ready {
+    file: bd.plugin.File {
+        request: bd.plugin.Request { url: found.url },
+        name: .Some(found.name),
+        size: .Some(found.size),
+        connections: .Some(4),
+    }
+}</code></pre>
+<p>Secrets and headers are allowed only if the file is on a host of your manifest. The app may ask for the same link again later, when the address has run out. So always get a new one.</p>
+<h2 id="errors">Errors</h2>
+<p>End with <code>.Failed</code> and the reason that fits best, because the app acts on it:</p>
+<table>
+<thead><tr><th scope="col">Reason</th><th scope="col">What the app does</th></tr></thead>
+<tbody>
+<tr><td><code>Gone</code></td><td>The link fails</td></tr>
+<tr><td><code>NeedAccount</code></td><td>Says that the file needs an account</td></tr>
+<tr><td><code>WrongLogin</code></td><td>The user has to sign in again</td></tr>
+<tr><td><code>SessionEnded</code></td><td>Signs in again once, and starts over</td></tr>
+<tr><td><code>AccountExpired</code>, <code>TrafficUsedUp</code></td><td>Tries the next account or service</td></tr>
+<tr><td><code>Limit</code></td><td>Waits with all downloads of this host for this user</td></tr>
+<tr><td><code>TooManyRequests</code></td><td>Sends nothing until the time is over</td></tr>
+<tr><td><code>NotSupported</code></td><td>Tries the next service</td></tr>
+<tr><td><code>TryLater</code></td><td>Tries again later</td></tr>
+<tr><td><code>CaptchaNotSupported</code></td><td>Says that the captcha cannot be shown</td></tr>
+<tr><td><code>OutOfDate</code></td><td>Says that the plugin is out of date, and logs what was missing</td></tr>
+<tr><td><code>Refused</code></td><td>Shows the site's message</td></tr>
+</tbody>
+</table>
+<p>It helps to have one function for all answers that are not as hoped:</p>
+<pre><code>/// What an answer other than 200 means for the app.
+fn problem(answer: bd.plugin.Answer) -&gt; bd.plugin.Reason {
+    match answer.status {
+        401 =&gt; .SessionEnded,
+        402 =&gt; .TrafficUsedUp { seconds: .None },
+        404 | 410 =&gt; .Gone,
+        429 =&gt; .TooManyRequests { seconds: retry_after(answer) },
+        _ =&gt; if answer.status &gt;= 500 {
+            .TryLater { message: "Locker has a problem (${answer.status})." }
+        } else {
+            .Refused { message: "Locker refused this (${answer.status})." }
+        },
+    }
+}
+
+fn retry_after(answer: bd.plugin.Answer) -&gt; Option&lt;u64&gt; {
+    let .Some(text) = answer.header("Retry-After") else { return .None }
+    let seconds: Option&lt;u64&gt; = try std.num.parse_u64(text)
+    seconds
+}</code></pre>
+<p>Use <code>OutOfDate</code> whenever a page does not have what you expect. Do not guess: a wrong file is worse than none. You are not told about a broken connection. The app handles it.</p>
+<h2 id="limits">Limits</h2>
+<table>
+<thead><tr><th scope="col">What</th><th scope="col">Limit</th></tr></thead>
+<tbody>
+<tr><td>Hosts</td><td>Requests go to the hosts in the manifest, and to the host of the user's link</td></tr>
+<tr><td>Names of hosts</td><td>Full names. No <code>*</code>, no <code>com</code>, no IP address, no name that many people share, such as <code>github.io</code></td></tr>
+<tr><td>Requests</td><td>50 for one link, with redirects and pictures; 400 when signing in</td></tr>
+<tr><td>Time for one step</td><td>5 seconds</td></tr>
+<tr><td>Memory</td><td>64 MB</td></tr>
+<tr><td>An answer</td><td>2 MB</td></tr>
+<tr><td>A step</td><td>256 KB, with its <code>then</code></td></tr>
+<tr><td>The plugin file</td><td>8 MB</td></tr>
+</tbody>
+</table>
+<p>A plugin that breaks a limit ends with <code>plugin error</code>, and only its own link fails. A plugin cannot open files, use the network, read the clock or start programs. A plugin file that imports any function is refused.</p>
+<p>A redirect to a host that is not in your manifest is not followed. You get the answer, with the address in its header <code>Location</code>. That is often the file.</p>
+<p>A redirect from <code>https</code> to <code>http</code> fails the link with <code>connection is not secure enough</code>. To look at such a redirect yourself, turn <code>follow</code> off in the request.</p>
+<h2 id="testing">Testing</h2>
+<p><code>bd.plugin.test_play</code> runs the plugin against written answers. The secrets and the answers of a sign-in go in like this, and <code>private</code> names what the plugin must never see:</p>
+<pre><code>test "signing in keeps the token, and the plugin does not see it" {
+    let script = bd.plugin.Script {
+        replies: [
+            bd.plugin.reply("POST https://api.locker.test/login", 200, "{\"session\":{\"token\":\"made-up-token\"}}"),
+            bd.plugin.reply("GET https://api.locker.test/account", 200, "{\"plan\":\"Pro\",\"paid_until\":1893456000,\"bytes_left\":5000}"),
+        ],
+        private: ["made-up-token"],
+    }
+    let played = run(signing_in(), script)?
+    assert played.sent[0].body == "{\"user\":\"ann\",\"password\":\"made-up-password\"}"
+    assert played.secret("token") == .Some("made-up-token")
+    let info = bd.plugin.AccountInfo { premium: true, kind: "Pro", until: .Some(1_893_456_000), traffic_left: .Some(5_000) }
+    assert played.outcome == .Account { account: info }
+}</code></pre>
+<p>The job has the secrets that the user typed:</p>
+<pre><code>fn known(name: str, value: str, hidden: bool) -&gt; bd.plugin.Secret {
+    bd.plugin.Secret { name: name.clone(), value: std.Redacted.new(value.clone()), hidden }
+}
+
+/// A download with an account that is signed in.
+fn with_account(url: str) -&gt; bd.plugin.Job {
+    bd.plugin.Job { task: .Download { url: url.clone() }, link: 1, account: "locker/1", secrets: [known("token", "made-up-token", true)] }
+}
+
+fn signing_in() -&gt; bd.plugin.Job {
+    let secrets: Vec&lt;bd.plugin.Secret&gt; = [known("user", "ann", false), known("password", "made-up-password", true)]
+    bd.plugin.Job { task: .SignIn, account: "locker/1", secrets }
+}</code></pre>
+<p>Write a test for each page that the site can show: the file, a file that is gone, a wrong answer, a limit, and a page that has changed. Use made-up names and tokens. A page that you saved while signed in can have your own data in it.</p>
+<p><code>bd.plugin.reply</code> makes an answer without headers. To test one with a header, such as <code>Retry-After</code>, write it out:</p>
+<pre><code>let response = bd.plugin.Response { status: 429, headers: [bd.plugin.Header { name: "Retry-After", value: "60" }] }</code></pre>
+<p><code>Played.shown</code> does not say whether a captcha was marked as <code>wrong</code>. To test that, call your own function and compare the step.</p>
+<h2 id="privacy">Privacy</h2>
+<ul>
+<li>Name only the hosts that the plugin needs. Users see them, and have to agree again if an update adds one.</li>
+<li>Do not ask for pages that the download does not need, and do not send more about the user than the site needs.</li>
+<li>Messages are shown to the user. Do not put a page's text into them without need.</li>
+</ul>
+<h2 id="publishing">Publishing</h2>
+<p>Users install one file, which you can offer on your own website or as a release of your repository. bDownloader has no list of plugins, and never fetches or updates one by itself.</p>
+<ol>
+<li>Set the version and your name in <code>file_manifest</code>, at the end of <code>lib.blood</code>.</li>
+<li>Run the tests, build the file, and check it with <code>bdownloader plugin check</code>.</li>
+<li>Publish the file with its SHA-256, so that users can compare it.</li>
+</ol>
+<p><strong>Keep the <code>id</code> the same for ever.</strong> A file with the same <code>id</code> is an update, and keeps the user's accounts. With another <code>id</code> it is another plugin.</p>
+<p>A plugin built with SDK 1.0 goes on working in later versions of the app. If yours needs something newer, users of an older app are told that it needs a newer bDownloader.</p>
+</main>
+</body>
+</html>

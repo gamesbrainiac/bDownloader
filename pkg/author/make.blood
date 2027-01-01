@@ -1,0 +1,70 @@
+namespace bd.author
+
+/// The longest name, as `bd.pluginstore` allows it for an id.
+const MAX_NAME: u64 = 40
+
+/// What a package cannot be called: words of Blood, and its own package.
+const TAKEN: [str; 23] = [
+    "std", "break", "const", "continue", "else", "enum", "false", "fn", "for", "if", "let", "loop",
+    "match", "move", "mut", "namespace", "priv", "return", "self", "struct", "test", "true", "while",
+]
+
+/// Makes the folder `here/name` with the template. Says why, if it does not.
+fn make(here: str, name: str, commit: str) -> Option<str> needs { std.sys.Fs } {
+    if bad_name(name) is .Some(why) { return .Some(why) }
+    if commit.len() != 40 { return .Some("This build of bDownloader does not know which version of the plugin SDK it has.") }
+    let folder = std.path.join(here, name)
+    // This fails if anything has the name already, so nothing of the author's is ever changed.
+    std.sys.Fs.create_dir_mode(folder, 493) catch {
+        std.sys.IoError { kind, .. } => return .Some(if kind is .Exists {
+            "There is already a folder or file called `$name`. Nothing was changed."
+        } else {
+            "The folder `$name` could not be made: $kind"
+        })
+    }
+    try {
+        for (file, text) in TEMPLATE { std.sys.write_text(std.path.join(folder, file), filled(text, name, commit))? }
+    } catch {
+        std.sys.IoError { kind, .. } => return .Some("The plugin could not be written into the folder `$name`: $kind")
+    }
+    .None
+}
+
+/// Why this cannot be the name of a plugin, or none. It becomes the name of a package, its id and a part of its hosts.
+fn bad_name(name: str) -> Option<str> {
+    let good = !name.is_empty() && name.len() <= MAX_NAME && name.byte(0) >= 'a' && name.byte(0) <= 'z' && !name.ends_with("_")
+    for b in std.bytes.of_str(name) { if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') { good = false } }
+    if !good { return .Some("A plugin's name has only small letters, digits and `_`. It starts with a letter, does not end with `_`, and has at most $MAX_NAME characters.") }
+    for taken in TAKEN { if name == taken { return .Some("`$name` has a meaning in Blood. Choose another name.") } }
+    .None
+}
+
+/// The template's text for a plugin of this name. Its own name is `videos`.
+fn filled(text: str, name: str, commit: str) -> str {
+    // A host has no `_`.
+    let host = "${name.replace("_", "-")}.test"
+    let words = name.replace("_", " ")
+    let title = "${std.text.ascii_upper_str(words[0..1].clone())}${words[1..words.len()].clone()}"
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let rest = text[at..text.len()]
+        let (from, to): (str, str) = if rest.starts_with("videos.test") {
+            ("videos.test", host.clone())
+        } else if rest.starts_with("videos") {
+            ("videos", name.clone())
+        } else if rest.starts_with("Videos") {
+            ("Videos", title.clone())
+        } else if rest.starts_with("SDK_COMMIT") {
+            ("SDK_COMMIT", commit.clone())
+        } else {
+            let next = at + 1
+            while !text.is_char_boundary(next) { next += 1 }
+            let one = text[at..next].clone()
+            (one.clone(), one)
+        }
+        out.push(to)
+        at += from.len()
+    }
+    out
+}

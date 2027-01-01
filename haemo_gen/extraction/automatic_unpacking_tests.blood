@@ -6,7 +6,8 @@ priv fn check_runtime() { haemo.interface_1() }
 
 // acceptance.steps.extraction.zip_finished needs bd.extract.SevenZip.
 // acceptance.steps.extraction.zip_finished needs std.sys.Fs.
-priv fn case_4() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.zip_finished needs std.tasks.Tasks.
+priv fn case_4() needs { bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 5: When `a.zip` is finished
     try { acceptance.steps.extraction.zip_finished(mut w)? } catch {
@@ -21,7 +22,7 @@ priv fn case_4() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFai
 
 @tag("extraction")
 test "Automatic unpacking > Single archive" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/extraction/automatic_unpacking.feature:4")) }
     }
 }
@@ -29,7 +30,8 @@ test "Automatic unpacking > Single archive" {
 // acceptance.steps.extraction.unpacked_once needs acceptance.steps.extraction.Runs.
 // acceptance.steps.extraction.film_in_parts needs bd.extract.SevenZip.
 // acceptance.steps.extraction.film_in_parts needs std.sys.Fs.
-priv fn case_8() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.film_in_parts needs std.tasks.Tasks.
+priv fn case_8() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 9: Given `film.part1.rar` to `film.part3.rar`
     try { acceptance.steps.extraction.film_in_parts(mut w)? } catch {
@@ -49,7 +51,7 @@ priv fn case_8() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, 
 
 @tag("extraction")
 test "Automatic unpacking > Archive in parts" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_8()? } catch { e => std.test.fail_msg(e.report("features/extraction/automatic_unpacking.feature:8")) }
     }
 }
@@ -57,7 +59,8 @@ test "Automatic unpacking > Archive in parts" {
 // acceptance.steps.extraction.nothing_unpacked_part_named needs acceptance.steps.extraction.Runs.
 // acceptance.steps.extraction.first_and_third_finished needs bd.extract.SevenZip.
 // acceptance.steps.extraction.part_failed needs std.sys.Fs.
-priv fn case_13() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.first_and_third_finished needs std.tasks.Tasks.
+priv fn case_13() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 14: Given an archive in three parts whose second part failed
     try { acceptance.steps.extraction.part_failed(mut w)? } catch {
@@ -77,14 +80,15 @@ priv fn case_13() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip,
 
 @tag("extraction")
 test "Automatic unpacking > A part is missing" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/extraction/automatic_unpacking.feature:13")) }
     }
 }
 
 // acceptance.steps.extraction.archive_was_unpacked needs bd.extract.SevenZip.
 // acceptance.steps.extraction.archive_was_unpacked needs std.sys.Fs.
-priv fn case_18() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.archive_was_unpacked needs std.tasks.Tasks.
+priv fn case_18() needs { bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 19: Given a new installation
     try { acceptance.steps.extraction.new_installation(mut w)? } catch {
@@ -103,14 +107,15 @@ priv fn case_18() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFa
 
 @tag("extraction")
 test "Automatic unpacking > Archives are kept" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_18()? } catch { e => std.test.fail_msg(e.report("features/extraction/automatic_unpacking.feature:18")) }
     }
 }
 
 // acceptance.steps.extraction.archive_damaged needs bd.extract.SevenZip.
 // acceptance.steps.extraction.archive_damaged needs std.sys.Fs.
-priv fn case_23() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.archive_damaged needs std.tasks.Tasks.
+priv fn case_23() needs { bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 24: When an archive is damaged
     try { acceptance.steps.extraction.archive_damaged(mut w)? } catch {
@@ -125,7 +130,7 @@ priv fn case_23() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFa
 
 @tag("extraction")
 test "Automatic unpacking > Damaged archive" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_23()? } catch { e => std.test.fail_msg(e.report("features/extraction/automatic_unpacking.feature:23")) }
     }
 }
@@ -133,7 +138,8 @@ test "Automatic unpacking > Damaged archive" {
 // acceptance.steps.extraction.without_seven_zip needs acceptance.steps.extraction.Runs.
 // acceptance.steps.extraction.without_seven_zip needs bd.extract.SevenZip.
 // acceptance.steps.extraction.rar_finished needs std.sys.Fs.
-priv fn case_27() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.rar_finished needs std.tasks.Tasks.
+priv fn case_27() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 28: Given a device without 7-Zip
     try { acceptance.steps.extraction.without_seven_zip(mut w)? } catch {
@@ -151,7 +157,7 @@ priv fn case_27() needs { acceptance.steps.extraction.Runs, bd.extract.SevenZip,
 
 @tag("extraction")
 test "Automatic unpacking > 7-Zip is missing" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_27()? } catch { e => std.test.fail_msg(e.report("features/extraction/automatic_unpacking.feature:27")) }
     }
 }

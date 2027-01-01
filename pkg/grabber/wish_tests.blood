@@ -43,6 +43,20 @@ test "nothing moves a package that waits for its folder, until the user agrees" 
     assert moved(mut g, false) == [(1, false, "/elsewhere")]
 }
 
+test "a package whose folder the user does not want goes to the download folder" {
+    let g = Grabber.new()
+    added(mut g, "https://files.test/a", .Start, .Some("/elsewhere"))
+    let id = g.packages()[0].id
+    let version = g.version()
+    g.use_download_folder(id)
+    assert g.asks_folder(id) is .None && g.version() > version
+    // Nothing is left to refuse, so nothing changes.
+    let refused = g.version()
+    g.use_download_folder(id)
+    assert g.version() == refused
+    assert moved(mut g, false) == [(1, false, "")]
+}
+
 test "a link that waits for a folder shares no package with one that does not" {
     let g = Grabber.new()
     added(mut g, "https://files.test/a", .Wait, .None)

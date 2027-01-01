@@ -6,7 +6,7 @@ priv fn check_runtime() { haemo.interface_1() }
 
 priv fn case_4() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 5: Given a package whose job file asks for `/archive/films`, outside the download folder
+    // 5: Given a package from a job file that asks for the folder `/archive/films`, while the download folder is `/downloads`
     try { acceptance.steps.desktop_app.package_asks_for_folder(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/careful_questions.feature:5", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/desktop_app/careful_questions.feature:5", 0, "failed with bd.grabber.Unreadable or bd.window.NotShown")
@@ -19,8 +19,8 @@ priv fn case_4() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.window_asks_about_folder(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:7", 2, "$e")
     }
-    // 8: And the package has not started
-    try { acceptance.steps.desktop_app.package_has_not_started(mut w)? } catch {
+    // 8: And the package is still in the link grabber, and not in the download list
+    try { acceptance.steps.desktop_app.package_is_still_in_link_grabber(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:8", 3, "$e")
     }
 }
@@ -99,8 +99,8 @@ priv fn case_25() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.question_about_limit(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:26", 0, "$e")
     }
-    // 27: When the user presses `Unpack anyway`
-    try { acceptance.steps.desktop_app.user_unpacks_anyway(mut w)? } catch {
+    // 27: When the user chooses to unpack the archive anyway
+    try { acceptance.steps.desktop_app.user_chooses_to_unpack_anyway(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/careful_questions.feature:27", 1, "$e")
     }
     // 28: Then the app is asked to unpack that archive anyway

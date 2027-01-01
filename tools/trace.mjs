@@ -177,9 +177,10 @@ for (const path of walk(join(root, 'features')).filter((p) => p.endsWith('.featu
 
 // Only calls that start a line count. Skipped and todo tests do not, in either form: they check nothing.
 const NODE_TEST = /^[ \t]*(?:await\s+)?(?:test|it)(?:\.only)?\(\s*(['"`])\[([a-z0-9-]+)\]\s+((?:\\.|(?!\1)[^\\\n])*)\1/gm;
-// tools/website holds the browser tests, which scripts/website-test runs.
-const nodeTests = ['tests', 'website'].flatMap((name) => {
-  const dir = join(root, 'tools', name);
+// tools/website holds the browser tests, which scripts/website-test runs, and docker/tutorial a test that
+// scripts/side-test runs.
+const nodeTests = ['tools/tests', 'tools/website', 'docker/tutorial'].flatMap((name) => {
+  const dir = join(root, name);
   return list(dir).filter((file) => file.endsWith('.test.mjs')).map((file) => join(dir, file));
 });
 for (const path of nodeTests) {

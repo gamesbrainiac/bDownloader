@@ -1,0 +1,70 @@
+/// Our own curl package on Windows, where it waits inside curl. trial.ps1 builds it with the libcurl that it built before.
+///
+///     trialtransfer ROOTS FILE SILENT
+///
+/// ROOTS is a PEM file with trusted certificates, FILE an address to download, and SILENT the address of a server that
+/// takes connections and never answers.
+namespace trialtransfer
+
+fn answer(good: bool, question: str, detail: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("RESULT ${if good { "yes" } else { "no" }} $question: $detail\n") ?? ()
+}
+
+fn ms_since(from: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - from) / 1_000_000 }
+
+/// How the download of this address ended, such as `200, 1256 bytes`.
+fn ended(url: str) -> str needs { bd.engine.Transfer } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url)
+    let permit = gate.permit(.UserLink { link: 1, url: url.clone() }, url) catch { refused => return std.text.show(refused) }
+    try {
+        let (head, body) = bd.engine.Transfer.open(bd.engine.Transfer.Request.new(permit))?
+        defer bd.engine.Transfer.close(move body)
+        let n: u64 = 0
+        while bd.engine.Transfer.read(mut body, 65_536)? is .Some(part) { n += part.len() }
+        "${head.status}, $n bytes"
+    } catch {
+        e => if e == .Cancelled { "cancelled" } else { std.text.show(e) }
+    }
+}
+
+/// Starts `count` transfers that get no answer, and after a second a download of `url`, if there is one. Then it stops
+/// them all. How many of them ended as cancelled, how long stopping took, and how the download ended.
+fn crowd(silent: str, count: u64, url: Option<str>) -> (u64, u64, str)
+    needs { bd.engine.Transfer, std.sys.Clock, std.tasks.Tasks } {
+    let (stopped, from, other): (u64, u64, str) = (0, 0, "")
+    scope {
+        let jobs = Vec.new_linear<std.tasks.Task<str, std.tasks.NoError>>()
+        for _ in 0..count { jobs.push_linear(fork { ended(silent) }) }
+        std.sys.Clock.sleep(std.time.millis(1_000))
+        if url is .Some(u) { other = ended(u) }
+        from = std.sys.Clock.now()
+        std.tasks.CancelToken.cancel(std.tasks.scope_token())
+        Vec.drain_with(move jobs) { move job => if std.tasks.Task.join_ok(move job) == "cancelled" { stopped += 1 } }
+    }
+    (stopped, ms_since(from), other)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bd.curl.Sys } {
+        let args = std.os.args()
+        let (url, silent) = (args[1].clone(), args[2].clone())
+        provide { bd.curl.Live(.{ roots: std.sys.Fs.read(args[0])? }) } {
+            let from = std.sys.Clock.now()
+            let one = ended(url)
+            answer(one.starts_with("200, "), "our curl package downloads a file", "$one, ${ms_since(from)} ms")
+            let (stopped, ms, _) = crowd(silent, 1, .None)
+            answer(stopped == 1 && ms < 250, "a transfer that waits can be stopped", "after $ms ms")
+            // Each waiting transfer holds a thread, so this is more than a small computer has processors.
+            let from = std.sys.Clock.now()
+            let (stopped, ms, other) = crowd(silent, 32, .Some(url.clone()))
+            answer(other.starts_with("200, "), "a file downloads while 32 others wait", "$other, ${ms_since(from) - ms - 1_000} ms")
+            answer(stopped == 32 && ms < 1_000, "32 transfers that wait can be stopped", "$stopped of them after $ms ms")
+        }
+        provide { bd.curl.Live(.{ roots: [] }) } {
+            let none = ended(url)
+            answer(none.contains("Certificate") || none.contains("Tls"), "without trusted certificates nothing is trusted", none)
+        }
+    }
+    0
+}

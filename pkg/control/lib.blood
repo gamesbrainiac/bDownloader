@@ -1,0 +1,190 @@
+/// What the app does with what the user asks for, and what its window shows. It joins the runner, the intake,
+/// the plugins with their accounts, unpacking and the settings, and has no access to the host of its own:
+///
+///     let start = bd.control.load(places, system)?
+///     // in a task of its own, next to the window, and in the layers that apps/bdownloader/engine.blood lists:
+///     let leaving = bd.control.run(start, proxy, inbox, outside, snapshots, replies)?
+///     // for each request of the window, and when it has closed:
+///     inbox.send(.Asked { request })
+///     inbox.send(.End)
+///
+/// One task holds the state and never waits for a server: what does is in tasks of its own, which send an
+/// [[Event]] when they are done.
+namespace bd.control
+
+/// Where the app keeps its data, and what it uses if the user chose nothing. All are full paths.
+pub struct Places {
+    /// The app's own folder, whose name is `bdownloader`.
+    pub state: str
+    pub downloads: str
+    pub watch: str
+    /// The user's home folder.
+    pub home: str
+}
+
+/// What belongs to this build and this system.
+pub struct System {
+    /// Where credentials are kept.
+    pub vault: bd.secrets.Place
+    /// The plugins of this version of the app, which the `Steps` around [[run]] can run.
+    pub built_in: Vec<bd.plugin.Manifest>
+    /// The program that runs plugins which the user added, see `bd.worker.serve_file`.
+    pub file_worker: bd.worker.WorkerCommand
+    /// The version of the app, such as `1.2.3`.
+    pub version: str
+}
+
+/// What can happen while the app runs.
+pub enum Event {
+    /// From the window.
+    Asked { request: bd.window.Request }
+    /// The app ends: [[run]] stops the transfers, saves and returns.
+    End
+    /// The user wants to see this folder. It is opened only if the app saves something there.
+    OpenFolder { path: str }
+    /// Another start of the app handed this link over.
+    Handed { link: str }
+    /// The clipboard has this text now. Its links are taken only if the user turned that on.
+    Copied { text: str }
+    /// For this package: the command line wants something, see [[ByControl]].
+    Line { number: u64, command: bd.cli.Command }
+    /// For this package: a server answered about a link in the grabber.
+    Checked { found: bd.grabber.Checked }
+    /// For this package: what a web page did through Click'n'Load.
+    Page { event: bd.grabber.CnlEvent }
+    /// For this package: the user has to be told this.
+    Told { words: str }
+    /// For this package: a check for a newer version has ended.
+    CheckedForUpdate { found: bd.update.Found, by_hand: bool }
+    /// For this package: a part of what the window shows has changed.
+    Changed { part: Part }
+    /// For this package: a plugin found several files behind the link `from`.
+    FoundLinks { from: str, links: Vec<bd.plugin.FoundLink> }
+    /// For this package: no known password opens this archive.
+    NeedsPassword { package: bd.model.PackageId, name: str, archive: str }
+    /// For this package: an archive reached a limit. It was unpacked with `limits`, and `go_on` has this one lifted.
+    OverLimit {
+        package: bd.model.PackageId
+        name: str
+        archive: str
+        limit: bd.extract.Limit
+        limits: bd.extract.Limits
+        written: u64
+        go_on: bd.extract.Limits
+    }
+    /// For this package: what a folder of JDownloader has, or why it cannot be read.
+    ReadJDownloader { folder: str, found: Option<bd.importer.Found>, wrong: str }
+}
+
+/// What [[run]] asks of the window.
+pub enum Outside {
+    /// Show this folder, which the app uses. It is a full path.
+    OpenFolder { path: str }
+    /// Say this for a moment.
+    Say { text: str }
+}
+
+/// A part of the window.
+@derive(Copy, Eq)
+pub enum Part {
+    Downloads
+    Accounts
+    Plugins
+    Settings
+    Questions
+}
+
+/// Where the snapshots go.
+pub shareable service Screen {
+    /// There is a new snapshot in the channel. It only wakes the window and never waits.
+    fn wake()
+}
+
+/// What [[load]] read, before anything runs.
+pub struct Start {
+    priv places: Places
+    priv system: System
+    priv settings: bd.model.Settings
+    priv gate: bd.consent.Gate
+    priv list: bd.store.List
+    priv accounts: bd.accounts.List
+    priv plugins: bd.pluginstore.Loaded
+    /// A folder of JDownloader that was found here.
+    priv suggested: str
+    priv checks: Checks
+    /// What the user has to be told, such as of a damaged file.
+    priv notices: Vec<str>
+}
+
+/// Reads what was saved. Nothing else may use the folder, see `bd.store.start`. A deletion of all data that was
+/// interrupted ends first.
+pub fn load(places: Places, system: System) -> Start needs { std.sys.Fs, bd.secrets.SystemStore }
+    fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
+    let notices: Vec<str> = []
+    if bd.erase.unfinished(erase_folders(places), system.vault) is .Some(outcome) {
+        match outcome {
+            .Done => std.sys.Fs.make_dir_all(places.state)?,
+            .Failed { why } => notices.push("Your data was to be deleted. $why"),
+        }
+    }
+    if new_crash(places.state) is .Some(path) {
+        notices.push("bDownloader ended unexpectedly the last time. What it knows about that is in $path, and is sent to nobody.")
+    }
+    let settings = bd.store.load_settings(places.state)?
+    for n in settings.notices { notices.push("Settings: ${n.words()}") }
+    let consents = bd.store.load_consents(places.state)?
+    for n in consents.notices { notices.push("Privacy choices: ${n.words()}") }
+    let gate = bd.consent.Gate.new()
+    gate.declare(bd.update.consent())
+    if consents.saved is .Some(saved) {
+        // Without its record every consent is off, which is the safe side.
+        gate.restore(saved) catch { std.json.Bad { .. } => notices.push("Privacy choices: they could not be read, so all are off.") }
+    }
+    let (saved_accounts, about_accounts) = bd.store.load_file<str>(places.state, ACCOUNTS)?
+    for n in about_accounts { notices.push("Accounts: ${n.words()}") }
+    let accounts = bd.accounts.List.new()
+    if saved_accounts is .Some(text) {
+        accounts = bd.accounts.List.restore(text) catch {
+            std.json.Bad { .. } => {
+                notices.push("The list of your accounts could not be read, so add them again.")
+                bd.accounts.List.new()
+            }
+        }
+    }
+    let plugins = bd.pluginstore.load(places.state, system.built_in)?
+    admit(accounts, plugins.plugins, mut gate, system.built_in)
+    for n in bd.secrets.open(system.vault, credentials(places))?.notices { notices.push("Credentials: ${n.words()}") }
+    let loaded = bd.runner.read(places.state)?
+    for n in loaded.notices { notices.push("Downloads: ${n.words()}") }
+    let (checks, _) = bd.store.load_file<Checks>(places.state, UPDATES)?
+    // A folder that cannot be read is none to suggest.
+    let found: Option<str> = try { bd.importer.suggest(places.home)? } catch { std.sys.IoError { .. } => .None }
+    Start {
+        places: places.clone(), system: system.clone(), settings: settings.settings, gate, list: loaded.list,
+        accounts, plugins, suggested: found ?? "",
+        checks: checks ?? Checks {}, notices,
+    }
+}
+
+/// The app's data folder.
+pub fn Start.folder(start: Start) -> str { start.places.state.clone() }
+
+/// See [[credentials]].
+pub fn Start.credentials(start: Start) -> str { credentials(start.places) }
+
+/// For the layer of `bd.runner.Runner`: what was saved.
+pub fn Start.saved(start: Start) -> (str, bd.model.Settings, bd.consent.Gate, bd.store.List) {
+    (start.places.state.clone(), start.settings.clone(), start.gate.clone(), start.list.clone())
+}
+
+/// For the layers of `bd.pluginstore` and [[Ways]]. Release it after them.
+pub fn Start.plugins(start: Start) -> std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>> {
+    std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(start.plugins.plugins.clone())
+}
+
+fn erase_folders(places: Places) -> bd.erase.Folders {
+    bd.erase.Folders { data: places.state.clone(), credentials: credentials(places), home: places.home.clone() }
+}
+
+/// The folder for credentials, where the system has no store of its own.
+pub fn credentials(places: Places) -> str { std.path.join(places.state, "credentials") }

@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Runs in the container of docker/tutorial/run as the reader of docs/plugins/tutorial.md: first the commands of the page,
+# then the app with the finished plugin.
+set -euo pipefail
+failed=0
+ok() { echo "ok    $1"; }
+bad() { echo "FAIL  $1" >&2; failed=1; import -window root "/out/failed-$(date +%s).png" 2>/dev/null || :; }
+check() { what=$1; shift; if "$@"; then ok "$what"; else bad "$what"; fi; }
+within() { # within SECONDS COMMAND...: whether it works in this time
+    n=$(($1 * 5)); shift
+    while [ "$n" -gt 0 ]; do "$@" && return 0; n=$((n - 1)); sleep 0.2; done
+    return 1
+}
+say() { echo "----- $1"; }
+
+# What the page says to do with the files: keep the first lines up to the namespace, `between` and the exports, and
+# replace the rest with the page's code. In the tests, all after the namespace is replaced.
+change() {
+    awk -v code=/page/lib.blood '
+        part == 0 { print }
+        /^namespace / { part = 1; while ((getline line < code) > 0) print line; print "" }
+        part == 1 && /^\/\/\// { kept = kept $0 "\n"; next }
+        part == 1 && /^fn between/ { printf "%s", kept; part = 2 }
+        part == 2 { print }
+        { kept = "" }' lib.blood >lib.new
+    awk -v code=/page/lib_tests.blood '{ print } /^namespace / { while ((getline line < code) > 0) print line; exit }' lib_tests.blood >lib_tests.new
+    mv lib.new lib.blood
+    mv lib_tests.new lib_tests.blood
+}
+
+mkdir -p "$HOME/plugins"
+cd "$HOME/plugins"
+# shellcheck source=/dev/null
+. /page/tutorial.sh
+ok "every command of the tutorial works, in order"
+plugin=$PWD/fakehost.wasm
+check "  and leaves the plugin" test -s "$plugin"
+
+# The mistake of which the page shows the result: the test has the next page of another file.
+cp -r . /tmp/mistake
+(
+    cd /tmp/mistake
+    sed -i '0,/GET $LINK\/free/s|GET $LINK/free|GET https://fakehost.test/f/2/free|' lib_tests.blood
+    ! blood test >/tmp/mistake.txt 2>&1
+) || bad "a test that expects another request fails"
+shown=1
+while IFS= read -r line; do grep -qF "$line" /tmp/mistake.txt || { echo "not shown: $line" >&2; shown=0; }; done </page/failure.txt
+check "a failed test shows what the page says" test "$shown" = 1
+
+export DISPLAY=:7 XDG_RUNTIME_DIR=/tmp/run
+mkdir -m 700 $XDG_RUNTIME_DIR
+Xvfb :7 -screen 0 1100x800x24 >/tmp/xvfb.log 2>&1 &
+for _ in $(seq 300); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
+bdownloader >/tmp/app.log 2>&1 &
+app=$!
+win=$(timeout 30 xdotool search --sync --onlyvisible --name '^bDownloader$' | head -1)
+[ -n "$win" ] || { cat /tmp/app.log >&2; echo "FAIL  no window" >&2; exit 1; }
+filled() { import -window "$win" /tmp/now.png; [ "$(identify -format %k /tmp/now.png)" -ge 20 ]; }
+within 10 filled || bad "the window is drawn"
+# The places are of a window of 900 x 600, the size in which it opens.
+click() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep 0.5; }
+picture() { import -window "$win" "/out/$1.png"; }
+data=$HOME/.local/share/bdownloader
+picture start
+click 129 546 # Do not allow web pages
+click 340 22  # Plugins
+click 60 67   # Add a plugin
+xdotool type --delay 20 "$plugin"
+xdotool key Return
+sleep 3
+picture details
+check "nothing is saved before the user agrees" test ! -e "$data/plugins.json"
+click 580 412 # Agree and add
+check "the app takes the finished plugin" within 20 grep -qs 'fakehost.test' "$data/plugins.json"
+sleep 1
+picture added
+xdotool key Escape
+link=https://fakehost.test/f/1
+printf '%s' "$link" | xclip -selection clipboard
+click 160 22  # Link grabber
+click 450 400
+xdotool key ctrl+v
+sleep 2
+picture link
+click 140 67  # Start all
+log() { curl -fsS https://fakehost.test/log; }
+asked() { log | grep -q "$1"; }
+check "the plugin asks for the page of a link" within 20 asked '/f/1/free'
+sleep 1
+click 55 22
+picture waiting
+check "  waits, and then asks for the captcha" within 50 asked '/captcha/'
+sleep 2
+picture captcha
+number=$(log | grep -o '/captcha/[0-9]*' | tail -1)
+click 478 476
+xdotool type --delay 20 "$(curl -fsS "https://fakehost.test$number/answer" | sed -n "s/^text=//p")"
+xdotool key Return
+file=$HOME/Downloads/file-1.bin
+same() { [ -f "$file" ] && [ "$(sha256sum <"$file" | cut -d' ' -f1)" = "$(curl -fsS https://fakehost.test/sha256/100000/file-1.bin)" ]; }
+check "after the right answer the file is downloaded, and is identical" within 30 same
+sleep 1
+picture end
+kill "$app" 2>/dev/null || :
+exit $failed

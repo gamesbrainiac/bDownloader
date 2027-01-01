@@ -1,0 +1,198 @@
+/// What the tasks that use plugins and accounts share, and what the window shows of them.
+namespace bd.control
+
+/// The accounts with what belongs to them. It stays locked while a service is asked, which can take minutes, so the
+/// task that holds the app's state never waits for it.
+struct People {
+    list: bd.accounts.List
+    vault: bd.secrets.Vault
+    /// The cookies of each account.
+    jars: Map<str, bd.plugin.Cookies>
+    services: bd.pluginhost.Services
+}
+
+/// The file that a plugin found for a download, with what it takes to request it.
+struct Found {
+    file: bd.plugin.Download
+    session: bd.pluginhost.Session
+    cookies: bd.plugin.Cookies
+    found_ms: u64
+}
+
+/// A plugin that waits for the user's answer to a captcha.
+struct Asked {
+    session: bd.pluginhost.Session
+    manifest: bd.plugin.Manifest
+    account: str
+    cookies: bd.plugin.Cookies
+    picture: Option<bd.window.Picture>
+}
+
+/// An account that is being added.
+struct AddingAccount {
+    attempt: u64
+    step: bd.window.accounts.AddStep
+    /// The user gave up. The task that signs in sees it within a second, and saves nothing.
+    stopped: bool = false
+}
+
+/// A plugin's file that is being added. Each belongs to one attempt of the user, so an answer to an earlier one
+/// changes nothing.
+struct AddingPlugin {
+    attempt: u64
+    step: PluginStep
+}
+
+enum PluginStep {
+    Reading
+    Chosen { chosen: bd.pluginstore.Chosen, failed: str }
+    /// The user has agreed. A second time, or giving up now, comes too late.
+    Installing { chosen: bd.pluginstore.Chosen }
+    Over { step: bd.window.plugins.AddStep }
+}
+
+/// What is never locked for longer than it takes to look at it.
+struct Board {
+    /// The accounts as they were after the last change.
+    accounts: bd.accounts.List
+    checking: Set<str>
+    last: Map<str, Result<bd.accounts.Verdict, bd.accounts.Error>>
+    adding_account: Option<AddingAccount> = .None
+    adding_plugin: Option<AddingPlugin> = .None
+    plugin_notices: Vec<bd.pluginstore.Notice>
+    /// The last change to the plugins that was not made.
+    plugin_failed: Option<str> = .None
+    captchas: bd.accounts.Captchas
+    /// By the download's number, as in all maps below.
+    asked: Map<u64, Asked>
+    holds: bd.pluginhost.Holds
+    /// What a download waits for before its transfer.
+    notes: Map<u64, str>
+    /// The files that transfers use.
+    files: Map<u64, Found>
+    /// Found after a captcha, for the next transfer of the download.
+    ready: Map<u64, Found>
+    proxy_password_stored: bool
+    /// Where downloads go if the settings name no folder.
+    folder: str
+    settings: bd.model.SettingValues
+}
+
+/// What the tasks of this package share. All its functions are for this package.
+pub shareable service Ways {
+    fn held() -> Held
+    /// Sends an event to the task that holds the state.
+    fn tell(event: Event)
+    /// The folder with the app's data.
+    fn folder() -> str
+    /// The plugins of this version of the app.
+    fn built_in() -> Vec<bd.plugin.Manifest>
+    /// The app's own version.
+    fn version() -> str
+}
+
+pub linear struct Held {
+    priv people: std.sync.Shared<std.sync.Mutex<People>>
+    priv board: std.sync.Shared<std.sync.Mutex<Board>>
+    priv plugins: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>
+    /// How many tasks wait for `people`.
+    priv waiting: std.sync.Shared<std.sync.Mutex<u64>>
+}
+
+fn Held.release(move held: Held) {
+    let Held { people, board, plugins, waiting } = move held
+    std.sync.Shared.release_mutex(move people)
+    std.sync.Shared.release_mutex(move board)
+    std.sync.Shared.release_mutex(move plugins)
+    std.sync.Shared.release_mutex(move waiting)
+}
+
+pub layer Ways.Live(start: Start, move vault: bd.secrets.Vault, plugins: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>, inbox: std.sync.Channel<Event>): Ways {
+    let people_held: std.sync.Shared<std.sync.Mutex<People>> = hold_people(start, move vault)
+    let board_held: std.sync.Shared<std.sync.Mutex<Board>> = hold_board(start)
+    let waiting: std.sync.Shared<std.sync.Mutex<u64>> = nobody()
+
+    fn held() -> Held {
+        Held { people: people_held.share(), board: board_held.share(), plugins: plugins.share(), waiting: waiting.share() }
+    }
+
+    fn tell(event: Event) { let _ = inbox.send(event.clone()) }
+
+    fn folder() -> str { start.places.state.clone() }
+
+    fn built_in() -> Vec<bd.plugin.Manifest> { start.system.built_in.clone() }
+
+    fn version() -> str { start.system.version.clone() }
+}
+
+/// Opens the credentials, for the layer of [[Ways]].
+pub fn open_vault(start: Start) -> bd.secrets.Vault needs { std.sys.Fs } fails { bd.secrets.Error } {
+    bd.secrets.open(start.system.vault, credentials(start.places))?.vault
+}
+
+fn nobody() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+
+fn hold_people(start: Start, move vault: bd.secrets.Vault) -> std.sync.Shared<std.sync.Mutex<People>> {
+    std.sync.Shared.new_mutex<People>(People { list: start.accounts.clone(), vault, jars: Map.new(), services: bd.pluginhost.Services.new() })
+}
+
+fn hold_board(start: Start) -> std.sync.Shared<std.sync.Mutex<Board>> {
+    std.sync.Shared.new_mutex<Board>(Board {
+        accounts: start.accounts.clone(), checking: Set.new(), last: Map.new(), plugin_notices: start.plugins.notices.clone(),
+        captchas: bd.accounts.Captchas.new(), asked: Map.new(), holds: bd.pluginhost.Holds.new(), notes: Map.new(),
+        files: Map.new(), ready: Map.new(), proxy_password_stored: false, settings: start.settings.values(),
+        folder: in_use(start.places, start.settings.values()).downloads,
+    })
+}
+
+/// The plugins that are run now: those of the app, and then the installed ones.
+fn manifests() -> Vec<bd.plugin.Manifest> needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let all = Ways.built_in()
+    let used: Vec<bd.plugin.Manifest> = std.sync.Shared.with_mutex(held.plugins) { mut p => p.used() }
+    for manifest in used { all.push(manifest.clone()) }
+    all
+}
+
+fn manifest_of(id: str) -> Option<bd.plugin.Manifest> needs { Ways } {
+    for manifest in manifests() { if manifest.id == id { return .Some(manifest.clone()) } }
+    .None
+}
+
+const ACCOUNTS: str = "accounts"
+/// What the proxy's password is called in the vault.
+const PROXY_SECRET: str = "proxy"
+
+/// Saves the accounts and shows them, after each change. The secrets are in the vault.
+fn publish(list: bd.accounts.List, board: std.sync.Shared<std.sync.Mutex<Board>>) needs { Ways, std.sys.Fs } {
+    let same: bool = std.sync.Shared.with_mutex(board) { mut b =>
+        let same = b.accounts.saved() == list.saved()
+        b.accounts = list.clone()
+        same
+    }
+    if !same { save_accounts(list) }
+    Ways.tell(.Changed { part: .Accounts })
+}
+
+fn save_accounts(list: bd.accounts.List) needs { Ways, std.sys.Fs } {
+    let why: Option<str> = try {
+        bd.store.save_file<str>(Ways.folder(), ACCOUNTS, list.saved())?
+        .None
+    } catch {
+        std.sys.IoError { .. } => .Some("The accounts could not be saved."),
+        bd.store.Newer { file, needs_version } => .Some((bd.store.Newer { file, needs_version }).words()),
+    }
+    if why is .Some(words) { Ways.tell(.Told { words: words.clone() }) }
+}
+
+/// Tells the gate which hosts plugins and accounts may use, after each change of either.
+fn admit(list: bd.accounts.List, plugins: bd.pluginstore.Plugins, mut gate: bd.consent.Gate, built_in: Vec<bd.plugin.Manifest>) {
+    for manifest in built_in {
+        gate.remove_plugin(manifest.id)
+        gate.add_plugin(manifest.id, manifest.hosts)
+        for account in list.accounts() { if account.service == manifest.id { gate.remove_account(account.id) } }
+    }
+    list.admit(mut gate, built_in)
+    plugins.admit(mut gate, list)
+}

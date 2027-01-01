@@ -147,7 +147,7 @@ test('pages.yml has only the rights it needs, one run at a time and a timeout', 
 
 for (const [name, runner, minutes, days] of [
   ['windows-trial.yml', 'windows-2025', 60, 5],
-  ['macos-trial.yml', 'macos-15', 60, 5],
+  ['macos-trial.yml', 'macos-15', 80, 5],
   ['benchmark.yml', 'ubuntu-24.04', 350, 14],
 ]) {
   test(`${name} runs only by hand, reads only, and has a limit`, () => {

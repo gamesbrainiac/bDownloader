@@ -16,5 +16,6 @@ pub fn load_plugins(folder: str) -> LoadedPlugins needs { std.sys.Fs } fails { s
 
 /// Writes the list of installed plugins. The list is `bd.pluginstore`'s own, and is not read here.
 pub fn save_plugins(folder: str, saved: str) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
-    write_state(folder, "plugins", saved.clone(), SAVE_STEPS)?
+    let known = Known.nothing()
+    write_state(folder, "plugins", saved.clone(), SAVE_STEPS, mut known)?
 }

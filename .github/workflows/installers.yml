@@ -1,7 +1,8 @@
 name: installers
 
 # Builds an installer for each platform and keeps them with the run. It publishes nothing: the
-# owner does. Until apps/bdownloader exists, only a run by hand with `standin` builds anything.
+# owner does. It packages the app; a run by hand with `standin` packages a small program instead,
+# marked as a test, to try the installers alone. Windows has no app yet, only the stand-in.
 on:
   push:
     tags:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       standin:
-        description: Package a stand-in program, marked as a test in the file names
+        description: Only try the installers, with a stand-in program that the file names mark as a test
         type: boolean
         default: false
 
@@ -40,7 +41,7 @@ jobs:
     name: Linux x86-64
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       BD_TEST: ${{ needs.plan.outputs.test }}
@@ -50,11 +51,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the stand-in program
-        run: packaging/standin/build.sh "$RUNNER_TEMP/standin"
+      - name: Build the app
+        if: env.BD_TEST != '1'
+        run: packaging/app/build "$RUNNER_TEMP/app"
 
       - name: Package it
-        run: packaging/linux.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
+        if: env.BD_TEST != '1'
+        run: BD_LICENSES="$RUNNER_TEMP/app/licenses" packaging/linux.sh "$RUNNER_TEMP/app/bdownloader" "$VERSION" dist
+
+      - name: Install it in empty containers, download a file and remove it
+        if: env.BD_TEST != '1'
+        run: packaging/test-app.sh dist "$RUNNER_TEMP/test"
+
+      - name: Build and package the stand-in
+        if: env.BD_TEST == '1'
+        run: |
+          packaging/standin/build.sh "$RUNNER_TEMP/standin"
+          packaging/linux.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
 
       - name: Install, start and remove the stand-in
         if: env.BD_TEST == '1'
@@ -72,7 +85,7 @@ jobs:
     name: Linux arm64
     needs: plan
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       BD_TEST: ${{ needs.plan.outputs.test }}
@@ -82,11 +95,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the stand-in program
-        run: packaging/standin/build.sh "$RUNNER_TEMP/standin"
+      - name: Build the app
+        if: env.BD_TEST != '1'
+        run: packaging/app/build "$RUNNER_TEMP/app"
 
       - name: Package it
-        run: packaging/linux.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
+        if: env.BD_TEST != '1'
+        run: BD_LICENSES="$RUNNER_TEMP/app/licenses" packaging/linux.sh "$RUNNER_TEMP/app/bdownloader" "$VERSION" dist
+
+      - name: Install it in empty containers, download a file and remove it
+        if: env.BD_TEST != '1'
+        run: packaging/test-app.sh dist "$RUNNER_TEMP/test"
+
+      - name: Build and package the stand-in
+        if: env.BD_TEST == '1'
+        run: |
+          packaging/standin/build.sh "$RUNNER_TEMP/standin"
+          packaging/linux.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
 
       - name: Install, start and remove the stand-in
         if: env.BD_TEST == '1'
@@ -104,7 +129,7 @@ jobs:
     name: macOS arm64
     needs: plan
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       BD_TEST: ${{ needs.plan.outputs.test }}
@@ -114,10 +139,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install Blood
+        if: env.BD_TEST != '1'
+        run: packaging/app/install-blood-macos "$RUNNER_TEMP/blood"
+
+      - name: Build the app
+        if: env.BD_TEST != '1'
+        run: packaging/app/build "$RUNNER_TEMP/app"
+
       - name: Build the stand-in program
+        if: env.BD_TEST == '1'
         run: |
-          mkdir -p "$RUNNER_TEMP/standin"
-          clang -O2 -o "$RUNNER_TEMP/standin/bdownloader" packaging/standin/plain.c
+          mkdir -p "$RUNNER_TEMP/app"
+          clang -O2 -o "$RUNNER_TEMP/app/bdownloader" packaging/standin/plain.c
 
       - name: Package it
         # Signing secrets reach this step only, and only when a tag was pushed.
@@ -128,10 +162,11 @@ jobs:
           MACOS_NOTARY_APPLE_ID: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_APPLE_ID || '' }}
           MACOS_NOTARY_TEAM_ID: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_TEAM_ID || '' }}
           MACOS_NOTARY_PASSWORD: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_PASSWORD || '' }}
-        run: packaging/macos.sh "$RUNNER_TEMP/standin/bdownloader" "$VERSION" dist
+        run: |
+          if [ "$BD_TEST" != 1 ]; then export BD_LICENSES="$RUNNER_TEMP/app/licenses"; fi
+          packaging/macos.sh "$RUNNER_TEMP/app/bdownloader" "$VERSION" dist
 
-      - name: Install, start and remove the stand-in
-        if: env.BD_TEST == '1'
+      - name: Install, start and remove it
         run: packaging/test-macos.sh dist
 
       - name: Keep the installers with this run
@@ -145,6 +180,8 @@ jobs:
   windows-x86_64:
     name: Windows x86-64 (experimental)
     needs: plan
+    # The app does not build for Windows yet (phase-7-release task 1.13).
+    if: needs.plan.outputs.test == '1'
     runs-on: windows-2025
     timeout-minutes: 45
     env:
@@ -167,7 +204,6 @@ jobs:
         run: packaging/windows.sh "$RUNNER_TEMP/standin/bdownloader.exe" "$VERSION" dist
 
       - name: Install, start and remove the stand-in
-        if: env.BD_TEST == '1'
         shell: bash
         run: packaging/test-windows.sh dist
 

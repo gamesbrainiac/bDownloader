@@ -1,0 +1,13 @@
+namespace bd.control
+
+test "both kinds of proxy get the user name and the password, and one without a user gets neither" {
+    for (kind, wanted) in [(bd.model.ProxyKind.Http, bd.engine.Transfer.ProxyKind.Http), (.Socks5, .Socks5)] {
+        let values = bd.model.Settings.new().values()
+        values.proxy = .Some(bd.model.Proxy { kind, host: "proxy.test", port: 1080, user: .Some("ann") })
+        let .Some(signed) = proxy_of(values, .Some(std.Redacted.new("proxy-pass"))) else { fail std.NotFound {} }
+        assert signed.kind == wanted && signed.host == "proxy.test" && signed.port == 1080
+        assert signed.login is .Some(login) && login.user == "ann" && login.password.expose() == "proxy-pass"
+        values.proxy = .Some(bd.model.Proxy { kind, host: "proxy.test", port: 1080, user: .None })
+        assert proxy_of(values, .Some(std.Redacted.new("proxy-pass"))) is .Some(open) && open.login.is_none()
+    }
+}

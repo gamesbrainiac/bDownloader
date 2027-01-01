@@ -8,7 +8,7 @@ const FIXTURES: str = "pkg/importer/fixtures"
 fn preview_of(folder: str) -> bd.importer.Preview needs { std.sys.Fs }
     fails { bd.importer.CloseFirst, bd.importer.NotJDownloader, std.sys.IoError } {
     let found = bd.importer.read_folder(folder)?
-    bd.importer.preview(found, [], bd.model.Settings.new(), bd.grabber.Grabber.new())
+    bd.importer.preview(found, [], bd.model.Settings.new(), bd.grabber.Grabber.new(), "/downloads")
 }
 
 test "the fixture folder is read as the document describes it" {

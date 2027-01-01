@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Opens the real app in a container and uses it against apps/fakehost: links, a plugin, an account, a kill, the command
+# line, archives, a plugin file, an import from JDownloader, the watch folder, the clipboard, links from web pages, a proxy,
+# closing, a crash and deleting all data. The build has the test plugins.
+#
+#   docker/app/run [PICTURES]     pictures of each view, and of failures, go to the folder PICTURES
+#
+# The app and the fake host share a network of their own without a way out. Its addresses are from a public range,
+# because a plugin may not reach private ones.
+#
+# Needs Docker and Blood on PATH. Proxy: HTTPS_PROXY, and a CA bundle in BUILD_CA_FILE or SSL_CERT_FILE.
+# FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
+# APP_WS        a folder that `docker/app/build WORK --test-plugins` has made, to use instead of building
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+name=bd-app-$$
+work=$(mktemp -d)
+clean() {
+    docker rm -f "$name-host" "$name-files" "$name-proxy" "$name-app" >/dev/null 2>&1 || :
+    docker network rm "$name" >/dev/null 2>&1 || :
+    rm -rf "$work"
+}
+trap clean EXIT
+if [ -n "${APP_WS:-}" ]; then built=$APP_WS; else "$here/build" "$work" --test-plugins; built=$work/ws; fi
+mkdir -p "$work/app" "$work/out"
+"$here/fixtures" "$work/app" >"$work/fixtures.log" 2>&1 || { cat "$work/fixtures.log" >&2; exit 2; }
+cp "$built/bdownloader" "$built/fakehost" "$here/inside" "$here/hands.sh" "$here/close-window" "$work/app/"
+{
+    docker build -q --target desktop -t bd-window-desktop "$root/docker/window"
+    # The image has no certificates, and the app does not start without.
+    docker run --rm bd-window-build cat /etc/ssl/certs/ca-certificates.crt >"$work/app/ca.crt" || :
+    [ -s "$work/app/ca.crt" ] || docker run --rm "${IMAGE:-bdownloader-dev}" cat /etc/ssl/certs/ca-certificates.crt >"$work/app/ca.crt"
+    cat "$work/app/tls/ca.pem" >>"$work/app/ca.crt"
+    chmod -R a+rX "$work"
+    "$root/docker/public-network" "$name"
+    docker run -d --init --name "$name-host" --network "$name" --network-alias fakehost.test --network-alias direct.test --user "$(id -u):$(id -g)" \
+        -v "$work/app:/app:ro" bd-window-desktop /app/fakehost
+    docker run -d --init --name "$name-files" --network "$name" --network-alias files.test \
+        --network-alias sample.test --network-alias cdn.test --network-alias api.github.com --user "$(id -u):$(id -g)" \
+        -v "$work/app/www:/www:ro" -v "$work/app/tls:/tls:ro" -v "$here/files.js:/files.js:ro" "${IMAGE:-bdownloader-dev}" node /files.js
+    docker run -d --init --name "$name-proxy" --network "$name" --network-alias proxy.test --user "$(id -u):$(id -g)" \
+        -v "$root/docker/fakehost/proxy.js:/proxy.js:ro" "${IMAGE:-bdownloader-dev}" node /proxy.js
+} >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; exit 2; }
+
+status=0
+timeout 900 docker run --rm --init --name "$name-app" --network "$name" -e PATH=/app/bin:/usr/local/bin:/usr/bin:/bin --user "$(id -u):$(id -g)" \
+    -v "$work/app/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro" -v "$work/app:/app:ro" -v "$work/out:/out" \
+    bd-window-desktop bash /app/inside || status=1
+if [ -n "${1:-}" ]; then mkdir -p "$1"; cp "$work"/out/* "$1/" 2>/dev/null || :; fi
+if [ "$status" = 0 ]; then echo "app test: passed"; else echo "app test: FAILED"; fi
+exit "$status"

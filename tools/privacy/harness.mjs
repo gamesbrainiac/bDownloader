@@ -31,13 +31,23 @@ export function parseLog(text) {
     });
 }
 
-/** What the program tried to send: the two logs without the canaries and the repeats. */
-export function evaluate({ dns, wire, recorderIp, canary }) {
-  const names = new Set([`start.${canary.name}`, `end.${canary.name}`]);
+/**
+ * What the program tried to send: the two logs without the canaries and the repeats. `links` are the { name, port } that
+ * the user asked for: looking up such a name and connecting to its port is what the program is for. It must have
+ * done both for each, or the run proves nothing.
+ */
+export function evaluate({ dns, wire, recorderIp, canary, links = [] }) {
+  const isLink = (e) => e.proto === 'tcp' && e.dst === recorderIp && links.some((l) => l.port === e.port);
+  for (const { name, port } of links) {
+    if (!dns.some((e) => e.name === name) || !wire.some((e) => isLink(e) && e.port === port)) {
+      throw new HarnessError(`the program never asked for the link to ${name} port ${port}`);
+    }
+  }
+  const names = new Set([`start.${canary.name}`, `end.${canary.name}`, ...links.map((l) => l.name)]);
   const attempts = [
     ...dns.filter((e) => !e.ready && !names.has(e.name)).map((e) => `DNS query ${e.name}`),
     ...wire
-      .filter((e) => !e.ready)
+      .filter((e) => !e.ready && !isLink(e))
       // The recorder logs these itself, with the name.
       .filter((e) => !(e.proto === 'udp' && e.dst === recorderIp && e.port === 53))
       .filter((e) => !(e.proto === 'udp' && e.dst === CANARY_IP && canary.ports.includes(e.port)))
@@ -54,7 +64,7 @@ function sawCanary({ dns, wire }, canary, index) {
   );
 }
 
-export function commands({ id, root, resolvConf, program }) {
+export function commands({ id, root, resolvConf, program, image = IMAGE, mounts = [] }) {
   const net = `${id}-net`;
   const names = { net, recorder: `${id}-recorder`, watch: `${id}-watch`, program: `${id}-program` };
   const caps = (...add) => ['--cap-drop', 'ALL', ...add.flatMap((c) => ['--cap-add', c])];
@@ -71,7 +81,7 @@ export function commands({ id, root, resolvConf, program }) {
       ...caps('NET_ADMIN', 'NET_RAW'), IMAGE, '/opt/privacy/watch', ip,
     ],
     canary: (name, port) => ['run', '--rm', ...shared, IMAGE, 'node', 'tools/privacy/standin.mjs', 'canary', name, `${port}`],
-    create: ['create', '--init', '--name', names.program, ...shared, IMAGE, ...program],
+    create: ['create', '--init', '--name', names.program, ...shared, ...mounts.flatMap((m) => ['-v', m]), image, ...program],
     cleanup: [
       ['rm', '-f', names.program, names.watch, names.recorder],
       ['network', 'rm', net],
@@ -90,16 +100,17 @@ async function waitFor(what, check, timeout = 10_000) {
 /**
  * Runs `program` and returns the list of what it tried to send (empty means it passes).
  * It must still be running after `seconds`, and is then stopped with SIGTERM. With `crash`, it must
- * first exit with an error and leave `crashFile`, and is then started again.
+ * first exit with an error and leave `crashFile`, and is then started again. With `done`, it is stopped once it has
+ * printed that, at most `seconds` after its start. `image` and `mounts` are for a program that is not in the checkout.
  * `docker(args)` resolves to { status, stdout, stderr }.
  */
-export async function runProgram({ docker, root, program, seconds = 5, crash = false, crashFile, id, timeout }) {
+export async function runProgram({ docker, root, program, seconds = 5, crash = false, crashFile, done, links, image, mounts, id, timeout }) {
   id ??= `bd-privacy-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   if (!program?.length) throw new HarnessError('no program given');
   if (crash && !crashFile) throw new HarnessError('a crash run needs the path of the local crash file');
   const dir = mkdtempSync(join(tmpdir(), 'bd-privacy-'));
   const resolvConf = join(dir, 'resolv.conf');
-  const c = commands({ id, root, resolvConf, program });
+  const c = commands({ id, root, resolvConf, program, image, mounts });
   const canary = { name: `${id}.canary.invalid`, ports: [40_001, 40_002] };
 
   const call = async (args) => {
@@ -121,9 +132,14 @@ export async function runProgram({ docker, root, program, seconds = 5, crash = f
   };
   const idle = async () => {
     await call(['start', c.names.program]);
-    await sleep(seconds * 1000);
+    if (done) {
+      const said = async () => !(await running()) || (await output()).includes(done);
+      await waitFor(`the program to print "${done}"`, said, seconds * 1000);
+    } else {
+      await sleep(seconds * 1000);
+    }
     if (!(await running())) {
-      throw new HarnessError(`the program did not stay running for ${seconds} s: ${await output()}`);
+      throw new HarnessError(`the program did not stay running${done ? '' : ` for ${seconds} s`}: ${await output()}`);
     }
     await call(['stop', '-t', '5', c.names.program]);
   };
@@ -150,7 +166,7 @@ export async function runProgram({ docker, root, program, seconds = 5, crash = f
     await idle();
     await probe(1);
     const { dns, wire } = await logs();
-    return evaluate({ dns, wire, recorderIp, canary });
+    return evaluate({ dns, wire, recorderIp, canary, links });
   } finally {
     for (const args of c.cleanup) await docker(args);
     rmSync(dir, { recursive: true, force: true });

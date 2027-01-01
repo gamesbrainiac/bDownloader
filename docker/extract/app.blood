@@ -18,7 +18,7 @@ fn save_finished(state: str, folder: str, names: Vec<str>) needs { std.sys.Fs } 
 }
 
 /// One start of the app. Prints what the user is told, and then whether each download counts as unpacked.
-fn start_app(state: str) needs { std.sys.Fs, std.sys.Stdio, bd.extract.SevenZip } fails { std.sys.IoError, bd.store.Newer } {
+fn start_app(state: str) needs { std.sys.Fs, std.sys.Stdio, bd.extract.SevenZip, std.tasks.Tasks } fails { std.sys.IoError, bd.store.Newer } {
     let list = bd.runner.read(state)?.list
     let settings = bd.model.Settings.new()
     let values = settings.values()

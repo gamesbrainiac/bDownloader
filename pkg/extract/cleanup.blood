@@ -95,7 +95,7 @@ pub fn recover(
     settings: bd.model.SettingValues,
     download_folder: str,
     record: |bd.model.UnpackStep| -> bool,
-) -> Cleaned needs { std.sys.Fs } {
+) -> Cleaned needs { std.sys.Fs, std.tasks.Tasks } {
     let waiting: Vec<str> = []
     for plan in unpacking {
         let settled = try {
@@ -105,7 +105,7 @@ pub fn recover(
                 record(if whole { .Unpacked(plan.clone()) } else { .NotMoved(plan.clone()) })
             } else {
                 // Somebody deleted it. If its drive is not there, nobody knows.
-                std.sys.Fs.exists(std.path.parent(plan.staging) ?? "/")? && record(.NotMoved(plan.clone()))
+                std.sys.Fs.exists(std.path.parent_in(std.path.host_flavor(), plan.staging) ?? "/")? && record(.NotMoved(plan.clone()))
             }
         } catch { std.sys.IoError { .. } => false }
         if !settled { waiting.push(plan.staging.clone()) }
@@ -131,7 +131,7 @@ fn staging_parents(
     for package in packages { folders.push(folder_of(package, download_folder)) }
     let parents: Vec<str> = []
     for folder in folders {
-        for place in [folder.clone(), std.path.parent(folder) ?? ""] {
+        for place in [folder.clone(), std.path.parent_in(std.path.host_flavor(), folder) ?? ""] {
             if place != "" && !parents.contains(place) { parents.push(place.clone()) }
         }
     }
@@ -140,10 +140,12 @@ fn staging_parents(
 
 /// Moves the files that are not in the user's folder yet. Nothing is replaced. False if another file has taken
 /// a name: then that archive is tried again, which tells the user.
-fn move_on(plan: bd.model.Unpacking) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+fn move_on(plan: bd.model.Unpacking) -> bool needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let root = "${plan.staging}/new"
     let found: Vec<Staged> = []
     staged(root, "", mut found)?
+    // A power cut can have taken a new folder that was still empty.
+    std.sys.Fs.make_dir_all(plan.into)?
     for item in found {
         let to = "${plan.into}/${item.path}"
         if kind_at(to)? is .Some(kind) {
@@ -154,6 +156,7 @@ fn move_on(plan: bd.model.Unpacking) -> bool needs { std.sys.Fs } fails { std.sy
         }
         if item.is_folder { std.sys.Fs.make_dir_all(to)? } else { put_new("$root/${item.path}", to)? }
     }
+    flush_moved(found, plan.staging, plan.into)?
     true
 }
 

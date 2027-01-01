@@ -1,0 +1,93 @@
+/// An archive that failed waits for the user. The app runs here with its saved list, as far as unpacking goes.
+/// Steps cannot share a running app, so each starts it again.
+namespace acceptance.steps.extraction
+
+const STATE: str = "/home/user/.state"
+
+/// Starts the app, which looks at every package once. If there is a new password, the user adds it then, and the
+/// app looks again. Remembers what the user was told at each look.
+fn start_app(mut w: World, new_password: Option<str>)
+    needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.runner.read(STATE)?.list
+    let settings = bd.model.Settings.new()
+    let unpacker = bd.extract.Unpacker.new()
+    w.reports = []
+    provide { bd.runner.Runner.Live(STATE, settings, bd.consent.Gate.new(), list) } {
+        look(mut w, mut unpacker)?
+        if new_password is .Some(password) {
+            w.settings.archive_passwords.push(password.clone())
+            for package in bd.runner.Runner.snapshot().packages {
+                unpacker.password_added(package, saved_downloads().view_of(), FOLDER)
+            }
+            look(mut w, mut unpacker)?
+        }
+    }
+}
+
+fn look(mut w: World, mut unpacker: bd.extract.Unpacker)
+    needs { bd.runner.Runner, std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
+    for package in bd.runner.Runner.snapshot().packages {
+        let settings = w.settings.clone()
+        let reports = unpacker.finished(package, package.passwords, saved_downloads().view_of(), settings, FOLDER, { _ => true }) { step =>
+            bd.runner.record_unpacking(step)
+        }?
+        for report in reports { w.reports.push(report.clone()) }
+    }
+}
+
+fn saved_downloads() -> Vec<bd.model.Download> needs { bd.runner.Runner } {
+    [row.download.clone() for row in bd.runner.Runner.snapshot().rows]
+}
+
+/// How often 7-Zip has run to unpack something, and not only to list it.
+fn extractions() -> u64 needs { Runs } { Runs.all().filter({ run => run.args[0] == "x" }).len() }
+
+/// The app has tried it, in an earlier run.
+///
+/// @given an archive that no known password fits
+pub fn archive_without_password(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks, Runs }
+    fails { std.sys.IoError, bd.store.Newer, bd.model.Refused, haemo.Mismatch } {
+    write_protected("$FOLDER/protected.7z")?
+    add_download(mut w, "protected.7z", FINISHED)?
+    let list = bd.store.List.new()
+    list.packages.push(.{ id: .{ n: 1 }, name: "package", folder: FOLDER, downloads: [.{ n: 1 }] })
+    list.downloads = w.downloads.clone()
+    bd.store.save(STATE, list)?
+    w.settings.archive_passwords = ["winter"]
+    start_app(mut w, .None)?
+    haemo.is_true("the app asked for its password", w.reports.len() == 1 && w.reports[0].happened == .Tried(.NeedsPassword))?
+    w.extractions = extractions()
+    haemo.is_true("7-Zip tried the known one", w.extractions > 0)?
+}
+
+/// @when the app is opened again
+pub fn app_is_opened_again(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
+    fails { std.sys.IoError, bd.store.Newer } {
+    start_app(mut w, .None)?
+}
+
+/// @then 7-Zip does not unpack the archive again
+pub fn not_tried_again(mut w: World) needs { Runs } fails { haemo.Mismatch } {
+    let before_the_app_was_opened_again = w.extractions
+    haemo.equal("times that 7-Zip was started to unpack", extractions(), before_the_app_was_opened_again)?
+}
+
+/// @then the user still sees that it needs a password
+pub fn still_sees_password(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("things that the user is told", w.reports.len(), 1)?
+    haemo.equal("the words", w.reports[0].words() ?? "nothing", "This archive needs a password that is not known yet.")?
+}
+
+/// @when the user adds its password
+pub fn user_adds_password(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
+    fails { std.sys.IoError, bd.store.Newer } {
+    start_app(mut w, .Some(PASSWORD))?
+}
+
+/// @then the archive is unpacked
+pub fn archive_is_unpacked(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, haemo.Mismatch } {
+    haemo.is_true("the last thing that the user is told",
+        w.reports[w.reports.len() - 1].happened == .Tried(.Unpacked { files: ["secret.txt"] }))?
+    let content = std.sys.Fs.read("$FOLDER/secret.txt")?
+    haemo.is_true("the file has its content", content == std.bytes.of_str("hidden words"))?
+}

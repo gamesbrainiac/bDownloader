@@ -23,17 +23,17 @@ test "Keyboard and readability > Keyboard only" {
 
 priv fn case_8() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 9: Given two packages with one link each
+    // 9: Given the packages `one` and `two` with one link each
     try { acceptance.steps.desktop_app.two_packages(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/keyboard.feature:9", 0, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/desktop_app/keyboard.feature:9", 0, "$e")
     }
-    // 10: When the user moves the first link to the other package with the keyboard alone
-    try { acceptance.steps.desktop_app.moves_link_by_keyboard(mut w)? } catch {
+    // 10: When the user moves the first link to the package `two` with the keys Tab, Down and Enter
+    try { acceptance.steps.desktop_app.moves_link_with_tab_down_and_enter(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/keyboard.feature:10", 1, "$e")
     }
-    // 11: Then both links are in the other package
-    try { acceptance.steps.desktop_app.both_links_in_other(mut w)? } catch {
+    // 11: Then only the package `two` is left, and it has both links
+    try { acceptance.steps.desktop_app.package_two_has_both_links(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/keyboard.feature:11", 2, "$e")
     }
 }

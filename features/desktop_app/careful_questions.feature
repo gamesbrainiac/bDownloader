@@ -2,10 +2,10 @@
 Feature: Questions before something is lost or saved elsewhere
 
   Scenario: Folder outside the download folder
-    Given a package whose job file asks for `/archive/films`, outside the download folder
+    Given a package from a job file that asks for the folder `/archive/films`, while the download folder is `/downloads`
     When the user starts the package
     Then the window shows `/archive/films` and asks whether to allow it
-    And the package has not started
+    And the package is still in the link grabber, and not in the download list
 
   Scenario: Allowing the folder
     Given the question whether a package may go to `/archive/films`
@@ -24,7 +24,7 @@ Feature: Questions before something is lost or saved elsewhere
 
   Scenario: Going on after the limit
     Given the question about an archive that stopped at a limit
-    When the user presses `Unpack anyway`
+    When the user chooses to unpack the archive anyway
     Then the app is asked to unpack that archive anyway
 
   Scenario: Pause that loses data

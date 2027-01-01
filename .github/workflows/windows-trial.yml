@@ -33,26 +33,38 @@ jobs:
 
       - name: Install Blood
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 5
         run: docs/findings/windows/trial.ps1 -Part install -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Try our own packages as the app uses them
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: docs/findings/windows/trial.ps1 -Part parts -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
 
       - name: Try the small programs
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 12
+        timeout-minutes: 8
         run: docs/findings/windows/trial.ps1 -Part programs -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
 
       - name: Open a window
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 9
+        timeout-minutes: 7
         run: docs/findings/windows/trial.ps1 -Part window -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
 
       - name: Build libcurl
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 11
+        timeout-minutes: 9
         run: docs/findings/windows/trial.ps1 -Part curl -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Build the app and use it
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 13
+        run: docs/findings/windows/trial.ps1 -Part app -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
 
       - name: Check and test each package
         if: ${{ !cancelled() }}

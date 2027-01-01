@@ -1,0 +1,189 @@
+/// bDownloader. This package only joins: bd.control decides, bd.window draws, and here they get the system's files,
+/// network, processes and screen.
+///
+///     bdownloader [LINK]
+///     bdownloader add|list|start|pause|status     see `bdownloader --help`
+///     bdownloader plugin new|check                for authors of plugins, see author.blood
+///
+/// The app also starts itself to run plugins, see engine.blood.
+///
+/// Exit, without a command: 0 it ran, or gave LINK to a running one; 1 its data could not be read; 2 no window could be opened.
+namespace bd.app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ends, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.windows.Sys, bd.windows.Seal.Dpapi, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
+        let args = std.os.args()
+        // First, so that a plugin's process never opens anything of the user's.
+        let mode = if args.is_empty() { "" } else { args[0].clone() }
+        if mode == PLUGIN_WORKER { return worked(try bd.worker.serve(bd.registry.plugins())) }
+        if mode == PLUGIN_FILE_WORKER { provide { bd.wasm.Engine } { return worked(try bd.worker.serve_file()) } }
+        if mode == CRASH_WATCH && args.len() == 2 {
+            bd.control.watch_for_crash(args[1], bd.store.APP_VERSION)
+            return 0
+        }
+        let places = match places() {
+            .Ok(places) => places,
+            .Err(why) => return stop(why),
+        }
+        let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return stop("it could not find out where its own program file is. Start it with its full path.") }
+        let asked = bd.cli.read(args)
+        let link: Option<str> = .None
+        if asked is .Window { open } {
+            link = open.clone()
+        } else {
+            provide { bd.windows.Pipe(places.state.clone()), StartApp(program) } {
+                provide { ToApp(places.state.clone()) } {
+                    let outcome = if asked is .Plugin { task, json } { author(program, task, json) } else { bd.cli.run(asked) }
+                    std.sys.Stdio.write_out(outcome.out) ?? ()
+                    std.sys.Stdio.write_err_bytes(outcome.err) ?? ()
+                    return outcome.code
+                }
+            }
+        }
+        let system = match system(program) {
+            .Ok(system) => system,
+            .Err(why) => return stop(why),
+        }
+        // Before there is another thread, so that all of them leave these signals to the window.
+        let signals = std.sys.Signals.open([.Term, .Int, .Hup]) catch { e => return stop("signals cannot be received: ${e.kind}") }
+        defer std.sys.Signals.close(move signals) ?? ()
+        make_private(places.state) catch { e => return stop("${places.state} cannot be made: ${e.kind}") }
+        let roots = trusted_pem() catch { e => return stop("the certificates of this system cannot be read: ${e.kind}") }
+        let first = bd.store.start(places.state, link) catch { e => return stop("${places.state} cannot be used: ${e.kind}") }
+        let .Some(running) = first else { return 0 }
+        start_crash_watch(program, places.state)
+        let start = load(places, system) catch {
+            bd.store.Newer { file, needs_version } => {
+                running.close()
+                return stop((bd.store.Newer { file, needs_version }).words())
+            }
+            std.sys.IoError { kind, .. } => {
+                running.close()
+                return stop("the data in ${places.state} could not be read: $kind")
+            }
+            error => {
+                running.close()
+                return stop(error.words())
+            }
+        }
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        provide { bd.curl.Live(.{ roots }) } {
+            provide { bd.engine.CurlTransfer.Over, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup } {
+                provide { http.Client.Reactor(bd.net.own_network_config()) } {
+                    provide { bd.net.OwnNetwork.Over } {
+                        provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(.{}) } {
+                            provide { bd.engine.Transfer.Routed } {
+                                provide { bd.control.ThroughProxy(proxy) } {
+                                    open_app(start, program, proxy, signals, move running, link)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn stop(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bdownloader: $why")
+    1
+}
+
+/// Runs the app next to its window. Returns when the window has closed and all has ended.
+fn open_app(
+    start: bd.control.Start,
+    program: str,
+    proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
+    signals: std.sys.SignalWatcher,
+    move running: bd.store.Running,
+    link: Option<str>,
+) -> u8 needs {
+    bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+    std.sys.Signals, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, bd.windows.Sys, bd.windows.Seal, ui.WindowHost, ui.WaylandHost,
+    ui.desktop.CredentialHost, ui.desktop.Host, bd.window.desktop.System,
+} {
+    // The lock on the data goes to the task that looks for links, and comes back at the end.
+    let lock: std.sync.Channel<bd.store.Running> = std.sync.Channel.new(1)
+    defer std.sync.Channel.close_drain(move lock) { move running => running.close() }
+    give(lock, move running)
+    let (ring, woken) = bell() catch { e => return stop("no sockets: ${e.kind}") }
+    defer hang_up(move ring, move woken)
+    let inbox: std.sync.Channel<bd.control.Event> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move inbox)
+    // Two, so that a window that is busy gets the last state soon, and no pile of old ones.
+    let snapshots: std.sync.Channel<bd.window.Snapshot> = std.sync.Channel.new(2)
+    defer std.sync.Channel.release(move snapshots)
+    let outside: std.sync.Channel<bd.control.Outside> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move outside)
+    if link is .Some(first) { let _ = inbox.send(.Handed { link: first.clone() }) }
+    let replies: std.sync.Channel<bd.control.LineReply> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move replies)
+    let stop: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move stop)
+    let shown = false
+    provide { Bell(ring) } {
+        scope {
+            let work = fork {
+                run_engine(start, program, proxy, inbox, outside, snapshots, replies) catch {
+                    bd.store.Newer { file, needs_version } =>
+                        std.sys.Stdio.eprintln("bdownloader: ${(bd.store.Newer { file, needs_version }).words()}"),
+                    std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("bdownloader: its data could not be used: $kind"),
+                    error => std.sys.Stdio.eprintln("bdownloader: ${error.words()}"),
+                }
+            }
+            let handed = fork { serve_others(lock, start.folder(), stop, inbox, replies) }
+            shown = show_window(woken, signals, inbox, outside, snapshots)
+            let _ = inbox.send(.End)
+            std.sync.Channel.close(stop)
+            work.join_ok()
+            handed.join_ok()
+        }
+    }
+    if shown { return 0 }
+    std.sys.Stdio.eprintln("bdownloader: no window could be opened. It needs a desktop session and a graphics driver, see above.")
+    2
+}
+
+/// Serves the command line, and looks every second whether another start of the app left a link, until `stop` is closed.
+fn serve_others(
+    lock: std.sync.Channel<bd.store.Running>,
+    folder: str,
+    stop: std.sync.Channel<()>,
+    inbox: std.sync.Channel<bd.control.Event>,
+    replies: std.sync.Channel<bd.control.LineReply>,
+) needs { bd.windows.Sys, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } {
+    let running = lock.recv() catch { std.sync.ChannelClosed {} => return }
+    provide { bd.control.ByControl(inbox, replies) } {
+        if on_windows() {
+            serve_pipe(running, folder, stop, inbox)
+            return give(lock, move running)
+        }
+        match move (try bd.cli.listen(running, folder)) {
+            .Ok(listener) => {
+                while !std.sync.Channel.is_closed(stop) {
+                    // A connection that fails does not end the others.
+                    let served = try listener.serve_one(std.time.seconds(1))
+                    if served is .Err(_) { std.time.sleep(std.time.seconds(1)) }
+                    take_handed(running, inbox)
+                }
+                listener.close()
+            }
+            .Err(_) => only_links(running, stop, inbox),
+        }
+    }
+    give(lock, move running)
+}
+
+fn take_handed(running: bd.store.Running, inbox: std.sync.Channel<bd.control.Event>) needs { std.sys.Fs } {
+    for link in running.handed() ?? [] { let _ = inbox.send(.Handed { link: link.clone() }) }
+}
+
+fn give(lock: std.sync.Channel<bd.store.Running>, move running: bd.store.Running) needs { std.sys.Fs } {
+    match move lock.try_send(move running) {
+        .Ok(_) => {},
+        .Err(.Full { item }) => item.close(),
+        .Err(.Closed { item }) => item.close(),
+    }
+}

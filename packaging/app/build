@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Builds the app as it is released, for this machine's system and architecture:
+#
+#   packaging/app/build OUT [--test-plugins]
+#
+# OUT gets the program `bdownloader` and the folder `licenses`, with the licence of everything that is
+# in it; licenses/bundled.txt says which file is for what. Give the folder to the packaging scripts as
+# BD_LICENSES. A part without a known licence stops the build (licences.mjs).
+#
+# --test-plugins  with the plugins of bd.testregistry, such as the fake host's. Never for a release:
+#                 only to prove that the check of the packaging scripts refuses such a program.
+#
+# The app's libcurl is ours (../libcurl). Linux builds in containers, against the oldest glibc that we
+# support (Dockerfile) and needs Docker, Node and curl. macOS builds directly and needs Blood on PATH,
+# clang, cmake, gpg, git, Node and curl.
+#
+# HTTPS_PROXY and BUILD_CA_FILE (or SSL_CERT_FILE) are used if set.
+#
+# Exit: 0 built, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cannot() { echo "app build: $1" >&2; exit 2; }
+[ $# -ge 1 ] || cannot "usage: $0 OUT [--test-plugins]"
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+test_plugins=
+case ${2:-} in
+    '') ;;
+    --test-plugins) test_plugins=1 ;;
+    *) cannot "unknown option: $2" ;;
+esac
+# The newest glibc that a release may need: that of Ubuntu 22.04.
+GLIBC_LIMIT=2.35
+case "$(uname -sm)" in
+    "Darwin arm64") awslc='' cpu='' ;;
+    "Linux x86_64") awslc=linux-x64 cpu='' ;; # Blood's default, x86-64-v3
+    "Linux aarch64") awslc=linux-arm64 cpu=generic ;; # any arm64 processor
+    *) cannot "no release for $(uname -sm)" ;;
+esac
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+ws=$work/ws
+# A workspace of its own, because only the app may link native code (as docker/app/build does).
+mkdir -p "$ws/apps" "$ws/blood-ui"
+cp -R "$root/pkg" "$root/plugins" "$ws/"
+cp -R "$root/apps/bdownloader" "$ws/apps/"
+cp -R "$root/third_party/blood-ui/src/ui" "$ws/blood-ui/"
+cp "$root/package.lock" "$ws/"
+change() { # FILE SED_ARGUMENT..: on both systems
+    local file=$1
+    shift
+    sed "$@" "$file" >"$file.new" && mv "$file.new" "$file"
+}
+if [ -n "$test_plugins" ]; then
+    change "$ws/apps/bdownloader/package.blood" 's/bd\.registry"/bd.testregistry"/'
+    for file in "$ws/apps/bdownloader/"*.blood; do change "$file" 's/bd\.registry\.plugins/bd.testregistry.plugins/'; done
+else
+    # Not even in the workspace, so that nothing can link them.
+    rm -rf "$ws/pkg/testregistry" "$ws/plugins/fakehost"
+fi
+# The released program does not look for libraries in /usr/local/lib.
+change "$ws/blood-ui/ui/package.blood" 's|, "-Wl,-rpath,/usr/local/lib"||'
+"$here/sdk-commit" "$root" "$ws/apps/bdownloader" || exit 2
+"$root/packaging/wamr/add" "$ws/pkg/wasm" || exit 2
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+"$root/packaging/libcurl/link" "$ws/pkg/curl" "$libcurl"
+# The members are the app's and not the tests' and examples' of the checkout.
+sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' -e 's|third_party/blood-ui/src/|blood-ui/|' "$root/workspace.blood" >"$ws/workspace.blood"
+
+if [ -n "$awslc" ]; then
+    command -v docker >/dev/null || cannot "Docker is not installed"
+    # shellcheck source=../docker-args.sh
+    . "$here/../docker-args.sh"
+    {
+        DOCKER_BUILDKIT=1 docker build ${build_args[@]+"${build_args[@]}"} --target build -t bd-window-build "$root/docker/window" &&
+            DOCKER_BUILDKIT=1 docker build ${build_args[@]+"${build_args[@]}"} -t bd-app-build "$here"
+    } >"$work/image.log" 2>&1 || { cat "$work/image.log" >&2; cannot "the build images do not build"; }
+    pkgs=${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}
+    mkdir -p "$pkgs"
+    "$root/docker/net/awslc" "$awslc" || cannot "no AWS-LC"
+    inside=(docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e BLOOD_PKG_CACHE=/pkgs
+        -v "$ws:/work" -v "$pkgs:/pkgs" -w /work)
+    # Fetching needs the network, the build has none.
+    online=(--network host)
+    for name in HTTPS_PROXY https_proxy; do
+        [ -z "${!name:-}" ] || online+=(-e "$name=${!name}")
+    done
+    ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+    [ -z "$ca" ] || online+=(-v "$ca:/run/ca.crt:ro" -e SSL_CERT_FILE=/run/ca.crt -e GIT_SSL_CAINFO=/run/ca.crt)
+    "${inside[@]}" "${online[@]}" bd-app-build sh -c 'blood pkg lock && blood pkg fetch' >"$work/fetch.log" 2>&1 ||
+        { cat "$work/fetch.log" >&2; cannot "the Blood packages cannot be fetched"; }
+else
+    (cd "$ws" && blood pkg lock && blood pkg fetch) >"$work/fetch.log" 2>&1 ||
+        { cat "$work/fetch.log" >&2; cannot "the Blood packages cannot be fetched"; }
+fi
+# Only what the checkout's package.lock pins may be in a release.
+for hash in $(sed -n 's/^ *hash: "\([^"]*\)".*/\1/p' "$ws/package.lock"); do
+    grep -qF "\"$hash\"" "$root/package.lock" || { echo "app build: a package is not the one pinned in package.lock" >&2; exit 1; }
+done
+
+if [ -n "$awslc" ]; then
+    "${inside[@]}" --network none -e BLOOD_CC=/usr/local/bin/bd-cc -e "BLOOD_CPU=$cpu" bd-app-build \
+        sh -c '[ -n "$BLOOD_CPU" ] || unset BLOOD_CPU; exec blood build bd.app.main -o /work/bdownloader' >"$work/build.log" 2>&1 ||
+        { cat "$work/build.log" >&2; cannot "the app does not build"; }
+    needs=$("${inside[@]}" --network none bd-app-build sh -c \
+        "readelf -V bdownloader | grep -o 'GLIBC_[A-Z0-9_.]*' | sort -uV")
+    # A need that is no version, such as GLIBC_ABI_DT_RELR, is newer than its name says.
+    ! grep -q '^GLIBC_[A-Z]' <<<"$needs" || { echo "app build: the program needs $(grep '^GLIBC_[A-Z]' <<<"$needs")" >&2; exit 1; }
+    glibc=$(tail -n 1 <<<"$needs")
+    glibc=${glibc#GLIBC_}
+    [ -n "$glibc" ] && [ "$(printf '%s\n' "$glibc" "$GLIBC_LIMIT" | sort -V | tail -n 1)" = "$GLIBC_LIMIT" ] ||
+        { echo "app build: the program needs glibc ${glibc:-?}, more than $GLIBC_LIMIT" >&2; exit 1; }
+    echo "app build: the program needs glibc $glibc"
+    id=$(docker create bd-app-build)
+    mkdir -p "$work/blood" "$work/wgpu"
+    for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do docker cp "$id:/opt/blood/$file" "$work/blood/"; done
+    docker cp "$id:/usr/local/lib/libwgpu_native.a" "$work/wgpu/"
+    docker rm "$id" >/dev/null
+else
+    (cd "$ws" && blood build bd.app.main -o "$ws/bdownloader") >"$work/build.log" 2>&1 ||
+        { cat "$work/build.log" >&2; cannot "the app does not build"; }
+    blood_home=$(dirname "$(command -v blood)")
+    mkdir -p "$work/blood"
+    cp "$blood_home/LICENSE" "$blood_home/THIRD-PARTY-NOTICES.md" "$blood_home/UNICODE-LICENSE.txt" "$work/blood/"
+fi
+
+rm -rf "$out/licenses"
+system=linux
+[ -n "$awslc" ] || system=macos
+node "$here/licences.mjs" "$system" "$ws" "$root" "$libcurl/licenses" "$work/blood" "$out/licenses" ${awslc:+"$work/wgpu/libwgpu_native.a"}
+cp "$ws/bdownloader" "$out/bdownloader"
+ls -l "$out/bdownloader"

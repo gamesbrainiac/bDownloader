@@ -1,9 +1,10 @@
 namespace acceptance.steps.desktop_app
 
-/// @given a package whose job file asks for `\/archive\/films`, outside the download folder
+/// @given a package from a job file that asks for the folder `\/archive\/films`, while the download folder is `\/downloads`
 pub fn package_asks_for_folder(mut w: World) fails { haemo.Mismatch, bd.grabber.Unreadable, bd.window.NotShown } {
+    let download_folder = "/downloads"
     let file = "text=https://files.test/film.mkv\npackageName=Films\ndownloadFolder=/archive/films\n"
-    let read = bd.grabber.read_jobs(std.bytes.of_str(file).view_of(), "/downloads")?
+    let read = bd.grabber.read_jobs(std.bytes.of_str(file).view_of(), download_folder)?
     haemo.equal("the jobs in the file", read.jobs.len(), 1)?
     let _ = w.window.engine.grabber.add(read.jobs[0].batch(), [])
     w.window.refresh()
@@ -44,8 +45,8 @@ pub fn window_asks_about_folder(mut w: World) fails { haemo.Mismatch } {
     }
 }
 
-/// @then the package has not started
-pub fn package_has_not_started(mut w: World) fails { haemo.Mismatch } {
+/// @then the package is still in the link grabber, and not in the download list
+pub fn package_is_still_in_link_grabber(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("the packages in the link grabber", w.window.engine.grabber.packages().len(), 1)?
     haemo.equal("the packages in the download list", w.window.engine.packages.len(), 0)?
     haemo.equal("the downloads", w.window.engine.downloads().len(), 0)?
@@ -85,8 +86,8 @@ pub fn question_about_limit(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the question is shown", w.window.says("photos.zip in the package Holiday films reached the limit"))?
 }
 
-/// @when the user presses `Unpack anyway`
-pub fn user_unpacks_anyway(mut w: World) fails { bd.window.NotShown } {
+/// @when the user chooses to unpack the archive anyway
+pub fn user_chooses_to_unpack_anyway(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Unpack anyway, button")?
 }
 

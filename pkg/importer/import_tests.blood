@@ -32,9 +32,9 @@ struct State {
 fn imported() -> State needs { std.sys.Fs } fails { CloseFirst, NotJDownloader, std.sys.IoError } {
     let state = State { packages: [], downloads: [], settings: bd.model.Settings.new(), grabber: bd.grabber.Grabber.new(), said: [] }
     let found = read_folder(FOLDER)?
-    let shown = preview(found, state.downloads, state.settings, state.grabber)
+    let shown = preview(found, state.downloads, state.settings, state.grabber, "/usual")
     state.said = [note.words() for note in shown.notes]
-    shown.agree(mut state.packages, mut state.downloads, mut state.settings, mut state.grabber, "/usual")
+    let _ = shown.agree(mut state.packages, mut state.downloads, mut state.settings, mut state.grabber, "/usual")
     state
 }
 
@@ -220,5 +220,51 @@ test "a login in an imported link is taken out, and that is said without showing
         assert [d.link.url.clone() for d in state.downloads] == ["ftp://files.test/a.zip", "https://files.test/b.zip"]
         let said = std.text.join(state.said, "\n")
         assert said.contains("user name and password") && said.contains("2") && !said.contains("hunter2")
+    }
+}
+
+fn in_folder(name: str, folder: str) -> str { "{\"name\":\"$name\",\"downloadFolder\":\"$folder\"}" }
+
+test "the preview names each folder outside the download folder once, and only its packages are added" {
+    provide { std.sys.MemFs } {
+        put("downloadList1.zip", zip_of([
+            ("00", in_folder("A", "/usual/a")),
+            ("00_00", link("https://files.test/a.zip", "a.zip")),
+            ("01", in_folder("B", "/usual-not/b")),
+            ("01_00", link("https://files.test/b.zip", "b.zip")),
+            ("02", in_folder("C", "/usual-not/b")),
+            ("02_00", link("https://files.test/c.zip", "c.zip")),
+            ("03", in_folder("D", "/etc/d")),
+            ("03_00", link("https://files.test/d.zip", "d.zip")),
+        ])?)?
+        let d = bd.model.Download.new(.{ n: 1 }, .{ url: "https://files.test/d.zip", source: .User })
+        let p = preview(read_folder(FOLDER)?, [d], bd.model.Settings.new(), bd.grabber.Grabber.new(), "/usual")
+        // D's only link is there already, so nothing of D is imported.
+        assert p.folders == ["/usual-not/b"] && p.packages == 3
+        // The user removes that link before they agree. Its folder was not shown, so it does not come back.
+        let (packages, downloads): (Vec<bd.model.Package>, Vec<bd.model.Download>) = ([], [])
+        let (settings, grabber) = (bd.model.Settings.new(), bd.grabber.Grabber.new())
+        let _ = p.agree(mut packages, mut downloads, mut settings, mut grabber, "/usual")
+        assert [it.folder.clone() for it in packages] == ["/usual/a", "/usual-not/b", "/usual-not/b"]
+    }
+}
+
+test "agreeing makes the changes that were shown, and leaves a setting that the user changed since" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{\"maxsimultanedownloads\":5,\"downloadspeedlimit\":0,\"downloadspeedlimitenabled\":false}"))?
+        let settings = bd.model.Settings.new()
+        let p = preview(read_folder(FOLDER)?, [], settings, bd.grabber.Grabber.new(), "/usual")
+        let shown_changes = [c.words() for c in p.settings]
+        assert shown_changes.contains("downloads at once: 3 -> 5") && !shown_changes.view_of().any({ c => c.starts_with("speed limit") })
+        let values = settings.values()
+        values.downloads_at_once = 2
+        values.speed_limit = 1_000_000
+        settings.change(move values)?
+        let (packages, downloads): (Vec<bd.model.Package>, Vec<bd.model.Download>) = ([], [])
+        let grabber = bd.grabber.Grabber.new()
+        let done = p.agree(mut packages, mut downloads, mut settings, mut grabber, "/usual")
+        assert done.left == ["downloads at once"] && done.settings == shown_changes.len() - 1
+        // The speed limit was the same as JDownloader's at the preview, so it was not shown, and is not touched.
+        assert settings.values().downloads_at_once == 2 && settings.values().speed_limit == 1_000_000
     }
 }

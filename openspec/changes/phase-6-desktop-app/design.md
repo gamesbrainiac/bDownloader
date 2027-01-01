@@ -5,6 +5,33 @@ The app is a state, a `draw` function and an `on` function, as Blood's `ui` expe
 
 Long lists draw only the visible rows.
 
+`pkg/control` (`bd.control`) decides what a request does. It has no host access, so the tests give it a disk in memory, a fake network and a fake plugin. `apps/bdownloader` provides every real layer around it, and nothing else decides there. That package is also the only one that links native code (`ffi`): libcurl, AWS-LC, the window and the engine for plugin files.
+
+One task in `bd.control` holds the state and never waits. What waits for a server, a plugin or the disk is in other tasks, which send it an event when they are done:
+
+| Task | Does |
+|---|---|
+| runner | the transfers. Before each, `FindFiles` asks the plugins and accounts for the file |
+| check, listen | asks servers about links in the grabber; takes links from web pages |
+| one quick worker | changes of accounts, plugins and the proxy's password, in the user's order |
+| three slow workers | signing in, reading a plugin file or a JDownloader folder, the update check |
+| two for captchas | give the user's answers to the plugins |
+| unpack | one archive after the other |
+
+Accounts are locked while a service is asked. The window shows a copy, so it never waits for that lock. A service that is still fetching a file is asked again later if another task needs the accounts.
+
+Each part of the window has a mark that says whether it has changed. Only those parts are made and sent, and an app with nothing to do sends none.
+
+The same program runs plugins: with `--plugin-worker` or `--plugin-file-worker` as its first argument it is a worker, before it opens anything. A plugin file then runs without any rights.
+
+On macOS, credentials go to the Keychain through `ui.desktop.CredentialHost`. Several tasks use it, so the patch of `ui` marks it as `shareable`; its C code keeps no state. If the Keychain refuses, the user reads why and the account is not saved. Only `docs/findings/macos/trial app` tries this on a Mac.
+
+The daily check for a newer version, which needs the user's consent, names each version once. The app's data keeps the version that was named, so a restart does not name it again. "Check now" always shows its answer.
+
+When the app crashes, Blood's runtime writes the place to standard error, which goes nowhere on a desktop, and it has no hook for anything else. So the app starts itself once more as the crash watch, with `--crash-watch`, which reads the app's standard error and passes it on. If that ends with a crash, the watch writes `crash-new.txt` in the app's data folder (mode 600, at most 64 KiB): the version, the system, the kind of crash, the place in the program and the functions on the way there. It copies only what it knows, so nothing that a library prints gets in, such as a link or a path. The next start renames it to `crash.txt` and tells the user. After a kill there is none. The watch costs one process of about 2 MB. For it, `bd.app` calls `dup2`. Windows gets its own way with its other parts.
+
+"Delete all app data" ends every task first, then deletes, and then only waits for the window to close. So nothing can be saved again.
+
 ## Limits of the platform
 From Blood's documentation and phase 1 spike 2.3:
 | Linux has no | What we do |

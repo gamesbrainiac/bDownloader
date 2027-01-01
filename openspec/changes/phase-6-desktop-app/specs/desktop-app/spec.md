@@ -126,10 +126,10 @@ Questions SHALL wait for the user without stopping downloads that do not need an
 The window SHALL ask the user before it saves outside the download folder, goes past an unpacking limit, or loses downloaded data.
 
 #### Scenario: Folder outside the download folder
-- **GIVEN** a package whose job file asks for `/archive/films`, outside the download folder
+- **GIVEN** a package from a job file that asks for the folder `/archive/films`, while the download folder is `/downloads`
 - **WHEN** the user starts the package
 - **THEN** the window shows `/archive/films` and asks whether to allow it
-- **AND** the package has not started
+- **AND** the package is still in the link grabber, and not in the download list
 
 #### Scenario: Allowing the folder
 - **GIVEN** the question whether a package may go to `/archive/films`
@@ -148,7 +148,7 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 
 #### Scenario: Going on after the limit
 - **GIVEN** the question about an archive that stopped at a limit
-- **WHEN** the user presses `Unpack anyway`
+- **WHEN** the user chooses to unpack the archive anyway
 - **THEN** the app is asked to unpack that archive anyway
 
 #### Scenario: Pause that loses data
@@ -210,9 +210,9 @@ Every action SHALL be possible with the keyboard, and state SHALL NOT be shown b
 - **THEN** each control gets the focus once, in reading order, and the focus is visible
 
 #### Scenario: Move a link by keyboard
-- **GIVEN** two packages with one link each
-- **WHEN** the user moves the first link to the other package with the keyboard alone
-- **THEN** both links are in the other package
+- **GIVEN** the packages `one` and `two` with one link each
+- **WHEN** the user moves the first link to the package `two` with the keys Tab, Down and Enter
+- **THEN** only the package `two` is left, and it has both links
 
 #### Scenario: State without colour
 - **WHEN** a download is running, paused, finished or failed

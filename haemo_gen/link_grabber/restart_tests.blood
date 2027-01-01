@@ -7,7 +7,7 @@ priv fn check_runtime() { haemo.interface_1() }
 // acceptance.steps.link_grabber.package_of_pasted_links needs std.sys.Fs.
 priv fn case_5() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.link_grabber.World.new()
-    // 6: Given a package of pasted links with a name, a folder and a password
+    // 6: Given a package of two links in the link grabber, with a name, a folder and a password
     try { acceptance.steps.link_grabber.package_of_pasted_links(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/link_grabber/restart.feature:6", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/link_grabber/restart.feature:6", 0, "failed with std.sys.IoError or bd.store.Newer")

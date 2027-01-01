@@ -37,6 +37,21 @@ pub fn gate() -> std.sync.Shared<std.sync.Mutex<bd.consent.Gate>> needs { Runner
     gate
 }
 
+/// A number that grows with every change of the list, and how many downloads have a task. While nobody has one and the
+/// number stays, [[Runner.snapshot]] stays the same too, so nobody has to ask for it.
+pub fn version() -> (u64, u64) needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.desk) { mut d => (d.version, d.runs.len()) }
+}
+
+/// Shows the queue to `act`, which must be short, and must not use the runner.
+pub fn see_queue(act: |bd.engine.Queue| -> ()) needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.desk) { mut d => act(d.queue) }
+}
+
 /// Changes the queue in a way that [[Runner]] has no function for, such as for a captcha, and starts what can
 /// start then. `act` must be short, and must not use the runner.
 pub fn with_queue(act: |mut bd.engine.Queue| -> ()) needs { Runner } {
@@ -47,4 +62,26 @@ pub fn with_queue(act: |mut bd.engine.Queue| -> ()) needs { Runner } {
         let _ = d.queue.fill()
     }
     Runner.changed()
+}
+
+/// Adds downloads to a package of the list, such as from an import. Their ids must be new. False if the package is gone.
+pub fn add_to(package: bd.model.PackageId, downloads: Vec<bd.model.Download>) -> bool needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.gate) { mut g => for it in downloads { register(mut g, it) } }
+    let there = false
+    std.sync.Shared.with_mutex(parts.desk) { mut d =>
+        for i in 0..d.packages.len() {
+            if d.packages[i].id != package { continue }
+            there = true
+            for it in downloads {
+                d.packages[i].downloads.push(it.id)
+                d.last_download = std.num.max(d.last_download, it.id.n)
+                d.queue.add(it.clone())
+            }
+        }
+        let _ = d.queue.fill()
+    }
+    Runner.changed()
+    there
 }

@@ -1,0 +1,28 @@
+/// Keeps a made-up secret in the Keychain through the app's own layer, and takes it away again. For the macOS trial.
+///
+/// Exit: 0 all worked, 1 something did not, which it prints.
+namespace bd.keychaintest
+
+const ACCOUNT: str = "trial:1"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.control.Keychain } {
+        try_all() catch {
+            error => {
+                std.sys.Stdio.eprintln("FAIL  the Keychain refused: $error")
+                return 1
+            }
+        }
+    }
+}
+
+fn try_all() -> u8 needs { bd.secrets.SystemStore, std.sys.Stdio } fails { bd.secrets.SystemStore.Error } {
+    let ok = (try bd.secrets.SystemStore.get(ACCOUNT)) is .Err(.NotFound)
+    bd.secrets.SystemStore.set(ACCOUNT, "first")?
+    bd.secrets.SystemStore.set(ACCOUNT, "second")?
+    ok = ok && std.text.from_utf8_lossy(bd.secrets.SystemStore.get(ACCOUNT)?) == "second"
+    bd.secrets.SystemStore.delete(ACCOUNT)?
+    ok = ok && (try bd.secrets.SystemStore.get(ACCOUNT)) is .Err(.NotFound)
+    std.sys.Stdio.eprintln(if ok { "ok    a secret is kept, replaced and removed" } else { "FAIL  the Keychain has something else than was put there" })
+    if ok { 0 } else { 1 }
+}

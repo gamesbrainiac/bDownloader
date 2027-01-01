@@ -1,0 +1,352 @@
+/// What the user asks of accounts, plugins and the disk, done outside the task that holds the state.
+namespace bd.control
+
+enum Job {
+    AddAccount { attempt: u64, service: str, secrets: Vec<bd.plugin.Secret> }
+    CheckAccount { id: str }
+    EnableAccount { id: str, enabled: bool }
+    OrderAccounts { ids: Vec<str> }
+    RemoveAccount { id: str }
+    /// The user's password for the proxy with this host, port and user.
+    KeepProxyPassword { password: std.Redacted<str>, login: (str, u64, str) }
+    /// The proxy is another one now, so its password is forgotten.
+    ForgetProxyPassword
+    ReadPlugin { attempt: u64, path: str }
+    InstallPlugin { attempt: u64 }
+    EnablePlugin { id: str, enabled: bool }
+    RemovePlugin { id: str }
+    UsePlugin { first: str, second: str, use: str }
+    ReadJDownloader { folder: str }
+    CheckForUpdate { request: bd.engine.Transfer.Request, by_hand: bool }
+}
+
+/// Whether the job waits for a service, a plugin or a disk. The others are done one after the other, in the user's order.
+fn Job.is_slow(job: Job) -> bool {
+    match job {
+        .AddAccount { .. } | .CheckAccount { .. } | .ReadPlugin { .. } | .ReadJDownloader { .. } | .CheckForUpdate { .. } => true,
+        _ => false,
+    }
+}
+
+/// Does jobs until `jobs` is closed.
+fn work(jobs: std.sync.Channel<Job>, proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>) needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.worker.Describer, bd.engine.Transfer, std.sys.Clock, std.sys.Fs,
+    std.sys.Random, crypto.Crypto, bd.secrets.SystemStore,
+} {
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        // At the end of the app what takes long is not begun any more.
+        if job.is_slow() && std.sync.Channel.is_closed(jobs) { continue }
+        match job {
+            .AddAccount { attempt, service, secrets } => add_account(attempt, service, secrets, jobs),
+            .CheckAccount { id } => check_account(id, jobs),
+            .EnableAccount { id, enabled } => change_accounts { mut p => p.list.set_enabled(id, enabled) ?? () },
+            .OrderAccounts { ids } => change_accounts { mut p => p.list.set_order(ids) },
+            .RemoveAccount { id } => remove_account(id),
+            .KeepProxyPassword { password, login } => keep_proxy_password(password, login, proxy),
+            .ForgetProxyPassword => forget_proxy_password(),
+            .ReadPlugin { attempt, path } => read_plugin(attempt, path),
+            .InstallPlugin { attempt } => install_plugin(attempt),
+            .EnablePlugin { id, enabled } => { let _ = change_plugins { mut p => enable_plugin(mut p, id, enabled) } }
+            .RemovePlugin { id } => remove_plugin(id),
+            .UsePlugin { first, second, use } => use_plugin(first, second, use),
+            .ReadJDownloader { folder } => read_jdownloader(folder),
+            .CheckForUpdate { request, by_hand } => ask_for_update(request, by_hand),
+        }
+    }
+}
+
+fn change_accounts(act: |mut People| -> ()) needs { Ways, std.sys.Fs } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.waiting) { mut n => n += 1 }
+    std.sync.Shared.with_mutex(held.people) { mut p =>
+        std.sync.Shared.with_mutex(held.waiting) { mut n => n -= 1 }
+        act(mut p)
+        publish(p.list, held.board)
+    }
+}
+
+fn show_adding(attempt: u64, move step: bd.window.accounts.AddStep) needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        if b.adding_account is .Some(now) && now.attempt == attempt { b.adding_account = .Some(AddingAccount { attempt, step: step.clone(), stopped: now.stopped }) }
+    }
+    Ways.tell(.Changed { part: .Accounts })
+}
+
+/// Whether the user still wants this account.
+fn is_wanted(attempt: u64) -> bool needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        if b.adding_account is .Some(now) { now.attempt == attempt && !now.stopped } else { false }
+    }
+}
+
+fn add_account(attempt: u64, service: str, secrets: Vec<bd.plugin.Secret>, jobs: std.sync.Channel<Job>) needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    let .Some(manifest) = manifest_of(service) else { return show_adding(attempt, .Failed { words: "There is no plugin for this service any more." }) }
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let made: Option<bd.accounts.Pending> = .None
+    change_accounts { mut p =>
+        made = .Some(std.sync.Shared.with_mutex(gate) { mut g =>
+            bd.accounts.start_adding(manifest.clone()).agree(mut p.list, mut g, secrets.clone())
+        })
+    }
+    let .Some(pending) = move made else { return }
+    let id = pending.id()
+    let jar = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move jar)
+    let outcome = bd.pluginhost.drive_shown(mut pending.run, manifest, gate, jar) { halt =>
+        if halt is .ShowCode { page, code, .. } { show_adding(attempt, .Code { page: page.clone(), code: code.clone() }) }
+        is_wanted(attempt) && !std.sync.Channel.is_closed(jobs)
+    }
+    let .Some(done) = outcome else { return std.sync.Shared.with_mutex(gate, |mut g: bd.consent.Gate| { g.remove_account(id) }) }
+    if !is_wanted(attempt) { return std.sync.Shared.with_mutex(gate, |mut g: bd.consent.Gate| { g.remove_account(id) }) }
+    let cookies: bd.plugin.Cookies = std.sync.Shared.with_mutex(jar) { mut c => c.clone() }
+    let step: bd.window.accounts.AddStep = .Working
+    change_accounts { mut p =>
+        let result: Result<bd.accounts.Verdict, bd.accounts.Error> = std.sync.Shared.with_mutex(gate) { mut g =>
+            try p.list.finish_add(mut p.vault, mut g, pending.clone(), done)
+        }
+        if result is .Ok(.Valid { .. }) { p.jars.insert(id.clone(), cookies.clone()) }
+        step = bd.window.accounts.AddStep.of(result)
+    }
+    show_adding(attempt, step)
+    // What could not be downloaded without the account may go now.
+}
+
+fn check_account(id: str, jobs: std.sync.Channel<Job>) needs {
+    Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto,
+    bd.secrets.SystemStore,
+} {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let service = std.sync.Shared.with_mutex(held.board) { mut b => if b.accounts.get(id) is .Some(a) { a.service.clone() } else { "" } }
+    let .Some(manifest) = manifest_of(service) else { return }
+    std.sync.Shared.with_mutex(held.board) { mut b => let _ = b.checking.insert(id.clone()) }
+    Ways.tell(.Changed { part: .Accounts })
+    let result: Result<bd.accounts.Verdict, bd.accounts.Error> = .Err(.NotFound { id: id.clone() })
+    change_accounts { mut p =>
+        result = check_once(mut p, id, manifest, gate, jobs)
+        if result is .Ok(.SessionEnded) {
+            let notices: Vec<str> = []
+            if bd.pluginhost.sign_in_again(mut p.list, mut p.vault, mut p.jars, manifest, id, gate, mut notices) {
+                result = check_once(mut p, id, manifest, gate, jobs)
+            }
+            tell_all(notices)
+        }
+    }
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        let _ = b.checking.remove(id)
+        b.last.insert(id.clone(), result.clone())
+    }
+    Ways.tell(.Changed { part: .Accounts })
+}
+
+fn check_once(
+    mut p: People,
+    id: str,
+    manifest: bd.plugin.Manifest,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    jobs: std.sync.Channel<Job>,
+) -> Result<bd.accounts.Verdict, bd.accounts.Error> needs {
+    bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore,
+} {
+    let pending = p.list.begin_check(p.vault, id, manifest.clone()) catch { error => return .Err(error) }
+    let jar = std.sync.Shared.new_mutex<bd.plugin.Cookies>(p.jars.lookup(id) ?? bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move jar)
+    let outcome = bd.pluginhost.drive_shown(mut pending.run, manifest, gate, jar) { _halt => !std.sync.Channel.is_closed(jobs) }
+    p.jars.insert(id.clone(), std.sync.Shared.with_mutex(jar) { mut c => c.clone() })
+    try p.list.finish_check(mut p.vault, move pending, outcome ?? .Unreachable)
+}
+
+fn remove_account(id: str) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    change_accounts { mut p =>
+        let failed: Option<str> = std.sync.Shared.with_mutex(gate) { mut g =>
+            p.list.remove(mut p.vault, mut g, id) catch { error => return .Some(error.words()) }
+            .None
+        }
+        if failed is .Some(words) { Ways.tell(.Told { words: words.clone() }) } else { let _ = p.jars.remove(id) }
+    }
+}
+
+/// Puts the password into the vault, and uses it. Not if the settings have another proxy by now, which must not get it.
+fn keep_proxy_password(password: std.Redacted<str>, login: (str, u64, str), proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>)
+    needs { Ways, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    change_accounts { mut p =>
+        std.sync.Shared.with_mutex(held.board) { mut b =>
+            if proxy_login(b.settings) != .Some(login.clone()) { return }
+            p.vault.set(PROXY_SECRET, password) catch {
+                error => {
+                    Ways.tell(.Told { words: "The proxy's password was not saved. ${error.words()}" })
+                    return
+                }
+            }
+            b.proxy_password_stored = true
+            std.sync.Shared.with_mutex(proxy) { mut now => now = proxy_of(b.settings, .Some(password.clone())) }
+        }
+    }
+    Ways.tell(.Changed { part: .Settings })
+}
+
+fn forget_proxy_password() needs { Ways, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    change_accounts { mut p =>
+        p.vault.remove(PROXY_SECRET) catch { error => Ways.tell(.Told { words: "The old password of the proxy is still saved. ${error.words()}" }) }
+    }
+}
+
+/// Reads and checks a file that the user chose. Nothing is saved.
+fn read_plugin(attempt: u64, path: str) needs { Ways, bd.worker.Describer, std.sys.Fs } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let file: Option<Vec<u8>> = try read_at_most(path, bd.pluginstore.FILE_LIMIT)
+    let step: PluginStep = match file {
+        .None => .Over { step: .Refused { words: bd.window.plugins.unreadable(path), why: "" } },
+        .Some(bytes) => match try bd.pluginstore.choose(bytes) {
+            .Ok(chosen) => .Chosen { chosen, failed: "" },
+            .Err(refused) => .Over { step: bd.window.plugins.AddStep.refused(refused) },
+        },
+    }
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        if b.adding_plugin is .Some(now) && now.attempt == attempt { b.adding_plugin = .Some(AddingPlugin { attempt, step: step.clone() }) }
+    }
+    Ways.tell(.Changed { part: .Plugins })
+}
+
+/// Empty if it is larger. Its size is looked at first, so that a wrong file of many gigabytes is not read.
+fn read_at_most(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.stat(path)?.len > limit { return [] }
+    std.sys.Fs.read(path)?
+}
+
+/// Changes the installed plugins and tells the gate. `act` says what went wrong, which is shown. True if nothing did.
+fn change_plugins(act: |mut bd.pluginstore.Plugins| -> Option<str>) -> bool
+    needs { Ways, bd.runner.Runner } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let failed: Option<str> = std.sync.Shared.with_mutex(held.plugins) { mut p => act(mut p) }
+    std.sync.Shared.with_mutex(held.board) { mut b => b.plugin_failed = failed.clone() }
+    admit_all()
+    Ways.tell(.Changed { part: .Plugins })
+    failed.is_none()
+}
+
+fn enable_plugin(mut p: bd.pluginstore.Plugins, id: str, enabled: bool) -> Option<str> needs { std.sys.Fs } {
+    try { p.set_enabled(id, enabled)? } catch {
+        std.sys.IoError { .. } => return .Some(bd.window.plugins.not_saved()),
+        bd.store.Newer { file, needs_version } => return .Some((bd.store.Newer { file, needs_version }).words()),
+    }
+    .None
+}
+
+fn install(mut p: bd.pluginstore.Plugins, chosen: bd.pluginstore.Chosen) -> Option<str> needs { std.sys.Fs } {
+    try { p.install(chosen)? } catch {
+        std.sys.IoError { .. } => return .Some(bd.window.plugins.not_saved()),
+        bd.store.Newer { file, needs_version } => return .Some((bd.store.Newer { file, needs_version }).words()),
+    }
+    .None
+}
+
+/// The user's answer to which of two plugins gets the links that both take.
+fn choose_plugin(mut p: bd.pluginstore.Plugins, built_in: Vec<bd.plugin.Manifest>, first: str, second: str, use: str) -> Option<str>
+    needs { std.sys.Fs } {
+    for question in p.questions(built_in) {
+        if question.first.id != first || question.second.id != second { continue }
+        try { p.choose_between(question, use)? } catch {
+            std.sys.IoError { .. } => return .Some(bd.window.plugins.not_saved()),
+            bd.store.Newer { file, needs_version } => return .Some((bd.store.Newer { file, needs_version }).words()),
+        }
+    }
+    .None
+}
+
+fn admit_all() needs { Ways, bd.runner.Runner } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let list: bd.accounts.List = std.sync.Shared.with_mutex(held.board) { mut b => b.accounts.clone() }
+    let plugins: bd.pluginstore.Plugins = std.sync.Shared.with_mutex(held.plugins) { mut p => p.clone() }
+    let built_in = Ways.built_in()
+    std.sync.Shared.with_mutex(gate) { mut g => admit(list, plugins, mut g, built_in) }
+    Ways.tell(.Changed { part: .Accounts })
+}
+
+fn install_plugin(attempt: u64) needs { Ways, bd.runner.Runner, std.sys.Fs } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let agreed: Option<bd.pluginstore.Chosen> = std.sync.Shared.with_mutex(held.board) { mut b =>
+        if b.adding_plugin is .Some(AddingPlugin { attempt: now, step: .Installing { chosen } }) && now == attempt { .Some(chosen.clone()) } else { .None }
+    }
+    let .Some(chosen) = agreed else { return }
+    let id = chosen.details.manifest.id.clone()
+    let updated: bool = std.sync.Shared.with_mutex(held.plugins) { mut p => p.installed(id).is_some() }
+    let done = change_plugins { mut p => install(mut p, chosen) }
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        // The dialog says why, and not the list behind it.
+        let failed = b.plugin_failed.take() ?? ""
+        let step: PluginStep = if done { .Over { step: .Added { id: id.clone(), updated } } } else { .Chosen { chosen: chosen.clone(), failed } }
+        b.adding_plugin = .Some(AddingPlugin { attempt, step })
+    }
+    Ways.tell(.Changed { part: .Plugins })
+}
+
+/// With its accounts and what they signed in with.
+fn remove_plugin(id: str) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let failed: Option<str> = .None
+    change_accounts { mut p =>
+        std.sync.Shared.with_mutex(held.plugins) { mut plugins =>
+            std.sync.Shared.with_mutex(gate) { mut g =>
+                plugins.uninstall(id, mut p.list, mut p.vault, mut g) catch { error => failed = .Some(bd.pluginstore.not_removed_words(error)) }
+            }
+        }
+    }
+    std.sync.Shared.with_mutex(held.board) { mut b => b.plugin_failed = failed.clone() }
+    admit_all()
+    Ways.tell(.Changed { part: .Plugins })
+}
+
+fn use_plugin(first: str, second: str, use: str) needs { Ways, bd.runner.Runner, std.sys.Fs } {
+    let built_in = Ways.built_in()
+    let _ = change_plugins { mut p => choose_plugin(mut p, built_in, first, second, use) }
+}
+
+/// Reads a folder of JDownloader, and changes nothing.
+fn read_jdownloader(folder: str) needs { Ways, std.sys.Fs } {
+    let wrong = ""
+    let found: Option<bd.importer.Found> = try { Option<bd.importer.Found>.Some(bd.importer.read_folder(folder)?) } catch {
+        bd.importer.CloseFirst {} => {
+            wrong = (bd.importer.CloseFirst {}).words()
+            .None
+        }
+        bd.importer.NotJDownloader { .. } => {
+            wrong = "$folder is not a folder of JDownloader."
+            .None
+        }
+        std.sys.IoError { .. } => {
+            wrong = bd.window.importing.unreadable(folder)
+            .None
+        }
+    }
+    Ways.tell(.ReadJDownloader { folder: folder.clone(), found, wrong })
+}

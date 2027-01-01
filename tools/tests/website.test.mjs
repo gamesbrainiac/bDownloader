@@ -52,7 +52,30 @@ test('the page has a title, a description, an icon and a social picture', () => 
 
 test('the font comes with its licence, and the site stays light', () => {
   assert.match(readFileSync(join(site, 'fonts', 'OFL.txt'), 'utf8'), /SIL OPEN FONT LICENSE Version 1\.1/);
-  const files = readdirSync(site, { recursive: true }).map((name) => statSync(join(site, name))).filter((s) => s.isFile());
-  const total = files.reduce((sum, s) => sum + s.size, 0);
-  assert.ok(total <= 150_000, `${total} bytes`);
+  // What the home page can load is all but the plugin pages. Each of those loads itself, and what they share with it.
+  const size = (names) => names.map((name) => statSync(join(site, name))).filter((s) => s.isFile()).reduce((sum, s) => sum + s.size, 0);
+  const all = readdirSync(site, { recursive: true });
+  const ofPlugins = all.filter((name) => name.startsWith('plugins/'));
+  const home = size(all.filter((name) => !name.startsWith('plugins/')));
+  assert.ok(home <= 150_000, `home: ${home} bytes`);
+  const shared = size([...ofPlugins.filter((name) => !name.endsWith('.html')), 'style.css', 'fonts/archivo.woff2', 'icon.svg']);
+  for (const page of ofPlugins.filter((name) => name.endsWith('.html'))) {
+    assert.ok(shared + size([page]) <= 150_000, `${page}: ${shared + size([page])} bytes`);
+  }
 });
+
+for (const name of ['tutorial', 'guide']) {
+  test(`the links of the plugin ${name} lead somewhere, and its policy is the one of the home page`, () => {
+    const text = readFileSync(join(site, 'plugins', `${name}.html`), 'utf8');
+    assert.equal(policy(text), policy(html));
+    assert.doesNotMatch(text, /<script|<iframe|<form|\son\w+=|\sstyle=/i);
+    const links = [...text.matchAll(/<(?:a|link|img)\b[^>]*?\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(links.length > 10);
+    for (const link of links.filter((l) => !l.startsWith('https://'))) {
+      const [file, part] = link.split('#');
+      const target = file ? join(site, 'plugins', file) : undefined;
+      if (target) assert.ok(existsSync(target), `${link} does not exist`);
+      if (part) assert.ok((target ? readFileSync(target, 'utf8') : text).includes(`id="${part}"`), `${link} does not exist`);
+    }
+  });
+}

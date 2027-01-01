@@ -1,0 +1,149 @@
+/// Servers that are slow or silent: how often they are read, and how soon and how often the file is written.
+namespace headless
+
+const KIB: u64 = 1_024
+
+/// A file in which no two neighbouring blocks are alike.
+fn large(size: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(size)
+    let block: u64 = 0
+    while bytes.len() < size {
+        bytes.append_copy(Vec.filled(std.num.min(size - bytes.len(), 4_096), (block % 251).to_u8()))
+        block += 1
+    }
+    bytes
+}
+
+/// Downloads `url(1)` into `/dl` until it ends.
+fn run_all(limits: bd.engine.Fetch.Limits) -> bd.model.Download
+    needs { bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { bd.model.Refused } {
+    run_while(limits) { _ => true }?
+}
+
+/// The same, while `go_on` says yes.
+fn run_while(limits: bd.engine.Fetch.Limits, go_on: |bd.engine.Fetch| -> bool) -> bd.model.Download
+    needs { bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { bd.model.Refused } {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, url(1))
+    let shared = std.sync.Shared.new_mutex(gate)
+    defer std.sync.Shared.release_mutex(move shared)
+    let limiter = std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move limiter)
+    let d = bd.model.Download.new(.{ n: 1 }, .{ url: url(1), source: .User })
+    d.apply(.Run)?
+    let f = bd.engine.Fetch.new(d, limits)
+    f.run(shared, limiter, .{ folder: "/dl", if_taken: .Number }, go_on)
+    bd.engine.Fetch.into_download(move f)
+}
+
+shareable service Work {
+    fn read()
+    fn reads() -> u64
+    fn wrote()
+    fn writes() -> u64
+}
+
+layer Work.Memory: Work {
+    let read_count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let write_count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn read() { let _ = read_count.fetch_add(1, .SeqCst) }
+    fn reads() -> u64 { read_count.load(.SeqCst) }
+    fn wrote() { let _ = write_count.fetch_add(1, .SeqCst) }
+    fn writes() -> u64 { write_count.load(.SeqCst) }
+}
+
+/// When the test began, and how much the server has sent since.
+shareable service Sent {
+    fn millis() -> u64
+    fn add(bytes: u64)
+    fn bytes() -> u64
+}
+
+fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+
+layer Sent.Memory: Sent needs { std.sys.Clock } {
+    let start: u64 = now()
+    let sent: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn millis() -> u64 { (std.sys.Clock.now() - start) / 1_000_000 }
+    fn add(bytes: u64) { let _ = sent.fetch_add(bytes, .SeqCst) }
+    fn bytes() -> u64 { sent.load(.SeqCst) }
+}
+
+/// A server that sends `rate` bytes in each millisecond, and nothing between `silent_from` and `silent_to`
+/// milliseconds after the start of the test. What nobody reads gathers.
+layer Steady(rate: u64, silent_from: u64, silent_to: u64): bd.engine.Transfer
+    needs { bd.engine.Transfer, Work, Sent, std.tasks.Tasks } {
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        Work.read()
+        loop {
+            let at = Sent.millis()
+            let sending = if at <= silent_from { at } else { silent_from + (if at > silent_to { at - silent_to } else { 0 }) }
+            let there = sending * rate
+            if there > Sent.bytes() {
+                let part = bd.engine.Transfer.read(mut body, std.num.min(there - Sent.bytes(), max_bytes))?
+                if part is .Some(bytes) { Sent.add(bytes.len()) }
+                return part
+            }
+            std.tasks.sleep(std.time.millis(1)) catch { std.tasks.Cancelled {} => fail .Cancelled }
+        }
+    }
+    ..
+}
+
+layer CountedWrites: std.sys.Fs needs { std.sys.Fs, Work } {
+    fn write_at(fd: std.os.Fd, at: u64, data: [u8]) -> u64 fails { std.sys.IoError } {
+        Work.wrote()
+        std.sys.Fs.write_at(fd, at, data)?
+    }
+    ..
+}
+
+test "a slow server is read and its file written in few and large pieces" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic, Work.Memory, Sent.Memory } {
+        let bytes = large(200_000)
+        bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: bytes.clone() })
+        provide { Steady(200, std.u64.MAX, std.u64.MAX), CountedWrites } {
+            let download = run_all(.{ connections: 1, retries: 0 })?
+            assert download.state.phase == .Finished { checked: false }
+        }
+        assert std.sys.Fs.read("/dl/1.bin")? == bytes
+        // It took a second. A read for each millisecond would be 1000.
+        assert Work.reads() < 120
+        // One for each tick, and one at the end.
+        assert Work.writes() <= 7
+    }
+}
+
+test "what came before a server became silent is shown soon, and is kept when the user says no" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic, Work.Memory, Sent.Memory } {
+        let bytes = large(200 * KIB)
+        bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: bytes.clone(), validator: .Some(.ETag("\"v1\"")) })
+        let shown_at: u64 = 0
+        provide { Steady(KIB, 100, 60_000) } {
+            let download = run_while(.{ connections: 1, retries: 0 }) { f =>
+                let at = Sent.millis()
+                if f.shown().bytes == 100 * KIB && shown_at == 0 { shown_at = at }
+                at < 2_000
+            }?
+            assert download.state.phase == .Running
+            assert download.progress.total() == 100 * KIB
+        }
+        assert shown_at > 0 && shown_at <= 2 * bd.engine.WAIT_STEP_MS
+        assert std.sys.Fs.read("/dl/1.bin.part")? == bytes.slice(0, 100 * KIB)
+    }
+}
+
+test "several slow connections, whose data is taken early, get every byte once" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic, Work.Memory, Sent.Memory } {
+        let bytes = large(300_007)
+        bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: bytes.clone() })
+        provide { Steady(300, 300, 700) } {
+            let limits = bd.engine.Fetch.Limits { connections: 3, retries: 0, smallest_part: 65_536, read_bytes: 65_536 }
+            let download = run_all(limits)?
+            assert download.state.phase == .Finished { checked: false }
+        }
+        assert std.sys.Fs.read("/dl/1.bin")? == bytes
+        assert bd.engine.Transfer.FakeControl.bytes_read() == bytes.len()
+        assert bd.engine.Transfer.FakeControl.open_bodies() == 0
+    }
+}

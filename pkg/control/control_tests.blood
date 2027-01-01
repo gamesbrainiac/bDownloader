@@ -1,0 +1,402 @@
+namespace bd.control
+
+const STATE: str = "/home/me/.local/share/bdownloader"
+const DL: str = "/home/me/Downloads"
+const PAGE: str = "https://files.test/f/1"
+const FILE: str = "https://cdn.files.test/real.bin"
+
+/// What the plugin of `files.test` does is in the link.
+layer Site: bd.plugin.Steps {
+    fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+        let .Download { url } = call.task else { return .Err(.Crashed) }
+        if url.ends_with("/limit") { return .Ok(.Failed { reason: .Limit { seconds: .Some(600) } }) }
+        if url.ends_with("/folder") { return .Ok(.Links { links: [bd.plugin.FoundLink { url: "https://192.168.0.1/a" }] }) }
+        if url.ends_with("/captcha") {
+            if call.event is .Typed { text } { return .Ok(if text == "right" { ready() } else { puzzle(true) }) }
+            return .Ok(puzzle(false))
+        }
+        .Ok(ready())
+    }
+}
+
+fn ready() -> bd.plugin.Step { .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: FILE }, name: .Some("real.bin") } } }
+
+fn puzzle(wrong: bool) -> bd.plugin.Step {
+    .Captcha { picture: bd.plugin.Request { url: "https://files.test/c.png" }, kind: .Text, wrong, seconds: .None, then: "x" }
+}
+
+layer Silent: Screen { fn wake() {} }
+
+layer Device = {
+    std.sys.MemFs, bd.engine.Transfer.Fake, std.tasks.SimClock, std.tasks.Tasks.Deterministic, bd.secrets.FakeRandom,
+    crypto.Unaudited, bd.secrets.SystemStore.Absent, Site, Silent,
+}
+
+fn places() -> Places { Places { state: STATE, downloads: DL, watch: "$STATE/watch", home: "/home/me" } }
+
+fn system() -> System {
+    let site = bd.plugin.Manifest { id: "files", name: "Files", links: ["files.test"], hosts: ["files.test", "cdn.files.test"] }
+    System { vault: .File, built_in: [site], file_worker: .{ program: "/app", args: [], memory: 0 }, version: "1.0.0" }
+}
+
+fn control() -> Control needs { bd.runner.Runner, std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let settings = bd.model.Settings.new()
+    let folders = in_use(places(), settings.values())
+    let intake = bd.intake.Intake.open(STATE, folders.downloads, folders.watch, folders.unpack)?
+    Control {
+        places: places(), suggested: "", settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices: [],
+        finished: Set.new(), list_version: (0, 0), checks: Checks {},
+    }
+}
+
+fn link(n: u64, url: str) -> bd.model.Download { bd.model.Download.new(.{ n }, .{ url: url.clone(), source: .User }) }
+
+fn add(n: u64, url: str) -> bd.model.Download needs { bd.runner.Runner } {
+    let d = link(n, url)
+    bd.runner.Runner.add(.{ id: .{ n }, name: "p$n", folder: DL, downloads: [.{ n }] }, [d.clone()])
+    d
+}
+
+fn phase(n: u64) -> Option<bd.model.Phase> needs { bd.runner.Runner } {
+    for row in bd.runner.Runner.snapshot().rows { if row.download.id.n == n { return .Some(row.download.state.phase) } }
+    .None
+}
+
+/// A picture of one pixel, whose header says another size.
+fn picture(w: u32, h: u32) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([137, 80, 78, 71, 13, 10, 26, 10])
+    chunk(mut out, "IHDR", header(w, h))
+    // One row of one grey pixel, in a zlib stream that is not compressed.
+    chunk(mut out, "IDAT", [120, 1, 1, 2, 0, 253, 255, 0, 200, 0, 202, 0, 201])
+    chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn header(w: u32, h: u32) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(w)
+    out.push_u32_be(h)
+    out.push_bytes([8, 0, 0, 0, 0])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn chunk(mut out: std.bytes.Bytes, kind: str, data: Vec<u8>) {
+    let named = std.bytes.of_str(kind)
+    named.push_bytes(data.view_of())
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(named.view_of())
+    out.push_u32_be(std.hash.crc32(named.view_of()))
+}
+
+test "a picture is decoded only if it is small enough" {
+    assert decode(picture(1, 1)) is .Some(p) && p.width == 1 && p.height == 1 && p.rgba.len() == 4
+    assert decode(picture(2_001, 2_000)).is_none()
+    assert decode(Vec.filled<u8>(PICTURE_BYTES + 1, 0)).is_none()
+    assert decode(std.bytes.of_str("<html>")).is_none()
+}
+
+test "settings: every change is answered, a folder that cannot be used is refused, and a password stays with its proxy" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        provide {
+            bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), bd.store.List.new()),
+            Ways.Live(start, open_vault(start)?, plugins, inbox),
+        } {
+            let c = control()?
+            c.changed.settings = false
+            let values = c.settings.values()
+            c.serve(.Settings { request: .Change { values: values.clone() } })
+            assert c.changed.settings && c.orders.proxy.is_none()
+
+            values.download_folder = .Some("not/full")
+            values.downloads_at_once = 5
+            c.serve(.Settings { request: .Change { values: values.clone() } })
+            assert c.refused.len() == 1 && c.settings.values().download_folder.is_none() && c.settings.values().downloads_at_once == 5
+
+            let first = bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128, user: .Some("me") }
+            values = c.settings.values()
+            values.proxy = .Some(first)
+            c.serve(.Settings { request: .Change { values: values.clone() } })
+            c.serve(.Settings { request: .ProxyPassword { password: std.Redacted.new("hunter2") } })
+            let .Some(login) = proxy_login(values) else { fail NotFound {} }
+            keep_proxy_password(std.Redacted.new("hunter2"), login, proxy)
+            assert proxy_password_stored()
+            assert std.sync.Shared.with_mutex(proxy) { mut p => p is .Some(now) && now.login is .Some(l) && l.password.expose() == "hunter2" }
+
+            // Another host gets no password, also not one that is on its way to be saved.
+            values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "other.test", port: 3128, user: .Some("me") })
+            c.serve(.Settings { request: .Change { values: values.clone() } })
+            c.use_proxy(proxy, c.orders.proxy == .Some(true))
+            keep_proxy_password(std.Redacted.new("hunter2"), login, proxy)
+            assert !proxy_password_stored()
+            assert std.sync.Shared.with_mutex(proxy) { mut p => p is .Some(now) && now.host == "other.test" && now.login is .Some(l) && l.password.expose() == "" }
+        }
+    }
+}
+
+test "the file that a plugin finds is requested in place of its page, and the end of a limit is waited for" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            bd.engine.Transfer.FakeControl.serve(FILE, .{ bytes: std.bytes.of_str("the file") })
+            let d = add(1, PAGE)
+            assert find_for(d) is .Start { name: .Some(name), .. } && name == "real.bin"
+            let shared = bd.runner.gate()
+            defer std.sync.Shared.release_mutex(move shared)
+            let permit = std.sync.Shared.with_mutex(shared) { mut g => g.permit(.UserLink { link: 1, url: PAGE }, PAGE)? }
+            let (head, body) = open_file(.{ permit, headers: [] })?
+            assert head.status == 200
+            bd.engine.Transfer.close(move body)
+
+            assert find_for(add(2, "https://files.test/limit")) is .End { event: .None }
+            assert phase(2) is .Some(.WaitingFor { need: .Time { until_ms } }) && until_ms > wall_ms()
+            // Another link of the same site waits with it, one of no plugin starts as it is.
+            assert find_for(add(3, "https://other.test/a.bin")) is .Start { name: .None, .. }
+
+            // The links of a folder came from a server, and get no more rights than a web page's.
+            assert find_for(add(4, "https://files.test/folder")) is .End { .. }
+            assert phase(4).is_none()
+            let c = control()?
+            while move inbox.try_recv() is .Ok(event) { c.take(move event) }
+            let found = c.intake.links()
+            assert found.len() == 1 && found[0].link.source is .Page { .. }
+        }
+    }
+}
+
+test "a captcha is shown, asked anew after a wrong answer, and then the file is there" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move answers)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            bd.engine.Transfer.FakeControl.serve("https://files.test/c.png", .{ bytes: picture(1, 1) })
+            let c = control()?
+            let d = add(1, "https://files.test/captcha")
+            assert find_for(d) is .End { event: .None }
+            c.look_at_captchas()
+            assert c.turn is .Ask { download, .. } && download.n == 1 && picture_of(c.turn).is_some()
+
+            c.serve(.Questions { request: .Typed { download: d.id, answer: "wrong" } })
+            // A second answer to the same picture is not for the next one.
+            c.serve(.Questions { request: .Typed { download: d.id, answer: "right" } })
+            assert c.orders.answers.len() == 1
+            give_answer(c.orders.answers[0], answers)
+            c.look_at_captchas()
+            assert c.turn is .Ask { .. }
+            c.serve(.Questions { request: .Typed { download: d.id, answer: "right" } })
+            give_answer(c.orders.answers[1], answers)
+            c.look_at_captchas()
+            assert c.turn is .Nothing && phase(1) is .Some(.Waiting | .Running)
+            assert find_for(d) is .Start { name: .Some(name), .. } && name == "real.bin"
+        }
+    }
+}
+
+test "the window is only sent what has changed, and nothing if nothing has" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let snapshots: std.sync.Channel<bd.window.Snapshot> = std.sync.Channel.new(2)
+        defer std.sync.Channel.release(move snapshots)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.show(snapshots)
+            assert snapshots.try_recv() is .Ok(first) && first.downloads.is_some() && first.settings.is_some() && first.plugins.is_some()
+            for _ in 0..30 {
+                let _ = inbox.recv_timeout(c.wait_ms() * MS)
+                c.look()
+                c.show(snapshots)
+            }
+            assert snapshots.try_recv() is .Err(.Empty)
+            assert c.wait_ms() == LOOK_EVERY_MS
+            c.take(.Told { words: "something" })
+            c.show(snapshots)
+            assert snapshots.try_recv() is .Ok(next) && next.told == .Some(["something"]) && next.downloads.is_none() && next.grabber.is_none()
+        }
+    }
+}
+
+test "the app's own watch folder is there once it is watched, and servers are asked about its links" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            assert !std.sys.Fs.exists(places().watch)?
+            let wanted = c.settings.values()
+            wanted.watch_folder_on = true
+            c.serve(.Settings { request: .Change { values: wanted } })
+            assert std.sys.Fs.exists(places().watch)? && c.notices.is_empty()
+            std.sys.Fs.write(std.path.join(places().watch, "a.crawljob"), std.bytes.of_str("text=https://direct.test/a.zip\n"))?
+            provide { std.sys.Clock.Test } {
+                for _ in 0..4 {
+                    std.time.sleep(std.time.seconds(1))
+                    c.look()
+                    c.changed.grabber = false
+                }
+            }
+            assert c.intake.len() == 1 && c.orders.checks.len() == 1
+        }
+    }
+}
+
+test "a package that asks for another folder is not started before the user has agreed to that folder" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.intake.add(bd.grabber.Batch {
+                text: "https://direct.test/a.zip", source: .WatchFolder, package_name: .Some("Holiday"), asks_folder: .Some("/elsewhere"),
+            })
+            c.intake.add(bd.grabber.Batch { text: "https://direct.test/b.zip", source: .User, package_name: .Some("Work") })
+            // In the order in which they came.
+            let asking = c.intake.packages()[0].id
+            c.serve(.Grabber { request: .Start { package: asking } })
+            assert c.intake.asks_folder(asking) == .Some("/elsewhere") && bd.runner.Runner.snapshot().rows.is_empty()
+            assert c.notices == ["Holiday was not started. It asks to be saved in /elsewhere, which is not your download folder, and you have not agreed to that."]
+            c.serve(.Grabber { request: .StartAll })
+            let now = bd.runner.Runner.snapshot()
+            assert c.intake.asks_folder(asking) == .Some("/elsewhere") && c.notices.len() == 1
+            assert now.packages.len() == 1 && now.packages[0].name == "Work"
+        }
+    }
+}
+
+test "a package goes to the folder that the user has seen and agreed to, or to the download folder" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            for name in ["Agreed", "Mine", "Moved"] {
+                c.intake.add(bd.grabber.Batch {
+                    text: "https://direct.test/$name.zip", source: .WatchFolder, package_name: .Some(name.clone()), asks_folder: .Some("/elsewhere"),
+                })
+            }
+            let ids = [p.id for p in c.intake.packages()]
+            // The user saw another folder than it asks for now, so that is no agreement.
+            c.serve(.Grabber { request: .AgreeFolder { package: ids[0], folder: "/seen-before" } })
+            c.serve(.Grabber { request: .Start { package: ids[0] } })
+            assert bd.runner.Runner.snapshot().rows.is_empty() && c.notices.len() == 1 && c.notices[0].contains("/elsewhere")
+            c.serve(.Grabber { request: .AgreeFolder { package: ids[0], folder: "/elsewhere" } })
+            c.serve(.Grabber { request: .Start { package: ids[0] } })
+            c.serve(.Grabber { request: .UseDownloadFolder { package: ids[1] } })
+            c.serve(.Grabber { request: .Start { package: ids[1] } })
+            let now = bd.runner.Runner.snapshot()
+            assert [p.folder.clone() for p in now.packages] == ["/elsewhere", c.folders.downloads.clone()]
+            // The last one, and its link goes to a package of its own choice only while both are there.
+            let .Some(last) = c.intake.packages().view_of().find({ p => p.id == ids[2] }) else { fail std.NotFound {} }
+            let link = last.downloads[0]
+            c.serve(.Grabber { request: .MoveLink { link, to: bd.model.PackageId { n: 99 } } })
+            c.intake.add(bd.grabber.Batch { text: "https://direct.test/new.zip", source: .User, package_name: .Some("New") })
+            let .Some(new) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
+            c.serve(.Grabber { request: .MoveLink { link, to: new.id } })
+            let .Some(after) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
+            assert after.downloads.contains(link)
+        }
+    }
+}
+
+test "an archive that stopped at a limit is asked about, and only goes on if the user wants that" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let (package, limits) = (bd.model.PackageId { n: 1 }, bd.extract.Limits { max_entries: 1 })
+            let go_on = limits.lifted(.Entries)
+            c.take(.NeedsPassword { package, name: "Work", archive: "/dl/locked.zip" })
+            for archive in ["/dl/a.zip", "/dl/b.zip"] {
+                c.take(.OverLimit { package, name: "Work", archive: archive.clone(), limit: .Entries, limits, written: 5, go_on })
+            }
+            let shown = c.questions(bd.runner.Runner.snapshot())
+            assert [q.archive.clone() for q in shown.limits] == ["a.zip", "b.zip"] && shown.limits[0].limits == limits
+            assert shown.passwords.len() == 1 && shown.passwords[0].id != shown.limits[0].id && shown.passwords[0].id != shown.limits[1].id
+            assert c.notices.is_empty()
+            c.serve(.Questions { request: .LeaveArchive { id: shown.limits[0].id } })
+            assert c.orders.unpack.is_empty() && c.stopped.len() == 1
+            c.serve(.Questions { request: .UnpackAnyway { id: shown.limits[1].id } })
+            assert c.stopped.is_empty() && c.passwords.len() == 1 && c.orders.unpack.len() == 1
+            assert c.orders.unpack[0] is .Anyway { archive, limits: used, .. } && archive == "/dl/b.zip" && used == go_on
+        }
+    }
+}
+
+test "only the import that the user saw is agreed to" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            std.sys.Fs.make_dir_all("/jd/cfg")?
+            std.sys.Fs.write("/jd/cfg/org.jdownloader.settings.GeneralSettings.json", std.bytes.of_str("{\"maxsimultanedownloads\":5}"))?
+            for _ in 0..2 { c.take(.ReadJDownloader { folder: "/jd", found: .Some(bd.importer.read_folder("/jd")?), wrong: "" }) }
+            c.serve(.Importing { request: .Agree { reads: 1 } })
+            assert c.settings.values().downloads_at_once == 3 && c.import_stage is .Preview { .. }
+            c.serve(.Importing { request: .Agree { reads: 2 } })
+            assert c.settings.values().downloads_at_once == 5 && c.import_stage is .Imported { .. }
+        }
+    }
+}
+
+test "only folders that the app uses are opened" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let _ = add(1, PAGE)
+            for path in ["/etc", "--help", "Downloads", "$DL/../.ssh"] { c.take(.OpenFolder { path: path.clone() }) }
+            assert c.orders.outside.is_empty()
+            c.take(.OpenFolder { path: DL })
+            assert c.orders.outside.len() == 1 && c.orders.outside[0] is .OpenFolder { path } && path == DL
+        }
+    }
+}

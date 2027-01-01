@@ -110,6 +110,9 @@ fn Intake.take_back(mut i: Intake, saved: Saved) needs { bd.runner.Runner } {
     }
 }
 
+/// How many links wait.
+pub fn Intake.len(i: Intake) -> u64 { i.grabber.len() }
+
 /// The links that wait.
 pub fn Intake.links(i: Intake) -> Vec<bd.grabber.Entry> { i.grabber.links() }
 
@@ -292,6 +295,13 @@ pub fn Intake.start(mut i: Intake, package: bd.model.PackageId) -> bool
 pub fn Intake.agree_folder(mut i: Intake, package: bd.model.PackageId) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
     if i.grabber.asks_folder(package) is .None { return }
     i.grabber.agree_folder(package)
+    i.save()?
+}
+
+/// The user wants the package in the download folder, and not where a job asked for.
+pub fn Intake.use_download_folder(mut i: Intake, package: bd.model.PackageId) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    if i.grabber.asks_folder(package) is .None { return }
+    i.grabber.use_download_folder(package)
     i.save()?
 }
 

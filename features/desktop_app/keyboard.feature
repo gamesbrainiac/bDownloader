@@ -6,9 +6,9 @@ Feature: Keyboard and readability
     Then each control gets the focus once, in reading order, and the focus is visible
 
   Scenario: Move a link by keyboard
-    Given two packages with one link each
-    When the user moves the first link to the other package with the keyboard alone
-    Then both links are in the other package
+    Given the packages `one` and `two` with one link each
+    When the user moves the first link to the package `two` with the keys Tab, Down and Enter
+    Then only the package `two` is left, and it has both links
 
   Scenario: State without colour
     When a download is running, paused, finished or failed

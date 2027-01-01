@@ -54,7 +54,7 @@ Version: $pkg_version
 Architecture: $deb_arch
 Maintainer: bDownloader contributors <noreply@bdownloader.invalid>
 Installed-Size: $(du -sk "$root" | cut -f1)
-Depends: libc6 (>= $glibc), libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-dejavu-core | fonts-liberation | fonts-noto-core
+Depends: libc6 (>= $glibc), ca-certificates, libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-dejavu-core | fonts-liberation | fonts-noto-core
 Section: net
 Priority: optional
 Description: download manager
@@ -77,7 +77,7 @@ License: MIT
 AutoReqProv: no
 Requires: glibc >= $glibc
 Requires: libgcc, libwayland-client, libxcb, libxkbcommon, freetype, harfbuzz, fontconfig
-Requires: vulkan-loader, mesa-vulkan-drivers
+Requires: vulkan-loader, mesa-vulkan-drivers, ca-certificates
 Requires: (dejavu-sans-fonts or liberation-sans-fonts or google-noto-sans-fonts)
 
 %description
@@ -103,6 +103,10 @@ cp "$work/rpm/RPMS/$arch/"*.rpm "$rpm_file"
 appdir=$work/AppDir
 cp -a "$root" "$appdir"
 ln -s usr/bin/bdownloader "$appdir/AppRun"
+# The AppImage has one part more: its start.
+cp /in/appimage-runtime.txt "$appdir/usr/share/licenses/bdownloader/"
+[ ! -f "$appdir/usr/share/licenses/bdownloader/bundled.txt" ] ||
+    printf 'AppImage runtime\tappimage-runtime.txt\n' >>"$appdir/usr/share/licenses/bdownloader/bundled.txt"
 cp /in/bdownloader.desktop "$appdir/bdownloader.desktop"
 cp /in/icon.svg "$appdir/bdownloader.svg"
 ln -s bdownloader.svg "$appdir/.DirIcon"
@@ -116,15 +120,38 @@ chmod 755 "$appimage"
 # .tar.gz: the same files under one folder, to unpack anywhere.
 name=bdownloader-${version}-linux-${arch}${mark}
 cp -a "$root/usr" "$work/$name"
+cpu_need=
+# Blood builds for x86-64-v3 (packaging/app).
+[ "$arch" != x86_64 ] || cpu_need=", on an x86-64 processor with AVX2 (x86-64-v3)"
 cat > "$work/$name/README.txt" <<README
 bDownloader $version for Linux $arch. Start it with bin/bdownloader. To remove it, delete this folder.
-It needs a Wayland or X11 session, a Vulkan driver with libvulkan.so.1, libwayland-client, libxcb,
-libxcb-randr, libxkbcommon, libfreetype, libharfbuzz, libfontconfig, libgcc_s and one font.
+It needs:
+- Linux with glibc $glibc or newer$cpu_need
+- a Wayland or X11 session
+- a Vulkan driver with libvulkan.so.1 (Mesa's software driver is enough)
+- libwayland-client, libxcb, libxcb-randr, libxkbcommon, libfreetype, libharfbuzz, libfontconfig, libgcc_s
+- one font, and the system's CA certificates
 README
 settle "$work/$name"
 tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
     --format=gnu -cf - "$name" | gzip -n -9 > "/out/$name.tar.gz"
 
+# What each finished file holds, not only what went into it.
+licences=$(licences_to_check usr/share/licenses/bdownloader)
+checked=0
+unpack() { rm -rf "$work/unpacked" && mkdir "$work/unpacked"; }
+unpack && dpkg-deb -x "$deb_file" "$work/unpacked"
+bash /in/check.sh "$work/unpacked" "$licences" || checked=1
+unpack && rpm2archive - <"$rpm_file" | tar -xz -C "$work/unpacked"
+bash /in/check.sh "$work/unpacked" "$licences" || checked=1
+unpack && unsquashfs -quiet -no-progress -offset "$(stat -c %s "/opt/appimage/runtime-$arch")" -d "$work/unpacked/all" "$appimage"
+bash /in/check.sh "$work/unpacked/all" "$licences" || checked=1
+unpack && tar -xzf "/out/$name.tar.gz" -C "$work/unpacked"
+bash /in/check.sh "$work/unpacked/$name" "${licences#usr/}" || checked=1
+if [ $checked != 0 ]; then
+    rm -f "$deb_file" "$rpm_file" "$appimage" "/out/$name.tar.gz"
+    die "the packages did not pass the check"
+fi
 checksum "$deb_file" "$rpm_file" "$appimage" "/out/$name.tar.gz"
 rm -rf "$work"
 ls -l /out

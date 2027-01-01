@@ -58,3 +58,10 @@ RUN --mount=type=secret,id=ca,mode=0444 APT_HTTPS=$APT_HTTPS apt-add \
     libwayland-client0 libxcb1 libxcb-randr0 libxkbcommon0 libfreetype6 libharfbuzz0b libfontconfig1 \
     libgcc-s1 libvulkan1 fonts-dejavu-core mesa-vulkan-drivers \
     xvfb xdotool xclip imagemagick procps weston
+
+# For docker/tutorial: what the author of a plugin needs, and the same desktop without a screen.
+FROM build AS author
+ARG APT_HTTPS=0
+RUN --mount=type=secret,id=ca,mode=0444 APT_HTTPS=$APT_HTTPS apt-add \
+    fonts-dejavu-core mesa-vulkan-drivers xvfb xdotool xclip imagemagick procps \
+    && ln -s /usr/bin/wasm-ld-19 /usr/local/bin/wasm-ld

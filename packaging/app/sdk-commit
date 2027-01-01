@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Fills in, in a COPY of the app, the commit that `bdownloader plugin new` takes the plugin SDK from: the one
+# that is built. Both builds of the app use it. It has to be on GitHub for an author.
+#
+#   packaging/app/sdk-commit <checkout> <copy of apps/bdownloader>
+#
+# SDK_COMMIT  another commit, for tests
+#
+# Nothing to do for an app without author.blood. Exit: 0 done, 2 could not.
+set -euo pipefail
+[ $# = 2 ] || { echo "usage: $0 <checkout> <copy of apps/bdownloader>" >&2; exit 2; }
+file=$2/author.blood
+[ -f "$file" ] || exit 0
+sdk=${SDK_COMMIT:-$(git -C "$1" rev-parse HEAD)}
+[[ $sdk =~ ^[0-9a-f]{40}$ ]] || { echo "sdk-commit: no commit for the plugin SDK" >&2; exit 2; }
+sed "s/^const SDK_COMMIT: str = \"SDK_COMMIT\"\$/const SDK_COMMIT: str = \"$sdk\"/" "$file" >"$file.new"
+mv "$file.new" "$file"
+grep -q "\"$sdk\"" "$file" || { echo "sdk-commit: the app names its commit in another way now" >&2; exit 2; }

@@ -67,12 +67,14 @@ fn Listed.attributes(mut e: Listed, value: str) {
     }
 }
 
-/// Reads the output of `7z l -slt`: the entries follow a line of ten dashes.
-fn parse_listing(text: str) -> Vec<Listed> {
+/// Reads the output of `7z l -slt`: the entries follow a line of ten dashes. 7-Zip for Windows ends its lines in the
+/// way of Windows, and writes `\\` between folders. It is `os` that says so and not the text, because elsewhere both
+/// can be part of a name.
+fn parse_listing(os: std.os.Os, text: str) -> Vec<Listed> {
     let entries: Vec<Listed> = []
     let in_entries = false
     let current: Option<Listed> = .None
-    for line in text.split("\n") {
+    for line in text.split(if os is .Windows { "\r\n" } else { "\n" }) {
         if !in_entries {
             in_entries = line == "----------"
             continue
@@ -81,7 +83,8 @@ fn parse_listing(text: str) -> Vec<Listed> {
             if current.take() is .Some(done) {
                 entries.push(done.clone())
             }
-            current = .Some(Listed.new(line[7..line.len()].clone()))
+            let path = line[7..line.len()].clone()
+            current = .Some(Listed.new(if os is .Windows { path.replace("\\", "/") } else { path }))
         } else if line.contains(" =") {
             let at = line.find(" =") ?? 0
             let key = line[0..at]
@@ -106,7 +109,7 @@ fn list_archive(archive: str, password: str, mut s: Staging, keep_going: |u64| -
     let text = try { std.text.from_utf8_slice(output.listing.view_of())? } catch {
         std.Malformed { .. } => fail Stop.Refused(.NotText),
     }
-    parse_listing(text)
+    parse_listing(std.os.target(), text)
 }
 
 /// A staged file and how many bytes of the output belong to it.

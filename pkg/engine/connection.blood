@@ -5,7 +5,7 @@ namespace bd.engine
 enum Connection.Order {
     /// Close what is open, and make this request.
     Open { request: Transfer.Request }
-    /// Read the next bytes of the body.
+    /// Read this much of the body, or until it ends.
     Read { max_bytes: u64 }
     Close
 }
@@ -13,6 +13,7 @@ enum Connection.Order {
 enum Connection.Arrived {
     /// The server answered the request that had this permit.
     Head { head: Transfer.Head, permit: bd.consent.Permit }
+    /// What is left of what it was told to read, if some was taken at a `Tick`. It is never empty.
     Data(Vec<u8>)
     /// The whole promised body has been read.
     End
@@ -32,13 +33,14 @@ struct Connection.News {
 fn Connection.run_all(
     orders: Vec<std.sync.Channel<Connection.Order>>,
     news: std.sync.Channel<Connection.News>,
+    gathered: std.sync.Shared<std.sync.Mutex<Gathered>>,
     limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
     ticket: SpeedLimiter.Ticket,
 ) needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for c in 0..Vec.len_linear(orders) {
-            tasks.push_linear(fork { Connection.run(c, orders[c], news, limiter, ticket) })
+            tasks.push_linear(fork { Connection.run(c, orders[c], news, gathered, limiter, ticket) })
         }
         tasks.push_linear(fork { Connection.tick(news) })
         Vec.drain_with(move tasks) { move task => task.join_ok() }
@@ -60,13 +62,14 @@ fn Connection.run(
     c: u64,
     orders: std.sync.Channel<Connection.Order>,
     news: std.sync.Channel<Connection.News>,
+    gathered: std.sync.Shared<std.sync.Mutex<Gathered>>,
     limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
     ticket: SpeedLimiter.Ticket,
 ) needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
     let order = next_order(orders)
     loop {
         match move order {
-            .Some(.Open { request }) => order = exchange(c, request, orders, news, limiter, ticket),
+            .Some(.Open { request }) => order = exchange(c, request, orders, news, gathered, limiter, ticket),
             // Nothing is open any more.
             .Some(.Read { .. } | .Close) => order = next_order(orders),
             .None => return,
@@ -86,6 +89,7 @@ fn exchange(
     move request: Transfer.Request,
     orders: std.sync.Channel<Connection.Order>,
     news: std.sync.Channel<Connection.News>,
+    gathered: std.sync.Shared<std.sync.Mutex<Gathered>>,
     limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
     ticket: SpeedLimiter.Ticket,
 ) -> Option<Connection.Order> needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
@@ -95,29 +99,113 @@ fn exchange(
     } }
     defer Transfer.close(move body)
     let _ = news.send(Connection.News { connection: c, what: .Head { head, permit: request.permit } })
+    let now = std.sys.Clock.now()
+    let pace = Pace { began: now, empty_at: now, since: 0 }
+    let after: Option<Connection.Arrived> = .None
     loop {
         let order = next_order(orders)
         let .Some(.Read { max_bytes }) = order else { return order }
-        let _ = news.send(Connection.News { connection: c, what: receive(mut body, max_bytes, limiter, ticket) })
+        let _ = news.send(Connection.News { connection: c, what: receive(c, mut body, max_bytes, gathered, mut pace, mut after, limiter, ticket) })
     }
 }
 
-/// Waits until the speed limit allows it, and reads.
+/// What the connections have read and nobody has written yet, by their numbers. A connection adds to it, and the
+/// task that writes takes it out: when the connection says that it has all it was told to read, or at a `Tick`.
+/// So data is written in large pieces, but never later than the next tick.
+struct Gathered { pieces: Vec<Vec<u8>> }
+
+fn Gathered.new(connections: u64) -> std.sync.Shared<std.sync.Mutex<Gathered>> {
+    let pieces: Vec<Vec<u8>> = []
+    for _ in 0..connections { pieces.push([]) }
+    std.sync.Shared.new_mutex(Gathered { pieces })
+}
+
+fn Gathered.add(mut g: Gathered, c: u64, move bytes: Vec<u8>) {
+    if g.pieces[c].is_empty() { g.pieces[c] = bytes } else { g.pieces[c].push_bytes(bytes.view_of()) }
+}
+
+fn Gathered.take(mut g: Gathered, c: u64) -> Vec<u8> { std.mem.replace(mut g.pieces[c], []) }
+
+/// The longest time that data gathers in the system before it is read.
+const PAUSE_NS: u64 = 40_000_000
+/// A shorter pause is not worth a wake-up.
+const SHORTEST_PAUSE_NS: u64 = 2_000_000
+/// A read that took longer than this had to wait for the server, so it got all that there was. On a busy computer
+/// a read takes a while also if there is more.
+const WAITED_NS: u64 = 500_000
+/// Makes one large read out of many small ones, when data comes more slowly than we can read it. Each read
+/// wakes several threads, whatever it gets. A fast server never waits for us.
+@derive(Copy)
+struct Pace {
+    /// When the body began.
+    began: u64
+    /// When everything that had come was read, and how much was read since.
+    empty_at: u64
+    since: u64
+}
+
+/// Takes in a read of `bytes` bytes from `began` to `ended`, and says how long to wait before the next. That is
+/// until about [[READ_BYTES]] have come, but never long in comparison with the time that the body has taken, so
+/// that a small file is not late.
+fn Pace.after_read(mut p: Pace, bytes: u64, began: u64, ended: u64) -> u64 {
+    p.since += bytes
+    if ended - began < WAITED_NS { return 0 }
+    let fills = (ended - p.empty_at) / 1_000 * READ_BYTES / std.num.max(p.since, 1) * 1_000
+    p.empty_at = ended
+    p.since = 0
+    let pause = std.num.min(std.num.min(fills, PAUSE_NS), (ended - p.began) / 8)
+    if pause < SHORTEST_PAUSE_NS { 0 } else { pause }
+}
+
+/// Reads until there are `max_bytes`, or until there is nothing more to read. What ended the body comes after
+/// the data: then it is in `after`, for the next call.
 fn receive(
+    c: u64,
     mut body: Transfer.Body,
     max_bytes: u64,
+    gathered: std.sync.Shared<std.sync.Mutex<Gathered>>,
+    mut pace: Pace,
+    mut after: Option<Connection.Arrived>,
     limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
     ticket: SpeedLimiter.Ticket,
 ) -> Connection.Arrived needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
-    let granted = SpeedLimiter.wait(limiter, ticket, max_bytes) catch { std.tasks.Cancelled {} => return .Failed(.Cancelled) }
-    let result: Result<Option<Vec<u8>>, Transfer.Error> = try Transfer.read(mut body, granted)
-    let (used, arrived): (u64, Connection.Arrived) = match move result {
-        .Ok(.Some(bytes)) => (bytes.len(), .Data(bytes)),
-        .Ok(.None) => (0, .End),
-        .Err(error) => (0, .Failed(error)),
+    if std.mem.replace(mut after, .None) is .Some(end) { return end }
+    let left = max_bytes
+    let granted: u64 = 0
+    while left > 0 && after.is_none() {
+        if granted == 0 {
+            granted = SpeedLimiter.wait(limiter, ticket, left) catch { std.tasks.Cancelled {} => {
+                after = .Some(.Failed(.Cancelled))
+                break
+            } }
+        }
+        let began = std.sys.Clock.now()
+        let result: Result<Option<Vec<u8>>, Transfer.Error> = try Transfer.read(mut body, granted)
+        match move result {
+            .Ok(.Some(bytes)) => {
+                let n = bytes.len()
+                granted -= n
+                left -= n
+                // The last bytes are added and all is taken in one step. So this answer is never empty, and the
+                // task that writes cannot take them in between.
+                let all = std.sync.Shared.with_mutex(gathered) { mut g =>
+                    g.add(c, move bytes)
+                    if left == 0 { Option.Some(g.take(c)) } else { Option<Vec<u8>>.None }
+                }
+                if all is .Some(whole) { return .Data(whole) }
+                let pause = pace.after_read(n, began, std.sys.Clock.now())
+                if pause > 0 {
+                    std.tasks.sleep(std.time.nanos(pause)) catch { std.tasks.Cancelled {} => after = .Some(.Failed(.Cancelled)) }
+                }
+            },
+            .Ok(.None) => after = .Some(.End),
+            .Err(error) => after = .Some(.Failed(error)),
+        }
     }
-    if used < granted {
-        std.sync.Shared.with_mutex(limiter) { mut s => s.give_back(ticket, granted - used) }
+    if granted > 0 { std.sync.Shared.with_mutex(limiter) { mut s => s.give_back(ticket, granted) } }
+    let bytes = std.sync.Shared.with_mutex(gathered) { mut g => g.take(c) }
+    if bytes.is_empty() {
+        if std.mem.replace(mut after, .None) is .Some(end) { return end }
     }
-    arrived
+    .Data(bytes)
 }

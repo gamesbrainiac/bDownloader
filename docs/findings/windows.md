@@ -3,6 +3,7 @@
 **bDownloader can work on Windows.** Every package that had code then passes its tests there, except `bd.curl`, whose C shim does not compile yet. A window opens and draws, and Blood's network client, files and processes work. Four parts need their own code, and the installer has to bring two DLLs: see [the phase 7 design](../../openspec/changes/phase-7-release/design.md).
 
 - **Run**: seen in [run 53153633818](https://github.com/gamesbrainiac/bDownloader/actions/runs/53153633818), on commit a593009, 1 January 2027. Windows Server 2025, x86-64, Blood 0.0.30, Clang 20.1.8, without a graphics card.
+- **Second run**: [run 53201430136](https://github.com/gamesbrainiac/bDownloader/actions/runs/53201430136), on commit feae56e, the same system, for our own parts below.
 - **Read**: found in the sources of Blood 0.0.30 or the version after it, or in our own. Not tried.
 
 ## Results
@@ -37,6 +38,37 @@
 
 **Untested:** `bd.accounts`, `bd.extract`, `bd.grabber`, `bd.importer` and `bd.secrets` were still empty in that commit, and `bd.plugin` had no tests. Another run has to cover them.
 
+## Our own parts for Windows (task 1.13)
+Written after the first run and tried in the second. "Wine" means only in Wine 9 on Linux, built with MinGW's libraries in the place of Microsoft's, which shows that the code works but not that Windows does the same.
+
+**The second run found one fault in the app**: with 7-Zip installed, a good `.7z` was called damaged. 7-Zip for Windows ends its lines with CR LF and writes `\` between folders, and our reader of its listing expected neither. It is fixed, with a test, and in Wine the real 7-Zip 26.02 now unpacks an archive with folders. Windows has not tried the fix.
+
+**The unit tests of our packages did not run**, a fault of the trial: its second workspace had no `plugins/*`. The trial and `tools/windows-trial.mjs`, which `scripts/verify` runs on Linux, now read the same list of workspaces.
+
+| Part | What it does | Tried |
+|---|---|---|
+| Credentials | `bd.windows.SealedStore`: one file for each account, encrypted by DPAPI with the account's name mixed in. `bd.secrets.Place.of(.Windows)` is now the system's store. | Run: kept, replaced and read again, not readable in the file, and a copy is useless to another user |
+| Command line to app | `bd.windows.Pipe` and `listen`: a named pipe with the user's SID and the folder's hash in its name. Only this user may open it, and the command checks the pipe's owner before it sends anything. | Run: an answer of 100,000 bytes, eight commands at once, a second app, and the next app after a kill. The check of the owner with a second user: not tried. |
+| Files in use | `bd.windows.PatientDisk` tries a rename or deletion again for 2 seconds if Windows says "access denied". It holds its thread, so never use it in the window's task. | Run: saved after 1.6 s, and "Permission denied" after 2.8 s |
+| Workers | Started directly, without `/bin/sh`, and with an empty environment. Their memory limit is the one that `bd.worker.serve` sets itself. | Run: answers, hangs, too much memory |
+| Plugin files | None of the engine is in the program. Opening one says that plugin files do not work on Windows yet. | Run |
+| libcurl | `shim.c` no longer needs `pthread.h`. On Windows a transfer waits inside curl, 50 ms at a time, and holds a thread of the pool meanwhile. | Run: a download while 32 others wait, and all 32 stopped after 51 ms |
+| 7-Zip | Only from `Program Files` or `Program Files (x86)`, where its installer puts it, and not from the `PATH` | Run: a fault, fixed since, see above. Wine: the fix. |
+| Names in archives | Reserved names, `a:b`, the characters `<>"?*` and a pipe, and a dot or space at the end are refused, as what Windows cannot keep | Run |
+| The data folder | The claim, a second start, and its name in other letter case | Run |
+| Deleting all app data | The app keeps its own claim open until the end. Blood asks Windows to remove an open file's name at once, which Windows 10 1809 and later can do on NTFS. | Run: nothing is left |
+| The app | `apps/bdownloader/windows.blood` puts these parts together: credentials, the pipe, files in use, `%LOCALAPPDATA%\bdownloader` for the data. Nothing can wake the window there, so it looks for news every 200 ms. | Wine, see below |
+
+**The whole app links for Windows** with MinGW's libraries, and was used in Wine 9: the commands, a second start, a download from a local server that came out identical, and the end. Two things were different from the real program, because Wine 9 and MinGW cannot do them: **nothing was shown**, as Wine has no Direct3D 12 for the window, so the test build waited in its place; and Blood's own TLS was left out. Without the change, the app says that no window could be opened, and ends with 2.
+
+Two mistakes were found in this way and are fixed: the app could not make its data folder, and `plugin check` could not open a file by its full path.
+
+Still missing: the program `bdownloader-cli.exe` and "experimental" in the window's title. `bdownloader.exe` is a console program until then: it can print, but Windows opens a console for it when it is started with a double click.
+
+## What the installer has to know
+- **`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` have to be shipped.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. A licensed user of Visual Studio may copy the files below `VC\redist` beside a program, unmodified, under the "Distributable Code" section of its licence: [list for Visual Studio 2026](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution), [the ways to do it](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). Microsoft recommends its own installer instead, because it then updates the files. **We have not read the licence itself**, and somebody has to before the first release.
+- **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.
+
 ## libcurl
 | | |
 |---|---|
@@ -50,14 +82,16 @@
 On Windows, the run built it with AWS-LC and with Windows' own TLS (Schannel). Both downloaded over TLS 1.2, with Windows' own certificates, and refused a certificate for another name. So AWS-LC can stay the only TLS library on every platform.
 
 ## Run it again
-Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at the latest. The run's summary has the report, and the artifact `windows-trial` also has the pictures and logs, for 5 days.
+Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at the latest. The report is at the end of the log and in the run's summary, and the artifact `windows-trial` also has the pictures and logs, for 5 days.
 
 | Part | Questions |
 |---|---|
 | `install` | Does Blood install and start? Which Clang and graphics does the runner have? |
+| `parts` | Our own packages as the app uses them: credentials, also copied to another user, the pipe, saving while another program has the file open, the claim of the data folder, names, long paths, archives with and without 7-Zip, workers, and deleting all app data. |
 | `programs` | File locks, renames, long and odd file names, who can open a private file. Starting, limiting and killing a worker, also when the app itself is killed. The pipe and the encrypted credentials, each also tried by a second user. HTTPS with Blood's client. |
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
-| `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? |
+| `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
+| `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, and end when its window is closed? It needs the libcurl of `curl`. |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? |
 
 Each program's size and the DLLs it needs are in the report too. A question that fails does not stop the others. "Unknown" in the report means that the test itself failed.

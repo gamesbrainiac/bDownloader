@@ -1,7 +1,7 @@
 #!/bin/sh
 # Kills the app at random moments while it unpacks an archive in volumes with real 7-Zip, and starts it again.
-# The moments are spread over a whole run, so they also meet the move into the folder and the saves. SEED gives the
-# same moments, but not always the same failure.
+# The moments are spread over a whole run. The move into the folder is a small part of it, because the files are flushed
+# first, so every fourth kill waits for the move to begin. SEED gives the same moments, but not always the same failure.
 set -eu
 KILLS=40
 bad=0
@@ -16,6 +16,7 @@ for i in 1 2 3; do head -c 8000000 /dev/urandom > "large$i"; done
 7z a -bd -mx=1 -v5m /work/parts/a.7z . >/dev/null
 names=$(cd /work/parts && ls)
 wanted=$(find . -type f | wc -l)
+find . -type f -exec sha256sum {} + | sort > /work/sums
 
 ms() { echo $(($(date +%s%N) / 1000000)); }
 fresh() {
@@ -28,9 +29,9 @@ fresh() {
 }
 # Every file of the archive that is in the folder is whole. Prints how many there are.
 whole() {
-    (cd /work/app/dl && find . -type f ! -name 'a.7z.*' ! -name mine) | while read -r file; do
-        cmp -s "/work/app/dl/$file" "/work/src/$file" && echo x || echo "$file" >> /work/differ
-    done | wc -l
+    (cd /work/app/dl && find . -type f ! -name 'a.7z.*' ! -name mine -exec sha256sum {} + | sort) > /work/got
+    comm -23 /work/got /work/sums >> /work/differ
+    comm -12 /work/got /work/sums | wc -l
 }
 : > /work/differ
 
@@ -42,12 +43,18 @@ grep -qx "unpacked $wanted files" /work/result || fail "without a kill: $(cat /w
 echo "ok   without a kill it takes $took ms for $wanted files"
 
 moments=$(awk -v seed="$SEED" -v n=$KILLS -v ms="$took" 'BEGIN { srand(seed); for (i = 0; i < n; i++) printf "%.3f\n", (i + rand()) / n * ms / 1000 }')
-none=0 some=0 all=0
+none=0 some=0 all=0 turn=0
 for moment in $moments; do
     fresh
     /extract app /work/app/state > /work/result 2>&1 &
     app=$!
-    sleep "$moment"
+    turn=$((turn + 1))
+    if [ $((turn % 4)) = 0 ]; then
+        while [ ! -e /work/app/dl/d ] && kill -0 $app 2>/dev/null; do :; done
+        sleep "0.00$((turn / 4 % 10))"
+    else
+        sleep "$moment"
+    fi
     kill -9 $app 2>/dev/null || :
     wait $app 2>/dev/null || :
     count=$(whole)
@@ -69,6 +76,6 @@ for moment in $moments; do
     [ ! -e /work/app/dl/large1 ] && ! grep -q unpacked /work/result || fail "$moment s: it was unpacked twice"
 done
 [ ! -s /work/differ ] || fail "files that are not whole: $(sort -u /work/differ | head -5)"
-[ $some -gt 0 ] || fail "no kill came while the files moved"
+[ $some -ge 3 ] || fail "only $some kills came while the files moved"
 [ $bad = 1 ] || echo "ok   $KILLS kills: $none before the files moved, $some while they did, $all after; all files are there once and whole"
 exit $bad

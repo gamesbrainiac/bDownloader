@@ -1,0 +1,46 @@
+namespace bd.control
+
+const NEWER: bd.update.Found = .Newer { version: "9.0.0", link: "https://github.com/gamesbrainiac/bDownloader/releases/tag/v9.0.0" }
+
+test "without consent no check goes out by itself, and the button sends one at a time" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.look_for_update()
+            assert c.orders.jobs.is_empty()
+            c.check_for_update_now()
+            c.check_for_update_now()
+            assert c.check == .Asking && c.orders.jobs.len() == 1
+            c.take(.CheckedForUpdate { found: .NoAnswer, by_hand: true })
+            assert c.check == .Done { found: .NoAnswer } && c.orders.outside.is_empty()
+        }
+    }
+}
+
+test "the daily check names a version once, also after a restart" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.take(.CheckedForUpdate { found: .Nothing, by_hand: false })
+            assert c.orders.outside.is_empty()
+            c.take(.CheckedForUpdate { found: NEWER.clone(), by_hand: false })
+            assert c.orders.outside.len() == 1 && c.orders.outside[0] is .Say { text } && text == "bDownloader 9.0.0 is out."
+            let again = control()?
+            again.checks = load(places(), system())?.checks.clone()
+            again.take(.CheckedForUpdate { found: NEWER.clone(), by_hand: false })
+            assert again.orders.outside.is_empty() && again.check is .Done { found: .Newer { .. } }
+        }
+    }
+}

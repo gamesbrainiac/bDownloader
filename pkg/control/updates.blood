@@ -1,0 +1,76 @@
+/// The check for a newer version. Without the user's consent, or a click, no request goes out.
+namespace bd.control
+
+/// What is known of the checks, in the app's data folder.
+const UPDATES: str = "updates"
+const LOOK_FOR_UPDATES_MS: u64 = 3_600_000
+
+@derive(std.Default, std.Json)
+struct Checks {
+    /// When the last one was.
+    at_ms: Option<i64> = .None
+    /// The newest version that the user was told of without asking.
+    named: Option<str> = .None
+}
+
+/// Asks at the start and then every hour whether a check is due.
+fn Control.look_for_update(mut c: Control) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    let now = now_ms()
+    if now < c.next_update_look_ms { return }
+    c.next_update_look_ms = now + LOOK_FOR_UPDATES_MS
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let request: Option<bd.engine.Transfer.Request> = std.sync.Shared.with_mutex(gate) { mut g => bd.update.daily(mut g, c.checks.at_ms, wall_ms()) }
+    if request is .Some(due) {
+        // If it cannot be saved, it would ask at every start, which is not what the user agreed to.
+        if c.note_check() { c.orders.jobs.push(.CheckForUpdate { request: due.clone(), by_hand: false }) }
+    }
+}
+
+/// The button "Check now". While one check runs there is no second one.
+fn Control.check_for_update_now(mut c: Control) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    if c.check == .Asking { return }
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let request: Option<bd.engine.Transfer.Request> = std.sync.Shared.with_mutex(gate) { mut g => try bd.update.by_hand(mut g) }
+    let .Some(now) = request else {
+        c.checked_for_update(.NoAnswer, true)
+        return
+    }
+    let _ = c.note_check()
+    c.check = .Asking
+    c.changed.privacy = true
+    c.orders.jobs.push(.CheckForUpdate { request: now.clone(), by_hand: true })
+}
+
+/// It is saved before the request, so that no answer, a kill or a crash makes the next start ask again. False if it
+/// could not be saved.
+fn Control.note_check(mut c: Control) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    c.checks.at_ms = .Some(wall_ms())
+    c.save_checks()
+}
+
+fn Control.save_checks(c: Control) -> bool needs { std.sys.Fs } {
+    bd.store.save_file<Checks>(c.places.state, UPDATES, c.checks.clone()) catch { std.sys.IoError { .. } | bd.store.Newer { .. } => return false }
+    true
+}
+
+/// A check has ended. The daily one is quiet unless it found a version that it has not named before.
+fn Control.checked_for_update(mut c: Control, found: bd.update.Found, by_hand: bool) needs { std.sys.Fs } {
+    // The answer to the user's own check is still to come, and must not be lost.
+    if by_hand || (c.check != .Asking && found is .Newer { .. }) {
+        c.check = .Done { found: found.clone() }
+        c.changed.privacy = true
+    }
+    if by_hand { return }
+    let .Newer { version, .. } = found else { return }
+    if c.checks.named == .Some(version.clone()) { return }
+    c.checks.named = .Some(version.clone())
+    // Otherwise it is named again after the next start.
+    let _ = c.save_checks()
+    c.orders.outside.push(.Say { text: bd.update.found_words(found) })
+}
+
+fn ask_for_update(request: bd.engine.Transfer.Request, by_hand: bool) needs { Ways, bd.engine.Transfer } {
+    Ways.tell(.CheckedForUpdate { found: bd.update.ask(request, Ways.version()), by_hand })
+}

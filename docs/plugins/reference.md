@@ -438,7 +438,7 @@ Fields:
 
 - **`request`** [`Request`](#request) — A request without a body. It may go to any host. Secrets and headers are only allowed for a
   host of the manifest, and are not sent on if that host redirects to another.
-- **`name`** `Option<str>` (optional, default `.None`) — The file's name, if the site says it.
+- **`name`** `Option<str>` (optional, default `.None`) — The file's name, if the site says it. Without it, the app names the file after the user's link.
 - **`size`** `Option<u64>` (optional, default `.None`) — In bytes, if the site says. 0 counts as not said.
 - **`connections`** `Option<u64>` (optional, default `.None`) — The most connections that the site allows for this file.
 

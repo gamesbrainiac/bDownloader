@@ -55,8 +55,15 @@ pub linear struct Parts {
     priv desk: std.sync.Shared<std.sync.Mutex<Desk>>
     priv gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>
     priv limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>>
-    /// The [[Desk.version]] that is on disk. It is locked while a save runs, and always before the desk.
-    priv saved: std.sync.Shared<std.sync.Mutex<u64>>
+    /// It is locked while a save runs, and always before the desk.
+    priv saved: std.sync.Shared<std.sync.Mutex<Saved>>
+}
+
+/// What is on disk.
+struct Saved {
+    /// The [[Desk.version]] that was saved.
+    version: u64
+    files: bd.store.Known
 }
 
 fn Parts.release(move parts: Parts) {
@@ -167,7 +174,7 @@ pub layer Runner.Live(
     let desk: std.sync.Shared<std.sync.Mutex<Desk>> = new_desk(folder, settings, list)
     let gates: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>> = gate_with_links(move gate, list)
     let limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>> = new_limiter(settings)
-    let saved: std.sync.Shared<std.sync.Mutex<u64>> = nothing_saved()
+    let saved: std.sync.Shared<std.sync.Mutex<Saved>> = nothing_saved()
     let bell: std.sync.Channel<()> = new_bell()
     defer end_bell(move bell)
 
@@ -280,15 +287,22 @@ pub fn record_unpacking(step: bd.model.UnpackStep) -> bool needs { Runner, std.s
 }
 
 fn Desk.take_step(mut desk: Desk, step: bd.model.UnpackStep) {
-    let now = match step {
-        .Moving(now) | .Unpacked(now) | .NotMoved(now) => now.clone(),
-    }
-    desk.unpacking = [other.clone() for other in desk.unpacking if other.staging != now.staging]
     match step {
-        .Moving(_) => desk.unpacking.push(now),
-        .Unpacked(_) => desk.queue.mark_unpacked(now.parts),
-        .NotMoved(_) => {},
+        .Moving(now) => {
+            desk.end_move(now.staging)
+            desk.unpacking.push(now.clone())
+        },
+        .Unpacked(now) => {
+            desk.end_move(now.staging)
+            desk.queue.mark_unpacked(now.parts)
+        },
+        .NotMoved(now) => desk.end_move(now.staging),
+        .Failed { parts, problem } => desk.queue.mark_unpack_problem(parts, problem),
     }
+}
+
+fn Desk.end_move(mut desk: Desk, staging: str) {
+    desk.unpacking = [other.clone() for other in desk.unpacking if other.staging != staging]
 }
 
 /// Uses new settings at once. For the downloads that run, that is only the speed limit.
@@ -315,7 +329,7 @@ fn gate_with_links(move gate: bd.consent.Gate, list: bd.store.List) -> std.sync.
 }
 
 /// The list that was read counts as changed.
-fn nothing_saved() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+fn nothing_saved() -> std.sync.Shared<std.sync.Mutex<Saved>> { std.sync.Shared.new_mutex(Saved { version: 0, files: bd.store.Known.nothing() }) }
 
 /// One message is enough to wake the loop, so there is never more than one.
 fn new_bell() -> std.sync.Channel<()> { std.sync.Channel.new(1) }

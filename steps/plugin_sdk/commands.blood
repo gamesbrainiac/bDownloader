@@ -1,0 +1,111 @@
+/// The commands for authors, with the author's files in memory. What a plugin file says about itself is simulated:
+/// docker/author runs the real program with real files.
+namespace acceptance.steps.plugin_sdk
+
+/// The folder that the author is in, and the plugin file there.
+const HERE: str = "/work"
+const FILE: str = "videos.wasm"
+
+/// A commit that a build of the app could have.
+const SDK: str = "0123456789abcdef0123456789abcdef01234567"
+
+/// No plugin is run here.
+layer NoSteps: bd.worker.Pretended {
+    fn answer(_plugin: str, _call: bd.plugin.Call) -> bd.worker.Behaviour { .Crashes }
+}
+
+const WORKER: bd.worker.WorkerCommand = bd.worker.WorkerCommand { program: "/bdownloader", args: [], memory: 0 }
+
+/// Runs a command as the app does when it gets these arguments.
+fn run(mut w: World, args: Vec<str>) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    let asked = bd.cli.read(args)
+    let .Plugin { task, json } = asked else {
+        fail haemo.Mismatch { what: "the command", want: "one for authors", got: std.text.join(args, " ") }
+    }
+    provide { NoSteps } {
+        provide { bd.worker.Programs.Pretend } {
+            provide { bd.worker.DescribeInWorkers(WORKER) } { w.outcome = .Some(bd.author.run(task, HERE, SDK, json)) }
+        }
+    }
+}
+
+fn World.ended(w: World) -> bd.cli.Outcome fails { haemo.Mismatch } {
+    w.outcome.clone() ?? fail haemo.Mismatch { what: "the command", want: "ended", got: "not run" }
+}
+
+/// What is in the folder that the author is in: each path with the text of the file, or `a folder`.
+fn all_there() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { below(HERE)? }
+
+fn below(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, entry.name)
+        if entry.kind is .Dir {
+            found.push("$path: a folder")
+            for inner in below(path)? { found.push(inner.clone()) }
+        } else {
+            found.push("$path: ${std.sys.Fs.read_text(path)?}")
+        }
+    }
+    found
+}
+
+/// @given a folder `{word}` with a file in it
+pub fn folder_with_a_file(mut _w: World, name: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all("$HERE/$name")?
+    std.sys.write_text("$HERE/$name/notes.txt", "my notes")?
+    haemo.equal("what is there", all_there()?, ["/work/videos: a folder", "/work/videos/notes.txt: my notes"])?
+}
+
+/// @when an author runs `bdownloader plugin new {word}`
+pub fn author_makes_a_plugin(mut w: World, name: str) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    run(mut w, ["plugin", "new", name.clone()])?
+}
+
+/// @then the command fails, and the folder is unchanged
+pub fn fails_and_changes_nothing(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
+    let ended = w.ended()?
+    haemo.equal("the exit code", ended.code, 1)?
+    haemo.is_true("it says that the name is taken: ${ended.err}", ended.err.contains("already a folder or file called `videos`"))?
+    haemo.equal("what is there", all_there()?, ["/work/videos: a folder", "/work/videos/notes.txt: my notes"])?
+}
+
+/// @given a plugin file that declares `{word}`
+pub fn plugin_file_declares(mut _w: World, host: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let manifest = bd.plugin.Manifest { id: "videos", name: "Videos", links: [host.clone()], hosts: [host.clone()] }
+    let out: Vec<u8> = Vec.filled(10_000, 0)
+    let length = bd.plugin.file_manifest(manifest, "1.2", "Ann", mut out).to_u64()
+    let said: bd.worker.Opened = .Plugin { sdk: bd.plugin.file_sdk(), manifest: std.text.from_utf8_lossy(out.slice(0, length)) }
+    std.sys.Fs.make_dir_all(HERE)?
+    std.sys.Fs.write("$HERE/$FILE", bd.worker.pretend_file(said))?
+    let written = std.text.from_utf8_lossy(std.sys.Fs.read("$HERE/$FILE")?)
+    haemo.is_true("the file names the host $host", written.contains("\\\"hosts\\\":[\\\"$host\\\"]"))?
+}
+
+/// @when an author runs `bdownloader plugin check` with it
+pub fn author_checks_the_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    run(mut w, ["plugin", "check", FILE])?
+}
+
+/// @then the command shows its name, version, SDK version and hosts, and exits with 0
+pub fn shows_the_plugin(mut w: World) fails { haemo.Mismatch } {
+    let ended = w.ended()?
+    haemo.equal("the exit code", ended.code, 0)?
+    haemo.equal("what it shows", ended.out, "Name:    Videos\nVersion: 1.2\nAuthor:  Ann\nSDK:     1.0\nHosts:   videos.test\n")?
+}
+
+/// @then the command gives the same reason as the app, and exits with 1
+pub fn gives_the_apps_reason(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let file = std.sys.Fs.read("$HERE/$FILE")?
+    // What the app's window shows when the user chooses this file.
+    let app: Result<bd.pluginstore.Chosen, bd.pluginstore.Refused> = provide { NoSteps } {
+        provide { bd.worker.Programs.Pretend } {
+            provide { bd.worker.DescribeInWorkers(WORKER) } { try bd.pluginstore.choose(file) }
+        }
+    }
+    let .Err(refused) = app else { fail haemo.Mismatch { what: "the app", want: "a refusal", got: "the plugin's details" } }
+    let reason = bd.pluginstore.refusal_words(refused)
+    let ended = w.ended()?
+    haemo.equal("the exit code", ended.code, 1)?
+    haemo.equal("the command's reason", ended.err, "bDownloader: $reason\n")?
+}

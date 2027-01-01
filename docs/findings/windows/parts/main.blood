@@ -1,0 +1,301 @@
+/// Our own packages on Windows, with the layers that the app provides there. trial.ps1 builds it in a workspace with
+/// copies of them.
+///
+///     trialparts all DIR            everything that one process can ask
+///     trialparts unpack DIR FILE    unpacks an archive in DIR, and says how it ended
+///     trialparts save STATE         saves the list of downloads there, as the app does
+///     trialparts serve DATA S       the app's end of the pipe, for S seconds
+///     trialparts ask DATA TEXT      the command's end: 0 for the right answer, 3 if nobody is there, 4 if it was refused
+///     trialparts get DIR            0 if this user can read the credentials that `all` left, 4 if not
+///     trialparts erase HOME DATA    deletes all app data, and says how it ended
+///     trialparts next HOME DATA     what the next start does about a deletion that was not finished
+///     trialparts worker             a worker with one plugin
+///
+/// Each answer is a line `RESULT yes|no|note <question>: <detail>`, which trial.ps1 collects.
+namespace trialparts
+
+fn say(outcome: str, question: str, detail: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("RESULT $outcome $question: $detail\n") ?? ()
+}
+
+fn answer(good: bool, question: str, detail: str) needs { std.sys.Stdio } {
+    say(if good { "yes" } else { "no" }, question, detail)
+}
+
+fn ms_since(from: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - from) / 1_000_000 }
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad } {
+    // Windows encrypts, so the vault needs no cryptography of its own.
+    provide { std.sys.Host, std.tasks.PoolTasks, bd.windows.Sys, crypto.Disabled } {
+        let args = std.os.args()
+        if args[0] == "worker" {
+            bd.worker.serve([bd.plugin.Plugin { manifest: bd.plugin.Manifest { id: "trial", name: "Trial", hosts: [] }, step }])?
+            return 0
+        }
+        provide { bd.windows.PatientDisk } {
+            provide { bd.windows.Seal.Dpapi } {
+                match args[0] {
+                    "unpack" => unpack(args[1], args[2]),
+                    "save" => return save(args[1]),
+                    "serve" => serve(args[1], std.num.parse_u64(args[2]) ?? 0),
+                    "ask" => provide { bd.windows.Pipe(args[1].clone()) } { return ask(args[2]) },
+                    "get" => return get(args[1]),
+                    "erase" | "next" => erase(args[0], args[1], args[2]),
+                    _ => provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { all(args[1])? } },
+                }
+            }
+        }
+    }
+    0
+}
+
+fn all(dir: str) needs { std.sys.Host, crypto.Crypto, bd.windows.Seal, bd.worker.FileEngine } fails { std.sys.IoError } {
+    credentials_kept(dir)
+    claimed(std.path.join(dir, "state"))
+    names(dir)?
+    provide { bd.worker.Programs.Live, bd.worker.Pace.Live } { workers()? }
+    let opened = bd.worker.FileEngine.open([1, 2, 3])
+    answer(opened is .Unusable { why } && why.contains("Windows"), "a plugin file is refused with words", std.text.show(opened))
+}
+
+// Credentials.
+
+const ACCOUNT: str = "installed:sample/1"
+const SECRET: str = "a made-up password, ünï"
+
+fn vault(dir: str) -> bd.secrets.Vault needs { std.sys.Fs } fails { bd.secrets.Error } {
+    let place = bd.secrets.Place.of(.Windows) ?? .File
+    bd.secrets.open(place, std.path.join(dir, "credentials"))?.vault
+}
+
+fn credentials_kept(dir: str) needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, crypto.Crypto, bd.windows.Seal } {
+    let folder = std.path.join(dir, "credentials")
+    provide { bd.windows.SealedStore(folder.clone()) } {
+        let result: Result<bool, bd.secrets.Error> = try {
+            let v = vault(dir)?
+            v.set(ACCOUNT, std.Redacted.new("the first one"))?
+            v.set(ACCOUNT, std.Redacted.new(SECRET.clone()))?
+            v.get(ACCOUNT)?.expose() == SECRET
+        }
+        answer(result == .Ok(true), "a password is kept, replaced and read again", std.text.show(result))
+    }
+    let files = [entry.name.clone() for entry in std.sys.Fs.list(folder) ?? []]
+    let open = false
+    for name in files {
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(folder, name))
+        if bytes is .Some(b) && std.text.from_utf8_lossy(b).contains("made-up") { open = true }
+    }
+    answer(files.len() == 1 && !open, "the password is not readable in its file", "$files")
+}
+
+fn get(dir: str) -> u8 needs { std.sys.Fs, crypto.Crypto, bd.windows.Seal } {
+    provide { bd.windows.SealedStore(std.path.join(dir, "credentials")) } {
+        let found: Result<bool, bd.secrets.Error> = try { vault(dir)?.get(ACCOUNT)?.expose() == SECRET }
+        if found == .Ok(true) { 0 } else { 4 }
+    }
+}
+
+// The data folder.
+
+fn claimed(state: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let result: Result<str, std.sys.IoError> = try {
+        match move bd.store.start(state, .None)? {
+            .None => "another app has it",
+            .Some(running) => {
+                defer running.close()
+                let refused = ends(move bd.store.start(state, .Some("https://example.com/a"))?)
+                let links = running.handed()?
+                "refused: $refused, handed over: $links"
+            }
+        }
+    }
+    let text = match result { .Ok(t) => t, .Err(e) => "$e" }
+    answer(text == "refused: true, handed over: [https://example.com/a]", "one app at a time has the data folder", text)
+    let later: Result<bool, std.sys.IoError> = try { ends(move bd.store.start(state, .None)?) }
+    answer(later == .Ok(false), "the next app can have it after that", std.text.show(later))
+}
+
+/// Whether an app that started like this has to end, because another one runs.
+fn ends(move started: Option<bd.store.Running>) -> bool needs { std.sys.Fs } {
+    match move started {
+        .Some(running) => {
+            running.close()
+            false
+        }
+        .None => true,
+    }
+}
+
+/// 0 if it worked.
+fn save(state: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let from = std.sys.Clock.now()
+    let text = try {
+        bd.store.save(state, bd.store.List.new())?
+        "saved"
+    } catch {
+        std.sys.IoError { kind, .. } => "$kind"
+        bd.store.Newer { .. } => "a newer list"
+    }
+    std.sys.Stdio.write_out("$text after ${ms_since(from)} ms\n") ?? ()
+    if text == "saved" { 0 } else { 1 }
+}
+
+fn erase(how: str, home: str, data: str) needs { std.sys.Fs, std.sys.Stdio, bd.windows.Seal } {
+    let credentials = std.path.join(data, "credentials")
+    let folders = bd.erase.Folders { data: data.clone(), credentials: credentials.clone(), home: home.clone() }
+    let place: bd.secrets.Place = bd.secrets.Place.of(.Windows) ?? .File
+    // As in the app, which keeps its claim until the end.
+    let started = bd.store.start(data, .None) catch { std.sys.IoError { .. } => .None }
+    let outcome: Option<bd.erase.Outcome> = provide { bd.windows.SealedStore(credentials) } {
+        if how == "next" { bd.erase.unfinished(folders, place) } else { .Some(bd.erase.delete_all(folders, [], place, [ACCOUNT])) }
+    }
+    let _ = ends(move started)
+    std.sys.Stdio.write_out(match outcome {
+        .None => "nothing to do\n",
+        .Some(.Done) => "done\n",
+        .Some(.Failed { why }) => "$why\n",
+    }) ?? ()
+}
+
+// Names.
+
+fn names(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let folder = std.path.join(dir, "names")
+    std.sys.Fs.make_dir_all(folder)?
+    for name in ["NUL", "nul.txt", "CON", "COM1.zip", "ends.", "ends ", "a:b", "what?"] {
+        let safe = bd.engine.safe_name(name)
+        let kept: Result<bool, std.sys.IoError> = try {
+            std.sys.write_text(std.path.join(folder, safe), "x")?
+            let there = [e.name.clone() for e in std.sys.Fs.list(folder)?]
+            there.contains(safe)
+        }
+        answer(kept == .Ok(true), "a server's file name '$name' becomes a file", "$safe, ${std.text.show(kept)}")
+        answer(bd.extract.safe_path(name).is_none(), "the name '$name' in an archive is refused", "")
+    }
+    let deep = folder.clone()
+    for _ in 0..8 { deep = std.path.join(deep, "a-folder-with-a-name-of-forty-characters") }
+    let long = try {
+        std.sys.Fs.make_dir_all(deep)?
+        let file = std.path.join(deep, "file.bin")
+        std.sys.write_text(file, "x")?
+        std.sys.Fs.rename(file, "$file.2")?
+        std.sys.Fs.read_text("$file.2")?
+    } catch {
+        std.sys.IoError { kind, .. } => "$kind"
+        std.Malformed { .. } => "not text"
+    }
+    answer(long == "x", "a path of more than 260 characters works", "${deep.len()} characters, $long")
+    let lower: Result<bool, std.sys.IoError> = try {
+        std.sys.write_text(std.path.join(folder, "Case.txt"), "x")?
+        std.sys.Fs.exists(std.path.join(folder, "case.TXT"))?
+    }
+    say("note", "two names that differ in letter case are one file", std.text.show(lower))
+}
+
+// Archives.
+
+fn unpack(dir: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let job = bd.extract.Job {
+        archive: std.path.join(dir, file),
+        into: std.path.join(dir, "into-$file"),
+        staging: std.path.join(dir, "staging-$file"),
+    }
+    let text = provide { bd.extract.SevenZip.Installed } {
+        let result: Result<bd.extract.Outcome, std.sys.IoError> = try { bd.extract.unpack(job) { _ => true }? }
+        std.text.show(result)
+    }
+    std.sys.Stdio.write_out("$text\n") ?? ()
+}
+
+// Workers.
+
+const MEMORY: u64 = 536_870_912
+const HANGS: str = "https://example.com/hangs"
+const GROWS: str = "https://example.com/grows"
+
+fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    let kept: Vec<Vec<u8>> = []
+    if call.task is .Download { url } && url == HANGS { loop { if kept.len() > 1 { break } } }
+    if call.task is .Download { url } && url == GROWS {
+        // Three times what it may have, but not without end.
+        for i in 0..1_536u64 { kept.push(Vec.filled(1_048_576, (i % 200).to_u8() + 1)) }
+    }
+    bd.plugin.Step.Wait { seconds: 1 + kept.len(), then: "" }
+}
+
+/// What the worker says, and after how many milliseconds.
+fn asked(url: str) -> (Result<bd.plugin.Step, bd.plugin.Fault>, u64) needs { bd.plugin.Steps, std.sys.Clock } {
+    let from = std.sys.Clock.now()
+    let result = bd.plugin.Steps.step("trial", bd.plugin.Call { task: .Download { url: url.clone() }, event: .Start })
+    (result, ms_since(from))
+}
+
+fn workers() needs { std.sys.Host, bd.worker.Programs, bd.worker.Pace } fails { std.sys.IoError } {
+    let command = bd.worker.WorkerCommand { program: std.sys.Process.self_path()?, args: ["worker"], memory: MEMORY }
+    provide { bd.worker.InWorkers(command) } {
+        let (good, first) = asked("https://example.com/a")
+        answer(good == .Ok(.Wait { seconds: 1, then: "" }), "a plugin answers from a worker", "${std.text.show(good)} after $first ms")
+        let (_, second) = asked("https://example.com/a")
+        say("note", "the next step in the same worker", "$second ms")
+        let (hung, ms) = asked(HANGS)
+        answer(hung.is_err() && ms < 30_000, "a plugin that hangs is stopped", "${std.text.show(hung)} after $ms ms")
+        let (grew, ms) = asked(GROWS)
+        answer(grew.is_err(), "a plugin that takes too much memory is stopped", "${std.text.show(grew)} after $ms ms")
+        let (after, _) = asked("https://example.com/a")
+        answer(after.is_ok(), "the next worker works", std.text.show(after))
+    }
+}
+
+// The pipe.
+
+fn serve(data: str, seconds: u64) needs { bd.windows.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    let text = try { "served ${serve_until(data, until)?}" } catch {
+        std.sys.IoError { kind, .. } => "$kind"
+        bd.cli.LineError.Refused { why } => why
+        bd.cli.LineError.Broken { why } => why
+        bd.cli.LineError.NotRunning => "not running"
+        bd.cli.LineError.TookTooLong => "it took too long"
+    }
+    std.sys.Stdio.write_out("$text\n") ?? ()
+}
+
+/// Answers each request with the same bytes backwards.
+fn serve_until(data: str, until: u64) -> u64
+    needs { bd.windows.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, bd.cli.LineError } {
+    match move bd.store.start(data, .None)? {
+        .None => fail .Broken { why: "The folder is in use." },
+        .Some(running) => {
+            defer running.close()
+            let listener = bd.windows.listen(running, data)?
+            defer listener.close()
+            std.sys.Stdio.write_out("listening\n")?
+            let served: u64 = 0
+            while std.sys.Clock.now() < until {
+                let done = listener.serve_one(std.time.millis(200)) { request => backwards(request.to_vec()) }?
+                if done { served += 1 }
+            }
+            served
+        }
+    }
+}
+
+fn backwards(move bytes: Vec<u8>) -> Vec<u8> {
+    bytes.reverse()
+    bytes
+}
+
+/// Sends the text many times over, so that it does not fit into the pipe at once.
+fn ask(text: str) -> u8 needs { bd.cli.Line, std.sys.Stdio } {
+    let request = std.bytes.of_str(text.repeat(20_000))
+    let want = backwards(request.clone())
+    let (code, words): (u8, str) = match try bd.cli.Line.ask(request.view_of()) {
+        .Ok(got) => (if got == want { 0 } else { 1 }, "${got.len()} bytes came back"),
+        .Err(.NotRunning) => (3, "not running"),
+        .Err(.Refused { why }) => (4, why),
+        .Err(.Broken { why }) => (1, why),
+        .Err(.TookTooLong) => (1, "it took too long"),
+    }
+    std.sys.Stdio.write_out("$words\n") ?? ()
+    code
+}

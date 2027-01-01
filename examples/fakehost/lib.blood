@@ -45,7 +45,9 @@ struct Ticket {
 /// The page with the wait and the captcha. Once the ticket was sent, it is the page with the file instead.
 fn ticket_page(answer: bd.plugin.Answer) -> bd.plugin.Step {
     if between(answer.body, "<a class=\"download\" href=\"", "\"") is .Some(link) {
-        return .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: full(answer, link) } } }
+        let path = link.split("/")
+        let name = path[path.len() - 1].clone()
+        return .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: full(answer, link) }, name: .Some(name) } }
     }
     let .Some(action) = between(answer.body, "<form action=\"", "\"") else { return missing("the form") }
     let .Some(number) = between(answer.body, "name=\"ticket\" value=\"", "\"") else { return missing("the ticket") }

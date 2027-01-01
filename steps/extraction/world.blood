@@ -23,6 +23,8 @@ pub struct World {
     pub unpacker: bd.extract.Unpacker
     /// What the package was told.
     pub reports: Vec<bd.extract.Report>
+    /// How often 7-Zip had unpacked something before the user acted.
+    pub extractions: u64
 }
 
 pub fn World.new() -> World {
@@ -37,6 +39,7 @@ pub fn World.new() -> World {
         settings: bd.model.SettingValues {},
         unpacker: bd.extract.Unpacker.new(),
         reports: [],
+        extractions: 0,
     }
 }
 

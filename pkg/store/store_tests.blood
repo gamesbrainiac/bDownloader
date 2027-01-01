@@ -159,3 +159,55 @@ test "a list saved before downloads could be removed still loads" {
     let old = std.json.decode<SavedList>("{\"packages\":[],\"downloads\":[]}")?.into_list()
     assert old.unpacking.is_empty() && old.leaving.is_empty() && old.last_download == 0 && old.last_package == 0
 }
+
+/// Counts how often a state file is read.
+shareable service Reads {
+    fn one()
+    fn all() -> u64
+}
+
+layer Reads.Memory: Reads {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn one() { let _ = count.fetch_add(1, .SeqCst) }
+    fn all() -> u64 { count.load(.SeqCst) }
+}
+
+layer CountedReads: std.sys.Fs needs { std.sys.Fs, Reads } {
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        Reads.one()
+        std.sys.Fs.read_text(path)?
+    }
+    ..
+}
+
+test "what this process saved is not read before the next save, unless something else changed it" {
+    provide { std.sys.MemFs, Reads.Memory } {
+        provide { CountedReads } {
+            let known = Known.nothing()
+            save_again("/state", listing("one", .User), mut known)?
+            save_again("/state", listing("two", .User), mut known)?
+            save_again("/state", listing("three", .User), mut known)?
+            assert Reads.all() == 0
+            // A damaged copy does not replace the good one before it.
+            std.sys.write_text("/state/downloads.json", "{")?
+            save_again("/state", listing("four", .User), mut known)?
+            assert Reads.all() > 0
+            assert std.sys.Fs.exists("/state/downloads.json.damaged")?
+            assert std.sys.Fs.read_text("/state/downloads.previous.json")?.contains("two")
+            // And a newer app's file is not touched, whichever of the two it is.
+            for name in ["downloads.json", "downloads.previous.json"] {
+                let good = std.sys.Fs.read_text("/state/$name")?
+                std.sys.write_text("/state/$name", "{\"version\":999,\"app\":\"9.9\",\"data\":1}")?
+                let refused = false
+                save_again("/state", listing("five", .User), mut known) catch {
+                    Newer { .. } => refused = true,
+                    _ => ?
+                }
+                assert refused
+                std.sys.write_text("/state/$name", good)?
+            }
+            save_again("/state", listing("six", .User), mut known)?
+            assert urls(load("/state")?.list) == "six"
+        }
+    }
+}

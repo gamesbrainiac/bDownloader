@@ -29,8 +29,9 @@ pub enum Msg {
 pub enum Request {
     /// Read this JDownloader folder, and change nothing yet.
     Read { folder: str }
-    /// Import what the preview shows.
-    Agree
+    /// Import what the preview shows. `reads` is [[Shown.reads]] of the one that the user saw: if there is another by now,
+    /// nothing is imported.
+    Agree { reads: u64 }
     /// Drop what was read, or leave the result, and go back to the folder.
     Cancel
 }
@@ -55,7 +56,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     match shown.stage {
         .Folder { wrong } => folder_step(wrong, shown, s, look, mut v),
         .Preview { preview } => preview_step(preview, s, look, mut v),
-        .Imported { packages, links, settings } => imported_step(packages, links, settings, look, mut v),
+        .Imported { packages, links, settings, left } => imported_step(packages, links, settings, left, look, mut v),
     }
 }
 
@@ -126,7 +127,7 @@ fn preview_step(p: PreviewShown, s: State, look: bd.window.parts.Look, mut v: ui
     }
 }
 
-fn imported_step(packages: u64, links: u64, settings: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn imported_step(packages: u64, links: u64, settings: u64, left: Vec<str>, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     bd.window.parts.page(mut v, "done-step", look) { mut v =>
         bd.window.parts.heading(mut v, "heading", "Import finished", look)
         let what = if links == 0 { "No new links were imported." } else { "Imported ${counted(links, "link")} in ${counted(packages, "package")}." }
@@ -137,6 +138,9 @@ fn imported_step(packages: u64, links: u64, settings: u64, look: bd.window.parts
             _ => "$settings settings changed.",
         }
         v.text("settings", changed, ui.StyleId.none())
+        if !left.is_empty() {
+            v.text("left", "Left as they are, because you changed them after the preview: ${std.text.join(left, ", ")}.", ui.StyleId.none())
+        }
         bd.window.parts.soft(mut v, "starts", "Nothing that was imported starts by itself.", look)
         // People who come from JDownloader rely on it, and there it is on.
         if !look.web_links { bd.window.parts.soft(mut v, "pages", "Click'n'Load is off here. You turn it on in the settings, under Links.", look) }
@@ -172,7 +176,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             out.requests.push(.Read { folder: move folder })
         },
         .Scrolled { offset } => s.offset = offset,
-        .Import => out.requests.push(.Agree),
+        .Import => out.requests.push(.Agree { reads: shown.reads }),
         .Cancel | .Again => out.requests.push(.Cancel),
         .ToDownloads => out.go = .Some(.Tab { tab: .Downloads }),
     }
