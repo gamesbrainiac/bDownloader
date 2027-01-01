@@ -1,0 +1,43 @@
+/// What the engine shows of the settings.
+namespace bd.window.settings
+
+/// A folder that the engine could not use.
+@derive(Eq)
+pub struct Unusable {
+    /// The setting as [[bd.model.NotAllowed]] names it, such as `download folder`.
+    pub setting: str
+    pub folder: str
+    /// Why not, in words for the user.
+    pub why: str
+}
+
+pub struct Shown {
+    pub values: bd.model.SettingValues = bd.model.SettingValues {}
+    /// Whether the credentials have a password for the proxy. The password itself is never shown.
+    pub proxy_password_stored: bool = false
+    /// At most one for each folder setting.
+    pub refused: Vec<Unusable> = []
+    /// How many optional uses of data the app can ask for, and how many the user has agreed to.
+    pub consents: u64 = 0
+    pub consents_on: u64 = 0
+}
+
+pub fn Shown.of(
+    values: bd.model.SettingValues,
+    gate: bd.consent.Gate,
+    proxy_password_stored: bool,
+    refused: [Unusable],
+) -> Shown {
+    let ids = gate.declared()
+    let on: u64 = 0
+    for id in ids {
+        if gate.is_on(id) { on += 1 }
+    }
+    Shown {
+        values: values.clone(),
+        proxy_password_stored,
+        refused: [Unusable { setting: r.setting.clone(), folder: r.folder.clone(), why: r.why.clone() } for r in refused],
+        consents: ids.len(),
+        consents_on: on,
+    }
+}

@@ -1,0 +1,211 @@
+/// What the window knows of the settings that the engine does not: what is typed and not yet taken, which
+/// group is open, and what was sent and not yet answered.
+namespace bd.window.settings
+
+/// The groups that the settings are divided into. Each fits into the window.
+@derive(Copy, Eq)
+pub enum Group {
+    Links
+    Folders
+    Limits
+    Connection
+    Unpacking
+    Passwords
+}
+
+pub const GROUPS: [Group; 6] = [.Links, .Folders, .Limits, .Connection, .Unpacking, .Passwords]
+
+pub fn Group.title(g: Group) -> str {
+    match g {
+        .Links => "Links",
+        .Folders => "Folders",
+        .Limits => "Limits",
+        .Connection => "Connection",
+        .Unpacking => "Unpacking",
+        .Passwords => "Passwords",
+    }
+}
+
+/// The text of one field.
+pub struct Typed {
+    text: ui.TextField
+    /// Whether it differs from the settings because the user typed, so that a snapshot leaves it.
+    edited: bool = false
+    /// What is allowed instead, if the text was refused.
+    wrong: Option<str> = .None
+}
+
+pub struct State {
+    pub group: Group = .Links
+    pub fields: Map<Field, Typed> = Map.new()
+    /// The kind of proxy that the user picked and has not yet used. `.Some(.None)` is none.
+    pub kind: Option<Option<bd.model.ProxyKind>> = .None
+    /// Values that were sent and not yet answered. A further change starts from them, so it keeps them.
+    pub sent: Option<bd.model.SettingValues> = .None
+    /// The picked archive password, how far the list is scrolled, and whether the passwords are to be read.
+    pub picked: Option<u64> = .None
+    pub offset: f32 = 0.0
+    pub revealed: bool = false
+}
+
+/// The field as it is drawn: what the user typed, or else what the settings say.
+fn State.field(s: State, f: Field, shown: Shown) -> ui.TextField {
+    if s.fields.get_view(f) is .Some(typed) {
+        return ui.TextField {
+            value: typed.text.value.clone(),
+            rev: typed.text.rev,
+            selection: typed.text.selection,
+            read_only: typed.text.read_only,
+        }
+    }
+    let text = ui.TextField {}
+    text.set(f.text_of(shown.values))
+    text
+}
+
+fn State.wrong(s: State, f: Field) -> Option<str> {
+    if s.fields.get_view(f) is .Some(typed) { typed.wrong.clone() } else { .None }
+}
+
+fn State.take(mut s: State, f: Field, shown: Shown) -> Typed {
+    if s.fields.remove(f) is .Some(typed) { return typed }
+    Typed { text: s.field(f, shown) }
+}
+
+/// Fills the field with what the settings say, and forgets what was typed.
+fn State.refill(mut s: State, f: Field, values: bd.model.SettingValues) {
+    let text = f.text_of(values)
+    let field = ui.TextField {}
+    if s.fields.remove(f) is .Some(typed) { field = typed.text.clone() }
+    if field.value != text { field.set(text) }
+    s.fields.insert(f, Typed { text: field })
+}
+
+/// The values that a change starts from.
+fn State.base(s: State, shown: Shown) -> bd.model.SettingValues {
+    if s.sent is .Some(values) { values.clone() } else { shown.values.clone() }
+}
+
+fn State.send(mut s: State, move values: bd.model.SettingValues, mut out: bd.window.Out<Msg, Request>) {
+    s.sent = .Some(values.clone())
+    out.requests.push(.Change { values })
+}
+
+/// Takes over a new snapshot. What the user typed stays until the settings have it.
+pub fn arrived(mut s: State, shown: Shown) {
+    s.sent = .None
+    let proxy_kind: Option<bd.model.ProxyKind> = if shown.values.proxy is .Some(p) { .Some(p.kind) } else { .None }
+    if s.kind == .Some(proxy_kind) { s.kind = .None }
+    for f in FIELDS {
+        let typed = s.take(f, shown)
+        // A message stays until the user types again, also on a field that was left empty.
+        let done = if typed.edited { f.is_in(shown.values, typed.text.value) } else { typed.wrong.is_none() }
+        s.fields.insert(f, move typed)
+        if done && f != .ProxyPassword && f != .NewPassword { s.refill(f, shown.values) }
+    }
+}
+
+/// Whether the settings already have what the text means.
+fn Field.is_in(f: Field, values: bd.model.SettingValues, text: str) -> bool {
+    if f == .ProxyHost || f == .ProxyPort || f == .ProxyUser { return f.text_of(values) == text }
+    if !f.applies_alone() { return false }
+    let put = values.clone()
+    f.put(mut put, text)
+    put == values
+}
+
+/// The user is done with a field, which applies it.
+fn State.apply(mut s: State, f: Field, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    if !f.applies_alone() { return }
+    let typed = s.take(f, shown)
+    if !typed.edited {
+        s.fields.insert(f, move typed)
+        return
+    }
+    let values = s.base(shown)
+    f.put(mut values, typed.text.value)
+    if values == shown.values && s.sent.is_none() {
+        s.fields.insert(f, move typed)
+        s.refill(f, shown.values)
+        return
+    }
+    let trial = bd.model.Settings.new()
+    match try trial.change(values.clone()) {
+        .Ok(_) => {
+            typed.wrong = .None
+            if values != s.base(shown) { s.send(move values, mut out) }
+        }
+        .Err(refused) => typed.wrong = .Some(say(refused)),
+    }
+    s.fields.insert(f, move typed)
+}
+
+/// Uses the proxy that the fields describe, with the password if one was typed.
+fn State.use_proxy(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let values = s.base(shown)
+    let kind: Option<bd.model.ProxyKind> = s.kind ?? (if values.proxy is .Some(p) { .Some(p.kind) } else { .None })
+    let .Some(kind) = kind else { return }
+    let host = s.field(.ProxyHost, shown).value.trim().clone()
+    let port = number(s.field(.ProxyPort, shown).value)
+    let user = s.field(.ProxyUser, shown).value.clone()
+    let password = s.field(.ProxyPassword, shown).value.clone()
+    values.proxy = .Some(bd.model.Proxy { kind, host, port, user: if user.is_empty() { .None } else { .Some(user.clone()) } })
+
+    let wrong: Option<(Field, str)> = .None
+    if user.is_empty() && !password.is_empty() {
+        wrong = .Some((.ProxyPassword, "A password needs a user name"))
+    }
+    let trial = bd.model.Settings.new()
+    if (try trial.change(values.clone())) is .Err(refused) {
+        let at: Field = match refused.setting {
+            "proxy port" => .ProxyPort,
+            "proxy user name" => .ProxyUser,
+            _ => .ProxyHost,
+        }
+        wrong = .Some((at, say(refused)))
+    }
+    for f in [Field.ProxyHost, .ProxyPort, .ProxyUser, .ProxyPassword] {
+        let typed = s.take(f, shown)
+        typed.wrong = .None
+        if wrong is .Some((at, words)) {
+            if at == f { typed.wrong = .Some(words.clone()) }
+        }
+        s.fields.insert(f, move typed)
+    }
+    if wrong.is_some() { return }
+    if values != s.base(shown) { s.send(move values, mut out) }
+    if !password.is_empty() {
+        out.requests.push(.ProxyPassword { password: std.Redacted.new(move password) })
+        s.empty(.ProxyPassword)
+    }
+}
+
+/// Empties a field, also of what Undo could bring back.
+fn State.empty(mut s: State, f: Field) {
+    let field = ui.TextField {}
+    if s.fields.remove(f) is .Some(typed) { field = typed.text.clone() }
+    field.set("")
+    s.fields.insert(f, Typed { text: field })
+}
+
+/// Forgets what was typed and not used of the proxy.
+fn State.forget_proxy(mut s: State, values: bd.model.SettingValues) {
+    s.kind = .None
+    for f in [Field.ProxyHost, .ProxyPort, .ProxyUser] { s.refill(f, values) }
+    s.empty(.ProxyPassword)
+}
+
+fn State.add_password(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let values = s.base(shown)
+    let password = s.field(.NewPassword, shown).value.clone()
+    if password.is_empty() { return }
+    if values.archive_passwords.contains(password) {
+        let typed = s.take(.NewPassword, shown)
+        typed.wrong = .Some("That password is in the list already")
+        s.fields.insert(.NewPassword, move typed)
+        return
+    }
+    values.archive_passwords.push(move password)
+    s.send(move values, mut out)
+    s.empty(.NewPassword)
+}

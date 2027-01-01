@@ -24,6 +24,21 @@ pub fn field<Msg>(
     move enter: Option<Msg>,
     send: |move ui.FieldChange| -> Msg,
 ) {
+    leaving_field(mut v, key, label, f, note, look, move enter, .None, send)
+}
+
+/// A [[field]] that also sends `leave` when it loses the focus.
+pub fn leaving_field<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    f: ui.TextField,
+    note: Note,
+    look: Look,
+    move enter: Option<Msg>,
+    move leave: Option<Msg>,
+    send: |move ui.FieldChange| -> Msg,
+) {
     let c = look.colours
     let plain = v.style(ui.Style {})
     let soft = v.style(ui.Style { color: .Some(look.paint(c.soft)) })
@@ -47,6 +62,12 @@ pub fn field<Msg>(
     })
     // Without a label of its own, so that an empty field does not show it a second time.
     v.text_field("input", "", f, ui.FieldSpec { h: .Fixed(FIELD_H), style }, send)
+    // Only the field itself is told that it lost the focus, not what is around it.
+    if move leave is .Some(msg) {
+        v.on_input_masked(ui.InputMask.of(.Blur)) { move e =>
+            if e.kind is .Blur { .Send(msg) } else { .Pass }
+        }
+    }
     v.describe_label(name)
     if move enter is .Some(msg) { v.on_key(.Enter, ui.Mods {}, move msg) }
     if !line.is_empty() {

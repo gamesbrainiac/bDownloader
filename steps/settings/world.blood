@@ -3,12 +3,24 @@ namespace acceptance.steps.settings
 /// The state shared by the steps of the settings suite.
 /// @world
 pub struct World {
-    /// The app's window, with a stand-in for the engine behind it.
+    /// The window of an app that is in use, with a stand-in for the engine behind it. It has the settings
+    /// [[in_use]] and 6 downloads, of which 3 run.
     pub window: bd.window.TestWindow
     /// The engine of an installation that the app has not started on yet.
     pub installation: Option<bd.window.StandIn>
 }
 
+/// Some settings that the user has changed already.
+pub fn in_use() -> bd.model.SettingValues {
+    bd.model.SettingValues { click_n_load: .Refused, connections_per_file: 2, retries: 9 }
+}
+
 pub fn World.new() -> World {
-    World { window: bd.window.TestWindow.open(bd.window.StandIn.new()), installation: .None }
+    let engine = bd.window.StandIn.new()
+    let restored = bd.model.Settings.restore(in_use())
+    engine.settings = restored.settings
+    let urls: Vec<str> = []
+    for i in 0..6 { urls.push("https://files.test/file-$i.bin") }
+    let _ = engine.put("films", urls)
+    World { window: bd.window.TestWindow.open(engine), installation: .None }
 }

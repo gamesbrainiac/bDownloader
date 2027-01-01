@@ -1,22 +1,390 @@
-/// What the user can set.
+/// What the user can set, in groups. A column at the left opens them.
 namespace bd.window.settings
 
-/// What the engine shows here.
-pub struct Shown {
-    pub values: bd.model.SettingValues = bd.model.SettingValues {}
+pub enum Msg {
+    Open { group: Group }
+    Typed { field: Field, change: ui.FieldChange }
+    /// Enter in a field, or the field lost the focus.
+    Apply { field: Field }
+    /// A switch was used.
+    Flip { setting: Setting }
+    /// What to do when a file exists, by its place in the choice.
+    Names { at: u64 }
+    /// The kind of proxy, by its place in the choice.
+    Kind { at: u64 }
+    UseProxy
+    Reset { setting: Setting }
+    AddPassword
+    RemovePassword
+    Reveal
+    Picked { at: u64, offset: f32 }
+    Scrolled { offset: f32 }
 }
-
-@derive(Copy)
-pub struct State {}
-
-@derive(Copy, Eq)
-pub enum Msg { None }
 
 pub enum Request {
-    /// Use these from now on, if they are allowed.
+    /// Use these from now on, if they are allowed. A folder that cannot be used is not taken, and the
+    /// answer says why. A change of the proxy's host, port or user forgets its password.
     Change { values: bd.model.SettingValues }
+    /// Keep this password for the proxy with the credentials. It comes after the change of the proxy.
+    ProxyPassword { password: std.Redacted<str> }
 }
 
-pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+const NAV_W: f32 = 180.0
+/// The room beside a field or switch for its `Reset` button.
+const RESET_W: f32 = 220.0
+/// From the top of a field with a label to the top of its input.
+const LABEL_H: f32 = 21.0
+const ROW_H: f32 = 30.0
+/// What the group of the passwords has above and below its list.
+const AROUND_LIST: f32 = 290.0
 
-pub fn on(mut _s: State, move _msg: Msg, _shown: Shown, mut _out: bd.window.Out<Msg, Request>) {}
+const NAME_RULES: [bd.model.NameTaken; 3] = [.Number, .Replace, .Skip]
+const KINDS: [Option<bd.model.ProxyKind>; 3] = [.None, .Some(.Http), .Some(.Socks5)]
+
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    v.row("settings", ui.Box { h: .Fill }) { mut v =>
+        groups(shown, s, look, mut v)
+        v.col("open", ui.Box { h: .Fill }) { mut v =>
+            // Each group has its own key, so that nothing of one is taken for another's.
+            v.col_ix(s.group.place(), ui.Box { h: .Fill }) { mut v =>
+                bd.window.parts.page(mut v, "page", look) { mut v =>
+                    match s.group {
+                        .Links => links(shown, s, look, mut v),
+                        .Folders => folders(shown, s, look, mut v),
+                        .Limits => limits(shown, s, look, mut v),
+                        .Connection => connection(shown, s, look, mut v),
+                        .Unpacking => unpacking(shown, s, look, mut v),
+                        .Passwords => passwords(shown, s, look, mut v),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn Group.place(g: Group) -> u64 {
+    for i in 0..GROUPS.len() {
+        if GROUPS[i] == g { return i }
+    }
+    0
+}
+
+fn groups(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let c = look.colours
+    let side = v.style(ui.Style { bg: .Some(look.paint(c.surface)), pad: ui.Insets.all(12.0) })
+    v.col("groups", ui.Box { w: .Fixed(NAV_W), h: .Fill, gap: 4.0, style: side }) { mut v =>
+        for g in GROUPS { bd.window.parts.tab(mut v, g.title(), g == s.group, look, .Open { group: g }) }
+        v.space()
+        bd.window.parts.soft(mut v, "consents", consent_words(shown), look)
+    }
+}
+
+fn consent_words(shown: Shown) -> str {
+    if shown.consents == 0 { return "The app has no optional use of data to ask for." }
+    "Optional uses of data: ${shown.consents_on} of ${shown.consents} on. See the Privacy view."
+}
+
+/// A thing with its `Reset` button beside it, while its setting differs from the first value.
+fn with_reset(
+    mut v: ui.View<Msg>,
+    key: str,
+    setting: Setting,
+    top: f32,
+    shown: Shown,
+    look: bd.window.parts.Look,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    v.row(key, ui.Box { gap: 12.0 }) { mut v =>
+        v.col("what", ui.Box {}) { mut v => body(mut v) }
+        v.col("beside", ui.Box { w: .Fixed(RESET_W), pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if setting.differs(shown.values) { reset(mut v, setting, look) }
+        }
+    }
+}
+
+fn reset(mut v: ui.View<Msg>, setting: Setting, look: bd.window.parts.Look) {
+    bd.window.parts.button(mut v, "reset", "Reset ${setting.name()}", .Quiet, look, .Reset { setting })
+}
+
+/// A field, which applies when it loses the focus or on Enter.
+fn input(mut v: ui.View<Msg>, f: Field, label: str, hint: str, shown: Shown, s: State, look: bd.window.parts.Look) {
+    let text = s.field(f, shown)
+    let note: bd.window.parts.Note = if s.wrong(f) is .Some(words) {
+        .Wrong { text: words }
+    } else if refusal(f, text.value, shown) is .Some(words) {
+        .Wrong { text: words }
+    } else if hint.is_empty() {
+        .None
+    } else {
+        .Hint { text: hint.clone() }
+    }
+    let enter: Msg = match f {
+        .ProxyHost | .ProxyPort | .ProxyUser | .ProxyPassword => .UseProxy,
+        .NewPassword => .AddPassword,
+        _ => .Apply { field: f },
+    }
+    let leave: Option<Msg> = if f.applies_alone() { .Some(.Apply { field: f }) } else { .None }
+    v.col(label, ui.Box {}) { mut v =>
+        if f == .ProxyPassword || (f == .NewPassword && !s.revealed) {
+            bd.window.parts.password_field(mut v, "field", label, text, note, look, .Some(move enter)) { move change =>
+                .Typed { field: f, change }
+            }
+        } else {
+            bd.window.parts.leaving_field(mut v, "field", label, text, note, look, .Some(move enter), move leave) { move change =>
+                .Typed { field: f, change }
+            }
+        }
+    }
+}
+
+/// Why the engine could not use the folder that the field has now.
+fn refusal(f: Field, text: str, shown: Shown) -> Option<str> {
+    let setting = match f {
+        .DownloadFolder => "download folder",
+        .UnpackFolder => "unpack folder",
+        .WatchFolder => "watch folder",
+        _ => return .None,
+    }
+    for r in shown.refused {
+        if r.setting == setting && r.folder == text { return .Some(r.why.clone()) }
+    }
+    .None
+}
+
+fn number_row(
+    mut v: ui.View<Msg>,
+    f: Field,
+    setting: Setting,
+    label: str,
+    hint: str,
+    shown: Shown,
+    s: State,
+    look: bd.window.parts.Look,
+) {
+    with_reset(mut v, label, setting, LABEL_H, shown, look) { mut v => input(mut v, f, label, hint, shown, s, look) }
+}
+
+fn switch_row(
+    mut v: ui.View<Msg>,
+    setting: Setting,
+    label: str,
+    on: bool,
+    shown: Shown,
+    look: bd.window.parts.Look,
+) {
+    with_reset(mut v, label, setting, 0.0, shown, look) { mut v =>
+        bd.window.parts.switch(mut v, "switch", label, on, look, .Flip { setting })
+    }
+}
+
+fn links(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let values = s.base(shown)
+    switch_row(mut v, .Clipboard, "Watch the clipboard", values.clipboard_watching, shown, look)
+    switch_row(mut v, .ClickNLoad, "Take links from web pages (Click'n'Load)", values.click_n_load == .Allowed, shown, look)
+    switch_row(mut v, .WatchOn, "Watch a folder for link files", values.watch_folder_on, shown, look)
+    number_row(mut v, .WatchFolder, .WatchFolder, "Watch folder", "A full path. Empty is the app's own folder.", shown, s, look)
+    switch_row(mut v, .StartAutomatically, "Start downloads without asking", values.start_automatically, shown, look)
+}
+
+fn folders(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    number_row(mut v, .DownloadFolder, .DownloadFolder, "Download folder", "A full path. Empty is your downloads folder.", shown, s, look)
+    let picked: u64 = 0
+    for i in 0..NAME_RULES.len() {
+        if NAME_RULES[i] == s.base(shown).name_taken { picked = i }
+    }
+    with_reset(mut v, "names", .NameTaken, 0.0, shown, look) { mut v =>
+        let options = ["Save it with a number in the name", "Replace the file", "Skip the download"]
+        bd.window.parts.choice(mut v, "choice", "When a file of the name exists", options, picked, look) { at => .Names { at } }
+    }
+}
+
+fn limits(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    number_row(mut v, .AtOnce, .AtOnce, "Downloads at once", "", shown, s, look)
+    number_row(mut v, .PerHost, .PerHost, "Downloads per host", "0 or empty is no limit", shown, s, look)
+    number_row(mut v, .PerFile, .PerFile, "Connections per file", "", shown, s, look)
+    number_row(mut v, .ConnectionsPerHost, .ConnectionsPerHost, "Connections per host", "0 or empty is no limit", shown, s, look)
+    number_row(mut v, .Retries, .Retries, "Retries", "How often a failed download is tried again", shown, s, look)
+}
+
+fn connection(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    number_row(mut v, .Speed, .Speed, "Speed limit", "In KiB/s, for all downloads together. 0 or empty is no limit.", shown, s, look)
+    let values = s.base(shown)
+    let kind: Option<bd.model.ProxyKind> = s.kind ?? (if values.proxy is .Some(p) { .Some(p.kind) } else { .None })
+    let picked: u64 = 0
+    for i in 0..KINDS.len() {
+        if KINDS[i] == kind { picked = i }
+    }
+    with_reset(mut v, "kind", .Proxy, 0.0, shown, look) { mut v =>
+        bd.window.parts.choice(mut v, "choice", "Proxy", ["No proxy", "HTTP", "SOCKS5"], picked, look) { at => .Kind { at } }
+    }
+    if kind.is_none() { return }
+    v.row("address", ui.Box { gap: 12.0 }) { mut v =>
+        v.col("host", ui.Box {}) { mut v => input(mut v, .ProxyHost, "Proxy host", "A name or address", shown, s, look) }
+        v.col("port", ui.Box { w: .Fixed(RESET_W) }) { mut v => input(mut v, .ProxyPort, "Proxy port", "", shown, s, look) }
+    }
+    v.row("login", ui.Box { gap: 12.0 }) { mut v =>
+        v.col("user", ui.Box {}) { mut v => input(mut v, .ProxyUser, "Proxy user name", "Empty if it needs none", shown, s, look) }
+        v.col("password", ui.Box { w: .Fixed(RESET_W) }) { mut v =>
+            let hint = if shown.proxy_password_stored { "Stored. Empty keeps it." } else { "" }
+            input(mut v, .ProxyPassword, "Proxy password", hint, shown, s, look)
+        }
+    }
+    v.row("use", ui.Box {}) { mut v =>
+        bd.window.parts.button(mut v, "proxy", "Use this proxy", .Main, look, .UseProxy)
+    }
+}
+
+fn unpacking(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let values = s.base(shown)
+    switch_row(mut v, .Unpack, "Unpack archives", values.unpack, shown, look)
+    number_row(mut v, .UnpackFolder, .UnpackFolder, "Unpack folder", "A full path. Empty is the folder of the archive.", shown, s, look)
+    switch_row(mut v, .DeleteArchives, "Delete archives after unpacking", values.delete_archives, shown, look)
+    number_row(mut v, .UnpackedSize, .UnpackedSize, "Largest unpacked size", "In GiB. Unpacking stops there and asks you.", shown, s, look)
+    number_row(mut v, .UnpackedFiles, .UnpackedFiles, "Most unpacked files", "Unpacking stops there and asks you.", shown, s, look)
+}
+
+fn passwords(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let values = s.base(shown)
+    let all = values.archive_passwords[..]
+    bd.window.parts.soft(mut v, "what", "Tried on protected archives, after the package's own password.", look)
+    v.row("new", ui.Box { gap: 12.0 }) { mut v =>
+        v.col("field", ui.Box {}) { mut v => input(mut v, .NewPassword, "New archive password", "", shown, s, look) }
+        v.col("add", ui.Box { w: .Fixed(RESET_W), pad: ui.Insets { left: 0.0, top: LABEL_H, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let usable = !s.field(.NewPassword, shown).value.is_empty()
+            bd.window.parts.button_if(mut v, "add", "Add password", .Main, usable, look, .AddPassword)
+        }
+    }
+    bd.window.parts.switch(mut v, "reveal", "Show passwords", s.revealed, look, .Reveal)
+    if all.is_empty() {
+        bd.window.parts.soft(mut v, "none", "There are no passwords in the list.", look)
+        return
+    }
+    let picked: Option<u64> = if s.picked is .Some(i) { if i < all.len() { .Some(i) } else { .None } } else { .None }
+    let h = std.num.max<f32>(look.room.h - AROUND_LIST, ROW_H * 2.0)
+    let rows = bd.window.parts.Rows { count: all.len(), row_h: ROW_H, h, offset: s.offset }
+    bd.window.parts.pick_list(
+        mut v,
+        "list",
+        "Archive passwords",
+        rows,
+        picked,
+        look,
+        { offset => .Scrolled { offset } },
+        { at, offset => .Picked { at, offset } },
+    ) { i, mut v =>
+        v.text("number", "Password ${i + 1}", ui.StyleId.none())
+        v.text("value", if s.revealed { all[i].clone() } else { "hidden" }, ui.StyleId.none())
+    }
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        bd.window.parts.button_if(mut v, "remove", "Remove password", .Plain, picked.is_some(), look, .RemovePassword)
+        v.space()
+        reset(mut v, .Passwords, look)
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .Open { group } => {
+            // A press does not have to take the focus, so what was typed is applied here too.
+            for f in FIELDS { s.apply(f, shown, mut out) }
+            // No password stays typed or readable behind the user's back.
+            s.empty(.ProxyPassword)
+            s.empty(.NewPassword)
+            s.revealed = false
+            s.group = group
+        }
+        .Typed { field, change } => {
+            let typed = s.take(field, shown)
+            if typed.text.apply_change(change) == .Changed {
+                typed.edited = true
+                typed.wrong = .None
+            }
+            s.fields.insert(field, move typed)
+        }
+        .Apply { field } => s.apply(field, shown, mut out),
+        .Flip { setting } => {
+            let values = s.base(shown)
+            match setting {
+                .Unpack => values.unpack = !values.unpack,
+                .DeleteArchives => values.delete_archives = !values.delete_archives,
+                .ClickNLoad => values.click_n_load = if values.click_n_load == .Allowed { .Refused } else { .Allowed },
+                .WatchOn => values.watch_folder_on = !values.watch_folder_on,
+                .Clipboard => values.clipboard_watching = !values.clipboard_watching,
+                .StartAutomatically => values.start_automatically = !values.start_automatically,
+                _ => return,
+            }
+            s.send(move values, mut out)
+        }
+        .Names { at } => {
+            let values = s.base(shown)
+            values.name_taken = NAME_RULES[at]
+            s.send(move values, mut out)
+        }
+        .Kind { at } => {
+            let values = s.base(shown)
+            s.kind = .Some(KINDS[at])
+            // Without a proxy there is nothing more to type, and a proxy in use has all it needs.
+            match KINDS[at] {
+                .None => {
+                    let used = values.proxy.is_some()
+                    values.proxy = .None
+                    s.forget_proxy(values)
+                    // The choice stands as the user made it until the answer.
+                    s.kind = .Some(.None)
+                    if used { s.send(move values, mut out) }
+                }
+                .Some(kind) => {
+                    if values.proxy is .Some(proxy) {
+                        if proxy.kind == kind { return }
+                        let changed = proxy.clone()
+                        changed.kind = kind
+                        values.proxy = .Some(move changed)
+                        s.send(move values, mut out)
+                    }
+                }
+            }
+        }
+        .UseProxy => s.use_proxy(shown, mut out),
+        .Reset { setting } => {
+            let values = s.base(shown)
+            setting.reset(mut values)
+            for f in FIELDS {
+                if f.resets_with(setting) { s.refill(f, values) }
+            }
+            if setting == .Proxy { s.forget_proxy(values) }
+            s.send(move values, mut out)
+        }
+        .AddPassword => s.add_password(shown, mut out),
+        .RemovePassword => {
+            let values = s.base(shown)
+            let .Some(at) = s.picked else { return }
+            if at >= values.archive_passwords.len() { return }
+            let _ = values.archive_passwords.remove(at) catch { std.NotFound {} => return }
+            s.picked = .None
+            s.send(move values, mut out)
+        }
+        .Reveal => s.revealed = !s.revealed,
+        .Picked { at, offset } => {
+            s.picked = .Some(at)
+            s.offset = offset
+        }
+        .Scrolled { offset } => s.offset = offset,
+    }
+}
+
+fn Field.resets_with(f: Field, setting: Setting) -> bool {
+    match f {
+        .DownloadFolder => setting == .DownloadFolder,
+        .UnpackFolder => setting == .UnpackFolder,
+        .WatchFolder => setting == .WatchFolder,
+        .AtOnce => setting == .AtOnce,
+        .PerHost => setting == .PerHost,
+        .PerFile => setting == .PerFile,
+        .ConnectionsPerHost => setting == .ConnectionsPerHost,
+        .Retries => setting == .Retries,
+        .Speed => setting == .Speed,
+        .UnpackedSize => setting == .UnpackedSize,
+        .UnpackedFiles => setting == .UnpackedFiles,
+        .ProxyHost | .ProxyPort | .ProxyUser | .ProxyPassword | .NewPassword => false,
+    }
+}

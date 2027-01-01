@@ -1,9 +1,16 @@
 namespace acceptance.steps.settings
 
+/// The consents that the app can ask for in these steps.
+const CONSENTS: [str; 2] = ["usage-report", "crash-report"]
+
 /// @given a new installation
 pub fn new_installation(mut w: World) fails { haemo.Mismatch } {
     let engine = bd.window.StandIn.first_start()
     haemo.is_true("nothing has been saved", engine.settings.values() == bd.model.SettingValues {})?
+    for id in CONSENTS {
+        engine.gate.declare(bd.consent.Consent { id: id.clone(), purpose: "A test question", recipient: "stats.test", version: 1 })
+        haemo.is_true("nobody has answered $id", engine.gate.recorded(id).is_none())?
+    }
     w.installation = .Some(engine)
 }
 
