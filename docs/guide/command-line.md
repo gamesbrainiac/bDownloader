@@ -1,0 +1,70 @@
+# The command line
+
+You do not need this page to use bDownloader. It is for people who like to type commands, and for scripts.
+
+The commands talk to the app that is running, and only to your own: another user of the computer gets nothing from it.
+
+Put a link into the link grabber. If bDownloader is not running, this starts it.
+
+```sh
+bdownloader add https://example.org/holiday.zip
+```
+```text
+Added 1 link to the link grabber.
+```
+
+You can name several links, with a space between them. Put a link with `&` or `?` in it in single quotes.
+
+```sh
+bdownloader add 'https://example.org/get?file=1&part=a' https://example.org/notes.pdf
+```
+
+See what is going on.
+
+```sh
+bdownloader status
+```
+
+List the downloads. The number at the start of each line is the download's ID.
+
+```sh
+bdownloader list
+```
+
+Pause all downloads, and start them again.
+
+```sh
+bdownloader pause
+bdownloader start
+```
+
+Or only some, by their IDs.
+
+```sh
+bdownloader pause 1 2
+bdownloader start 1 2
+```
+
+Show all commands.
+
+```sh
+bdownloader --help
+```
+
+## For scripts
+
+With `--json`, each command prints one JSON document.
+
+```sh
+bdownloader list --json
+bdownloader status --json
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Refused or failed |
+| 2 | The command was wrong. It shows all commands. |
+| 3 | bDownloader is not running |
+
+Next: [privacy](privacy.md)

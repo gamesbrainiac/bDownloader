@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Runs every command of the user guide, as the guide has it, in a container without a network. Each has to exit 0, and
+# to print what the guide says it prints.
+# Needs Blood 0.0.30, Clang, Docker and Node 20 or newer. Takes about a minute.
+#
+#   docker/guide/run
+#
+# The program is that of docker/cli: the app's own command line and socket, with a stand-in for the downloads. It does
+# not open a window.
+#
+# IMAGE  the image to run in (default bdownloader-dev, built if it is missing)
+#
+# Exit: 0 all passed, otherwise something failed.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/ws/pkg" "$work/ws/app" "$work/run"
+node "$root/tools/guide.mjs" >"$work/run/commands"
+[ -s "$work/run/commands" ] || { echo "guide: it has no commands" >&2; exit 1; }
+
+docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
+
+cp -r "$root"/pkg/{cli,store,model,engine,consent} "$work/ws/pkg/"
+cp "$root"/docker/cli/{main,package}.blood "$work/ws/app/"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"app\", \"pkg/*\"] }" >"$work/ws/workspace.blood"
+(cd "$work/ws" && blood pkg lock && blood build --dev bd.clitest.main -o "$work/run/clitest")
+cat >"$work/run/bdownloader" <<'SH'
+#!/bin/sh
+exec /run/test/clitest run "$HOME/data" "$@"
+SH
+chmod +x "$work/run/bdownloader"
+chmod -R a+rX "$work"
+
+docker run --rm -i --init --network none --user 1001:1001 --tmpfs /home/reader:mode=0700,uid=1001,gid=1001 \
+    -e HOME=/home/reader -v "$work/run:/run/test:ro" "$image" bash -s <<'SH'
+set -euo pipefail
+export PATH="/run/test:$PATH"
+cd "$HOME"
+failed=0
+while IFS=$'\t' read -r place command prints; do
+    command=$(base64 -d <<<"$command")
+    code=0
+    bash -c "$command" >out 2>err </dev/null || code=$?
+    if [ "$code" != 0 ]; then
+        echo "FAIL $place exits $code: $command"
+        cat out err
+        failed=1
+    elif [ "$prints" != - ] && ! base64 -d <<<"$prints" | cmp -s - out; then
+        echo "FAIL $place prints something else: $command"
+        base64 -d <<<"$prints" | diff - out || true
+        failed=1
+    else
+        echo "ok   $place $command"
+    fi
+done </run/test/commands
+exit "$failed"
+SH
+echo "guide: all commands passed"
