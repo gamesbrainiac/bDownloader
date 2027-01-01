@@ -1,0 +1,33 @@
+namespace acceptance.steps.desktop_app
+
+/// @when the user pastes text with links into the window
+pub fn pastes_links(mut w: World) {
+    w.window.paste("two for the weekend: https://files.test/holiday.mkv and https://other.test/manual.pdf")
+}
+
+/// @then the link grabber opens and has them
+pub fn grabber_has_them(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the link grabber is the open tab", w.window.words().contains("Link grabber, button, selected"))?
+    for name in ["holiday.mkv", "manual.pdf"] {
+        haemo.is_true("$name is listed", w.window.words().contains("$name, text"))?
+    }
+}
+
+/// @when the user adds links with a folder, a package name and a password
+pub fn adds_with_the_dialog(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Add links, button")?
+    w.window.fill("Links", "https://files.test/holiday.mkv https://other.test/manual.pdf")?
+    w.window.fill("Folder", "/media/holiday")?
+    w.window.fill("Package name", "Weekend")?
+    w.window.fill("Password for unpacking", "open sesame")?
+    w.window.press("Add, button")?
+}
+
+/// @then the new package has all three
+pub fn package_has_all_three(mut w: World) fails { haemo.Mismatch } {
+    let packages = w.window.engine.grabber.packages()
+    haemo.is_true("there is one new package", packages.len() == 1)?
+    haemo.is_true("its folder is /media/holiday", packages[0].folder == "/media/holiday")?
+    haemo.is_true("its name is Weekend", packages[0].name == "Weekend")?
+    haemo.is_true("its password is the one given", w.window.engine.grabber.passwords(packages[0].id) == ["open sesame"])?
+}

@@ -45,3 +45,16 @@ pub fn duration(seconds: u64) -> str {
     if hours < 24 { return "$hours h ${minutes % 60} min" }
     "${hours / 24} d ${hours % 24} h"
 }
+
+/// The text with `…` in place of its middle, if it has more than `most` characters, of which there are at
+/// least 3. The end stays, which tells files of one name apart.
+pub fn shorten(text: str, most: u64) -> str {
+    let starts: Vec<u64> = []
+    for i in 0..text.len() {
+        if text.is_char_boundary(i) { starts.push(i) }
+    }
+    if starts.len() <= most { return text.clone() }
+    let tail = most / 3
+    let head = most - tail - 1
+    "${text[0..starts[head]]}…${text[starts[starts.len() - tail]..text.len()]}"
+}

@@ -97,6 +97,11 @@ pub fn Gate.declare(mut g: Gate, move consent: Consent) {
     g.consents.push(consent)
 }
 
+/// The ids of the consents that this version of the app can ask for.
+pub fn Gate.declared(g: Gate) -> Vec<str> {
+    [known.id.clone() for known in g.consents]
+}
+
 /// The text to show when asking about a consent.
 pub fn Gate.question(g: Gate, id: str) -> Consent fails { UnknownConsent } {
     for known in g.consents {

@@ -1,11 +1,193 @@
+/// The real importer on made-up JDownloader folders, which are held in memory.
 namespace bd.window.importing
 
 /// What the stand-in makes up for this view, or holds for it.
-@derive(Copy)
-pub struct Made {}
+pub struct Made {
+    /// The user's home folder, below which the usual places are looked at.
+    pub home: str = "/home/you"
+    /// Whether a folder that is asked for waits until [[finish_reading]], as a large one would.
+    pub slow: bool = false
+    /// Every folder that was asked for, oldest first.
+    pub asked: Vec<str> = []
+    stage: Stage = .Folder { wrong: "" }
+    reads: u64 = 0
+    waiting: Option<str> = .None
+    preview: Option<bd.importer.Preview> = .None
+}
 
-pub fn show(_engine: bd.window.StandIn) -> Shown { Shown {} }
+/// The folders that are made up. Any other one is not a JDownloader folder.
+const GOOD: str = "/home/you/jd2"
+/// JDownloader runs from this one. It is the usual place for the user `busy`.
+const RUNNING: str = "/home/busy/jd2"
 
-pub fn serve(mut _engine: bd.window.StandIn, move _request: Request) {}
+/// Where the downloads go when no folder is set.
+const USUAL_FOLDER: str = "/downloads"
 
-pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    let made = engine.for_importing
+    Shown.of(suggestion(made.home), made.reads, made.stage)
+}
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .Read { folder } => {
+            engine.for_importing.asked.push(folder.clone())
+            engine.for_importing.waiting = .Some(move folder)
+            if !engine.for_importing.slow { finish_reading(mut engine) }
+        },
+        .Agree => agree(mut engine),
+        .Cancel => {
+            if engine.for_importing.preview.take() is .Some(preview) { preview.cancel() }
+            engine.for_importing.stage = .Folder { wrong: "" }
+        },
+    }
+}
+
+/// Reads the folder that waits, if one does.
+pub fn finish_reading(mut engine: bd.window.StandIn) {
+    let .Some(folder) = engine.for_importing.waiting.take() else { return }
+    engine.for_importing.reads += 1
+    let wrong = ""
+    let preview: Option<bd.importer.Preview> = .None
+    provide { std.sys.MemFs } {
+        try {
+            lay_out()?
+            let lock = hold_lock()?
+            defer std.sys.Fs.close_quiet(move lock)
+            let found = bd.importer.read_folder(folder)?
+            preview = .Some(bd.importer.preview(found, engine.downloads(), engine.settings, engine.grabber))
+        } catch {
+            bd.importer.CloseFirst { .. } => wrong = bd.importer.CloseFirst {}.words(),
+            bd.importer.NotJDownloader { folder: other, looked_for } => wrong = bd.importer.NotJDownloader { folder: other.clone(), looked_for: looked_for.clone() }.words(),
+            std.sys.IoError { .. } => wrong = unreadable(folder),
+        }
+    }
+    engine.for_importing.stage = match preview {
+        .Some(p) => Stage.previewed(folder, p),
+        .None => .Folder { wrong: move wrong },
+    }
+    engine.for_importing.preview = move preview
+}
+
+fn agree(mut engine: bd.window.StandIn) {
+    let .Some(preview) = engine.for_importing.preview.take() else { return }
+    let packages = preview.packages
+    let settings = preview.settings.len()
+    let downloads = engine.downloads()
+    let before = downloads.len()
+    let grabbed = engine.grabber.len()
+    let listed = engine.packages.clone()
+    preview.agree(mut listed, mut downloads, mut engine.settings, mut engine.grabber, USUAL_FOLDER)
+    let added = downloads.slice(before, downloads.len())
+    let links = added.len() + engine.grabber.len() - grabbed
+    engine.take_over(move listed, added)
+    engine.queue.limits = bd.engine.Limits.at_once(engine.settings.values().downloads_at_once)
+    engine.for_importing.stage = .Imported { packages, links, settings }
+}
+
+/// What the importer suggests, if anything.
+fn suggestion(home: str) -> str {
+    let place = ""
+    provide { std.sys.MemFs } {
+        try {
+            lay_out()?
+            if bd.importer.suggest(home)? is .Some(found) { place = found.clone() }
+        } catch {
+            std.sys.IoError { .. } => place = "",
+        }
+    }
+    place
+}
+
+/// Writes the made-up folders.
+fn lay_out() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in [GOOD, RUNNING] {
+        std.sys.Fs.make_dir_all("$folder/cfg")?
+        put(folder, "org.jdownloader.settings.GeneralSettings.json", std.bytes.of_str(
+            "{\"defaultdownloadfolder\":\"/media/downloads\",\"maxsimultanedownloads\":5,\"downloadspeedlimit\":2097152,\"downloadspeedlimitenabled\":true}"))?
+        put(folder, "org.jdownloader.settings.AccountSettings.accounts.ejs", Vec.filled<u8>(16, 165))?
+        put(folder, "downloadList1.zip", stored_zip([
+            ("00", package_json("Summer holiday")),
+            ("00_00", link_json("dunes.mkv", 734003200, 734003200)),
+            ("00_01", link_json("forest.mkv", 524288000, 131072000)),
+            ("00_02", link_json("harbour.mkv", 262144000, 262144000)),
+            ("01", package_json("Camera manuals")),
+            ("01_00", link_json("camera.pdf", 4194304, 0)),
+            ("01_01", link_json("lens.pdf", 1048576, 1048576)),
+        ]))?
+        // The newest list is damaged, so the one before it is used.
+        put(folder, "downloadList2.zip", std.bytes.of_str("damaged"))?
+    }
+    std.sys.Fs.make_dir_all("/home/you/Pictures")?
+    std.sys.Fs.write("$RUNNING/JD2.lock", Vec.filled<u8>(7, 48))?
+}
+
+/// The lock that a running JDownloader holds on its folder.
+fn hold_lock() -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open("$RUNNING/JD2.lock", .ReadWrite)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .RangeExclusive { start: 0, len: 7 })?
+    lock
+}
+
+fn put(folder: str, name: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$folder/cfg/$name", bytes)?
+}
+
+fn package_json(name: str) -> str {
+    "{\"name\":\"$name\",\"downloadFolder\":\"/media/downloads/$name\",\"properties\":{}}"
+}
+
+/// A finished link if all of it is there.
+fn link_json(name: str, size: u64, current: u64) -> str {
+    let state = if current == size { "\"FINISHED\"" } else { "null" }
+    "{\"name\":\"$name\",\"url\":\"https://files.test/$name\",\"size\":$size,\"current\":$current,\"enabled\":true,\"finalLinkState\":$state,\"properties\":{}}"
+}
+
+/// A zip archive whose entries are not compressed, as small as the importer can read.
+fn stored_zip(entries: Vec<(str, str)>) -> Vec<u8> {
+    let zip = std.bytes.Bytes.new()
+    let index = std.bytes.Bytes.new()
+    for (name, text) in entries {
+        let data = std.bytes.of_str(text)
+        let crc = std.hash.crc32(data.view_of())
+        let at = zip.len().to_u32()
+        zip.push_u32_le(0x04034b50)
+        // Version, flags, method 0 (stored), time and date.
+        let local: Vec<u16> = [20, 0, 0, 0, 33]
+        for field in local { zip.push_u16_le(field) }
+        zip.push_u32_le(crc)
+        zip.push_u32_le(data.len().to_u32())
+        zip.push_u32_le(data.len().to_u32())
+        zip.push_u16_le(name.len().to_u16())
+        zip.push_u16_le(0)
+        zip.push_str(name)
+        zip.push_bytes(data.view_of())
+        index.push_u32_le(0x02014b50)
+        let central: Vec<u16> = [20, 20, 0, 0, 0, 33]
+        for field in central { index.push_u16_le(field) }
+        index.push_u32_le(crc)
+        index.push_u32_le(data.len().to_u32())
+        index.push_u32_le(data.len().to_u32())
+        index.push_u16_le(name.len().to_u16())
+        // Extra field, comment, disk and attributes.
+        for _ in 0..6 { index.push_u16_le(0) }
+        index.push_u32_le(at)
+        index.push_str(name)
+    }
+    let start = zip.len().to_u32()
+    let size = index.len().to_u32()
+    zip.push_bytes(index.view_of())
+    zip.push_u32_le(0x06054b50)
+    let count = entries.len().to_u16()
+    let end: Vec<u16> = [0, 0, count, count]
+    for field in end { zip.push_u16_le(field) }
+    zip.push_u32_le(size)
+    zip.push_u32_le(start)
+    zip.push_u16_le(0)
+    std.bytes.Bytes.into_vec(move zip)
+}
+
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if picture == "import-running" { engine.for_importing.home = "/home/busy" }
+}

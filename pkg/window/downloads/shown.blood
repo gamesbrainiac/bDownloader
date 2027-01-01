@@ -1,52 +1,315 @@
-/// What the engine shows of the download list.
+/// What the engine shows of the download list, and its words.
 namespace bd.window.downloads
 
+/// One download as the engine has it now.
+pub struct Entry {
+    pub download: bd.model.Download
+    /// How many bytes are there, also those that are not saved yet.
+    pub bytes: u64
+    /// Why a running download waits, and for how long.
+    pub waiting: Option<bd.engine.Waiting> = .None
+}
+
 pub struct Shown {
+    /// In the order of the list: a package is where its first file is.
     pub packages: Vec<PackageRow> = []
     /// Whether the queue is held, and how.
     pub hold: bd.engine.Queue.Hold = .Open
+    /// Where each download is in `packages`.
+    pub places: Map<bd.model.DownloadId, Place> = Map.new()
+}
+
+/// The places of a package and of a file in it.
+@derive(Copy)
+pub struct Place {
+    pub package: u64
+    pub file: u64
 }
 
 pub struct PackageRow {
     pub id: bd.model.PackageId
-    pub name: str
-    /// In the order of the list.
+    /// The sums of its files, and the state of the most telling one.
+    pub cells: Cells
+    /// What can be done to at least one of its files.
+    pub can: Can
+    /// Whether its files are the first of the list.
+    pub top: bool
     pub files: Vec<FileRow>
 }
 
 pub struct FileRow {
     pub id: bd.model.DownloadId
-    pub name: str
-    /// How many bytes are written.
-    pub done: u64
-    pub size: Option<u64>
-    /// In bytes per second.
-    pub speed: u64
-    pub state: bd.model.State
+    pub cells: Cells
+    pub can: Can
+    /// Whether it is the first of the list.
+    pub top: bool
+    /// The name of its button for trying again, if it failed.
+    pub retry: Option<str>
 }
 
-/// The packages with their downloads. `list` has the downloads as their transfers know them, and `speeds`
-/// those that run, in bytes per second. An id of a package that is not in `list` is left out.
+/// What a row says. An empty text says nothing.
+pub struct Cells {
+    pub name: str
+    pub size: str
+    /// `.None` while the size is not known.
+    pub percent: Option<u64>
+    pub speed: str
+    pub left: str
+    pub mark: bd.window.parts.Mark
+    pub state: str
+}
+
+/// Which actions change something.
+@derive(Copy)
+pub struct Can {
+    pub start: bool = false
+    pub pause: bool = false
+    pub start_over: bool = false
+    pub retry: bool = false
+}
+
+/// The numbers of one file, from which its package makes its sums.
+struct Amount {
+    done: u64
+    size: Option<u64>
+    speed: u64
+    state: bd.model.State
+    /// Of the states of a package's files, the highest is the package's.
+    rank: u8
+}
+
+/// The packages with their downloads. `list` is in the order of the queue, and `speeds` has those that run, in
+/// bytes per second. An id of a package that is not in `list` is left out, and so is a package without files.
 pub fn Shown.of(
-    list: [bd.model.Download],
+    list: [Entry],
     packages: [bd.model.Package],
     speeds: Map<bd.model.DownloadId, u64>,
     hold: bd.engine.Queue.Hold,
 ) -> Shown {
-    let at: Map<bd.model.DownloadId, u64> = Map.new()
-    for i in 0..list.len() { at.insert(list[i].id, i) }
-    let rows: Vec<PackageRow> = []
-    for p in packages {
-        let files: Vec<FileRow> = []
-        for id in p.downloads {
-            if at.lookup(id) is .Some(i) { files.push(FileRow.of(list[i], speeds.lookup(id) ?? 0)) }
-        }
-        rows.push(PackageRow { id: p.id, name: p.name.clone(), files })
+    let package_of: Map<bd.model.DownloadId, u64> = Map.new()
+    for p in 0..packages.len() {
+        for id in packages[p].downloads { package_of.insert(id, p) }
     }
-    Shown { packages: rows, hold }
+    // The packages in the order of their first files, each with the places of its files in `list`.
+    let order: Vec<u64> = []
+    let members: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..list.len() {
+        let .Some(p) = package_of.lookup(list[i].download.id) else { continue }
+        if !members.contains(p) {
+            order.push(p)
+            members.insert(p, [])
+        }
+        let of_p = members.remove(p) ?? []
+        of_p.push(i)
+        members.insert(p, of_p)
+    }
+    let retries = retry_names(list, packages, package_of)
+    let shown = Shown { hold }
+    for p in order {
+        let files: Vec<FileRow> = []
+        let amounts: Vec<Amount> = []
+        let can = Can {}
+        let last: u64 = 0
+        for i in members.lookup(p) ?? [] {
+            let e = list[i]
+            let d = e.download
+            let amount = amount_of(e, speeds.lookup(d.id) ?? 0)
+            let file_can = can_do(d.state, amount.done)
+            can.start = can.start || file_can.start
+            can.pause = can.pause || file_can.pause
+            can.start_over = can.start_over || file_can.start_over
+            can.retry = can.retry || file_can.retry
+            shown.places.insert(d.id, Place { package: shown.packages.len(), file: files.len() })
+            files.push(FileRow {
+                id: d.id,
+                cells: file_cells(e, amount),
+                can: file_can,
+                top: i == 0,
+                retry: retries.lookup(d.id),
+            })
+            amounts.push(amount)
+            last = i
+        }
+        // The first package, with none of its files further down than their count.
+        let top = shown.packages.is_empty() && last + 1 == files.len()
+        shown.packages.push(PackageRow {
+            id: packages[p].id,
+            cells: sum_cells(packages[p].name, amounts),
+            can,
+            top,
+            files,
+        })
+    }
+    shown
 }
 
-fn FileRow.of(d: bd.model.Download, speed: u64) -> FileRow {
-    let name = d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url)
-    FileRow { id: d.id, name, done: d.progress.total(), size: d.link.size, speed, state: d.state }
+fn name_of(d: bd.model.Download) -> str {
+    d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url)
+}
+
+/// `Try again` with the file's name for each failed download. Two of one name also say their package, and two in
+/// one package are counted.
+fn retry_names(
+    list: [Entry],
+    packages: [bd.model.Package],
+    package_of: Map<bd.model.DownloadId, u64>,
+) -> Map<bd.model.DownloadId, str> {
+    let uses: Map<str, u64> = Map.new()
+    for e in list {
+        if !(e.download.state.phase is .Failed { .. }) { continue }
+        let name = name_of(e.download)
+        uses.insert(name.clone(), (uses.lookup(name) ?? 0) + 1)
+    }
+    let names: Map<bd.model.DownloadId, str> = Map.new()
+    let taken: Map<str, u64> = Map.new()
+    for e in list {
+        let d = e.download
+        if !(d.state.phase is .Failed { .. }) { continue }
+        let .Some(p) = package_of.lookup(d.id) else { continue }
+        let name = name_of(d)
+        let words = "Try again $name"
+        if (uses.lookup(name) ?? 0) > 1 { words = "Try again $name in ${packages[p].name}" }
+        let n = (taken.lookup(words) ?? 0) + 1
+        taken.insert(words.clone(), n)
+        if n > 1 { words = "$words ($n)" }
+        names.insert(d.id, words)
+    }
+    names
+}
+
+fn can_do(state: bd.model.State, done: u64) -> Can {
+    let off = state.disabled
+    let (start, pause, retry) = match state.phase {
+        .Waiting | .Running => (false, !off, false),
+        .Paused { .. } => (true, false, false),
+        .WaitingFor { .. } => (true, !off, false),
+        .Finished { .. } => (false, false, false),
+        .Failed { .. } => (false, false, true),
+    }
+    let ended = match state.phase {
+        .Finished { .. } | .Failed { .. } => true,
+        .Waiting | .Running | .Paused { .. } | .WaitingFor { .. } => false,
+    }
+    Can { start, pause, start_over: done > 0 || ended, retry }
+}
+
+fn amount_of(e: Entry, speed: u64) -> Amount {
+    let state = e.download.state
+    // A running download that waits receives nothing.
+    let received = if state.phase == .Running && e.waiting.is_none() { speed } else { 0 }
+    let rank: u8 = if state.disabled {
+        1
+    } else {
+        match state.phase {
+            .Finished { .. } => 0,
+            .Paused { .. } => 2,
+            .Waiting => 3,
+            .Running => if e.waiting.is_some() { 4 } else { 5 },
+            .Failed { .. } => 6,
+            .WaitingFor { need } => if need is .Time { .. } { 4 } else { 7 },
+        }
+    }
+    Amount { done: e.bytes, size: e.download.link.size, speed: received, state, rank }
+}
+
+fn state_of(state: bd.model.State, waiting: Option<bd.engine.Waiting>) -> (bd.window.parts.Mark, str) {
+    if state.disabled { return (.Off, "disabled") }
+    match state.phase {
+        .Waiting => (.Waiting, "waiting"),
+        .Running => match waiting {
+            .Some(w) => (.Waiting, w.words()),
+            .None => (.Running, "downloading"),
+        },
+        .Paused { reason } => (.Paused, reason.words().clone()),
+        .WaitingFor { need } => match need {
+            .Captcha => (.NeedsUser, "waiting for a captcha"),
+            .Account => (.NeedsUser, "waiting for an account"),
+            .Time { .. } => (.Waiting, "waiting for the site"),
+        },
+        .Finished { .. } => (.Finished, "finished"),
+        .Failed { reason } => (.Failed, reason.words().clone()),
+    }
+}
+
+fn speed_words(per_second: u64) -> str {
+    if per_second == 0 { "" } else { bd.window.parts.speed(per_second) }
+}
+
+fn left_words(done: u64, size: u64, per_second: u64) -> str {
+    if bd.window.parts.time_left(done, size, per_second) is .Some(time) { "$time left" } else { "" }
+}
+
+fn file_cells(e: Entry, amount: Amount) -> Cells {
+    let (mark, state) = state_of(amount.state, e.waiting)
+    // Without a size, only a finished file says how far it is.
+    let all: Option<u64> = if amount.state.phase is .Finished { .. } { .Some(100) } else { .None }
+    let (size, percent, left) = match amount.size {
+        .Some(size) => (
+            bd.window.parts.bytes(size),
+            Option.Some(bd.window.parts.percent(amount.done, size)),
+            left_words(amount.done, size, amount.speed),
+        ),
+        .None => (bd.window.parts.bytes(amount.done), all, ""),
+    }
+    Cells { name: name_of(e.download), size, percent, speed: speed_words(amount.speed), left, mark, state }
+}
+
+/// The row of a package. Sizes and percent are of the files whose size is known, and a `+` says that there are
+/// more. The time left is of the files that are running or waiting, if all their sizes are known.
+fn sum_cells(name: str, amounts: [Amount]) -> Cells {
+    let known: u64 = 0
+    let done_of_known: u64 = 0
+    let done: u64 = 0
+    let speed: u64 = 0
+    let unknown: u64 = 0
+    let finished: u64 = 0
+    let to_come: u64 = 0
+    let to_come_known = true
+    let most: u64 = 0
+    for i in 0..amounts.len() {
+        let a = amounts[i]
+        done += a.done
+        speed += a.speed
+        if a.state.phase is .Finished { .. } { finished += 1 }
+        let coming = !a.state.disabled && (a.state.phase == .Running || a.state.phase == .Waiting)
+        match a.size {
+            .Some(size) => {
+                known = known.saturating_add(size)
+                done_of_known = done_of_known.saturating_add(std.num.min(a.done, size))
+                if coming { to_come = to_come.saturating_add(size - std.num.min(a.done, size)) }
+            },
+            .None => {
+                unknown += 1
+                if coming { to_come_known = false }
+            },
+        }
+        if a.rank > amounts[most].rank { most = i }
+    }
+    let all_finished = finished == amounts.len()
+    let some_known = unknown < amounts.len()
+    let percent: Option<u64> = if all_finished {
+        .Some(100)
+    } else if some_known {
+        // Not 100 while a file is still to be finished.
+        .Some(std.num.min(bd.window.parts.percent(done_of_known, known), 99))
+    } else {
+        .None
+    }
+    let size = if !some_known {
+        bd.window.parts.bytes(done)
+    } else if unknown > 0 {
+        "${bd.window.parts.bytes(known)}+"
+    } else {
+        bd.window.parts.bytes(known)
+    }
+    let left = if to_come_known { left_words(0, to_come, speed) } else { "" }
+    let (mark, state) = state_of_rank(amounts[most])
+    Cells { name: name.clone(), size, percent, speed: speed_words(speed), left, mark, state }
+}
+
+/// The state of a package whose most telling file is this one.
+fn state_of_rank(a: Amount) -> (bd.window.parts.Mark, str) {
+    // A file that waits for a retry says why, which is about that file only.
+    if a.state.phase == .Running && a.rank == 4 { return (.Waiting, "waiting to try again") }
+    state_of(a.state, .None)
 }

@@ -1,0 +1,204 @@
+/// The settings one by one: their names, the text of those that are typed, and what that text means.
+namespace bd.window.settings
+
+const KIB: u64 = 1024
+const GIB: f64 = 1073741824.0
+/// What a text that is no number stands for. No setting allows it, so the model says what is allowed.
+const NO_NUMBER: u64 = std.u64.MAX
+
+/// A setting that can be set back to its first value.
+@derive(Copy, Eq)
+pub enum Setting {
+    DownloadFolder
+    NameTaken
+    AtOnce
+    PerHost
+    PerFile
+    ConnectionsPerHost
+    Retries
+    Speed
+    Proxy
+    Unpack
+    UnpackFolder
+    DeleteArchives
+    UnpackedSize
+    UnpackedFiles
+    Passwords
+    ClickNLoad
+    WatchOn
+    WatchFolder
+    Clipboard
+    StartAutomatically
+}
+
+/// The name in `Reset <name>`.
+pub fn Setting.name(s: Setting) -> str {
+    match s {
+        .DownloadFolder => "download folder",
+        .NameTaken => "existing files",
+        .AtOnce => "downloads at once",
+        .PerHost => "downloads per host",
+        .PerFile => "connections per file",
+        .ConnectionsPerHost => "connections per host",
+        .Retries => "retries",
+        .Speed => "speed limit",
+        .Proxy => "proxy",
+        .Unpack => "unpacking",
+        .UnpackFolder => "unpack folder",
+        .DeleteArchives => "deleting archives",
+        .UnpackedSize => "unpacked size",
+        .UnpackedFiles => "unpacked files",
+        .Passwords => "archive passwords",
+        .ClickNLoad => "Click'n'Load",
+        .WatchOn => "watching the folder",
+        .WatchFolder => "watch folder",
+        .Clipboard => "clipboard watching",
+        .StartAutomatically => "automatic start",
+    }
+}
+
+/// Gives this setting its first value, and leaves the others.
+pub fn Setting.reset(s: Setting, mut v: bd.model.SettingValues) {
+    let first = bd.model.SettingValues {}
+    match s {
+        .DownloadFolder => v.download_folder = .None,
+        .NameTaken => v.name_taken = first.name_taken,
+        .AtOnce => v.downloads_at_once = first.downloads_at_once,
+        .PerHost => v.downloads_per_host = first.downloads_per_host,
+        .PerFile => v.connections_per_file = first.connections_per_file,
+        .ConnectionsPerHost => v.connections_per_host = first.connections_per_host,
+        .Retries => v.retries = first.retries,
+        .Speed => v.speed_limit = first.speed_limit,
+        .Proxy => v.proxy = .None,
+        .Unpack => v.unpack = first.unpack,
+        .UnpackFolder => v.unpack_folder = .None,
+        .DeleteArchives => v.delete_archives = first.delete_archives,
+        .UnpackedSize => v.max_unpacked_bytes = first.max_unpacked_bytes,
+        .UnpackedFiles => v.max_unpacked_files = first.max_unpacked_files,
+        .Passwords => v.archive_passwords = [],
+        .ClickNLoad => v.click_n_load = first.click_n_load,
+        .WatchOn => v.watch_folder_on = first.watch_folder_on,
+        .WatchFolder => v.watch_folder = .None,
+        .Clipboard => v.clipboard_watching = first.clipboard_watching,
+        .StartAutomatically => v.start_automatically = first.start_automatically,
+    }
+}
+
+pub fn Setting.differs(s: Setting, v: bd.model.SettingValues) -> bool {
+    let first = v.clone()
+    s.reset(mut first)
+    first != v
+}
+
+/// A field that the user types into.
+@derive(Copy, Eq, Hash)
+pub enum Field {
+    DownloadFolder
+    UnpackFolder
+    WatchFolder
+    AtOnce
+    PerHost
+    PerFile
+    ConnectionsPerHost
+    Retries
+    Speed
+    UnpackedSize
+    UnpackedFiles
+    ProxyHost
+    ProxyPort
+    ProxyUser
+    ProxyPassword
+    NewPassword
+}
+
+const FIELDS: [Field; 16] = [
+    .DownloadFolder, .UnpackFolder, .WatchFolder, .AtOnce, .PerHost, .PerFile, .ConnectionsPerHost, .Retries, .Speed,
+    .UnpackedSize, .UnpackedFiles, .ProxyHost, .ProxyPort, .ProxyUser, .ProxyPassword, .NewPassword,
+]
+
+/// Whether the text is one setting, which applies as soon as the user is done with the field.
+fn Field.applies_alone(f: Field) -> bool {
+    match f {
+        .ProxyHost | .ProxyPort | .ProxyUser | .ProxyPassword | .NewPassword => false,
+        _ => true,
+    }
+}
+
+/// The text of the field when the settings have these values. Passwords are never filled in.
+fn Field.text_of(f: Field, v: bd.model.SettingValues) -> str {
+    match f {
+        .DownloadFolder => v.download_folder.clone() ?? "",
+        .UnpackFolder => v.unpack_folder.clone() ?? "",
+        .WatchFolder => v.watch_folder.clone() ?? "",
+        .AtOnce => "${v.downloads_at_once}",
+        .PerHost => "${v.downloads_per_host}",
+        .PerFile => "${v.connections_per_file}",
+        .ConnectionsPerHost => "${v.connections_per_host}",
+        .Retries => "${v.retries}",
+        .Speed => "${v.speed_limit / KIB}",
+        .UnpackedSize => gib(v.max_unpacked_bytes),
+        .UnpackedFiles => "${v.max_unpacked_files}",
+        .ProxyHost => if v.proxy is .Some(p) { p.host.clone() } else { "" },
+        .ProxyPort => if v.proxy is .Some(p) { "${p.port}" } else { "" },
+        .ProxyUser => if v.proxy is .Some(p) { p.user.clone() ?? "" } else { "" },
+        .ProxyPassword | .NewPassword => "",
+    }
+}
+
+/// Puts what the text means into the values. Only a field that [[Field.applies_alone]] does.
+fn Field.put(f: Field, mut v: bd.model.SettingValues, text: str) {
+    match f {
+        .DownloadFolder => v.download_folder = folder(text),
+        .UnpackFolder => v.unpack_folder = folder(text),
+        .WatchFolder => v.watch_folder = folder(text),
+        .AtOnce => v.downloads_at_once = number(text),
+        .PerHost => v.downloads_per_host = number_or_none(text),
+        .PerFile => v.connections_per_file = number(text),
+        .ConnectionsPerHost => v.connections_per_host = number_or_none(text),
+        .Retries => v.retries = number(text),
+        .Speed => {
+            let kib = number_or_none(text)
+            v.speed_limit = if kib > NO_NUMBER / KIB { NO_NUMBER } else { kib * KIB }
+        }
+        .UnpackedSize => v.max_unpacked_bytes = bytes_of_gib(text),
+        .UnpackedFiles => v.max_unpacked_files = number(text),
+        .ProxyHost | .ProxyPort | .ProxyUser | .ProxyPassword | .NewPassword => {},
+    }
+}
+
+/// An empty text is the app's own folder.
+fn folder(text: str) -> Option<str> {
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+pub fn number(text: str) -> u64 {
+    std.num.parse_u64(text.trim()) ?? NO_NUMBER
+}
+
+/// For a limit where 0 is no limit, which an empty text is too.
+fn number_or_none(text: str) -> u64 {
+    if text.trim().is_empty() { 0 } else { number(text) }
+}
+
+fn gib(bytes: u64) -> str {
+    let one: u64 = 1073741824
+    if bytes % one == 0 { "${bytes / one}" } else { "${bytes.to_f64() / GIB}" }
+}
+
+fn bytes_of_gib(text: str) -> u64 {
+    let n = std.num.parse_f64(text.trim()) ?? -1.0
+    // Also what is not a number, and what would not fit.
+    if !(n >= 0.0 && n < 1000000000.0) { return NO_NUMBER }
+    (n * GIB).to_u64()
+}
+
+/// What the model says about a refused value, with large numbers of bytes in KiB, MiB and so on.
+pub fn say(refused: bd.model.NotAllowed) -> str {
+    if refused.setting != "speed limit" && refused.setting != "unpacked size" { return refused.words() }
+    let words: Vec<str> = []
+    for word in refused.words().split(" ") {
+        let n = number(word)
+        words.push(if n != NO_NUMBER && n >= KIB { bd.window.parts.bytes(n) } else { word.clone() })
+    }
+    std.text.join(words, " ").replace(" bytes per second", " per second")
+}

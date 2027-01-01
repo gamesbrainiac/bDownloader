@@ -71,7 +71,10 @@ pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
     if move downloads is .Some(part) { s.shown.downloads = move part }
     if move grabber is .Some(part) { s.shown.grabber = move part }
     if move accounts is .Some(part) { s.shown.accounts = move part }
-    if move settings is .Some(part) { s.shown.settings = move part }
+    if move settings is .Some(part) {
+        s.shown.settings = move part
+        bd.window.settings.arrived(mut s.settings, s.shown.settings)
+    }
     if move privacy is .Some(part) { s.shown.privacy = move part }
     if move questions is .Some(part) {
         s.shown.questions = move part

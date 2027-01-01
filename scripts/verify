@@ -34,9 +34,10 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 # The checks run as you, so that what they write in the checkout stays yours. Blood and its
-# packages cache under ~/.cache, kept in a volume that has to belong to you as well.
+# packages cache under ~/.cache, kept in a volume that has to belong to you as well. Each checkout has
+# its own: all are /work in the container, so Blood would take two of them for one workspace.
 user="$(id -u):$(id -g)"
-volume=bdownloader-cache-$(id -u)
+volume=bdownloader-cache-$(id -u)-$(printf %s "$root" | cksum | cut -d " " -f 1)
 docker run --rm --network none --user 0:0 -v "$volume:/cache" "$image" chown "$user" /cache || {
     echo "verify: could not prepare the volume $volume" >&2
     exit 2

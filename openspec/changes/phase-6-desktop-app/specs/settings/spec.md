@@ -5,7 +5,7 @@ The user SHALL be able to change folders, limits, speed, proxy, file name rules,
 
 #### Scenario: Change applies at once
 - **WHEN** the user changes the limit for downloads at once from 3 to 5
-- **THEN** two more waiting downloads start
+- **THEN** 5 downloads run, and 1 waits
 
 #### Scenario: Value out of range
 - **WHEN** the user enters 0 for downloads at once

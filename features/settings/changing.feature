@@ -1,0 +1,22 @@
+@settings
+Feature: Changing
+
+  Scenario: Change applies at once
+    When the user changes the limit for downloads at once from 3 to 5
+    Then 5 downloads run, and 1 waits
+
+  Scenario: Value out of range
+    When the user enters 0 for downloads at once
+    Then it is not accepted, and the allowed range is shown
+
+  Scenario: Folder that cannot be used
+    When the user enters a folder that cannot be written to
+    Then it is not accepted, and the reason is shown
+
+  Scenario: Back to the default
+    When the user resets a setting
+    Then it has its first value, and other settings stay
+
+  Scenario: Proxy password
+    When the user enters a proxy with a password
+    Then the password is stored with the credentials and not with the settings

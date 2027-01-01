@@ -1,0 +1,101 @@
+/// What the engine shows of the privacy view.
+namespace bd.window.privacy
+
+pub struct Shown {
+    pub consents: Vec<ConsentRow> = []
+    /// Newest first.
+    pub contacts: Vec<Contact> = []
+}
+
+pub struct ConsentRow {
+    pub id: str
+    pub name: str
+    /// What is sent, and why.
+    pub purpose: str
+    pub recipient: str
+    pub on: bool
+    /// The user agreed to an earlier text, so it is off again.
+    pub changed: bool
+}
+
+/// One or more requests in a row to one host for one reason.
+pub struct Contact {
+    pub host: str
+    /// Why, with no secret of a link.
+    pub reason: str
+    pub times: u64
+    /// Such as `3 times`. Empty for one.
+    pub times_words: str
+}
+
+pub fn Shown.of(gate: bd.consent.Gate) -> Shown {
+    let consents: Vec<ConsentRow> = []
+    for id in gate.declared() {
+        let found: Option<bd.consent.Consent> = try { gate.question(id)? }
+        let .Some(consent) = found else { continue }
+        let on = gate.is_on(id)
+        let changed = if gate.recorded(id) is .Some(record) { record.granted && !on } else { false }
+        consents.push(ConsentRow {
+            id: consent.id.clone(),
+            name: name_of(consent.id),
+            purpose: consent.purpose.clone(),
+            recipient: consent.recipient.clone(),
+            on,
+            changed,
+        })
+    }
+    Shown { consents, contacts: contacts(gate) }
+}
+
+fn contacts(gate: bd.consent.Gate) -> Vec<Contact> {
+    let all: Vec<Contact> = []
+    let log = gate.activity()
+    for i in 0..log.len() {
+        let entry = log[log.len() - 1 - i]
+        let reason = reason_words(gate, entry.reason)
+        if !all.is_empty() {
+            let last = all.len() - 1
+            if all[last].host == entry.host && all[last].reason == reason {
+                all[last].times += 1
+                all[last].times_words = "${all[last].times} times"
+                continue
+            }
+        }
+        all.push(Contact {
+            host: entry.host.clone(),
+            reason,
+            times: 1,
+            times_words: "",
+        })
+    }
+    all
+}
+
+/// A link without its user name, password, query and fragment.
+fn safe(url: str) -> str {
+    // `redact` takes a space as the end of an address.
+    bd.consent.redact(url.replace(" ", "%20"))
+}
+
+fn reason_words(gate: bd.consent.Gate, reason: bd.consent.Reason) -> str {
+    match reason {
+        .UserLink { url, .. } => "for the link ${safe(url)}",
+        // An account's id is `<service>/<number>`.
+        .Account { account } => "for your account at ${account.split("/")[0]}",
+        .Plugin { plugin, url, .. } => "by the plugin $plugin, for the link ${safe(url)}",
+        .Consented { consent } => {
+            let found: Option<bd.consent.Consent> = try { gate.question(consent)? }
+            let why = if found is .Some(c) { ": ${c.purpose}" } else { "" }
+            "for ${name_of(consent)}$why"
+        },
+    }
+}
+
+/// The name of a consent, from its id: `update-check` is `Update check`.
+pub fn name_of(id: str) -> str {
+    let name = std.text.replace_ascii_byte(id, '-', ' ')
+    if name.is_empty() { return name }
+    let head = std.text.ascii_upper_str(name[0..name.floor_char_boundary(1)].clone())
+    let tail = name[head.len()..name.len()].clone()
+    "$head$tail"
+}

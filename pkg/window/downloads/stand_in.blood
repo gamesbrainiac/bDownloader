@@ -1,7 +1,19 @@
 namespace bd.window.downloads
 
+/// What the stand-in makes up for this view.
+pub struct Made {
+    /// Running downloads that wait, as a transfer would say.
+    pub waiting: Map<bd.model.DownloadId, bd.engine.Waiting> = Map.new()
+}
+
 pub fn show(engine: bd.window.StandIn) -> Shown {
-    Shown.of(engine.downloads().view_of(), engine.packages.view_of(), engine.speeds(), engine.queue.held_as())
+    let list: Vec<Entry> = []
+    for d in engine.downloads() {
+        let bytes = d.progress.total()
+        let waiting = engine.for_downloads.waiting.lookup(d.id)
+        list.push(Entry { download: d.clone(), bytes, waiting })
+    }
+    Shown.of(list.view_of(), engine.packages.view_of(), engine.speeds(), engine.queue.held_as())
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
@@ -12,13 +24,38 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
         .StartAll => {
             let _ = engine.queue.start_all()
         },
+        .Control { ids, action } => {
+            let _ = engine.queue.control(ids.view_of(), action)
+        },
+        .Reset { ids } => {
+            for package in engine.packages.clone() {
+                let here = [id for id in ids if package.downloads.contains(id)]
+                let _ = engine.queue.reset(here.view_of(), package.folder)
+            }
+            for id in ids { engine.write(id, 0) }
+            engine.start_waiting()
+        },
+        .MoveToTop { id } => engine.queue.move_to_top(id) catch { NotFound {} => return },
     }
 }
 
-pub fn sample(mut engine: bd.window.StandIn, _picture: str) {
-    let first = engine.put("Holiday films", ["https://files.test/beach.mkv", "https://files.test/mountains.mkv"])
-    let second = engine.put("Manuals", ["https://other.test/camera.pdf", "https://other.test/drone.pdf", "https://other.test/tent.pdf"])
-    engine.write(first[0], 104857600)
-    engine.write(first[1], 52428800)
-    engine.apply(second[0], .Fail { reason: .NotFound })
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if picture == "downloads-empty" { return }
+    let films = engine.put("Holiday films", ["https://files.test/beach.mkv", "https://files.test/mountains.mkv"])
+    let manuals = engine.put(
+        "Manuals",
+        [
+            "https://other.test/camera.pdf",
+            "https://other.test/drone-user-manual-revised-edition-with-all-the-appendices.pdf",
+            "https://other.test/tent.pdf",
+        ],
+    )
+    let music = engine.put("Field recordings", ["https://files.test/birds.flac", "https://files.test/rain.flac"])
+    engine.write(films[0], 104857600)
+    engine.write(films[1], 52428800)
+    engine.apply(manuals[0], .Fail { reason: .NotFound })
+    engine.apply(manuals[1], .Fail { reason: .NotSecure })
+    engine.apply(manuals[2], .Pause { reason: .User })
+    engine.write(music[0], 20971520)
+    engine.for_downloads.waiting.insert(music[0], bd.engine.Waiting { reason: .Connection, left_ms: 5_000 })
 }

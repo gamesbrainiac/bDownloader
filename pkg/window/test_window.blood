@@ -132,13 +132,22 @@ pub fn TestWindow.says(w: TestWindow, part: str) -> bool {
     false
 }
 
-/// All that the smallest group around a text says, such as the row of the file with this name.
+/// All that the smallest group around a text says, such as the row of the file with this name, also from the
+/// groups inside it.
 pub fn TestWindow.around(w: TestWindow, text: str) -> Vec<str> {
     let all = w.spoken()
     for s in all {
         if !s.words.starts_with("$text, ") { continue }
-        let parent = s.parent
-        return [other.words.clone() for other in w.spoken() if other.parent == parent]
+        let inside: Set<u64> = Set.new()
+        let _ = inside.insert(s.parent)
+        let said: Vec<str> = []
+        // A group comes before what is in it.
+        for other in all {
+            if !inside.contains(other.parent) { continue }
+            let _ = inside.insert(other.id)
+            said.push(other.words.clone())
+        }
+        return said
     }
     []
 }

@@ -31,7 +31,7 @@ priv fn case_10() fails { haemo.StepFailure } {
     acceptance.steps.desktop_app.desktop_draws_the_bar(mut w)
     // 12: When the window opens
     acceptance.steps.desktop_app.window_opens(mut w)
-    // 13: Then it has only the desktop's bar
+    // 13: Then the window draws no title bar of its own
     try { acceptance.steps.desktop_app.has_only_the_desktops_bar(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/title_bar.feature:13", 2, "$e")
     }

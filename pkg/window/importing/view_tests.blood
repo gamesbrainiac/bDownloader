@@ -1,0 +1,183 @@
+namespace bd.window.importing
+
+const FOUND: str = "/home/you/jd2"
+const BUSY: str = "/home/busy/jd2"
+const OTHER: str = "/home/you/Pictures"
+
+fn open_with(move engine: bd.window.StandIn) -> bd.window.TestWindow fails { bd.window.NotShown } {
+    let w = bd.window.TestWindow.open(engine)
+    w.press("Import, button")?
+    w
+}
+
+fn open_view() -> bd.window.TestWindow fails { bd.window.NotShown } {
+    open_with(bd.window.StandIn.new())?
+}
+
+fn read(mut w: bd.window.TestWindow, folder: str) fails { bd.window.NotShown } {
+    w.fill("JDownloader folder", folder)?
+    w.press("Read folder, button")?
+}
+
+test "the user goes from the folder to the preview to the result" {
+    let w = open_view()?
+    assert w.says("It only reads the folder and changes nothing in it.")
+    assert w.says("JDownloader folder")
+    assert w.state.importing.folder.value == ""
+    w.press("Read folder, button")?
+    assert w.engine.for_importing.asked == [FOUND]
+    assert w.says("2 packages with 5 new links.")
+    assert w.says("download folder: the usual folder -> /media/downloads")
+    assert w.says("downloads at once: 3 -> 5")
+    assert w.says("1 half-finished download starts again from the beginning.")
+    assert w.says("downloadList2.zip is damaged or too large, so downloadList1.zip is used.")
+    assert w.engine.packages.is_empty()
+    assert w.engine.settings.values().downloads_at_once == 3
+    w.press("Import now, button")?
+    assert w.says("Imported 5 links in 2 packages.")
+    assert w.says("3 settings changed.")
+    assert [p.name.clone() for p in w.engine.packages] == ["Summer holiday", "Camera manuals"]
+    assert w.engine.queue.downloads().len() == 5
+    assert w.engine.settings.values().downloads_at_once == 5
+    assert w.engine.settings.values().download_folder == .Some("/media/downloads")
+    w.press("Go to downloads, button")?
+    assert w.state.tab == .Downloads
+    assert w.says("Summer holiday")
+    assert w.around("dunes.mkv").contains("finished, text")
+    assert w.around("forest.mkv").contains("stopped, text")
+}
+
+test "what is not imported is all in the preview" {
+    let w = open_view()?
+    read(mut w, FOUND)?
+    let lines = match w.state.shown.importing.stage {
+        .Preview { preview } => [l.text.clone() for l in preview.lines],
+        _ => [],
+    }
+    assert lines.contains("Accounts are not imported. Add them again.")
+    assert lines.contains("Archive passwords are not imported.")
+    assert lines.contains("Settings for unpacking and the watch folder are not imported.")
+    w.key(.End)
+    assert w.says("The proxy is not imported.")
+    assert w.says("Import now, button") && w.says("Cancel, button")
+}
+
+test "cancelling the preview changes nothing and goes back to the folder" {
+    let w = open_view()?
+    read(mut w, FOUND)?
+    w.press("Cancel, button")?
+    assert w.says("Read folder, button")
+    assert w.state.importing.folder.value == FOUND
+    assert w.engine.packages.is_empty()
+    assert w.engine.queue.downloads().is_empty()
+    assert w.engine.settings.values().downloads_at_once == 3
+}
+
+test "a running JDownloader is to be closed first, and the user can try again" {
+    let w = open_view()?
+    read(mut w, BUSY)?
+    assert w.says("Problem: Close JDownloader first. While it runs, its files may be incomplete.")
+    assert !w.says("Import now")
+    read(mut w, FOUND)?
+    assert w.says("Import now, button")
+}
+
+test "a folder that is not JDownloader's is said with what was looked for" {
+    let w = open_view()?
+    read(mut w, OTHER)?
+    assert w.says("Problem: $OTHER is not a JDownloader folder. Looked for cfg/org.jdownloader.settings.GeneralSettings.json and cfg/downloadList*.zip, and found neither.")
+    assert w.state.importing.folder.value == OTHER
+}
+
+test "without a suggestion the field is empty, and nothing can be read" {
+    let engine = bd.window.StandIn.new()
+    engine.for_importing.home = "/nobody"
+    let w = open_with(engine)?
+    assert w.says("Read folder, button, dimmed")
+    w.fill("JDownloader folder", "   ")?
+    w.key(.Enter)
+    assert w.engine.for_importing.asked.is_empty()
+}
+
+test "a new snapshot does not overwrite what the user typed" {
+    let w = open_view()?
+    w.fill("JDownloader folder", "/media/old jd")?
+    w.pass(500)
+    assert w.state.importing.folder.value == "/media/old jd"
+    w.engine.for_importing.home = "/home/busy"
+    w.refresh()
+    assert w.says("/media/old jd")
+    w.fill("JDownloader folder", "")?
+    w.pass(500)
+    assert !w.says(BUSY)
+}
+
+test "a suggestion that arrives late fills an untouched field" {
+    let engine = bd.window.StandIn.new()
+    engine.for_importing.home = "/nobody"
+    let w = open_with(engine)?
+    w.engine.for_importing.home = "/home/you"
+    w.refresh()
+    assert w.says(FOUND)
+    w.press("Read folder, button")?
+    assert w.engine.for_importing.asked == [FOUND]
+}
+
+test "while it reads, that is said and it is not started twice" {
+    let engine = bd.window.StandIn.new()
+    engine.for_importing.slow = true
+    let w = open_with(engine)?
+    w.press("Read folder, button")?
+    assert w.says("Reading the folder…")
+    assert w.says("Read folder, button, dimmed")
+    w.press("Read folder, button")?
+    w.fill("JDownloader folder", "/elsewhere")?
+    w.key(.Enter)
+    assert w.engine.for_importing.asked == [FOUND]
+    finish_reading(mut w.engine)
+    w.refresh()
+    assert !w.says("Reading the folder") && w.says("Import now, button")
+}
+
+test "importing the same folder again adds nothing" {
+    let w = open_view()?
+    read(mut w, FOUND)?
+    w.press("Import now, button")?
+    w.press("Import another folder, button")?
+    w.press("Read folder, button")?
+    assert w.says("No new links. 5 links are there already and are not added again.")
+    assert w.says("No settings change")
+    assert w.says("Import now, button, dimmed")
+    assert w.engine.queue.downloads().len() == 5
+    assert w.engine.packages.len() == 2
+}
+
+test "downloads added after an import get ids of their own" {
+    let w = open_view()?
+    read(mut w, FOUND)?
+    w.press("Import now, button")?
+    let _ = w.engine.put("later", ["https://files.test/later.bin"])
+    let ids: Set<u64> = Set.new()
+    for d in w.engine.queue.downloads() { assert ids.insert(d.id.n) }
+    assert w.engine.packages.len() == 3 && w.engine.packages[2].id != w.engine.packages[1].id
+}
+
+test "long lines are cut in the middle and said in full" {
+    let name = "a".repeat(300)
+    let found = line(name)
+    assert found.title.len() < 210 && found.title.contains("…")
+    assert found.text == name
+    assert bd.window.parts.shorten("ää", 30) == "ää"
+}
+
+test "the limit of downloads at once that was imported holds from then on" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Import, button")?
+    w.press("Read folder, button")?
+    w.press("Import now, button")?
+    let urls: Vec<str> = []
+    for i in 0..7 { urls.push("https://files.test/more-$i.bin") }
+    let _ = w.engine.put("more", urls)
+    w.refresh()
+    assert w.says("5 running, 2 waiting")
+}

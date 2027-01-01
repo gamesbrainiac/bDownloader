@@ -1,0 +1,26 @@
+/// A text that has to fit into a column.
+namespace bd.window.parts
+
+/// `text` on one line that is `w` points wide, in the `font` of `style`. A longer one is cut and ends in `…`,
+/// and a screen reader still says all of it.
+pub fn cut_text<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: f32, style: ui.StyleId, font: ui.Font) {
+    if v.measure_text(text, font) <= w {
+        v.text_box(key, text, .Fixed(w), .Hug, style)
+        return
+    }
+    // One character at a time, and all of them, so that all their widths are known after one pass.
+    let room = w - v.measure_text("…", font) - 2.0
+    let used: f32 = 0.0
+    let start: u64 = 0
+    let keep: u64 = 0
+    for end in 1..=text.len() {
+        if !text.is_char_boundary(end) { continue }
+        used += v.measure_text(text[start..end], font)
+        if used <= room { keep = end }
+        start = end
+    }
+    let short = text[0..keep].clone()
+    short.push("…")
+    v.text_box(key, short, .Fixed(w), .Hug, style)
+    v.describe_label(text)
+}

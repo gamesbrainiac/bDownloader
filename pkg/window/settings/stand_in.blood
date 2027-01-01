@@ -1,20 +1,70 @@
 namespace bd.window.settings
 
-/// What the stand-in makes up for this view, or holds for it.
-@derive(Copy)
-pub struct Made {}
+/// Where the stand-in keeps the proxy's password.
+pub const PROXY_CREDENTIAL: str = "proxy"
 
-pub fn show(engine: bd.window.StandIn) -> Shown { Shown { values: engine.settings.values() } }
+/// What the stand-in makes up for this view, or holds for it.
+pub struct Made {
+    /// Folders that cannot be written to.
+    pub unwritable: Vec<str> = ["/read-only", "/media/locked"]
+    /// The folders that it has refused, one per setting at most.
+    pub refused: Vec<Unusable> = []
+    /// The credentials store, apart from the settings.
+    pub credentials: Map<str, std.Redacted<str>> = Map.new()
+}
+
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    let made = engine.for_settings
+    let stored = made.credentials.contains(PROXY_CREDENTIAL)
+    Shown.of(engine.settings.values(), engine.gate, stored, made.refused.view_of())
+}
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
     match move request {
         .Change { values } => {
+            let old = engine.settings.values()
+            engine.for_settings.check_folder("download folder", mut values.download_folder, old.download_folder)
+            engine.for_settings.check_folder("unpack folder", mut values.unpack_folder, old.unpack_folder)
+            engine.for_settings.check_folder("watch folder", mut values.watch_folder, old.watch_folder)
             // The view has said before what is not allowed, so nothing changes then.
             engine.settings.change(move values) catch { bd.model.NotAllowed { .. } => return }
+            if login(old) != login(engine.settings.values()) {
+                let _ = engine.for_settings.credentials.remove(PROXY_CREDENTIAL)
+            }
             engine.queue.limits = bd.engine.Limits.at_once(engine.settings.values().downloads_at_once)
             engine.start_waiting()
         },
+        .ProxyPassword { password } => engine.for_settings.credentials.insert(PROXY_CREDENTIAL.clone(), move password),
     }
 }
 
-pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}
+/// Whom a password for the proxy is for.
+fn login(values: bd.model.SettingValues) -> str {
+    let .Some(p) = values.proxy else { return "" }
+    "${p.host}:${p.port}:${p.user.clone() ?? ""}"
+}
+
+/// A new folder that cannot be written to is refused, and the old one stays.
+fn Made.check_folder(mut made: Made, setting: str, mut wanted: Option<str>, old: Option<str>) {
+    if wanted == old { return }
+    made.refused = [
+        Unusable { setting: r.setting.clone(), folder: r.folder.clone(), why: r.why.clone() }
+        for r in made.refused if r.setting != setting
+    ]
+    let .Some(folder) = wanted else { return }
+    if !made.unwritable.contains(folder) { return }
+    made.refused.push(Unusable { setting: setting.clone(), folder: folder.clone(), why: "$folder cannot be written to" })
+    wanted = old.clone()
+}
+
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if !picture.starts_with("settings") { return }
+    let values = engine.settings.values()
+    values.download_folder = .Some("/home/ana/Downloads/from the web")
+    values.speed_limit = 2097152
+    values.downloads_at_once = 5
+    values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.example.test", port: 3128, user: .Some("ana") })
+    values.archive_passwords = ["films-2026", "www.files.test", "correct horse"]
+    engine.settings.change(move values) catch { bd.model.NotAllowed { .. } => return }
+    engine.for_settings.credentials.insert(PROXY_CREDENTIAL.clone(), std.Redacted.new("not-a-real-password"))
+}

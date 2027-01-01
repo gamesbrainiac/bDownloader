@@ -1,0 +1,163 @@
+namespace bd.window.privacy
+
+/// The window with the privacy view open, and the stand-in's consents if `asking`.
+fn opened(asking: bool) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    if asking { declare_consents(mut engine) }
+    let w = bd.window.TestWindow.open(engine)
+    w.press("Privacy, button") catch { bd.window.NotShown { .. } => assert false }
+    w
+}
+
+fn permit(mut w: bd.window.TestWindow, move reason: bd.consent.Reason, url: str) {
+    assert (try w.engine.gate.permit(move reason, url)) is .Ok(_)
+}
+
+fn link(mut w: bd.window.TestWindow, id: u64, url: str) {
+    w.engine.gate.add_link(id, url)
+    permit(mut w, .UserLink { link: id, url: url.clone() }, url)
+}
+
+/// The words of all hosts in the list, from the top.
+fn hosts(w: bd.window.TestWindow) -> Vec<str> {
+    [words.clone() for words in w.words() if words.ends_with(".test, text")]
+}
+
+test "a consent is off at first, and its switch turns it on and off" {
+    let w = opened(true)
+    assert w.words().contains("Update check, switch")
+    assert !w.engine.gate.is_on("update-check")
+    w.press("Update check, switch")?
+    assert w.engine.gate.is_on("update-check")
+    assert !w.engine.gate.is_on("crash-report")
+    let shown = w.engine.gate.question("update-check")?
+    let recorded: Option<bd.consent.Record> = w.engine.gate.recorded("update-check")
+    let .Some(record) = recorded else { assert false }
+    assert record.granted && record.shown == shown
+    w.press("Update check, switch")?
+    assert !w.engine.gate.is_on("update-check")
+}
+
+test "a consent whose text changed is off, and says why until the user agrees again" {
+    let w = opened(true)
+    w.press("Update check, switch")?
+    assert !w.says("has changed")
+    let old = w.engine.gate.question("update-check")?
+    w.engine.gate.declare(bd.consent.Consent { version: 2, purpose: "Sends more than before.", ..old })
+    w.refresh()
+    assert !w.engine.gate.is_on("update-check")
+    assert w.says("Sends more than before.")
+    assert w.says("Note: The text of Update check has changed since you agreed, so it is off.")
+    w.press("Update check, switch")?
+    assert w.engine.gate.is_on("update-check")
+    assert !w.says("has changed")
+    // A consent that the user turned off does not come back as changed.
+    w.press("Update check, switch")?
+    let newest = w.engine.gate.question("update-check")?
+    w.engine.gate.declare(bd.consent.Consent { version: 3, ..newest })
+    w.refresh()
+    assert !w.says("has changed")
+}
+
+test "without consents the app has nothing to ask" {
+    let w = opened(false)
+    assert w.says("bDownloader has nothing to ask you.")
+    assert w.says("nothing is sent unless its consent is on")
+    assert !w.says(", switch")
+}
+
+test "an app that has contacted nobody says so, and how long the list is kept" {
+    let w = opened(false)
+    w.press("Activity, button")?
+    assert w.says("bDownloader has contacted nobody.")
+    assert w.says("is kept only until you close the app")
+}
+
+test "the newest request is first, and the same one many times in a row is one row with its count" {
+    let w = opened(false)
+    link(mut w, 1, "https://first.test/a.bin")
+    for _ in 0..3 { link(mut w, 2, "https://second.test/b.bin") }
+    link(mut w, 3, "https://first.test/a.bin")
+    w.refresh()
+    w.press("Activity, button")?
+    assert hosts(w) == ["first.test, text", "second.test, text", "first.test, text"]
+    assert w.around("second.test").contains("3 times, text")
+    assert !w.says("1 times")
+}
+
+test "no token, password or part after # of a link is shown" {
+    let w = opened(false)
+    link(mut w, 1, "https://ana:hunter2@files.test/a.zip?token=abc123#part9")
+    link(mut w, 2, "https://other.test/b c.zip?key=zzz999")
+    w.engine.gate.add_plugin("files", [])
+    permit(mut w, .Plugin { plugin: "files", link: 1, url: "https://ana:hunter2@files.test/a.zip?token=abc123#part9" }, "https://files.test/check")
+    w.refresh()
+    w.press("Activity, button")?
+    assert w.says("for the link https://files.test/a.zip, text")
+    assert w.says("by the plugin files, for the link https://files.test/a.zip, text")
+    for secret in ["hunter2", "abc123", "part9", "zzz999"] { assert !w.says(secret) }
+}
+
+test "an account names its service, and a consent its purpose" {
+    let w = opened(true)
+    w.engine.gate.add_account("debrid.test/1", ["api.debrid.test"])
+    permit(mut w, .Account { account: "debrid.test/1" }, "https://api.debrid.test/unlock")
+    w.press("Update check, switch")?
+    permit(mut w, .Consented { consent: "update-check" }, "https://updates.bdownloader.test/latest")
+    w.refresh()
+    w.press("Activity, button")?
+    assert w.says("for your account at debrid.test, text")
+    let purpose = w.engine.gate.question("update-check")?.purpose
+    assert w.says("for Update check: $purpose")
+}
+
+test "a long host and link fit into the window, and are said in full" {
+    let w = opened(false)
+    let host = "a-very-long-name-of-a-server.downloads.other.test"
+    let url = "https://$host/a-very-long-name-of-a-recording-from-the-whole-summer-holiday.mkv"
+    link(mut w, 1, url)
+    w.refresh()
+    w.press("Activity, button")?
+    for words in ["$host, text", "for the link $url, text"] {
+        assert w.words().contains(words)
+        let at = w.place(words) ?? ui.Rect.zero()
+        assert at.h > 0.0 && at.x + at.w <= bd.window.SMALLEST.w
+    }
+}
+
+test "only the rows that can be seen are drawn, and End shows the oldest" {
+    let w = opened(false)
+    for i in 0..5000 { link(mut w, i, "https://host$i.test/a.bin") }
+    w.refresh()
+    w.press("Activity, button")?
+    assert hosts(w).len() < 20
+    assert w.says("host4999.test, text") && !w.says("host0.test, text")
+    w.key(.End)
+    assert w.says("host0.test, text")
+}
+
+test "the keyboard reaches both parts and every switch, and all are in the window" {
+    let w = opened(true)
+    for id in ["update-check", "crash-report"] {
+        w.press("${name_of(id)}, switch")?
+        let old = w.engine.gate.question(id)?
+        w.engine.gate.declare(bd.consent.Consent { version: 2, ..old })
+    }
+    w.refresh()
+    for words in ["Consents, button", "Activity, button", "Update check, switch", "Crash report, switch"] {
+        let seen = false
+        for _ in 0..20 {
+            if w.focused().starts_with(words) { seen = true }
+            w.key(.Tab)
+        }
+        assert seen
+        let at = w.place(words) ?? ui.Rect.zero()
+        assert at.h > 0.0 && at.y + at.h <= bd.window.SMALLEST.h - 30.0
+    }
+}
+
+test "a consent is named after its id" {
+    assert name_of("update-check") == "Update check"
+    assert name_of("reports") == "Reports"
+    assert name_of("") == ""
+}

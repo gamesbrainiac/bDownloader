@@ -1,0 +1,115 @@
+namespace acceptance.steps.settings
+
+const PROXY_PASSWORD: str = "not-a-real-password"
+
+/// @when the user changes the limit for downloads at once from 3 to 5
+pub fn user_changes_the_limit(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Limits, button")?
+    w.window.fill("Downloads at once", "5")?
+    w.window.key(.Enter)
+}
+
+/// @then 5 downloads run, and 1 waits
+pub fn two_more_start(mut w: World) fails { haemo.Mismatch } {
+    let running: u64 = 0
+    let waiting: u64 = 0
+    for d in w.window.engine.queue.downloads() {
+        if d.state.phase == .Running { running += 1 }
+        if d.state.phase == .Waiting { waiting += 1 }
+    }
+    haemo.equal("downloads that run", running, 5)?
+    haemo.equal("downloads that wait", waiting, 1)?
+    haemo.is_true("the window counts them", w.window.says("5 running, 1 waiting"))?
+}
+
+/// @when the user enters 0 for downloads at once
+pub fn user_enters_zero(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Limits, button")?
+    w.window.fill("Downloads at once", "0")?
+    w.window.key(.Enter)
+}
+
+/// @then it is not accepted, and the allowed range is shown
+pub fn zero_is_refused_with_the_range(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("downloads at once", w.window.engine.settings.values().downloads_at_once, 3)?
+    haemo.is_true(
+        "the field has 0 and says what is allowed",
+        w.window.says("Downloads at once, Problem: downloads at once must be from 1 to 20, text field, 0"),
+    )?
+}
+
+/// @when the user enters a folder that cannot be written to
+pub fn user_enters_an_unwritable_folder(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Folders, button")?
+    w.window.fill("Download folder", w.window.engine.for_settings.unwritable[0])?
+    w.window.key(.Enter)
+}
+
+/// @then it is not accepted, and the reason is shown
+pub fn folder_is_refused_with_the_reason(mut w: World) fails { haemo.Mismatch } {
+    let folder = w.window.engine.for_settings.unwritable[0].clone()
+    haemo.equal("the download folder", w.window.engine.settings.values().download_folder, .None)?
+    haemo.is_true(
+        "the field has the folder and says why not",
+        w.window.says("Download folder, Problem: $folder cannot be written to, text field, $folder"),
+    )?
+}
+
+/// @when the user resets a setting
+pub fn user_resets_connections_per_file(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Limits, button")?
+    w.window.press("Reset connections per file, button")?
+}
+
+/// @then it has its first value, and other settings stay
+pub fn only_that_one_is_first_again(mut w: World) fails { haemo.Mismatch } {
+    let expected = in_use()
+    haemo.is_false("the setting had its first value before", expected.connections_per_file == 4)?
+    expected.connections_per_file = 4
+    haemo.is_true("all the settings are as expected", w.window.engine.settings.values() == expected)?
+    haemo.is_true("the field has the first value", w.window.says("Connections per file, text field, 4"))?
+}
+
+/// @when the user enters a proxy with a password
+pub fn user_enters_a_proxy(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Connection, button")?
+    w.window.press("HTTP, radio button")?
+    w.window.fill("Proxy host", "proxy.test")?
+    w.window.fill("Proxy port", "8080")?
+    w.window.fill("Proxy user name", "ana")?
+    w.window.fill("Proxy password", PROXY_PASSWORD)?
+    w.window.press("Use this proxy, button")?
+}
+
+/// @then the password is stored with the credentials and not with the settings
+pub fn password_is_only_with_the_credentials(mut w: World) fails { haemo.Mismatch } {
+    let stored = haemo.some(
+        "a stored proxy password",
+        w.window.engine.for_settings.credentials.get_view(bd.window.settings.PROXY_CREDENTIAL),
+    )?
+    haemo.is_true("it is the one that was entered", stored.expose() == PROXY_PASSWORD)?
+    let values = w.window.engine.settings.values()
+    let proxy = haemo.some("a proxy in the settings", values.proxy.clone())?
+    haemo.equal("its host", proxy.host, "proxy.test")?
+    haemo.is_false("the saved settings have the password", std.json.encode(values).contains(PROXY_PASSWORD))?
+}
+
+/// @when the settings are shown
+pub fn settings_are_shown(mut w: World) fails { bd.window.NotShown, haemo.Mismatch } {
+    let engine = haemo.some("the installation", std.mem.replace<Option<bd.window.StandIn>>(mut w.installation, .None))?
+    w.window = bd.window.TestWindow.open(move engine)
+    w.window.press("Settings, button")?
+}
+
+/// @then clipboard watching, the watch folder and every consent are off
+pub fn the_watchers_and_consents_are_off(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("clipboard watching is off", w.window.words().contains("Watch the clipboard, switch"))?
+    haemo.is_true("the watch folder is off", w.window.words().contains("Watch a folder for link files, switch"))?
+    for id in CONSENTS { haemo.is_false("$id is on", w.window.engine.gate.is_on(id))? }
+    haemo.is_true("the settings say that none is on", w.window.says("Optional uses of data: 0 of 2 on"))?
+}

@@ -107,7 +107,8 @@ test('[dev-workflow] Same result in the container', (t) => {
   assert.match(run, /^run .* bdownloader-dev \.\/scripts\/verify --list$/);
   assert.ok(run.includes(`-v ${root}:/work `), run);
   assert.ok(run.includes(`--user ${process.getuid()}:${process.getgid()} `), run);
-  assert.match(run, /-v bdownloader-cache-\d+:\/home\/dev\/\.cache/);
+  const sum = spawnSync('cksum', { input: root, encoding: 'utf8' }).stdout.split(' ')[0];
+  assert.match(run, new RegExp(`-v bdownloader-cache-\\d+-${sum}:/home/dev/\\.cache`), 'a cache for this checkout only');
   assert.ok(run.includes(`-v ${ca}:/run/host-ca.crt:ro`), run);
   assert.doesNotMatch(calls().join('\n'), /TYPESAFE|must-stay-here|PROXY|--network host/i);
 

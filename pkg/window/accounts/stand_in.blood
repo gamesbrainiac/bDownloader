@@ -1,11 +1,184 @@
 namespace bd.window.accounts
 
-/// What the stand-in makes up for this view, or holds for it.
-@derive(Copy)
-pub struct Made {}
+/// How long the stand-in takes to check an account, and until a code has been entered.
+const CHECK_MS: i64 = 2000
+const CODE_MS: i64 = 15000
+/// 30 June 2027, when the made-up premium accounts end.
+const UNTIL: i64 = 1814313600
 
-pub fn show(_engine: bd.window.StandIn) -> Shown { Shown {} }
+/// The accounts that the stand-in holds, and what it makes up about them. It has no vault.
+pub struct Made {
+    pub accounts: Vec<bd.accounts.Account> = []
+    /// Whether the user has set the order.
+    pub ordered: bool = false
+    /// The accounts, by id, that their service refuses at the next check, with its reason.
+    pub refused: Map<str, str> = Map.new()
+    /// The last adding that the window asked for. Its account, if any, is listed from `ready_ms` on.
+    pub pending: Option<Attempt> = .None
+    pub last_id: u64 = 0
+    /// When the check of an account is over.
+    pub checking: Map<str, i64> = Map.new()
+    /// What the last check of an account found.
+    pub found: Map<str, bd.accounts.Verdict> = Map.new()
+}
 
-pub fn serve(mut _engine: bd.window.StandIn, move _request: Request) {}
+/// An account that is being added, and what comes of it at `ready_ms`.
+pub struct Attempt {
+    pub number: u64
+    /// The id of the account that it adds.
+    pub id: str
+    pub ready_ms: i64
+    /// The page and code to show until then.
+    pub code: bool
+    pub result: bd.accounts.Verdict
+}
 
-pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}
+/// A service that takes an API key, a file host with a user name and password, and a service with a code.
+/// The right key is `cloud-key`, and the right password `letmein`. `offline` in the first field is a
+/// service that does not answer.
+fn manifests() -> Vec<bd.plugin.Manifest> {
+    [
+        bd.plugin.Manifest {
+            id: "cloud",
+            name: "Example Cloud",
+            hosts: ["api.cloud.test"],
+            sign_in: [.Form { fields: [bd.plugin.SignInField { secret: "key", label: "API key" }] }],
+        },
+        bd.plugin.Manifest {
+            id: "files",
+            name: "Example Files",
+            links: ["files.test"],
+            hosts: ["files.test"],
+            sign_in: [
+                .Form {
+                    fields: [
+                        bd.plugin.SignInField { secret: "user", label: "User name", hidden: false },
+                        bd.plugin.SignInField { secret: "password", label: "Password" },
+                    ],
+                },
+            ],
+        },
+        bd.plugin.Manifest { id: "box", name: "Example Box", hosts: ["box.test"], sign_in: [.Code] },
+    ]
+}
+
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    let made = engine.for_accounts
+    let now = engine.now_ms
+    let accounts = made.accounts.clone()
+    let adding: Option<Adding> = .None
+    if made.pending is .Some(attempt) {
+        let step: AddStep = if now < attempt.ready_ms {
+            accounts = [a.clone() for a in accounts if a.id != attempt.id]
+            if attempt.code { .Code { page: "https://box.test/link", code: "BOX-4711" } } else { .Working }
+        } else {
+            AddStep.of(.Ok(attempt.result.clone()))
+        }
+        adding = .Some(Adding { attempt: attempt.number, step })
+    }
+    let checking: Set<str> = Set.new()
+    let last: Map<str, Result<bd.accounts.Verdict, bd.accounts.Error>> = Map.new()
+    for a in accounts {
+        if made.checking.lookup(a.id) is .Some(until) {
+            if now < until { let _ = checking.insert(a.id.clone()) }
+        }
+        if made.found.lookup(a.id) is .Some(verdict) { last.insert(a.id.clone(), .Ok(verdict.clone())) }
+    }
+    Shown.of(accounts, made.ordered, manifests(), checking, last, move adding)
+}
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    let now = engine.now_ms
+    match move request {
+        .Add { attempt, service, secrets } => {
+            engine.for_accounts.last_id += 1
+            let id = "$service/${engine.for_accounts.last_id}"
+            let code = secrets.is_empty()
+            let result = sign_in(id, service, secrets)
+            let ready_ms = now + if code { CODE_MS } else { CHECK_MS }
+            if result is .Valid { account } { engine.for_accounts.accounts.push(account.clone()) }
+            engine.for_accounts.pending = .Some(Attempt { number: attempt, id, ready_ms, code, result })
+        },
+        .Stop { attempt } => {
+            let stopped: Option<str> = .None
+            if engine.for_accounts.pending is .Some(pending) {
+                if pending.number == attempt && now < pending.ready_ms { stopped = .Some(pending.id.clone()) }
+            }
+            if stopped is .Some(id) {
+                engine.for_accounts.accounts = [a.clone() for a in engine.for_accounts.accounts if a.id != id]
+                engine.for_accounts.pending = .None
+            }
+        },
+        .Check { id } => {
+            for a in mut engine.for_accounts.accounts {
+                if a.id != id { continue }
+                engine.for_accounts.checking.insert(id.clone(), now + CHECK_MS)
+                if engine.for_accounts.refused.lookup(id) is .Some(reason) {
+                    engine.for_accounts.found.insert(id.clone(), .Rejected { reason: reason.clone() })
+                } else {
+                    a.failures = 0
+                    if a.premium { a.expired = false }
+                    engine.for_accounts.found.insert(id.clone(), .Valid { account: a.clone() })
+                }
+            }
+        },
+        .Enable { id, enabled } => {
+            for a in mut engine.for_accounts.accounts {
+                if a.id != id { continue }
+                a.enabled = enabled
+                if enabled {
+                    a.paused = false
+                    a.failures = 0
+                    a.expired = false
+                }
+            }
+        },
+        .Order { ids } => {
+            let ordered: Vec<bd.accounts.Account> = []
+            for id in ids {
+                for a in engine.for_accounts.accounts {
+                    if a.id == id { ordered.push(a.clone()) }
+                }
+            }
+            for a in engine.for_accounts.accounts {
+                if !ids.contains(a.id) { ordered.push(a.clone()) }
+            }
+            engine.for_accounts.accounts = ordered
+            engine.for_accounts.ordered = true
+        },
+        .Remove { id } => {
+            engine.for_accounts.accounts = [a.clone() for a in engine.for_accounts.accounts if a.id != id]
+        },
+    }
+}
+
+/// The made-up rule for what is right.
+fn sign_in(id: str, service: str, secrets: Vec<bd.plugin.Secret>) -> bd.accounts.Verdict {
+    let right = secrets.is_empty()
+    for secret in secrets {
+        if std.Redacted.eq_str(secret.value, "offline") { return .Unchecked { trouble: .NoAnswer } }
+        if secret.hidden { right = std.Redacted.eq_str(secret.value, if service == "cloud" { "cloud-key" } else { "letmein" }) }
+    }
+    if !right {
+        return .Rejected { reason: if service == "cloud" { "The API key is not valid." } else { "Wrong user name or password." } }
+    }
+    .Valid { account: made_account(id, service, "Pro", .Some(UNTIL)) }
+}
+
+fn made_account(id: str, service: str, kind: str, until: Option<i64>) -> bd.accounts.Account {
+    bd.accounts.Account { id: id.clone(), service: service.clone(), enabled: true, premium: until.is_some(), kind: kind.clone(), until }
+}
+
+pub fn sample(mut engine: bd.window.StandIn, _picture: str) {
+    let files = made_account("files/1", "files", "Premium", .Some(UNTIL))
+    let cloud = made_account("cloud/2", "cloud", "Pro", .Some(UNTIL))
+    let second = made_account("cloud/3", "cloud", "Free", .None)
+    let old = made_account("files/4", "files", "Premium", .Some(1798675200))
+    let code = made_account("box/5", "box", "Essential", .Some(UNTIL))
+    second.paused = true
+    old.expired = true
+    code.enabled = false
+    engine.for_accounts.accounts = [files, cloud, second, old, code]
+    engine.for_accounts.last_id = 5
+    engine.for_accounts.found.insert("files/1", .Unchecked { trouble: .NoAnswer })
+}
