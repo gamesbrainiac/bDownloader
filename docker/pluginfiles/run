@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The container test of installed plugins: adds and runs plugin files in the engine that we ship, in real worker
+# processes. Most of the files are hostile (hostile.c). Needs Docker, Git, and Blood on PATH.
+#
+#   docker/pluginfiles/run
+#
+# IMAGE  the development image (default bdownloader-dev)
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/pkg" "$work/files" "$work/sample" "$work/file"
+for name in accounts consent engine model plugin pluginstore secrets store wasm worker; do cp -r "$root/pkg/$name" "$work/pkg/"; done
+"$root/packaging/wamr/add" "$work/pkg/wasm" || exit 2
+cp -r "$here" "$work/check"
+[ ! -f "$here/package.lock" ] || cp "$here/package.lock" "$work/"
+# The sample plugin becomes a package of its own, and another one makes a file of it.
+mv "$work/pkg/plugin/sample_tests.blood" "$work/sample/lib.blood"
+find "$work/pkg" -name '*_tests.blood' -delete
+echo 'Package { name: "bd.plugin.sample", caps: [], deps: [Dep { name: "bd.plugin", caps: [] }] }' >"$work/sample/package.blood"
+cat >"$work/file/package.blood" <<'BLOOD'
+Package {
+    name: "sample_file"
+    caps: []
+    ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }
+    deps: [Dep { name: "bd.plugin", caps: [] }, Dep { name: "bd.plugin.sample", caps: [] }]
+}
+BLOOD
+cat >"$work/file/lib.blood" <<'BLOOD'
+namespace sample_file
+@export("bd_sdk")
+pub fn sdk() -> u32 { bd.plugin.file_sdk() }
+@export("bd_manifest")
+pub fn manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(bd.plugin.sample.MANIFEST, "1.0", "Ann", mut out) }
+@export("bd_step")
+pub fn step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(bd.plugin.sample.step, call, mut out) }
+BLOOD
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"check\", \"file\", \"pkg/*\", \"sample\"] }" >"$work/workspace.blood"
+cat >"$work/build" <<'SH'
+set -eu
+BLOOD_CPU=-mno-simd128 blood build sample_file --target wasm32-unknown-unknown --emit cdylib --opt s -o files/sample.wasm
+hostile() { # NAME [OPTION..]
+    name=$1
+    shift
+    clang --target=wasm32 -nostdlib -O1 -Wall -Werror "-DNAME=\"$name\"" "-D$name=1" -Wl,--no-entry \
+        -Wl,--export=__wasm_call_ctors "$@" check/hostile.c -o "files/$name.wasm"
+}
+for name in control loop loop_at_start memory recursion read_outside write_outside bad_call bad_length negative_length \
+    bad_buffer no_json no_step imports; do hostile "$name"; done
+hostile simd -msimd128
+hostile huge_memory -Wl,--initial-memory=4294967296
+head -c 50000 files/sample.wasm >files/cut.wasm
+echo hello >files/text.wasm
+: >files/empty.wasm
+blood lint check
+blood build files_check.main --release -o files_check
+SH
+inside() {
+    docker run --rm --init --network none --user "$(id -u):$(id -g)" -v "$work:/work" \
+        -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs "$image" "$@"
+}
+if ! { (cd "$work" && blood pkg fetch) && inside bash build; } >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi
+
+status=0
+inside timeout 120 /work/files_check /work/files_check /work/files >"$work/out.txt" 2>&1 || status=1
+grep -qx '0 failed' "$work/out.txt" || status=1
+cat "$work/out.txt"
+if [ "$status" = 0 ]; then echo "plugin file test: passed"; else echo "plugin file test: FAILED"; fi
+exit "$status"

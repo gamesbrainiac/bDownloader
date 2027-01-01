@@ -1,11 +1,11 @@
 #!/bin/sh
 # `blood lint` for our own code: every folder with Blood sources except third_party, which is not ours,
-# and those whose sources are outside the workspace. Run from the root of a checkout or of an export of
-# the index. A new folder is linted without a change here.
+# and those whose sources are outside the workspace: templates/check.sh lints the plugin template. Run from
+# the root of a checkout or of an export of the index. A new folder is linted without a change here.
 set -eu
 set --
 for path in *; do
-    case $path in third_party | docs | docker | tools | node_modules | package.blood | workspace.blood) continue ;; esac
+    case $path in third_party | templates | docs | docker | tools | node_modules | package.blood | workspace.blood) continue ;; esac
     if [ -d "$path" ]; then
         [ -n "$(find "$path" -name '*.blood' -print | head -n 1)" ] || continue
     else

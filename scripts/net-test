@@ -5,6 +5,7 @@
 #   docker/curl/run         the curl layer, with AddressSanitizer
 #   docker/net/route/run    the two together, and the user's own network
 #   docker/plugins/run      plugins in worker processes (this one has a fake host of its own)
+#   docker/pluginfiles/run  plugin files, most of them hostile, in the engine that we ship
 #   docker/headless/run     50 downloads through 20 kills, and pausing while servers are silent
 #
 #   scripts/net-test
@@ -46,7 +47,7 @@ export FAKEHOST_BIN=$work/fakehost
 # The same for libcurl: the curl, route and plugin tests link the one that we ship.
 "$root/packaging/libcurl/build" >/dev/null || cannot "libcurl does not build"
 
-tests=(docker/net/check docker/curl/run docker/net/route/run docker/plugins/run docker/headless/run)
+tests=(docker/net/check docker/curl/run docker/net/route/run docker/plugins/run docker/pluginfiles/run docker/headless/run)
 for i in "${!tests[@]}"; do
     "$root/${tests[i]}" </dev/null >"$work/$i" 2>&1 &
     pids+=("$!")

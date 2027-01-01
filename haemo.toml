@@ -58,3 +58,10 @@ world = "acceptance.steps.settings.World"
 
 [suites.command_line]
 world = "acceptance.steps.command_line.World"
+
+[suites.plugin_sdk]
+world = "acceptance.steps.plugin_sdk.World"
+
+[suites.installed_plugins]
+world = "acceptance.steps.installed_plugins.World"
+layers = ["std.sys.Clock.Test", "std.sys.MemFs", "std.tasks.PoolTasks", "bd.secrets.FileModes.Memory", "bd.secrets.FakeModes", "bd.secrets.FakeRandom", "crypto.Unaudited", "bd.secrets.SystemStore.Fake"]

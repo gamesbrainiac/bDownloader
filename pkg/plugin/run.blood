@@ -333,6 +333,19 @@ fn parse(url: str) -> std.url.Url fails { Fault } {
     parsed
 }
 
+/// For the app: whether the plugin takes this link, because it declares its host or one that it is under.
+pub fn Manifest.takes(manifest: Manifest, url: str) -> bool {
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    let .Some(link) = parsed else { return false }
+    if link.scheme != "http" && link.scheme != "https" { return false }
+    // `example.test.` is the same host as `example.test`.
+    let host = if link.host.ends_with(".") { link.host[0..link.host.len() - 1].clone() } else { link.host.clone() }
+    for declared in manifest.links {
+        if host == declared || host.ends_with(".$declared") { return true }
+    }
+    false
+}
+
 /// Whether the address is on a host that the plugin's requests may go to.
 pub fn Manifest.declares(manifest: Manifest, url: std.url.Url) -> bool {
     for host in manifest.hosts {

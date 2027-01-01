@@ -1,0 +1,13 @@
+Package {
+    name: "files_check"
+    entry: "files_check.main"
+    src: "src"
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.pluginstore", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+        Dep { name: "bd.wasm", caps: [], allow_ffi: true }
+        Dep { name: "bd.worker", caps: [] }
+    ]
+}

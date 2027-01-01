@@ -54,6 +54,7 @@ fn stop_all(move idle: std.sync.Channel<Worker>) needs { Programs } {
 /// It takes one call at a time. End it with [[Worker.stop]].
 pub linear struct Worker {
     priv command: WorkerCommand
+    /// The plugin's id, or the hash of the plugin's file.
     priv plugin: str
     /// None or one.
     priv running: Vec<Program>
@@ -66,11 +67,25 @@ pub fn Worker.new(command: WorkerCommand, plugin: str) -> Worker {
 
 /// Runs one step. After a fault the process is gone, and the next call starts another.
 pub fn Worker.step(mut w: Worker, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { Programs, Pace } {
+    w.step_in(call) { _program, _deadline => .Ok(()) }
+}
+
+/// The same. `begin` gets a process that has just started, before the call.
+fn Worker.step_in(
+    mut w: Worker,
+    call: bd.plugin.Call,
+    begin: |mut Program, u64| -> Result<(), bd.plugin.Fault>,
+) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { Programs, Pace } {
     let id = w.next_id
     w.next_id += 1
     let line = "${std.json.encode(Question { id, plugin: w.plugin.clone(), call: call.clone() })}\n"
-    let program = w.take() catch { std.sys.IoError { .. } => return .Err(.NotStarted) }
-    let result = exchange(mut program, id, line, Pace.now() + bd.plugin.STEP_SECONDS * 1_000_000_000)
+    let deadline = Pace.now() + bd.plugin.STEP_SECONDS * 1_000_000_000
+    let (program, fresh) = w.take() catch { std.sys.IoError { .. } => return .Err(.NotStarted) }
+    let begun: Result<(), bd.plugin.Fault> = if fresh { begin(mut program, deadline) } else { .Ok(()) }
+    let result: Result<bd.plugin.Step, bd.plugin.Fault> = match begun {
+        .Ok(_) => step_of(exchange(mut program, line, deadline), id),
+        .Err(fault) => .Err(fault),
+    }
     if result.is_ok() {
         w.running.push_linear(move program)
     } else {
@@ -79,18 +94,28 @@ pub fn Worker.step(mut w: Worker, call: bd.plugin.Call) -> Result<bd.plugin.Step
     result
 }
 
-/// The running process, or a new one if there is none or if it ended between two calls.
-fn Worker.take(mut w: Worker) -> Program needs { Programs } fails { std.sys.IoError } {
+/// The running process, or a new one if there is none or if it ended between two calls. Says whether it is new.
+fn Worker.take(mut w: Worker) -> (Program, bool) needs { Programs } fails { std.sys.IoError } {
     while !w.running.is_empty_linear() {
         let program = w.running.pop_linear() catch { NotFound {} => break }
-        if !Programs.ended(mut program) { return move program }
+        if !Programs.ended(mut program) { return (move program, false) }
         Programs.stop(move program)
     }
-    Programs.start(w.command)?
+    (Programs.start(w.command)?, true)
+}
+
+fn step_of(move line: Result<Vec<u8>, bd.plugin.Fault>, id: u64) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+    match move line {
+        .Err(fault) => .Err(fault),
+        .Ok(text) => {
+            let reply = std.json.decode_bytes<Reply>(text) catch { std.json.Bad { .. } => return .Err(.BadMessage) }
+            if reply.id == id { .Ok(reply.step) } else { .Err(.BadMessage) }
+        }
+    }
 }
 
 /// Sends one line and reads one line, both before the deadline.
-fn exchange(mut program: Program, id: u64, line: str, deadline: u64) -> Result<bd.plugin.Step, bd.plugin.Fault> needs { Programs, Pace } {
+fn exchange(mut program: Program, line: str, deadline: u64) -> Result<Vec<u8>, bd.plugin.Fault> needs { Programs, Pace } {
     let bytes = std.bytes.of_str(line)
     let sent: u64 = 0
     while sent < bytes.len() {
@@ -117,11 +142,7 @@ fn exchange(mut program: Program, id: u64, line: str, deadline: u64) -> Result<b
             if input.view_of()[at] != '\n' { continue }
             // There is one answer to one call, so nothing may follow it.
             if at + 1 != input.len() { return .Err(.BadMessage) }
-            let reply = std.json.decode_bytes<Reply>(input.view_of()[0..at]) catch {
-                std.json.Bad { .. } => return .Err(.BadMessage)
-            }
-            if reply.id != id { return .Err(.BadMessage) }
-            return .Ok(reply.step)
+            return .Ok(input.view_of()[0..at].to_vec())
         }
     }
     .Err(.Crashed)

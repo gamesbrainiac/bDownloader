@@ -1,0 +1,164 @@
+/// Adds and runs real plugin files, good and hostile, in real worker processes. docker/pluginfiles/run builds the
+/// files and starts it: `files_check PROGRAM FOLDER`, where PROGRAM is this program. With the argument `plugin-file`
+/// it is a worker process, as the app will be.
+namespace files_check
+
+const STATE: str = "/tmp/state"
+/// As for built-in plugins, in bytes.
+const MEMORY: u64 = 536_870_912
+
+@derive(Copy)
+struct Report { failed: u64 }
+
+fn Report.check(mut r: Report, name: str, ok: bool, got: str) needs { std.sys.Stdio } {
+    if !ok { r.failed += 1 }
+    std.sys.Stdio.write_out(if ok { "ok   $name\n" } else { "FAIL $name: $got\n" }) ?? ()
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, bd.store.Newer } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args[0] == "plugin-file" {
+            provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { bd.worker.serve_file()? } }
+            return 0
+        }
+        let worker = bd.worker.WorkerCommand { program: args[0].clone(), args: ["plugin-file"], memory: MEMORY }
+        let installed = std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(bd.pluginstore.Plugins.new(STATE))
+        defer std.sync.Shared.release_mutex(move installed)
+        let r = Report { failed: 0 }
+        provide { std.tasks.PoolTasks, bd.worker.Programs.Live, bd.worker.Pace.Live, NoBuiltIn, bd.pluginstore.Files(installed) } {
+            provide { bd.worker.DescribeInWorkers(worker), bd.worker.FilesInWorkers(worker) } {
+                let files = Folder { path: args[1].clone() }
+                adding(mut r, files)
+                running(mut r, files, installed)?
+                sample(mut r, files, installed)?
+            }
+        }
+        std.sys.Stdio.write_out("${r.failed} failed\n")?
+        if r.failed == 0 { 0 } else { 1 }
+    }
+}
+
+layer NoBuiltIn: bd.plugin.Steps {
+    fn step(_plugin: str, _call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { .Err(.NotStarted) }
+}
+
+struct Folder { path: str }
+
+fn Folder.read(folder: Folder, name: str) -> Vec<u8> needs { std.sys.Fs } {
+    let none: Vec<u8> = []
+    std.sys.Fs.read(std.path.join(folder.path, "$name.wasm")) ?? none
+}
+
+fn since(from: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - from) / 1_000_000 }
+
+/// Files that are refused before the user is asked, and why.
+fn adding(mut r: Report, files: Folder) needs { bd.worker.Describer, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let cases: Vec<(str, str)> = [
+        ("text", "it is not a WebAssembly module"),
+        ("empty", "it is not a WebAssembly module"),
+        ("cut", "it is not a WebAssembly module"),
+        ("no_step", "an export is missing"),
+        ("bad_buffer", "out of bounds memory access"),
+        ("huge_memory", "its memory is too large"),
+        ("simd", "built with SIMD"),
+        ("loop_at_start", "NoAnswer"),
+    ]
+    for (name, want) in cases {
+        let from = std.sys.Clock.now()
+        let (ok, got) = match try bd.pluginstore.choose(files.read(name)) {
+            .Err(.NotAPlugin { why }) => (why.contains(want), why.clone()),
+            .Err(refused) => (false, bd.pluginstore.refusal_words(refused)),
+            .Ok(_) => (false, "it can be added"),
+        }
+        r.check("$name is refused: $want", ok && since(from) < 6_000, "$got after ${since(from)} ms")
+    }
+    let asking = files.read("imports")
+    let refused: bd.pluginstore.Refused = .AsksForAccess { what: "wasi_snapshot_preview1.path_open" }
+    r.check("a file that imports path_open is refused", (try bd.pluginstore.choose(asking)) is .Err(why) && why == refused, "another answer")
+    // The engine does not run such a file either, if the check before it had a gap.
+    let engine = bd.worker.Describer.describe(asking)
+    r.check("the engine refuses it too", engine is .Ok(.Unusable { why }) && why.contains("path_open"), std.text.show(engine))
+}
+
+fn add(files: Folder, name: str, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>) -> bool
+    needs { bd.worker.Describer, std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let chosen: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read(name))
+    let .Some(file) = chosen else { return false }
+    std.sync.Shared.with_mutex(installed) { mut all => all.install(file)? }
+    true
+}
+
+fn start() -> bd.plugin.Call { bd.plugin.Call { task: .ListHosts, event: .Start } }
+
+/// Files that can be added, and do harm when they run. While each runs, `control` has to answer.
+fn running(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, bd.plugin.Steps, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, bd.store.Newer } {
+    r.check("control can be added", add(files, "control", installed)?, "it is refused")
+    let cases: Vec<(str, bd.plugin.Fault)> = [
+        ("loop", .NoAnswer),
+        ("memory", .Crashed),
+        ("recursion", .Crashed),
+        ("read_outside", .Crashed),
+        ("write_outside", .Crashed),
+        ("bad_call", .Crashed),
+        ("bad_length", .Crashed),
+        ("negative_length", .Crashed),
+        ("no_json", .Crashed),
+    ]
+    for (name, want) in cases {
+        r.check("$name can be added", add(files, name, installed)?, "it is refused")
+        let (got, ms, answered) = scope {
+            let bad = fork {
+                let from = std.sys.Clock.now()
+                let step = bd.plugin.Steps.step("installed:$name", start())
+                (step, since(from))
+            }
+            let before = std.sys.Clock.now()
+            let answered = bd.plugin.Steps.step("installed:control", start()).is_ok() && since(before) < 2_000
+            let (step, ms) = std.tasks.Task.join_ok(move bad)
+            (step, ms, answered)
+        }
+        let soon = if want == .NoAnswer { ms >= 5_000 && ms < 6_000 } else { ms < 5_000 }
+        r.check("$name: $want", got == .Err(want.clone()) && soon, "${std.text.show(got)} after $ms ms")
+        r.check("  and another plugin answers meanwhile", answered, "it does not within 2 seconds")
+    }
+}
+
+/// The sample plugin of the SDK, as a file.
+fn sample(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, bd.plugin.Steps, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bd.store.Newer } {
+    r.check("the sample plugin can be added", add(files, "sample", installed)?, "it is refused")
+    let manifest = std.sync.Shared.with_mutex(installed) { mut all => all.handler([], "https://sample.test/f/1") }
+    let .Some(found) = manifest else {
+        r.check("it gets its links", false, "nobody does")
+        return
+    }
+    let link = "https://sample.test/f/1"
+    let free = bd.plugin.Script {
+        replies: [
+            bd.plugin.reply("GET $link", 200, "wait=30"),
+            bd.plugin.reply("GET $link/captcha.png", 200, "picture"),
+            bd.plugin.reply_redirect("POST $link/free", "https://cdn.test/a"),
+        ],
+        user: [.Types { text: "cat" }],
+    }
+    let job = bd.plugin.Job { task: .Download { url: link }, link: 1 }
+    let download: Option<bd.plugin.Played> = try bd.plugin.play_with(found, job, free) { call => bd.plugin.Steps.step(found.id, call) }
+    r.check("it finds a file after a wait and a captcha", download is .Some(p) && p.outcome is .Ready { .. }, "it does not")
+
+    // `play_with` fails if the plugin gets the value of a secret.
+    let secrets: Vec<bd.plugin.Secret> = [
+        bd.plugin.Secret { name: "user", value: std.Redacted.new("alice"), hidden: false },
+        bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter2") },
+    ]
+    let login = bd.plugin.Script {
+        replies: [
+            bd.plugin.reply("POST https://api.sample.test/login", 200, "{\"data\":{\"token\":\"tok-123\"},\"you sent\":\"hunter2\"}"),
+            bd.plugin.reply("GET https://api.sample.test/me", 200, "{\"premium\":true}"),
+        ],
+    }
+    let signing = bd.plugin.Job { task: .SignIn, account: "installed:sample/1", secrets }
+    let signed: Option<bd.plugin.Played> = try bd.plugin.play_with(found, signing, login) { call => bd.plugin.Steps.step(found.id, call) }
+    r.check("it signs in and never gets the password", signed is .Some(p) && p.outcome is .Account { .. }, "it does not")
+}

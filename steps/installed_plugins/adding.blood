@@ -1,0 +1,139 @@
+/// The steps of features/installed_plugins/adding.feature. The files are WebAssembly modules, but their code is
+/// simulated: docker/pluginfiles runs real ones in the real engine.
+namespace acceptance.steps.installed_plugins
+
+/// A plugin file for these hosts, with the name `Videos`, the version `version` and the author `Ann`.
+fn plugin_file(hosts: Vec<str>, version: str) -> Vec<u8> { file_with_sdk(hosts, version, bd.plugin.file_sdk()) }
+
+fn file_with_sdk(hosts: Vec<str>, version: str, sdk: u32) -> Vec<u8> {
+    let manifest = bd.plugin.Manifest {
+        id: "videos", name: "Videos", links: hosts.clone(), hosts: hosts.clone(),
+        sign_in: [.Form { fields: [bd.plugin.SignInField { secret: "password", label: "Password" }] }],
+    }
+    let out: Vec<u8> = Vec.filled(10_000, 0)
+    let length = bd.plugin.file_manifest(manifest, version, "Ann", mut out).to_u64()
+    bd.worker.pretend_file(.Plugin { sdk, manifest: std.text.from_utf8_lossy(out.slice(0, length)) })
+}
+
+/// The user chooses a file, and the app checks it and answers.
+fn choose(mut w: World, what: str, file: [u8]) {
+    provide { Pages.Memory } {
+        provide { PluginCode(w.running.act.clone()), bd.worker.Programs.Pretend } {
+            provide { bd.worker.DescribeInWorkers(FILE_WORKER) } {
+                w.answers.push((what.clone(), try bd.pluginstore.choose(file)))
+            }
+        }
+    }
+}
+
+/// The user chooses this file and agrees.
+fn install(mut w: World, file: [u8]) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    choose(mut w, "a plugin", file)
+    w.plugins.install(w.shown()?)?
+    w.answers = []
+}
+
+/// @given a plugin file for `{word}`
+pub fn plugin_file_for(mut w: World, host: str) fails { haemo.Mismatch } {
+    w.file = plugin_file([host.clone()], "1.0")
+    haemo.is_true("the file names $host", std.text.from_utf8_lossy(w.file).contains(host))?
+}
+
+/// @given a plugin file for `{word}` whose details are shown
+pub fn details_are_shown(mut w: World, host: str) fails { haemo.Mismatch } {
+    w.file = plugin_file([host.clone()], "1.0")
+    let file = w.file.clone()
+    choose(mut w, "a plugin", file)
+    haemo.equal("the shown hosts", w.shown()?.hosts(), [host.clone()])?
+}
+
+/// @when the user chooses the file
+pub fn user_chooses_the_file(mut w: World) {
+    let file = w.file.clone()
+    choose(mut w, "a plugin", file)
+}
+
+/// @then its name, version, author and the host `{word}` are shown
+pub fn details_shown(mut w: World, host: str) fails { haemo.Mismatch } {
+    let shown = w.shown()?
+    haemo.equal("the name", shown.details.manifest.name, "Videos")?
+    haemo.equal("the version", shown.details.version, "1.0")?
+    haemo.equal("the author", shown.details.author, "Ann")?
+    haemo.equal("the hosts", shown.hosts(), [host.clone()])?
+}
+
+/// @then a link of `{word}` is still a direct link
+pub fn still_a_direct_link(mut w: World, host: str) fails { haemo.Mismatch } {
+    haemo.equal("who gets a link of $host", handler_of(w.plugins, w.built_in, "https://$host/f/1"), "direct link")?
+}
+
+/// @when the user agrees
+pub fn user_agrees(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    w.plugins.install(w.shown()?)?
+}
+
+/// @then the plugin handles links of `{word}`, also after a restart
+pub fn handles_links(mut w: World, host: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let link = "https://$host/f/1"
+    haemo.equal("who gets the link", handler_of(w.plugins, w.built_in, link), "Videos")?
+    let after_restart = bd.pluginstore.load(STATE, w.built_in)?
+    haemo.equal("who gets the link after a restart", handler_of(after_restart.plugins, w.built_in, link), "Videos")?
+}
+
+/// @when the user declines
+pub fn user_declines(mut w: World) { w.answers = [] }
+
+/// @then nothing of the plugin is saved
+pub fn nothing_is_saved(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("saved files", saved_files()?, [])?
+    haemo.equal("installed plugins", w.plugins.list().len(), 0)?
+}
+
+/// @when the user chooses a file that is damaged or is not a plugin
+pub fn chooses_no_plugin(mut w: World) {
+    let whole = plugin_file(["videos.test"], "1.0")
+    choose(mut w, "a damaged plugin", whole.slice(0, whole.len() / 2))
+    choose(mut w, "a text", std.bytes.of_str("not a plugin"))
+}
+
+/// @then it is refused with `{}`, and nothing is saved
+pub fn refused_and_not_saved(mut w: World, words: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the chosen files", [what.clone() for (what, _) in w.answers], ["a damaged plugin", "a text"])?
+    for (what, answer) in w.answers { refused_with(what, answer, words)? }
+    haemo.equal("saved files", saved_files()?, [])?
+}
+
+fn refused_with(what: str, answer: Result<bd.pluginstore.Chosen, bd.pluginstore.Refused>, words: str) fails { haemo.Mismatch } {
+    let .Err(refused) = answer else { fail haemo.Mismatch { what: what.clone(), want: "refused", got: "its details" } }
+    haemo.equal("what the user is told about $what", bd.pluginstore.refusal_words(refused), words)?
+}
+
+/// @when the user chooses a plugin made with a newer SDK than the app has
+pub fn chooses_a_newer_plugin(mut w: World) {
+    let app = bd.plugin.SDK_VERSION
+    let newer = bd.plugin.SdkVersion { major: app.major, minor: app.minor + 1 }
+    choose(mut w, "a newer plugin", file_with_sdk(["videos.test"], "1.0", newer.number()))
+}
+
+/// @then it is refused with `{}`
+pub fn refused(mut w: World, words: str) fails { haemo.Mismatch } {
+    haemo.equal("chosen files", w.answers.len(), 1)?
+    let (what, answer) = w.answers[0]
+    refused_with(what, answer, words)?
+}
+
+/// @when the user chooses a plugin that declares `{word}`, `{word}` or `{word}`
+pub fn chooses_broad_hosts(mut w: World, first: str, second: str, third: str) {
+    for host in [first.clone(), second.clone(), third.clone()] {
+        choose(mut w, host, plugin_file([host.clone()], "1.0"))
+    }
+}
+
+/// @then it is refused, and the message names that host
+pub fn refusal_names_the_host(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("chosen files", w.answers.len(), 3)?
+    for (host, answer) in w.answers {
+        let .Err(refused) = answer else { fail haemo.Mismatch { what: "a plugin for $host", want: "refused", got: "its details" } }
+        haemo.is_true("the message \"${bd.pluginstore.refusal_words(refused)}\" names $host", bd.pluginstore.refusal_words(refused).contains("\"$host\""))?
+    }
+}

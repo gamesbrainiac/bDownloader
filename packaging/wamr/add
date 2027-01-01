@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Puts the engine's pinned source into a COPY of pkg/wasm, which Blood then compiles with it. Checking and testing
+# the other packages needs no source. Never give it the checkout's own pkg/wasm.
+#
+#   packaging/wamr/add PKG_COPY
+#
+# The source is kept and used again. A commit's id is the checksum of its content.
+#
+# BD_WAMR_CACHE  where it is kept (default ~/.cache/bdownloader/wamr)
+#
+# Exit: 0 added, 2 could not run.
+set -euo pipefail
+cannot() { echo "wamr: $1" >&2; exit 2; }
+copy=${1:-}
+[ -f "$copy/shim.c" ] || cannot "add PKG_COPY"
+url=https://github.com/bytecodealliance/wasm-micro-runtime
+commit=0fa421193212b3fb45c7f59ec53662cc2851fcc7 # WAMR-2.4.6
+cache=${BD_WAMR_CACHE:-$HOME/.cache/bdownloader/wamr}
+if [ ! -d "$cache/$commit" ]; then
+    mkdir -p "$cache"
+    new=$(mktemp -d "$cache/new.XXXXXX")
+    trap 'rm -rf "$new"' EXIT
+    git init -q "$new"
+    git -C "$new" fetch -q --depth 1 "$url" "$commit" || cannot "cannot fetch $url"
+    git -C "$new" -c advice.detachedHead=false checkout -q "$commit"
+    mv "$new" "$cache/$commit" 2>/dev/null || [ -d "$cache/$commit" ] # or another run was faster
+fi
+# What is kept may have been changed since.
+git -C "$cache/$commit" diff --quiet "$commit" -- || cannot "the source in $cache/$commit was changed; delete it"
+mkdir -p "$copy/wamr/core"
+cp -R "$cache/$commit/core/iwasm" "$cache/$commit/core/shared" "$cache/$commit"/core/*.h "$copy/wamr/core/"
+cp "$cache/$commit/LICENSE" "$copy/wamr/"

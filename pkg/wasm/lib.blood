@@ -1,0 +1,84 @@
+/// The engine that runs plugin files. It is an interpreter, and has nothing for a module to import: no files, no
+/// network, no clock and no environment.
+///
+/// It only belongs into a worker process, as the layer of [[bd.worker.serve_file]]: the engine itself is the only thing
+/// between a hostile file and its process, and nothing in here ends an endless loop.
+///
+///     provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { bd.worker.serve_file()? } }
+namespace bd.wasm
+
+/// The most memory that a plugin may have, in pages of 64 KB: 64 MB.
+const PAGES: u32 = 1_024
+
+/// A module that is open.
+@derive(Copy)
+@repr(transparent)
+pub struct Handle { priv raw: u64 }
+
+pub extern service Sys {
+    priv fn open(file: [u8], pages: u32, mut err: [u8]) -> Option<Handle> = "bd_wasm_open"
+    priv fn sdk(h: Handle, mut err: [u8]) -> i64 = "bd_wasm_sdk"
+    priv fn call(h: Handle, which: i32, input: [u8], mut out: [u8], mut err: [u8]) -> i64 = "bd_wasm_call"
+    priv fn close(h: Handle) = "bd_wasm_close"
+}
+
+/// What the C functions give when there is no answer, with the reason in `err`.
+const TRAPPED: i64 = -3
+const MANIFEST: i32 = 0
+const STEP: i32 = 1
+
+/// Runs one file for as long as the layer is there.
+pub layer Engine: bd.worker.FileEngine needs { Sys } {
+    let module: std.sync.Mutex<Option<Handle>> = std.sync.Mutex.new<Option<Handle>>(.None)
+    defer close(move module)
+
+    fn open(file: [u8]) -> bd.worker.Opened {
+        let err = reason_buffer()
+        let .Some(handle) = Sys.open(file, PAGES, mut err) else { return refused(text(err)) }
+        // A second file would get the place of the first, which then must be closed.
+        let before = std.sync.Mutex.with(module) { mut m => std.mem.replace(mut m, .Some(handle)) }
+        if before is .Some(old) { Sys.close(old) }
+        let sdk = Sys.sdk(handle, mut err)
+        if sdk < 0 { return refused(text(err)) }
+        let nothing: Vec<u8> = []
+        let manifest = ask(handle, MANIFEST, nothing) catch { Failed { why } => return .Unusable { why: why.clone() } }
+        .Plugin { sdk: sdk.to_u32(), manifest: std.text.from_utf8_lossy(manifest) }
+    }
+
+    fn step(call: [u8]) -> Option<Vec<u8>> {
+        let .Some(handle) = std.sync.Mutex.with(module) { mut m => m } else { return .None }
+        try ask(handle, STEP, call)
+    }
+}
+
+fn close(move module: std.sync.Mutex<Option<Handle>>) needs { Sys } {
+    if std.sync.Mutex.into_inner<Option<Handle>>(move module) is .Some(handle) { Sys.close(handle) }
+}
+
+/// Why there is no answer, in the engine's words.
+struct Failed { why: str }
+
+/// One answer of the module. After a failure it must not be asked again: the worker ends then.
+fn ask(handle: Handle, which: i32, input: [u8]) -> Vec<u8> needs { Sys } fails { Failed } {
+    let err = reason_buffer()
+    let out: Vec<u8> = Vec.filled(bd.plugin.STEP_LIMIT, 0)
+    let length = Sys.call(handle, which, input, mut out, mut err)
+    if length < 0 {
+        fail Failed { why: if length == TRAPPED { text(err) } else { "the plugin answered $length" } }
+    }
+    out.slice(0, length.to_u64())
+}
+
+fn refused(why: str) -> bd.worker.Opened { if why == NEEDS_SIMD { .NeedsSimd } else { .Unusable { why: why.clone() } } }
+
+/// The shim's own words for a module with SIMD.
+const NEEDS_SIMD: str = "needs SIMD"
+
+fn reason_buffer() -> Vec<u8> { Vec.filled(200, 0) }
+
+/// The text up to the 0 that ends it.
+fn text(err: Vec<u8>) -> str {
+    let end: u64 = 0
+    while end < err.len() && err[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(err.slice(0, end))
+}

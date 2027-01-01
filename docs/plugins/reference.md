@@ -12,7 +12,7 @@ Every item is in the namespace `bd.plugin`, so write `bd.plugin.Manifest` for `M
 - [Waits and captchas](#waits-and-captchas): [`CaptchaKind`](#captchakind)
 - [Accounts](#accounts): [`AccountInfo`](#accountinfo)
 - [Results](#results): [`File`](#file), [`FoundLink`](#foundlink), [`LINKS_LIMIT`](#links_limit), [`Reason`](#reason)
-- [Testing](#testing): [`play`](#play), [`Job`](#job), [`Secret`](#secret-1), [`Script`](#script), [`Cookies`](#cookies), [`Cookies.new`](#cookiesnew), [`Scripted`](#scripted), [`reply`](#reply), [`reply_redirect`](#reply_redirect), [`Response`](#response), [`UserDoes`](#userdoes), [`Played`](#played), [`Played.secret`](#playedsecret), [`Outcome`](#outcome), [`Download`](#download), [`Fault`](#fault), [`Sent`](#sent), [`Sent.header`](#sentheader), [`ScriptError`](#scripterror)
+- [Testing](#testing): [`test_play`](#test_play), [`play`](#play), [`Job`](#job), [`Secret`](#secret-1), [`Script`](#script), [`Cookies`](#cookies), [`Cookies.new`](#cookiesnew), [`Scripted`](#scripted), [`reply`](#reply), [`reply_redirect`](#reply_redirect), [`Response`](#response), [`UserDoes`](#userdoes), [`Played`](#played), [`Played.secret`](#playedsecret), [`Outcome`](#outcome), [`Download`](#download), [`Fault`](#fault), [`Sent`](#sent), [`Sent.header`](#sentheader), [`ScriptError`](#scripterror), [`ScriptError.message`](#scripterrormessage)
 - [The plugin file](#the-plugin-file): [`file_sdk`](#file_sdk), [`file_manifest`](#file_manifest), [`file_step`](#file_step), [`SDK_VERSION`](#sdk_version), [`SdkVersion`](#sdkversion), [`BAD_CALL`](#bad_call), [`NO_ROOM`](#no_room)
 
 ## The manifest
@@ -487,7 +487,19 @@ Variants:
 
 ## Testing
 
-[`play`](#play) runs a plugin in a test against a [`Script`](#script) of requests and answers, without a network, a clock or a user. It returns what happened, as [`Played`](#played).
+[`test_play`](#test_play) runs a plugin in a test against a [`Script`](#script) of requests and answers, without a network, a clock or a user. It returns what happened, as [`Played`](#played). If the plugin does something else than the script says, the test fails and shows what. [`play`](#play) is the same and gives the [`ScriptError`](#scripterror) instead.
+
+### test_play
+
+```blood
+pub fn test_play(plugin: Plugin, move job: Job, script: Script) -> Played needs { test.Asserts } fails { ScriptError }
+```
+
+[`play`](#play) for a `test` block. If the run does not go as the script says, the test fails and shows why, with
+[`ScriptError.message`](#scripterrormessage). With `play` alone, `blood test` names only the type of the error. A `test` block
+has `std.test.Asserts`, so there is nothing to provide.
+
+Types: [`Plugin`](#plugin), [`Job`](#job), [`Script`](#script), [`Played`](#played), [`ScriptError`](#scripterror)
 
 ### play
 
@@ -753,6 +765,17 @@ Variants:
 - **`Unused`** `{ what: str }` — The run ended before this was used.
 - **`NoUserAnswer`** — The plugin showed a captcha, but the script has no fitting answer.
 - **`SecretSeen`** `{ call: u64 }` — The plugin got a secret's value. Use [`Keep`](#keep) for a secret in an answer.
+
+### ScriptError.message
+
+```blood
+pub fn ScriptError.message(error: ScriptError) -> str
+```
+
+What happened, in words for the author of a plugin: for [`ScriptError.Unexpected`](#scripterror), the request that the
+plugin made and the one that the script has next. [`test_play`](#test_play) shows it.
+
+Types: [`ScriptError`](#scripterror)
 
 ## The plugin file
 

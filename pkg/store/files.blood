@@ -39,7 +39,7 @@ pub fn Notice.words(n: Notice) -> str {
 }
 
 /// A state file was written by a newer version of the app, so it is not touched.
-@derive(Eq)
+@derive(Eq, std.Show)
 pub struct Newer {
     pub file: str
     /// The app version that wrote it.

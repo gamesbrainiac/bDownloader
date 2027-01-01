@@ -118,6 +118,8 @@ the first column, 500 million steps for each call. The app always sees a fault, 
 `mutate.sh` changed one or two bits of the sample plugin 900 times. 223 files could still be opened and 208 answered.
 AddressSanitizer and UBSan reported nothing. That is a short test, not a fuzzing campaign.
 
+The engine that we ship is tested with files like these by `docker/pluginfiles/run`, which compiles them from C.
+
 ## Rules for `pkg/wasm`
 
 1. **Check the declared memory yourself.** WAMR raises the host's limit to what the module declares.
