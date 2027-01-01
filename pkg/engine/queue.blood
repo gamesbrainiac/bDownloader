@@ -108,6 +108,19 @@ pub fn Queue.mark_unpacked(mut q: Queue, ids: Vec<bd.model.DownloadId>) {
     }
 }
 
+/// Takes in what a running transfer has learned about its download: progress, name, size, and how the
+/// server can continue it. The state, the priority and the link itself stay as they are in the list, because
+/// the user may have changed them in the meantime.
+pub fn Queue.record(mut q: Queue, id: bd.model.DownloadId, now: bd.model.Download) fails { NotFound } {
+    let i = q.position(id)?
+    q.list[i].progress = now.progress.clone()
+    q.list[i].file_name = now.file_name.clone()
+    q.list[i].claimed = now.claimed.clone()
+    q.list[i].link.size = now.link.size
+    q.list[i].validator = now.validator.clone()
+    q.list[i].resumable = now.resumable
+}
+
 /// Starts what may start now, and returns what it started, in that order. A held queue starts
 /// nothing, see [[Queue.Hold]].
 pub fn Queue.fill(mut q: Queue) -> Vec<bd.model.DownloadId> {

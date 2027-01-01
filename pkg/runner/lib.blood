@@ -1,0 +1,341 @@
+/// Runs the downloads that the queue chooses, and keeps the saved list up to date. It has no window: the
+/// app draws its [[Runner.snapshot]], and passes on what the user does.
+namespace bd.runner
+
+/// The list is saved at most this often, except when a `.part` file is about to be made or emptied.
+pub const SAVE_EVERY_MS: u64 = 1_000
+
+/// All that runs, and the list it comes from. Several tasks may use it at the same time:
+///
+///     let loaded = bd.runner.read(state_folder)?
+///     provide { bd.runner.Runner.Live(state_folder, settings, gate, loaded.list) } {
+///         scope {
+///             let work = fork { bd.runner.run() }
+///             ..                  // `Runner.control(..)`, `Runner.snapshot()`
+///             Runner.close()
+///             work.join_ok()
+///         }
+///     }
+///
+/// The caller holds the claim of `bd.store.start` on the state folder for all of that time.
+///
+/// Nothing here waits for a disk or a server, so a window can call it. What does is a function of this package:
+/// [[run]], [[reset]] and [[use_settings]].
+pub shareable service Runner {
+    /// Makes [[run]] stop every transfer, save and return. The downloads go on at the next start.
+    fn close()
+    /// What the app draws.
+    fn snapshot() -> Snapshot
+    /// Adds a package with its downloads to the end of the list. Their ids must be new.
+    fn add(package: bd.model.Package, downloads: Vec<bd.model.Download>)
+    /// Does what the user chose to these downloads.
+    fn control(ids: Vec<bd.model.DownloadId>, action: bd.engine.Queue.Action)
+    fn pause_all()
+    fn stop_all()
+    fn start_all()
+    fn stop_after_running()
+    /// Starts a waiting download whatever the limits say. Says whether it could.
+    fn force(id: bd.model.DownloadId) -> bool
+    fn move_to_top(id: bd.model.DownloadId)
+    /// For this package: what its tasks share.
+    fn parts() -> Parts
+    /// For this package: says that the list has changed and has to be saved, and wakes [[run]].
+    fn changed()
+    /// For this package: waits for `changed`, at most this long. False if the scope is cancelled.
+    fn wait(at_most_ns: Option<u64>) -> bool
+}
+
+/// What the tasks of [[run]] share.
+pub linear struct Parts {
+    priv desk: std.sync.Shared<std.sync.Mutex<Desk>>
+    priv gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>
+    priv limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>>
+    /// The [[Desk.version]] that is on disk. It is locked while a save runs, and always before the desk.
+    priv saved: std.sync.Shared<std.sync.Mutex<u64>>
+}
+
+fn Parts.release(move parts: Parts) {
+    let Parts { desk, gate, limiter, saved } = move parts
+    std.sync.Shared.release_mutex(move desk)
+    std.sync.Shared.release_mutex(move gate)
+    std.sync.Shared.release_mutex(move limiter)
+    std.sync.Shared.release_mutex(move saved)
+}
+
+/// What is in memory. It is never locked while something waits for a disk or a server.
+struct Desk {
+    /// Where the list is saved.
+    state_folder: str
+    queue: bd.engine.Queue
+    packages: Vec<bd.model.Package>
+    settings: bd.model.Settings
+    /// The downloads that have a task, by id.
+    runs: Map<u64, Run>
+    /// Counts the changes that have to be saved.
+    version: u64
+    closing: bool
+    problem: Option<Problem>
+}
+
+/// A download that has a task.
+@derive(Copy)
+struct Run {
+    /// The user started it over, so what it has is thrown away when its task ends.
+    forget: bool
+    shown: bd.engine.Shown
+    waiting: Option<bd.engine.Waiting>
+}
+
+/// Why the list could not be saved the last time.
+@derive(Eq)
+pub enum Problem {
+    DiskFull
+    CannotWrite
+    Newer { words: str }
+}
+
+/// One line of the list, as the user sees it.
+pub struct Row {
+    pub download: bd.model.Download
+    /// What is there so far, also of bytes that are not saved yet.
+    pub bytes: u64
+    /// Why a running download waits, and for how long.
+    pub waiting: Option<bd.engine.Waiting>
+}
+
+pub struct Snapshot {
+    pub rows: Vec<Row>
+    pub packages: Vec<bd.model.Package>
+    pub hold: bd.engine.Queue.Hold
+    /// How many downloads have a task. A paused one still has its own until its connections are closed.
+    pub running: u64
+    pub problem: Option<Problem>
+}
+
+fn limits_of(values: bd.model.SettingValues) -> bd.engine.Limits {
+    let limits = bd.engine.Limits.at_once(values.downloads_at_once)
+    if values.downloads_per_host > 0 { limits.per_host = .Some(values.downloads_per_host) }
+    limits
+}
+
+fn register(mut gate: bd.consent.Gate, d: bd.model.Download) {
+    match d.link.source {
+        .User => gate.add_link(d.id.n, d.link.url),
+        .Page { .. } => gate.add_page_link(d.id.n, d.link.url),
+    }
+}
+
+/// Reads the saved list and clears up after a kill. The notices are for the user.
+pub fn read(folder: str) -> bd.store.Loaded needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let loaded = bd.store.load(folder)?
+    drop_claims(mut loaded.list)?
+    loaded
+}
+
+/// Holds what [[read]] gave, and tells the gate about every link, by hand or from a page as it was added.
+/// Nothing starts before [[run]].
+pub layer Runner.Live(
+    folder: str,
+    settings: bd.model.Settings,
+    move gate: bd.consent.Gate,
+    list: bd.store.List,
+): Runner {
+    let desk: std.sync.Shared<std.sync.Mutex<Desk>> = new_desk(folder, settings, list)
+    let gates: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>> = gate_with_links(move gate, list)
+    let limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>> = new_limiter(settings)
+    let saved: std.sync.Shared<std.sync.Mutex<u64>> = nothing_saved()
+    let bell: std.sync.Channel<()> = new_bell()
+    defer end_bell(move bell)
+
+    fn parts() -> Parts {
+        Parts { desk: desk.share(), gate: gates.share(), limiter: limiter.share(), saved: saved.share() }
+    }
+
+    fn changed() { touch(desk, bell) }
+
+    fn wait(at_most_ns: Option<u64>) -> bool {
+        match at_most_ns {
+            .Some(ns) => match bell.recv_timeout(ns) {
+                .Ok(_) | .Err(.Timeout) => true,
+                .Err(.Closed) => false,
+            },
+            .None => (try bell.recv()) is .Ok(_),
+        }
+    }
+
+    fn close() {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.closing = true })
+        touch(desk, bell)
+    }
+
+    fn snapshot() -> Snapshot { std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.snapshot() }) }
+
+    fn add(package: bd.model.Package, downloads: Vec<bd.model.Download>) {
+        std.sync.Shared.with_mutex(gates, |mut g: bd.consent.Gate| { for it in downloads { register(mut g, it) } })
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| {
+            d.packages.push(package.clone())
+            for it in downloads { d.queue.add(it.clone()) }
+            let _ = d.queue.fill()
+        })
+        touch(desk, bell)
+    }
+
+    fn control(ids: Vec<bd.model.DownloadId>, action: bd.engine.Queue.Action) {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { let _ = d.queue.control(ids, action) })
+        touch(desk, bell)
+    }
+
+    fn pause_all() {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { let _ = d.queue.pause_all() })
+        touch(desk, bell)
+    }
+
+    fn stop_all() {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { let _ = d.queue.stop_all() })
+        touch(desk, bell)
+    }
+
+    fn start_all() {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { let _ = d.queue.start_all() })
+        touch(desk, bell)
+    }
+
+    fn stop_after_running() {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.queue.stop_after_running() })
+        touch(desk, bell)
+    }
+
+    fn force(id: bd.model.DownloadId) -> bool {
+        let forced = std.sync.Shared.with_mutex(desk, |mut d: Desk| {
+            let started: Option<()> = try d.queue.force(id)
+            started.is_some()
+        })
+        touch(desk, bell)
+        forced
+    }
+
+    fn move_to_top(id: bd.model.DownloadId) {
+        std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.queue.move_to_top(id) catch { NotFound {} => return } })
+        touch(desk, bell)
+    }
+}
+
+/// Starts these downloads over, and deletes their `.part` files. A file that cannot be deleted stays.
+pub fn reset(ids: Vec<bd.model.DownloadId>) needs { Runner, std.sys.Fs } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    let delete = std.sync.Shared.with_mutex(parts.desk) { mut d => d.reset(ids) }
+    for path in delete { let _ = remove(path) }
+    // Only now, so that nothing begins on a file that is about to go.
+    std.sync.Shared.with_mutex(parts.desk) { mut d => let _ = d.queue.fill() }
+    Runner.changed()
+}
+
+/// Uses new settings at once. For the downloads that run, that is only the speed limit.
+pub fn use_settings(settings: bd.model.Settings) needs { Runner, std.sys.Clock } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    let values = settings.values()
+    std.sync.Shared.with_mutex(parts.limiter) { mut s => s.set_limit(values.speed_limit) }
+    std.sync.Shared.with_mutex(parts.desk) { mut d =>
+        d.settings = settings.clone()
+        d.queue.limits = limits_of(values)
+        let _ = d.queue.fill()
+    }
+    Runner.changed()
+}
+
+fn new_desk(folder: str, settings: bd.model.Settings, list: bd.store.List) -> std.sync.Shared<std.sync.Mutex<Desk>> {
+    std.sync.Shared.new_mutex(Desk.new(folder, settings, list))
+}
+
+fn gate_with_links(move gate: bd.consent.Gate, list: bd.store.List) -> std.sync.Shared<std.sync.Mutex<bd.consent.Gate>> {
+    for d in list.downloads { register(mut gate, d) }
+    std.sync.Shared.new_mutex(gate)
+}
+
+/// The list that was read counts as changed.
+fn nothing_saved() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+
+/// One message is enough to wake the loop, so there is never more than one.
+fn new_bell() -> std.sync.Channel<()> { std.sync.Channel.new(1) }
+
+fn end_bell(move bell: std.sync.Channel<()>) { std.sync.Channel.release(move bell) }
+
+fn new_limiter(settings: bd.model.Settings) -> std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>> {
+    std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(settings.values().speed_limit))
+}
+
+/// Counts a change, and wakes the loop. A save between the change and this call only means that it is saved
+/// twice.
+fn touch(desk: std.sync.Shared<std.sync.Mutex<Desk>>, bell: std.sync.Channel<()>) {
+    std.sync.Shared.with_mutex(desk) { mut d => d.version += 1 }
+    // If it is full, a message waits already.
+    let _ = bell.try_send(())
+}
+
+fn Desk.new(state_folder: str, settings: bd.model.Settings, list: bd.store.List) -> Desk {
+    let queue = bd.engine.Queue.new(limits_of(settings.values()))
+    for d in list.downloads { queue.add(d.clone()) }
+    Desk {
+        state_folder: state_folder.clone(),
+        queue,
+        packages: list.packages.clone(),
+        settings: settings.clone(),
+        runs: Map.new(),
+        // What was loaded can differ from the file: a `.part` file can be lost, for example. That has to be on
+        // disk before a new one is written.
+        version: 1,
+        closing: false,
+        problem: .None,
+    }
+}
+
+fn Desk.snapshot(desk: Desk) -> Snapshot {
+    let rows: Vec<Row> = []
+    for d in desk.queue.downloads() {
+        rows.push(match desk.runs.lookup(d.id.n) {
+            .Some(run) => Row { download: d.clone(), bytes: run.shown.bytes, waiting: run.waiting },
+            .None => Row { download: d.clone(), bytes: d.progress.total(), waiting: .None },
+        })
+    }
+    Snapshot {
+        rows,
+        packages: desk.packages.clone(),
+        hold: desk.queue.held_as(),
+        running: desk.runs.len(),
+        problem: desk.problem.clone(),
+    }
+}
+
+/// Starts downloads over, without filling the queue. Returns the files to delete now. Those of a download that
+/// has a task are deleted by that task, once it has closed them.
+fn Desk.reset(mut desk: Desk, ids: Vec<bd.model.DownloadId>) -> Vec<str> {
+    let paths: Vec<str> = []
+    for id in ids {
+        let .Some(folder) = desk.folder_of(id) else { continue }
+        let changes = desk.queue.reset([id], folder)
+        if desk.runs.lookup(id.n) is .Some(run) {
+            desk.runs.insert(id.n, Run { forget: true, shown: run.shown, waiting: run.waiting })
+        } else {
+            for path in changes.delete { paths.push(path.clone()) }
+        }
+    }
+    paths
+}
+
+fn Desk.folder_of(desk: Desk, id: bd.model.DownloadId) -> Option<str> {
+    for package in desk.packages {
+        if package.downloads.contains(id) { return .Some(package.folder.clone()) }
+    }
+    .None
+}
+
+/// Whether the task of this download has to end.
+fn Desk.must_stop(desk: Desk, id: bd.model.DownloadId) -> bool {
+    if desk.closing { return true }
+    if desk.runs.lookup(id.n) is .Some(run) {
+        if run.forget { return true }
+    }
+    !desk.is_running(id)
+}

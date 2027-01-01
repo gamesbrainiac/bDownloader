@@ -51,6 +51,9 @@ pub enum Fetch.Event {
     Answered { connection: u64, head: Transfer.Head }
     /// The `.part` file is open and has this many bytes, or 0 if it is gone.
     Reopened { bytes: u64 }
+    /// The `.part` file for `name` is about to be made. [[bd.model.Download.claimed]] then says so, for the
+    /// caller to save first.
+    Named { name: str }
     /// The `.part` file for `name` is open and empty.
     Prepared { name: str }
     /// The name is taken, and the user chose not to download the file then.
@@ -239,7 +242,10 @@ pub fn Fetch.into_download(move f: Fetch) -> bd.model.Download {
 /// The bytes of the file that are there, with those that are not flushed yet.
 pub fn Fetch.shown(f: Fetch) -> Shown {
     let bytes = f.download.progress.total() + f.unflushed.total()
+    // The size of such a file is only known once all of it is there.
+    let untold = f.arriving is .Whole { end: .None }
     let percent: Option<u64> = match f.download.link.size {
+        _ if untold => .None,
         .Some(0) => .Some(100),
         .Some(size) => .Some(bytes * 100 / size),
         .None => .None,
@@ -264,7 +270,9 @@ pub fn Fetch.on(mut f: Fetch, event: Fetch.Event) {
         .Refused { connection, .. } => f.connection_failed(connection, .Connection, false),
         .Answered { connection, head } => f.answered(connection, head),
         .Reopened { bytes } => f.reopened(bytes),
+        .Named { name } => f.download.claimed = .Some(name.clone()),
         .Prepared { name } => {
+            f.download.claimed = .None
             f.download.file_name = .Some(name.clone())
             f.prepared()
         },
@@ -645,6 +653,8 @@ fn Fetch.end_with(mut f: Fetch, event: bd.model.Event) {
 /// Drops all that was still to do, and saves what was written.
 fn Fetch.stop_after(mut f: Fetch, last: AfterFlush) {
     f.commands = []
+    // No `.part` file was made for it, or `Prepared` would have come.
+    f.download.claimed = .None
     f.waiting = .None
     f.flushing = false
     f.flush_then(last)

@@ -854,3 +854,65 @@ test "progress gives retries back only where the server can resume" {
         assert (phase(f) is .Failed { .. }) != left
     }
 }
+
+test "the name is told before the .part file is made, and a no leaves neither" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        serve_source()
+        let (stopped, _) = run_while(running(.None)?, .{ connections: 1, retries: 0 }, .Number) { f => f.download().claimed.is_none() }
+        assert stopped.state.phase == .Running
+        assert stopped.claimed.is_none() && stopped.file_name.is_none()
+        assert listing()? == ""
+    }
+}
+
+test "a .part file that another program makes first is left alone" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        serve_source()
+        let claims: Vec<str> = []
+        let (download, _) = run_while(running(.None)?, .{ connections: 1, retries: 0 }, .Number) { f =>
+            if f.download().claimed is .Some(name) {
+                if claims.is_empty() { let _ = try std.sys.write_text("/dl/$name.part", "another") }
+                claims.push(name.clone())
+            }
+            true
+        }
+        assert claims == ["a.bin", "a (2).bin"]
+        assert download.claimed.is_none()
+        assert std.sys.Fs.read_text("/dl/a.bin.part")? == "another"
+        assert std.sys.Fs.read_text("/dl/a (2).bin")? == SOURCE_BYTES
+    }
+}
+
+test "a download whose .part file is gone does not take over a new one" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        serve_source()
+        let made = false
+        let d = running(.None)?
+        d.file_name = .Some("a.bin")
+        let (download, _) = run_while(d, .{ connections: 1, retries: 0 }, .Number) { f =>
+            if f.download().claimed is .Some(name) {
+                if !made {
+                    made = true
+                    let _ = try std.sys.write_text("/dl/$name.part", "another")
+                }
+            }
+            true
+        }
+        assert made
+        assert std.sys.Fs.read_text("/dl/a.bin.part")? == "another"
+        assert download.file_name == .Some("a (2).bin")
+    }
+}
+
+test "the caller can save all of a file of unknown length before it gets its name" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        Transfer.FakeControl.plan(SOURCE, .Answer { head: .{ status: 200, headers: [] }, body: std.bytes.of_str(SOURCE_BYTES) })
+        let seen = false
+        let (download, _) = run_while(running(.None)?, .{ connections: 1, retries: 0 }, .Number) { f =>
+            if f.download().link.size == .Some(10) && f.download().progress.is_complete(10) { seen = true }
+            true
+        }
+        assert download.state.phase == .Finished { checked: false }
+        assert seen
+    }
+}

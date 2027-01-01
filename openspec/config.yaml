@@ -33,6 +33,7 @@ context: |
   - pkg/net          bd.net          as `http`       transfer service and routing between backends
   - pkg/curl         bd.curl         FFI             the only package that touches libcurl
   - pkg/store        bd.store        [Fs]            saved state
+  - pkg/runner       bd.runner       []              runs the queue and keeps the saved list; the app draws its snapshot
   - pkg/grabber      bd.grabber      []              link finding, grouping, .crawljob, Click'n'Load
   - pkg/importer     bd.importer     []              reads JDownloader's files
   - pkg/plugin       bd.plugin       []              plugin interface and registry

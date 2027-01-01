@@ -1,0 +1,282 @@
+/// The loop, and the task of each download.
+namespace bd.runner
+
+const MS: u64 = 1_000_000
+
+/// Starts what the queue says, each download in a task of its own, and saves, until [[Runner.close]] or until
+/// the scope is cancelled. Then every transfer has ended, and the list is saved.
+///
+/// A download that the user pauses, stops, disables or starts over ends within
+/// [[bd.engine.WAIT_STEP_MS]] milliseconds, also while its server is silent. The loop sleeps between events.
+pub fn run() needs { Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    run_all(parts.desk, parts.saved, parts.gate, parts.limiter)
+}
+
+fn run_all(
+    desk: std.sync.Shared<std.sync.Mutex<Desk>>,
+    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>>,
+) needs { Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // First of all, because what was read can have less progress than the file says, if a `.part` file became
+    // shorter. A failure is in the snapshot, and it is tried again.
+    let _ = save(desk, saved)
+    std.sync.Shared.with_mutex(desk) { mut d => let _ = d.queue.fill() }
+    Runner.changed()
+    let tried_at: Option<u64> = .None
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            tasks = join_finished(move tasks)
+            for id in std.sync.Shared.with_mutex(desk, |mut d: Desk| { d.take_starts() }) {
+                let n = id.n
+                tasks.push_linear(fork { download(.{ n }, desk, saved, gate, limiter) })
+            }
+            if is_over(desk) { break }
+            let wait_ns: Option<u64> = if !is_dirty(desk, saved) { .None } else {
+                let now = std.sys.Clock.now()
+                let due = match tried_at {
+                    .Some(at) => at + SAVE_EVERY_MS * MS,
+                    .None => now,
+                }
+                if now >= due {
+                    // What failed is in the snapshot, and is tried again.
+                    let _ = save(desk, saved)
+                    tried_at = .Some(std.sys.Clock.now())
+                    continue
+                }
+                .Some(due - now)
+            }
+            let rung = Runner.wait(wait_ns)
+            if !rung {
+                // The scope is cancelled, which ends the transfers too.
+                std.sync.Shared.with_mutex(desk) { mut desk => desk.closing = true }
+                break
+            }
+        }
+        Vec.drain_with(move tasks) { move task => task.join_ok() }
+    }
+    let _ = save(desk, saved)
+}
+
+fn join_finished(move tasks: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>>
+    needs { std.tasks.Tasks } {
+    let left = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+    loop {
+        let task = Vec.pop_linear(mut tasks) catch { NotFound {} => break }
+        if task.is_finished() { task.join_ok() } else { left.push_linear(move task) }
+    }
+    Vec.drain_with(move tasks) { move task => task.join_ok() }
+    left
+}
+
+/// The downloads that run and have no task yet. From now on they count as having one.
+fn Desk.take_starts(mut desk: Desk) -> Vec<bd.model.DownloadId> {
+    let ids: Vec<bd.model.DownloadId> = []
+    if desk.closing { return ids }
+    for d in desk.queue.downloads() {
+        if d.state.phase == .Running && !desk.runs.contains(d.id.n) { ids.push(d.id) }
+    }
+    for id in ids {
+        let bytes = (desk.queue.get(id) catch { NotFound {} => continue }).progress.total()
+        desk.runs.insert(id.n, Run { forget: false, shown: .{ bytes, percent: .None }, waiting: .None })
+    }
+    ids
+}
+
+/// Whether the last transfer has ended after [[Runner.close]].
+fn is_over(desk: std.sync.Shared<std.sync.Mutex<Desk>>) -> bool {
+    std.sync.Shared.with_mutex(desk) { mut d => d.closing && d.runs.is_empty() }
+}
+
+fn is_dirty(desk: std.sync.Shared<std.sync.Mutex<Desk>>, saved: std.sync.Shared<std.sync.Mutex<u64>>) -> bool {
+    std.sync.Shared.with_mutex(saved) { mut done => std.sync.Shared.with_mutex(desk) { mut d => d.version != done } }
+}
+
+/// Saves the list, unless what is on disk is as new as this call. Says what went wrong.
+fn save(
+    desk: std.sync.Shared<std.sync.Mutex<Desk>>,
+    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+) -> Option<Problem> needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(saved) { mut done =>
+        let (version, folder, list) = std.sync.Shared.with_mutex(desk) { mut d =>
+            let list = bd.store.List { packages: d.packages.clone(), downloads: d.queue.downloads().to_vec() }
+            (d.version, d.state_folder.clone(), list)
+        }
+        if version == done { return .None }
+        let problem: Option<Problem> = try {
+            bd.store.save(folder, list)?
+            .None
+        } catch {
+            bd.store.Newer { file, needs_version } => .Some(.Newer { words: (bd.store.Newer { file, needs_version }).words() }),
+            std.sys.IoError { kind, .. } => .Some(if kind == std.sys.io_of(std.os.ENOSPC, "").kind { .DiskFull } else { .CannotWrite }),
+        }
+        if problem.is_none() { done = version }
+        std.sync.Shared.with_mutex(desk) { mut d => d.problem = problem.clone() }
+        problem
+    }
+}
+
+/// One download, from start to end.
+fn download(
+    id: bd.model.DownloadId,
+    desk: std.sync.Shared<std.sync.Mutex<Desk>>,
+    saved: std.sync.Shared<std.sync.Mutex<u64>>,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    limiter: std.sync.Shared<std.sync.Mutex<bd.engine.SpeedLimiter>>,
+) needs { Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let found = std.sync.Shared.with_mutex(desk) { mut desk =>
+        let d: Option<bd.model.Download> = try { desk.queue.get(id)?.to_owned() }
+        match (d, desk.folder_of(id)) {
+            (.Some(d), .Some(folder)) => Option.Some((d, folder, desk.settings.values())),
+            _ => Option.None,
+        }
+    }
+    let .Some((d, folder, values)) = found else {
+        // The list is damaged: the download is in no package, so it has no folder.
+        return ended(id, desk, .None, .Some(.Fail { reason: .CannotWrite }))
+    }
+    // The user may have paused it again before its task began.
+    if d.state != (bd.model.State { phase: .Running, disabled: false }) { return ended(id, desk, .Some(d), .None) }
+    let target = bd.engine.Fetch.Target {
+        folder,
+        if_taken: match values.name_taken {
+            .Number => .Number,
+            .Replace => .Replace,
+            .Skip => .Skip,
+        },
+    }
+    let before = finished_before(d, target, || !must_stop(desk, id))
+    if before is .Some(event) {
+        d.progress.add(0, d.link.size ?? 0)
+        return ended(id, desk, .Some(d), .Some(event))
+    }
+    let known = d.clone()
+    let stopped = false
+    let problem: Option<Problem> = .None
+    let fetch = bd.engine.Fetch.new(d, .{ connections: values.connections_per_file, retries: values.retries })
+    fetch.run(gate, limiter, target) { f =>
+        if stopped { return false }
+        let now = f.download()
+        if differs(known, now) {
+            let at_once = needs_save_first(known, now)
+            known = now.to_owned()
+            std.sync.Shared.with_mutex(desk) { mut desk => desk.take_in(id, now) }
+            Runner.changed()
+            if at_once { problem = save(desk, saved) }
+        }
+        stopped = problem.is_some() || std.sync.Shared.with_mutex(desk) { mut desk =>
+            if desk.runs.lookup(id.n) is .Some(run) {
+                desk.runs.insert(id.n, Run { forget: run.forget, shown: f.shown(), waiting: f.waiting() })
+            }
+            desk.must_stop(id)
+        }
+        !stopped
+    }
+    let d = bd.engine.Fetch.into_download(move fetch)
+    let event: Option<bd.model.Event> = match d.state.phase {
+        .Finished { checked } => .Some(.Finish { checked }),
+        .Failed { reason } => .Some(.Fail { reason }),
+        .Paused { reason } => .Some(.Pause { reason }),
+        // It stopped because it was told to, or because something cancelled its transfer. In the second case
+        // it must not start again and again.
+        .Running | .Waiting | .WaitingFor { .. } => match problem {
+            .Some(.DiskFull) => .Some(.Pause { reason: .DiskFull }),
+            .Some(_) => .Some(.Fail { reason: .CannotWrite }),
+            .None => if stopped || std.tasks.scope_cancelled() { .None } else { .Some(.Fail { reason: .Connection }) },
+        },
+    }
+    ended(id, desk, .Some(d), event)
+}
+
+fn must_stop(desk: std.sync.Shared<std.sync.Mutex<Desk>>, id: bd.model.DownloadId) -> bool {
+    std.tasks.scope_cancelled() || std.sync.Shared.with_mutex(desk) { mut desk => desk.must_stop(id) }
+}
+
+/// Whether there is something new to save.
+fn differs(known: bd.model.Download, now: bd.model.Download) -> bool {
+    needs_save_first(known, now) || known.progress.total() != now.progress.total() || known.resumable != now.resumable
+}
+
+/// Whether the list has to be on disk before the transfer goes on. Progress that only grew can wait: after
+/// a kill, those bytes are requested again.
+fn needs_save_first(known: bd.model.Download, now: bd.model.Download) -> bool {
+    now.progress.total() < known.progress.total() ||
+        now.file_name != known.file_name ||
+        now.claimed != known.claimed ||
+        now.link.size != known.link.size
+}
+
+/// Records what a transfer learned. If it made a new `.part` file, no other download has that one: if the
+/// list says so, then its own was deleted from outside, and it starts from nothing.
+fn Desk.take_in(mut desk: Desk, id: bd.model.DownloadId, now: bd.model.Download) {
+    let before = (desk.queue.get(id) catch { NotFound {} => return }).file_name.clone()
+    desk.queue.record(id, now) catch { NotFound {} => return }
+    if before == now.file_name { return }
+    let .Some(name) = now.file_name else { return }
+    let folder = desk.folder_of(id)
+    let stale: Vec<bd.model.Download> = []
+    for other in desk.queue.downloads() {
+        if other.id == id || other.state.phase is .Finished { continue }
+        if other.file_name is .Some(taken) {
+            if same_name(taken, name) && desk.folder_of(other.id) == folder { stale.push(other.clone()) }
+        }
+    }
+    for other in mut stale {
+        other.file_name = .None
+        other.progress = bd.model.Progress.new()
+        desk.queue.record(other.id, other) catch { NotFound {} => continue }
+    }
+}
+
+/// The last thing that the task of a download does.
+fn ended(
+    id: bd.model.DownloadId,
+    desk: std.sync.Shared<std.sync.Mutex<Desk>>,
+    move d: Option<bd.model.Download>,
+    event: Option<bd.model.Event>,
+) needs { Runner, std.sys.Fs } {
+    // While it is among the runs, no other task for it starts, so its file can be deleted.
+    let forget = std.sync.Shared.with_mutex(desk) { mut desk =>
+        match (desk.runs.lookup(id.n), desk.folder_of(id)) {
+            (.Some(run), .Some(folder)) if run.forget => Option.Some(folder),
+            _ => Option.None,
+        }
+    }
+    if forget is .Some(folder) {
+        if d is .Some(had) {
+            if !(had.state.phase is .Finished) {
+                if had.file_name is .Some(name) { let _ = remove(bd.store.part_path(folder, name)) }
+            }
+        }
+    }
+    std.sync.Shared.with_mutex(desk) { mut desk =>
+        let _ = desk.runs.remove(id.n)
+        if forget.is_none() {
+            if d is .Some(had) { desk.take_in(id, had) }
+            if event is .Some(what) { let _ = desk.settle(id, what) }
+        }
+        let _ = desk.queue.fill()
+    }
+    Runner.changed()
+}
+
+/// Gives the download the state in which its transfer ended, and says whether it took it. What the user did in
+/// the meantime counts more, except for a file that is complete: then there was nothing left to pause.
+fn Desk.settle(mut desk: Desk, id: bd.model.DownloadId, event: bd.model.Event) -> bool {
+    if event is .Finish { .. } && !desk.is_running(id) {
+        let _ = desk.queue.control([id], .Start)
+        // The queue may have started it again already.
+        let runs: Option<()> = try desk.queue.force(id)
+        if runs.is_none() && !desk.is_running(id) { return false }
+    }
+    let taken: Option<Vec<bd.model.DownloadId>> = try desk.queue.apply(id, event)
+    taken.is_some()
+}
+
+fn Desk.is_running(desk: Desk, id: bd.model.DownloadId) -> bool {
+    let d = desk.queue.get(id) catch { NotFound {} => return false }
+    d.state.phase == .Running
+}
