@@ -1,0 +1,98 @@
+namespace bd.worker
+
+const SAID: Opened = Opened.Plugin { sdk: 65_536, manifest: "{}" }
+
+
+/// One plugin, `installed`, whose file is now this one. What is read is another file if that is so.
+layer Kept(now: std.sync.Shared<std.sync.Mutex<Vec<u8>>>, damaged: bool): PluginFiles {
+    fn find(plugin: str) -> Option<str> {
+        if plugin != "installed" { return .None }
+        .Some(std.sync.Shared.with_mutex(now) { mut file => hash_of(file) })
+    }
+    fn read(hash: str) -> Option<Vec<u8>> {
+        if damaged { return .None }
+        .Some(std.sync.Shared.with_mutex(now) { mut file => file.clone() })
+    }
+}
+
+fn hash_of(file: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(file)) }
+
+/// What runs the plugins that are no files.
+layer BuiltIn: bd.plugin.Steps {
+    fn step(plugin: str, _call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { said("built-in $plugin") }
+}
+
+test "a step of an installed plugin runs its file, and that of another plugin does not" {
+    let now = std.sync.Shared.new_mutex<Vec<u8>>(pretend_file(SAID))
+    defer std.sync.Shared.release_mutex(move now)
+    provide { Actors, Count.Memory, Programs.Pretend, BuiltIn, Kept(now, false) } {
+        provide { Counted } {
+            provide { FilesInWorkers(command()) } {
+                assert ask_plugin("installed", "1") == said("${hash_of(pretend_file(SAID))} 1")
+                assert ask_plugin("installed", "2") == said("${hash_of(pretend_file(SAID))} 2")
+                assert ask_plugin("other", "1") == said("built-in other")
+                assert Count.started() == 1
+
+                let newer = pretend_file(.Plugin { sdk: 65_537, manifest: "{}" })
+                std.sync.Shared.with_mutex(now) { mut file => { file = newer.clone() } }
+                assert ask_plugin("installed", "1") == said("${hash_of(newer)} 1")
+            }
+            assert Count.stopped() == Count.started()
+        }
+    }
+}
+
+test "a file that is gone or changed is not run" {
+    let now = std.sync.Shared.new_mutex<Vec<u8>>(pretend_file(SAID))
+    defer std.sync.Shared.release_mutex(move now)
+    provide { Actors, Programs.Pretend, BuiltIn, Kept(now, true) } {
+        provide { FilesInWorkers(command()) } {
+            assert ask_plugin("installed", "1") == .Err(.NotStarted)
+        }
+    }
+}
+
+test "a file says what it is before it runs" {
+    provide { Actors, Programs.Pretend } {
+        provide { DescribeInWorkers(command()) } {
+            assert Describer.describe(pretend_file(SAID)) == .Ok(SAID)
+            assert Describer.describe(std.bytes.of_str("text")) is .Ok(.Unusable { .. })
+        }
+    }
+}
+
+/// An engine for one file, which then repeats `then`.
+layer Echo: FileEngine {
+    fn open(file: [u8]) -> Opened {
+        if std.text.from_utf8_lossy(file) == "good" { .Plugin { sdk: 1, manifest: "m" } } else { .NeedsSimd }
+    }
+    fn step(call: [u8]) -> Option<Vec<u8>> {
+        let asked: Option<bd.plugin.Call> = try std.json.decode_bytes<bd.plugin.Call>(call)
+        let .Some(c) = asked else { return .None }
+        if c.then == "trap" { return .None }
+        .Some(std.bytes.of_str(std.json.encode(echo(c))))
+    }
+}
+
+fn output_for(file: str, questions: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    provide { std.sys.Stdio.Capture, Echo } {
+        let first = std.json.encode(FileLine { file: std.enc.base64_str(std.bytes.of_str(file), .Standard) })
+        std.sys.Stdio.Capture.feed_text("$first\n$questions")
+        serve_file() ?? ()
+        lines = (std.sys.Stdio.Capture.stdout_text() ?? "").lines()
+    }
+    lines
+}
+
+test "the file's process says what the file is, and then answers until a step fails" {
+    let lines = output_for("good", "${question(1, "x", "a")}${question(2, "x", "trap")}${question(3, "x", "b")}")
+    assert lines.len() == 2
+    assert lines[0] == std.json.encode(Opened.Plugin { sdk: 1, manifest: "m" })
+    let first = std.json.decode<Reply>(lines[1])?
+    assert first.id == 1 && first.step == .Failed { reason: .OutOfDate { missing: "a" } }
+}
+
+test "the process of a file that cannot be used ends" {
+    assert output_for("bad", question(1, "x", "a")) == ["\"NeedsSimd\""]
+}

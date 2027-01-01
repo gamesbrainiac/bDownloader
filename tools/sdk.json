@@ -45,8 +45,8 @@
     },
     {
       "title": "Testing",
-      "intro": "[[play]] runs a plugin in a test against a [[Script]] of requests and answers, without a network, a clock or a user. It returns what happened, as [[Played]].",
-      "items": ["play", "Job", "Secret", "Script", "Cookies", "Cookies.new", "Scripted", "reply", "reply_redirect", "Response", "UserDoes", "Played", "Played.secret", "Outcome", "Download", "Fault", "Sent", "Sent.header", "ScriptError"]
+      "intro": "[[test_play]] runs a plugin in a test against a [[Script]] of requests and answers, without a network, a clock or a user. It returns what happened, as [[Played]]. If the plugin does something else than the script says, the test fails and shows what. [[play]] is the same and gives the [[ScriptError]] instead.",
+      "items": ["test_play", "play", "Job", "Secret", "Script", "Cookies", "Cookies.new", "Scripted", "reply", "reply_redirect", "Response", "UserDoes", "Played", "Played.secret", "Outcome", "Download", "Fault", "Sent", "Sent.header", "ScriptError", "ScriptError.message"]
     },
     {
       "title": "The plugin file",
@@ -55,7 +55,7 @@
     }
   ],
   "internal": [
-    "Cookies.header", "Cookies.is_empty", "Cookies.take", "FileDetails", "FileRefused", "Manifest.declares", "Manifest.trusts",
+    "Cookies.header", "Cookies.is_empty", "Cookies.take", "FileDetails", "FileRefused", "Manifest.declares", "Manifest.takes", "Manifest.trusts",
     "Next", "Run", "SdkVersion.number", "Send", "Steps", "Why", "play_with", "read_file", "same_origin"
   ]
 }

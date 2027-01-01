@@ -1,0 +1,29 @@
+/// Tests with written answers of the site, so they need no network. A request that has no written answer, or
+/// another request than the next one written, fails the test and is shown.
+namespace videos
+
+const LINK: str = "https://videos.test/watch/1"
+
+/// Runs the plugin for `LINK` while the site gives these answers.
+fn run(answers: Vec<bd.plugin.Scripted>) -> bd.plugin.Played needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    let plugin = bd.plugin.Plugin { manifest: MANIFEST, step }
+    let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
+    bd.plugin.test_play(plugin, move job, bd.plugin.Script { replies: answers.clone() })?
+}
+
+test "the file of a video is found" {
+    let page = "<h1>Cat</h1> <a id=\"download\" href=\"https://files.videos.test/cat.mp4\">Download</a>"
+    let played = run([bd.plugin.reply("GET $LINK", 200, page)])?
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://files.videos.test/cat.mp4"
+}
+
+test "a video that does not exist" {
+    let played = run([bd.plugin.reply("GET $LINK", 404, "")])?
+    assert played.outcome == .Failed { reason: .Gone }
+}
+
+test "a page without the link" {
+    let played = run([bd.plugin.reply("GET $LINK", 200, "<h1>Cat</h1>")])?
+    assert played.outcome == .Failed { reason: .OutOfDate { missing: "the download link" } }
+}

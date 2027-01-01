@@ -1,0 +1,44 @@
+namespace acceptance.steps.plugin_sdk
+
+/// The plugin under test: it asks for the page of the link, and does no more.
+fn asks_for_the_link(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Download { url } = call.task else { return .Failed { reason: .Gone } }
+    .Ask { request: bd.plugin.Request { url: url.clone() }, then: "page" }
+}
+
+/// @given a plugin test with written answers of a site
+pub fn test_with_written_answers(mut w: World) fails { haemo.Mismatch } {
+    w.script = bd.plugin.Script { replies: [bd.plugin.reply("GET https://videos.test/watch/1", 200, "the page of video 1")] }
+    haemo.equal("written answers", w.script.replies.len(), 1)?
+    haemo.equal("the one request with an answer", w.script.replies[0].request, "GET https://videos.test/watch/1")?
+    haemo.equal("its answer", w.script.replies[0].response.status, 200)?
+}
+
+/// Runs the plugin test for the link of video 2. A test of an author calls `bd.plugin.test_play`, which ends
+/// the test at a failure. Here the failure of [[bd.plugin.play]], which it is made of, is kept for the Then.
+///
+/// @when the plugin asks for a page that has no written answer
+pub fn asks_for_an_unwritten_page(mut w: World) {
+    let manifest = bd.plugin.Manifest { id: "videos", name: "Videos", links: ["videos.test"], hosts: ["videos.test"] }
+    let plugin = bd.plugin.Plugin { manifest, step: asks_for_the_link }
+    let job = bd.plugin.Job { task: .Download { url: "https://videos.test/watch/2" }, link: 1 }
+    let script = std.mem.replace(mut w.script, bd.plugin.Script {})
+    let result: Result<bd.plugin.Played, bd.plugin.ScriptError> = try bd.plugin.play(plugin, move job, script)
+    w.failure = match result {
+        .Ok(_) => .None,
+        .Err(error) => .Some(error.clone()),
+    }
+}
+
+/// @then the test fails and shows the request that the plugin made
+pub fn fails_and_shows_the_request(mut w: World) fails { haemo.Mismatch } {
+    let .Some(error) = w.failure else {
+        fail haemo.Mismatch { what: "the plugin test", want: "a failure", got: "none" }
+    }
+    let made = "GET https://videos.test/watch/2"
+    let written = "GET https://videos.test/watch/1"
+    haemo.equal("why it failed", error, .Unexpected { got: made.clone(), want: written.clone() })?
+    // The text that `bd.plugin.test_play` shows when it fails a test.
+    haemo.is_true("the shown text has the request that the plugin made", error.message().contains("made:    $made"))?
+    haemo.is_true("and the request that has a written answer", error.message().contains("written: $written"))?
+}

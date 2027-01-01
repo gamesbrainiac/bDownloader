@@ -205,6 +205,11 @@ pub fn Gate.add_plugin(mut g: Gate, plugin: str, hosts: Vec<str>) {
     g.plugins.push(service(plugin, hosts))
 }
 
+/// Takes a plugin away again. Its requests are refused from then on.
+pub fn Gate.remove_plugin(mut g: Gate, plugin: str) {
+    g.plugins = [service(known.id, known.hosts) for known in g.plugins if known.id != plugin]
+}
+
 /// Whether the user added the link by hand.
 fn Gate.check_link(g: Gate, id: u64, url: str) -> bool fails { Refused } {
     for link in g.links {

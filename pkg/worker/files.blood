@@ -1,0 +1,59 @@
+/// Plugin files in worker processes. The app reads a file, checks that it is the one that the user agreed to, and
+/// sends it to the process, which cannot read files itself. It needs another program than built-in plugins do:
+/// one that calls [[serve_file]].
+namespace bd.worker
+
+/// The plugin files that the user installed. The package that keeps them writes the layer.
+pub shareable service PluginFiles {
+    /// The SHA-256 of the file of the plugin with this id, or none if it is not an installed one.
+    fn find(plugin: str) -> Option<str>
+    /// The file with this SHA-256. None if it is gone or has changed.
+    fn read(hash: str) -> Option<Vec<u8>>
+}
+
+/// Runs the steps of installed plugins, as [[InWorkers]] does for built-in ones, and leaves the other plugins to
+/// the `Steps` around it. After an update the next step runs the new file.
+pub layer FilesInWorkers(command: WorkerCommand): bd.plugin.Steps needs { bd.plugin.Steps, PluginFiles, Programs, Pace } {
+    let idle: std.sync.Channel<Worker> = std.sync.Channel.new(IDLE_WORKERS)
+    defer stop_all(move idle)
+
+    fn step(plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+        let .Some(hash) = PluginFiles.find(plugin) else { return bd.plugin.Steps.step(plugin, call) }
+        let worker = take_idle(idle, command, hash)
+        let result = worker.step_in(call) { mut program, deadline =>
+            match PluginFiles.read(hash) {
+                .None => .Err(.NotStarted),
+                .Some(file) => match open_in(mut program, file, deadline) {
+                    .Ok(.Plugin { .. }) => .Ok(()),
+                    .Ok(_) => .Err(.NotStarted),
+                    .Err(fault) => .Err(fault.clone()),
+                },
+            }
+        }
+        keep_idle(idle, move worker)
+        result
+    }
+}
+
+/// Asks a plugin file what it is, before the user agrees to it.
+pub shareable service Describer {
+    fn describe(file: [u8]) -> Result<Opened, bd.plugin.Fault>
+}
+
+/// Opens the file in a process that ends afterwards, with the limits of a step.
+pub layer DescribeInWorkers(command: WorkerCommand): Describer needs { Programs, Pace } {
+    fn describe(file: [u8]) -> Result<Opened, bd.plugin.Fault> {
+        let program = Programs.start(command) catch { std.sys.IoError { .. } => return .Err(.NotStarted) }
+        let opened = open_in(mut program, file, Pace.now() + bd.plugin.STEP_SECONDS * 1_000_000_000)
+        Programs.stop(move program)
+        opened
+    }
+}
+
+fn open_in(mut program: Program, file: [u8], deadline: u64) -> Result<Opened, bd.plugin.Fault> needs { Programs, Pace } {
+    let line = "${std.json.encode(FileLine { file: std.enc.base64_str(file, .Standard) })}\n"
+    match move exchange(mut program, line, deadline) {
+        .Err(fault) => .Err(fault),
+        .Ok(text) => .Ok(std.json.decode_bytes<Opened>(text) catch { std.json.Bad { .. } => return .Err(.BadMessage) }),
+    }
+}

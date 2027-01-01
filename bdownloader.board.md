@@ -1879,9 +1879,10 @@ Log:
 - 2027-01-01T18:32:39Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-201 Write `pkg/wasm` with the engine from pinned source, and run plugin files in…
-status: ready
+status: done
 depends: P8PS-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#2.1
 
@@ -1889,10 +1890,14 @@ Write `pkg/wasm` with the engine from pinned source, and run plugin files in the
 
 verify: those scenarios pass, and a container test runs hostile files
 
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
+
 ### P8PS-202 Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files
-status: ready
+status: done
 depends: P8PS-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#2.2
 
@@ -1900,10 +1905,14 @@ Write `pkg/pluginstore`, which checks, keeps, updates and removes plugin files. 
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
+
 ### P8PS-203 Choose between built-in and installed plugins
-status: ready
+status: done
 depends: P8PS-201, P8PS-202
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#2.3
 
@@ -1911,16 +1920,23 @@ Choose between built-in and installed plugins. Cover "Same host as a built-in pl
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
+
 ### P8PS-301 Write the template and the test kit
-status: ready
+status: done
 depends: P8PS-102
 group: phase-8-plugin-sdk
+updated: 2027-01-01T18:53:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.1
 
 Write the template and the test kit. Cover "Test with written answers"
 
 verify: that scenario passes, and the template builds and passes its test outside this repository
+
+Log:
+- 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-302 Add `bdownloader plugin new` and `plugin check`
 status: ready

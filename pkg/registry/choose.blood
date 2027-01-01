@@ -5,15 +5,6 @@ namespace bd.registry
 /// None means that it is a direct link. The generator refuses a registry in which two plugins could
 /// take the same link.
 pub fn choose(plugins: Vec<bd.plugin.Plugin>, url: str) -> Option<bd.plugin.Manifest> {
-    let parsed: Option<std.url.Url> = try std.url.parse(url)
-    let .Some(link) = parsed else { return .None }
-    if link.scheme != "http" && link.scheme != "https" { return .None }
-    // `example.test.` is the same host as `example.test`.
-    let host = if link.host.ends_with(".") { link.host[0..link.host.len() - 1].clone() } else { link.host.clone() }
-    for plugin in plugins {
-        for declared in plugin.manifest.links {
-            if host == declared || host.ends_with(".$declared") { return .Some(plugin.manifest.clone()) }
-        }
-    }
+    for plugin in plugins { if plugin.manifest.takes(url) { return .Some(plugin.manifest.clone()) } }
     .None
 }

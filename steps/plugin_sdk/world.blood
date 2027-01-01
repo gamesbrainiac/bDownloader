@@ -1,0 +1,14 @@
+namespace acceptance.steps.plugin_sdk
+
+/// The state shared by the steps of the plugin_sdk suite.
+/// @world
+pub struct World {
+    /// The written answers of the plugin test: what the site gets asked, and what it answers.
+    pub script: bd.plugin.Script
+    /// Why the plugin test failed. None if it has not run, or if it passed.
+    pub failure: Option<bd.plugin.ScriptError>
+}
+
+pub fn World.new() -> World {
+    World { script: bd.plugin.Script {}, failure: .None }
+}

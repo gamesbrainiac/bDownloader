@@ -38,6 +38,8 @@ context: |
   - pkg/importer     bd.importer     []              reads JDownloader's files
   - pkg/plugin       bd.plugin       []              plugin interface and registry
   - pkg/worker       bd.worker       []              runs a plugin's steps in another process
+  - pkg/wasm         bd.wasm         FFI             runs a plugin file in WAMR, the only package that touches it
+  - pkg/pluginstore  bd.pluginstore  []              checks, keeps and removes plugin files, and chooses a link's plugin
   - plugins/*        bd.plugins.*    []              one package per service
   - pkg/accounts     bd.accounts     []              accounts, captcha queue
   - pkg/secrets      bd.secrets      [Fs, Random]    Keychain and protected file

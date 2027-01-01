@@ -100,6 +100,34 @@ pub enum ScriptError {
     SecretSeen { call: u64 }
 }
 
+/// What happened, in words for the author of a plugin: for [[ScriptError.Unexpected]], the request that the
+/// plugin made and the one that the script has next. [[test_play]] shows it.
+pub fn ScriptError.message(error: ScriptError) -> str {
+    match error {
+        .Unexpected { got, want } => {
+            let how = if want == "nothing" { "one request more" } else { "another request" }
+            "the plugin made $how than the script has\n  made:    $got\n  written: $want"
+        }
+        .Unused { what } => "the run ended, but this part of the script was not used\n  $what",
+        .NoUserAnswer => "the plugin showed a captcha, and the script has no fitting answer of the user",
+        .SecretSeen { call } => "call $call of the plugin got the value of a secret: have the app keep it with Keep",
+    }
+}
+
+/// [[play]] for a `test` block. If the run does not go as the script says, the test fails and shows why, with
+/// [[ScriptError.message]]. With `play` alone, `blood test` names only the type of the error. A `test` block
+/// has `std.test.Asserts`, so there is nothing to provide.
+pub fn test_play(plugin: Plugin, move job: Job, script: Script) -> Played needs { std.test.Asserts } fails { ScriptError } {
+    let result: Result<Played, ScriptError> = try play(plugin, move job, script)
+    match move result {
+        .Ok(played) => played,
+        .Err(error) => {
+            std.test.fail_msg(error.message())
+            fail error
+        }
+    }
+}
+
 /// Runs the plugin's function here. Each call and step is also written and read as JSON.
 pub fn play(plugin: Plugin, move job: Job, script: Script) -> Played fails { ScriptError } {
     play_with(plugin.manifest, move job, script) { call =>

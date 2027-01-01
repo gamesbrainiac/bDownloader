@@ -103,3 +103,19 @@ test "a script fails when the plugin sees a secret that it did not have the app 
     }
     assert played_error(script, download([])) == .Some(.SecretSeen { call: 2 })
 }
+
+test "a failed test says which request the plugin made and which the script has" {
+    let other = ScriptError.Unexpected { got: "GET https://a.test/2", want: "GET https://a.test/1" }
+    assert other.message() == "the plugin made another request than the script has\n  made:    GET https://a.test/2\n  written: GET https://a.test/1"
+    let more = ScriptError.Unexpected { got: "GET https://a.test/2", want: "nothing" }
+    assert more.message() == "the plugin made one request more than the script has\n  made:    GET https://a.test/2\n  written: nothing"
+    assert ScriptError.Unused { what: "GET https://a.test/3" }.message() == "the run ended, but this part of the script was not used\n  GET https://a.test/3"
+    assert ScriptError.NoUserAnswer.message() == "the plugin showed a captcha, and the script has no fitting answer of the user"
+    assert ScriptError.SecretSeen { call: 2 }.message() == "call 2 of the plugin got the value of a secret: have the app keep it with Keep"
+}
+
+test "a test run that goes as the script says gives what happened" {
+    let script = Script { replies: [reply("GET $LINK", 404, "")] }
+    let played = test_play(sample(), download([]), script)?
+    assert played.outcome == .Failed { reason: .Gone }
+}

@@ -1,0 +1,44 @@
+namespace bd.pluginstore
+
+/// Names that only mean something in a local network.
+const LOCAL: [str; 10] = ["local", "localhost", "localdomain", "internal", "intranet", "lan", "home", "corp", "private", "arpa"]
+
+/// Whether a plugin may have this host in its manifest: a full name, with a port or without one.
+fn allowed(host: str) -> bool {
+    let name = host.clone()
+    let parts = host.split(":")
+    if parts.len() > 2 { return false }
+    if parts.len() == 2 {
+        let port: Option<u64> = try std.num.parse_u64(parts[1])
+        if (port ?? 0) == 0 || (port ?? 0) > 65_535 { return false }
+        name = parts[0].clone()
+    }
+    let labels = name.split(".")
+    if labels.len() < 2 || name.len() > 253 { return false }
+    for label in labels {
+        if !is_label(label) { return false }
+    }
+    let last = labels[labels.len() - 1]
+    // No top-level name is a number, and every way to write an IP address with dots ends in one.
+    if std.text.is_ascii_digit(std.bytes.of_str(last)[0]) { return false }
+    for known in LOCAL { if last == known { return false } }
+    !is_public_suffix(name)
+}
+
+/// A part of a name in DNS: small letters, digits and `-` inside. Other letters must be in their form for DNS.
+fn is_label(label: str) -> bool {
+    if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+    for byte in std.bytes.of_str(label) {
+        let small = byte >= 'a' && byte <= 'z'
+        if !small && !std.text.is_ascii_digit(byte) && byte != '-' { return false }
+    }
+    true
+}
+
+/// Whether anyone can have names under this one, as with `co.uk` and `github.io`.
+fn is_public_suffix(name: str) -> bool {
+    if SUFFIXES.contains("\n!$name\n") { return false }
+    if SUFFIXES.contains("\n$name\n") || SUFFIXES.contains("\n*.$name\n") { return true }
+    let labels = name.split(".")
+    SUFFIXES.contains("\n*.${name[labels[0].len() + 1..name.len()]}\n")
+}

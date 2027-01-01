@@ -1,0 +1,120 @@
+/// The steps of features/installed_plugins/managing.feature.
+namespace acceptance.steps.installed_plugins
+
+/// @given an installed plugin for `{word}`
+pub fn installed_for(mut w: World, host: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, plugin_file([host.clone()], "1.0"))?
+    haemo.equal("who gets a link of $host", handler_of(w.plugins, w.built_in, "https://$host/f/1"), "Videos")?
+}
+
+/// @when the user chooses a newer version that also declares `{word}`
+pub fn chooses_an_update(mut w: World, host: str) {
+    choose(mut w, "the update", plugin_file(["videos.test", host.clone()], "2.0"))
+}
+
+/// @then `{word}` is shown as new, and the old version is used until the user agrees
+pub fn new_host_is_shown(mut w: World, host: str) fails { haemo.Mismatch } {
+    let update = haemo.some("an update", w.plugins.update_from(w.shown()?))?
+    haemo.equal("the version that it replaces", update.from, "1.0")?
+    haemo.equal("the hosts that are shown as new", update.new_hosts, [host.clone()])?
+    // The user has not agreed yet.
+    haemo.equal("the version that is used", w.installed()?.version, "1.0")?
+    haemo.equal("its hosts", w.installed()?.manifest.hosts, ["videos.test"])?
+}
+
+/// @given a built-in plugin for `{word}`
+pub fn built_in_for(mut w: World, host: str) fails { haemo.Mismatch } {
+    // One of the plugins that are built into the app.
+    let built_in = bd.plugins.fakehost.MANIFEST.clone()
+    haemo.equal("whose links it takes", built_in.links, [host.clone()])?
+    w.built_in = [built_in]
+    haemo.equal("who gets a link of $host", handler_of(w.plugins, w.built_in, "https://$host/f/1"), "Fake host")?
+}
+
+/// @when the user adds a plugin that also declares `{word}`
+pub fn adds_for_the_same_host(mut w: World, host: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, plugin_file([host.clone()], "1.0"))?
+}
+
+/// The name of the plugin that gets a link of fakehost.test once the user has chosen the plugin with this id.
+fn handler_after_choosing(w: World, id: str) -> str needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let plugins = w.plugins.clone()
+    let question = haemo.some("a question", plugins.questions(w.built_in).get_cloned(0))?
+    plugins.choose_between(question, id)?
+    haemo.equal("questions after the answer", plugins.questions(w.built_in).len(), 0)?
+    handler_of(plugins, w.built_in, "https://fakehost.test/f/1")
+}
+
+/// @then the user is asked which of the two to use, and only that one handles its links
+pub fn asked_which_to_use(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let questions = w.plugins.questions(w.built_in)
+    haemo.equal("questions", questions.len(), 1)?
+    haemo.equal("the host that it is about", questions[0].host, "fakehost.test")?
+    haemo.equal("one of the two", questions[0].first.name, "Fake host")?
+    haemo.equal("the other", questions[0].second.name, "Videos")?
+    haemo.equal("who gets links if the user chooses the built-in one", handler_after_choosing(w, questions[0].first.id)?, "Fake host")?
+    haemo.equal("who gets links if the user chooses the added one", handler_after_choosing(w, questions[0].second.id)?, "Videos")?
+}
+
+/// @when the user turns it off
+pub fn turns_it_off(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let id = w.installed()?.manifest.id.clone()
+    w.plugins.set_enabled(id, false)?
+}
+
+/// @then links of `{word}` are treated as direct links
+pub fn links_are_direct(mut w: World, host: str) fails { haemo.Mismatch } {
+    haemo.equal("who gets a link of $host", handler_of(w.plugins, w.built_in, "https://$host/f/1"), "direct link")?
+}
+
+const PASSWORD: str = "hunter2"
+
+/// Installs a plugin for videos.test, and adds an account with [[PASSWORD]] that it has accepted.
+///
+/// @given an installed plugin with an account
+pub fn installed_with_account(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer, bd.secrets.Error, bd.accounts.Error } {
+    install(mut w, plugin_file(["videos.test"], "1.0"))?
+    let vault = bd.secrets.open(.File, "$STATE/credentials")?.vault.clone()
+    let typed: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "password", value: std.Redacted.new(PASSWORD.clone()) }]
+    let gate = bd.consent.Gate.new()
+    let pending = bd.accounts.start_adding(w.installed()?.manifest.clone()).agree(mut w.accounts, mut gate, typed)
+    let accepted: bd.plugin.Outcome = .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Premium" } }
+    let _ = w.accounts.finish_add(mut vault, mut gate, move pending, accepted)?
+    w.vault = .Some(vault)
+    haemo.equal("the accounts of the plugin", [account.service.clone() for account in w.accounts.accounts()], [w.installed()?.manifest.id.clone()])?
+    haemo.is_true("its password is saved", has_saved_password(w)?)?
+}
+
+/// Whether the credentials of the first account are saved, with the password.
+fn has_saved_password(w: World) -> bool needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch } {
+    let vault = haemo.some("the credentials", w.vault.clone())?
+    let credentials: Option<std.Redacted<str>> = try vault.get("installed:videos/1")
+    if credentials is .Some(found) { found.expose().contains(PASSWORD) } else { false }
+}
+
+/// @when the user removes the plugin
+pub fn removes_the_plugin(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.pluginstore.NotRemoved } {
+    let vault = haemo.some("the credentials", w.vault.clone())?
+    let gate = bd.consent.Gate.new()
+    let id = w.installed()?.manifest.id.clone()
+    w.plugins.uninstall(id, mut w.accounts, mut vault, mut gate)?
+    w.vault = .Some(vault)
+}
+
+/// @then its file and the credentials of its account are deleted
+pub fn file_and_credentials_deleted(
+    mut w: World,
+) needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("plugin files", [path.clone() for path in saved_files()? if path.ends_with(".wasm")], [])?
+    haemo.equal("installed plugins", w.plugins.list().len(), 0)?
+    haemo.equal("accounts", w.accounts.accounts().len(), 0)?
+    haemo.is_true("the password of its account is not saved", !has_saved_password(w)?)?
+    for path in saved_files()? {
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+        haemo.is_true("$path does not have the password", !text.contains(PASSWORD))?
+    }
+}
