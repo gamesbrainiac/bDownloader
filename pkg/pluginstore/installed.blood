@@ -111,6 +111,10 @@ pub fn Plugins.is_used(plugins: Plugins, id: str) -> bool {
     known.enabled && !plugins.changed.contains(id)
 }
 
+/// Whether the plugin's file was changed or gone when the app started, also if the plugin is turned off. Turning it on
+/// does not help: it is not run until the user adds it again.
+pub fn Plugins.file_has_changed(plugins: Plugins, id: str) -> bool { plugins.changed.contains(id) }
+
 /// The manifests of those that are run.
 pub fn Plugins.used(plugins: Plugins) -> Vec<bd.plugin.Manifest> {
     [known.manifest.clone() for known in plugins.list if plugins.is_used(known.manifest.id)]
@@ -187,6 +191,16 @@ pub enum NotRemoved {
     Storage { error: std.sys.IoError }
     /// The list is from a newer version of the app.
     Newer { newer: bd.store.Newer }
+}
+
+/// The words that the user sees.
+pub fn not_removed_words(error: NotRemoved) -> str {
+    let why = match error {
+        .Account { error: account } => account.words(),
+        .Storage { .. } => "The app's data folder could not be written.",
+        .Newer { newer } => newer.words(),
+    }
+    "The plugin was not removed. $why"
 }
 
 /// Deletes the credentials of the plugin's accounts, and then the plugin and its file. The caller saves `accounts`. If it
