@@ -139,6 +139,11 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.accounts.draw_over(s.shown.accounts, s.accounts, look, mut v)
         }
     }
+    if s.tab == .Privacy {
+        v.scope("privacy-over", |move msg: bd.window.privacy.Msg| -> Msg { .Privacy { msg } }) { mut v =>
+            bd.window.privacy.draw_over(s.privacy, look, mut v)
+        }
+    }
     v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
         bd.window.questions.draw_over(s.shown.questions, s.questions, look, mut v)
     }
@@ -231,6 +236,9 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         .Privacy { msg } => {
             let out = Out<bd.window.privacy.Msg, bd.window.privacy.Request> { cmds: ui.Cmds.new() }
             bd.window.privacy.on(mut s.privacy, move msg, s.shown.privacy, mut out)
+            for request in out.requests {
+                if request is .DeleteAll { s.forget_views() }
+            }
             s.pass_on(mut cmds, move out, { move msg => Msg.Privacy { msg } }, { move request => Request.Privacy { request } })
         },
         .Questions { msg } => {
@@ -244,6 +252,15 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pass_on(mut cmds, move out, { move msg => Msg.Importing { msg } }, { move request => Request.Importing { request } })
         },
     }
+}
+
+/// Empties what the views hold of the user's, such as typed text, for when all app data is deleted.
+fn State.forget_views(mut s: State) {
+    s.downloads = bd.window.downloads.State {}
+    s.grabber = bd.window.grabber.State {}
+    s.accounts = bd.window.accounts.State {}
+    s.settings = bd.window.settings.State {}
+    s.importing = bd.window.importing.State {}
 }
 
 /// Gives what a view's `on` asked for to where it belongs.

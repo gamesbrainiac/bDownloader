@@ -72,7 +72,8 @@ pub fn zero_is_refused_with_the_range(mut w: World) fails { haemo.Mismatch } {
 pub fn user_enters_an_unwritable_folder(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Settings, button")?
     w.window.press("Folders, button")?
-    w.window.fill("Download folder", w.window.engine.for_settings.unwritable[0])?
+    let folder = w.window.engine.for_settings.unwritable[0].clone()
+    w.window.fill("Download folder", folder)?
     w.window.key(.Enter)
 }
 

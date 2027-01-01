@@ -5,6 +5,14 @@ pub struct Shown {
     pub consents: Vec<ConsentRow> = []
     /// Newest first.
     pub contacts: Vec<Contact> = []
+    /// What came of [[Request.DeleteAll]], until the app ends.
+    pub deletion: Option<Deletion> = .None
+}
+
+pub enum Deletion {
+    Done
+    /// Some of it may be gone. `why` is in the error's own words.
+    Failed { why: str }
 }
 
 pub struct ConsentRow {
@@ -28,7 +36,7 @@ pub struct Contact {
     pub times_words: str
 }
 
-pub fn Shown.of(gate: bd.consent.Gate) -> Shown {
+pub fn Shown.of(gate: bd.consent.Gate, deletion: Option<Deletion>) -> Shown {
     let consents: Vec<ConsentRow> = []
     for id in gate.declared() {
         let found: Option<bd.consent.Consent> = try { gate.question(id)? }
@@ -44,7 +52,7 @@ pub fn Shown.of(gate: bd.consent.Gate) -> Shown {
             changed,
         })
     }
-    Shown { consents, contacts: contacts(gate) }
+    Shown { consents, contacts: contacts(gate), deletion: deletion.clone() }
 }
 
 fn contacts(gate: bd.consent.Gate) -> Vec<Contact> {

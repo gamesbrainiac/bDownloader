@@ -123,7 +123,7 @@ Questions SHALL wait for the user without stopping downloads that do not need an
 - **THEN** the app asks first, and says which downloads cannot resume
 
 ### Requirement: Privacy view
-The app SHALL show its consents, and the hosts it has contacted and why.
+The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.
 
 #### Scenario: Activity list
 - **GIVEN** a download from `files.test`
@@ -133,6 +133,23 @@ The app SHALL show its consents, and the hosts it has contacted and why.
 #### Scenario: Consents in one place
 - **WHEN** the user opens the privacy settings
 - **THEN** every consent is listed with its text and a switch
+
+#### Scenario: Deleting all app data asks first
+- **WHEN** the user presses `Delete all app data`
+- **THEN** the app asks whether to delete it, with the focus on `Keep my data`
+- **AND** the question names the settings, the download list, the accounts, the plugins and the log
+- **AND** the question says that downloaded files stay
+
+#### Scenario: User keeps the app data
+- **GIVEN** an app with a download, which asks whether to delete all app data
+- **WHEN** the user presses `Keep my data`
+- **THEN** the question is gone, and the download is still in the list
+
+#### Scenario: User deletes the app data
+- **GIVEN** an app with a download, which asks whether to delete all app data
+- **WHEN** the user presses `Delete the data`
+- **THEN** the download list is empty
+- **AND** the app says that downloaded files are still there
 
 ### Requirement: Keyboard and readability
 Every action SHALL be possible with the keyboard, and state SHALL NOT be shown by colour alone.
