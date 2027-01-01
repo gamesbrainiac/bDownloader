@@ -14,6 +14,15 @@ pub fn SettingChange.words(c: SettingChange) -> str {
     "${c.name}: ${c.from} -> ${c.to}"
 }
 
+/// What came of [[Preview.agree]].
+@derive(Eq)
+pub struct Agreed {
+    /// How many settings were changed.
+    pub settings: u64
+    /// The names of the settings that the user changed after the preview, so the import left them alone.
+    pub left: Vec<str>
+}
+
 /// What [[Preview.agree]] would do to the state that [[preview]] was given, for a view to draw.
 pub struct Preview {
     /// Packages that get new links, in the list and the link grabber.
@@ -23,9 +32,15 @@ pub struct Preview {
     /// Links that are there already, and are not added again.
     pub already_there: u64
     pub settings: Vec<SettingChange>
+    /// Every folder of a package that is outside the user's download folder, each once. A view must show them all, in
+    /// full: by agreeing, the user agrees to them.
+    pub folders: Vec<str>
     /// What is not taken over, and what the user should know.
     pub notes: Vec<Note>
-    priv found: Found
+    /// The packages and links that were counted here. No others are added.
+    priv new: New
+    /// What [[Preview.settings]] says, in the same order.
+    priv wanted: Vec<Setting>
 }
 
 /// The links of a list that are to be added, and what is left of each package.
@@ -54,7 +69,7 @@ fn grabber_takes(url: str) -> bool {
 
 /// Leaves out what cannot be kept and what is there already. Links that the JDownloader list has
 /// twice stay twice, but none is added that bDownloader has.
-fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabber.Grabber) -> New {
+fn new_links(downloaded: Vec<FoundPackage>, grabbed: Vec<FoundPackage>, downloads: Vec<bd.model.Download>, grabber: bd.grabber.Grabber) -> New {
     let there: Set<str> = Set.new()
     for d in downloads {
         let _ = there.insert(kept_url(d.link.url) ?? d.link.url.clone())
@@ -68,7 +83,7 @@ fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabbe
     let ftp_left: u64 = 0
     let logins: u64 = 0
     let listed: Set<str> = Set.new()
-    for package in found.downloads {
+    for package in downloaded {
         let links: Vec<FoundLink> = []
         for link in package.links {
             let .Some(url) = kept_url(link.url) else {
@@ -88,7 +103,7 @@ fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabbe
         }
         if !links.is_empty() { new.downloads.push(with_links(package, move links)) }
     }
-    for package in found.grabbed {
+    for package in grabbed {
         let links: Vec<FoundLink> = []
         for link in package.links {
             let .Some(url) = kept_url(link.url) else {
@@ -262,7 +277,7 @@ fn set(setting: Setting, mut values: bd.model.SettingValues) {
 
 /// Puts the found settings into `settings`, one by one. One that bDownloader does not allow is
 /// noted and left as it was.
-fn take_settings(found: Found, mut settings: bd.model.Settings, mut changes: Vec<SettingChange>, mut notes: Vec<Note>) {
+fn take_settings(found: Found, mut settings: bd.model.Settings, mut changes: Vec<SettingChange>, mut wanted: Vec<Setting>, mut notes: Vec<Note>) {
     for setting in found.settings {
         let values = settings.values()
         let (name, before) = shown(setting, values)
@@ -274,27 +289,84 @@ fn take_settings(found: Found, mut settings: bd.model.Settings, mut changes: Vec
                 continue
             },
         }
-        if before != after { changes.push(SettingChange { name: name.clone(), from: before.clone(), to: after.clone() }) }
+        if before != after {
+            changes.push(SettingChange { name: name.clone(), from: before.clone(), to: after.clone() })
+            wanted.push(setting.clone())
+        }
     }
 }
 
-/// Says what an import would change in this state, and changes nothing.
+/// Makes the changes that were shown, and no others. One whose setting is no longer as it was shown is left alone.
+fn make_changes(shown_changes: Vec<SettingChange>, wanted: Vec<Setting>, mut settings: bd.model.Settings) -> Agreed {
+    let done = Agreed { settings: 0, left: [] }
+    for i in 0..wanted.len() {
+        let change = shown_changes[i]
+        let values = settings.values()
+        let (_, now) = shown(wanted[i], values)
+        if now == change.to { continue }
+        if now != change.from {
+            done.left.push(change.name.clone())
+            continue
+        }
+        set(wanted[i], mut values)
+        settings.change(move values) catch {
+            bd.model.NotAllowed { .. } => {
+                done.left.push(change.name.clone())
+                continue
+            }
+        }
+        done.settings += 1
+    }
+    done
+}
+
+/// The folders of these packages that are not in `download_folder`.
+fn folders_outside(new: New, download_folder: str) -> Vec<str> {
+    let outside: Vec<str> = []
+    add_outside(new.downloads, download_folder, mut outside)
+    add_outside(new.grabbed, download_folder, mut outside)
+    outside
+}
+
+fn add_outside(packages: Vec<FoundPackage>, download_folder: str, mut outside: Vec<str>) {
+    for package in packages {
+        let .Some(folder) = package.folder else { continue }
+        if !is_within(folder, download_folder) && !outside.contains(folder) { outside.push(folder.clone()) }
+    }
+}
+
+/// Whether a folder is the other or lies in it, as far as the paths show that.
+fn is_within(folder: str, outer: str) -> bool {
+    let (inner, of) = (parts_of(folder), parts_of(outer))
+    if inner.len() < of.len() { return false }
+    for i in 0..of.len() { if inner[i] != of[i] { return false } }
+    true
+}
+
+fn parts_of(path: str) -> Vec<str> {
+    [part.clone() for part in path.replace("\\", "/").split("/") if !part.is_empty() && part != "."]
+}
+
+/// Says what an import would change in this state, and changes nothing. `usual_folder` is where downloads go when no
+/// download folder is set.
 pub fn preview(
     move found: Found,
     downloads: Vec<bd.model.Download>,
     settings: bd.model.Settings,
     grabber: bd.grabber.Grabber,
+    usual_folder: str,
 ) -> Preview {
-    let new = new_links(found, downloads, grabber)
+    let new = new_links(found.downloads, found.grabbed, downloads, grabber)
     let notes = found.notes.clone()
     for note in new.notes {
         notes.push(note.clone())
     }
     let changes: Vec<SettingChange> = []
+    let wanted: Vec<Setting> = []
     let refused: Vec<Note> = []
     // The values are tried on a copy, to find what would be refused.
     let after = bd.model.Settings.restore(settings.values())
-    take_settings(found, mut after.settings, mut changes, mut refused)
+    take_settings(found, mut after.settings, mut changes, mut wanted, mut refused)
     link_notes(found, new, after.settings.values().start_automatically, mut notes)
     for note in refused {
         notes.push(note.clone())
@@ -311,16 +383,18 @@ pub fn preview(
         links,
         already_there: new.already_there,
         settings: changes,
+        folders: folders_outside(new, settings.values().download_folder ?? usual_folder.clone()),
         notes,
-        found,
+        new,
+        wanted,
     }
 }
 
 /// The user does not want the import. Nothing was changed, and nothing will be.
 pub fn Preview.cancel(move _p: Preview) {}
 
-/// The user agrees. The state is what bDownloader has now: links that it got since the preview are
-/// not added again. The caller saves the state afterwards. `usual_folder` is where downloads go when
+/// The user agrees to what the preview shows, and nothing else is done. The state is what bDownloader has now: links that
+/// it got since the preview are not added again, and settings that the user changed since stay. The caller saves the state afterwards. `usual_folder` is where downloads go when
 /// no download folder is set.
 ///
 /// Nothing that is imported starts by itself: an unfinished download is stopped until the user
@@ -336,11 +410,9 @@ pub fn Preview.agree(
     mut settings: bd.model.Settings,
     mut grabber: bd.grabber.Grabber,
     usual_folder: str,
-) {
-    let new = new_links(p.found, downloads, grabber)
-    let changes: Vec<SettingChange> = []
-    let notes: Vec<Note> = []
-    take_settings(p.found, mut settings, mut changes, mut notes)
+) -> Agreed {
+    let new = new_links(p.new.downloads, p.new.grabbed, downloads, grabber)
+    let done = make_changes(p.settings, p.wanted, mut settings)
     let folder = settings.values().download_folder ?? usual_folder.clone()
     let listed = new.downloads.clone()
     let waiting = new.grabbed.clone()
@@ -352,6 +424,7 @@ pub fn Preview.agree(
     }
     add_downloads(listed, folder, mut packages, mut downloads)
     add_grabbed(waiting, downloads, mut grabber)
+    done
 }
 
 fn add_downloads(

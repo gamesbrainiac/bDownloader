@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# What a user does with the app while scripts/privacy-test --app records the network. The user agrees to nothing. The
+# container has no route out, and every name leads to the recorder.
+#
+#   session first-start   opens the app and leaves it alone
+#   session old-check     the same, a day and more after the last check for a newer version
+#   session whole         adds one link, http://added.test:8080/file.bin, and uses every view. Other addresses are only
+#                         copied, previewed or in a plugin: nobody may ask for them
+#
+# It prints "session: done", and then waits until it is stopped.
+set -eu
+. /app/hands.sh
+data=$HOME/.local/share/bdownloader
+trap 'kill "$app" 2>/dev/null; wait; exit 0' TERM
+# A step that did not work must not pass for an app that sends nothing.
+must() { "$@" || { echo "session: did not work: $*" >&2; /app/bdownloader list >&2; exit 1; }; }
+
+screen
+case $1 in
+    first-start) open ;;
+    old-check)
+        mkdir -p -m 700 "$data"
+        printf '{"version":1,"app":"0.1.0","data":{"at_ms":1000,"named":null}}' >"$data/updates.json"
+        open
+        ;;
+    whole)
+        open
+        click 129 546 # Do not allow web pages
+        printf 'http://copied.test/file.bin' | xclip -selection clipboard
+        sleep 2
+        paste_link http://added.test:8080/file.bin
+        sleep 2
+        click 140 67 # Start all
+        sleep 3
+        must sh -c '/app/bdownloader list | grep -q added.test'
+        for tab in 55 160 259 340 414 492 569; do click "$tab" 22; done
+        click 340 22 # Plugins
+        click 64 67  # Add a plugin
+        xdotool type /app/sample.wasm
+        click 606 381 # Read file
+        sleep 4
+        click 580 426 # Agree and add
+        sleep 3
+        must grep -q Sample "$data/plugins.json"
+        click 611 330 # Done
+        click 569 22  # Import
+        click 450 178
+        xdotool type /app/jd
+        click 199 242 # Read folder
+        sleep 3
+        click 838 538 # Import now: what it takes over does not start by itself
+        sleep 2
+        must sh -c '/app/bdownloader list | grep -q dunes.mkv'
+        kill "$app" # and once more, with all that is saved
+        wait "$app"
+        open
+        ;;
+    *) echo "session: no such session: $1" >&2; exit 2 ;;
+esac
+sleep 5
+must kill -0 "$app"
+echo "session: done"
+while :; do sleep 1; done

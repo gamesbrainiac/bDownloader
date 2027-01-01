@@ -293,6 +293,27 @@ test "a package that asks for another folder is not started before the user has 
     }
 }
 
+test "only the import that the user saw is agreed to" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            std.sys.Fs.make_dir_all("/jd/cfg")?
+            std.sys.Fs.write("/jd/cfg/org.jdownloader.settings.GeneralSettings.json", std.bytes.of_str("{\"maxsimultanedownloads\":5}"))?
+            for _ in 0..2 { c.take(.ReadJDownloader { folder: "/jd", found: .Some(bd.importer.read_folder("/jd")?), wrong: "" }) }
+            c.serve(.Importing { request: .Agree { reads: 1 } })
+            assert c.settings.values().downloads_at_once == 3 && c.import_stage is .Preview { .. }
+            c.serve(.Importing { request: .Agree { reads: 2 } })
+            assert c.settings.values().downloads_at_once == 5 && c.import_stage is .Imported { .. }
+        }
+    }
+}
+
 test "only folders that the app uses are opened" {
     provide { Device } {
         let start = load(places(), system())?

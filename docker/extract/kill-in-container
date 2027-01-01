@@ -16,6 +16,7 @@ for i in 1 2 3; do head -c 8000000 /dev/urandom > "large$i"; done
 7z a -bd -mx=1 -v5m /work/parts/a.7z . >/dev/null
 names=$(cd /work/parts && ls)
 wanted=$(find . -type f | wc -l)
+find . -type f -exec sha256sum {} + | sort > /work/sums
 
 ms() { echo $(($(date +%s%N) / 1000000)); }
 fresh() {
@@ -28,9 +29,9 @@ fresh() {
 }
 # Every file of the archive that is in the folder is whole. Prints how many there are.
 whole() {
-    (cd /work/app/dl && find . -type f ! -name 'a.7z.*' ! -name mine) | while read -r file; do
-        cmp -s "/work/app/dl/$file" "/work/src/$file" && echo x || echo "$file" >> /work/differ
-    done | wc -l
+    (cd /work/app/dl && find . -type f ! -name 'a.7z.*' ! -name mine -exec sha256sum {} + | sort) > /work/got
+    comm -23 /work/got /work/sums >> /work/differ
+    comm -12 /work/got /work/sums | wc -l
 }
 : > /work/differ
 

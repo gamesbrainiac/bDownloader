@@ -25,13 +25,22 @@ pub shareable service SevenZip {
     fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError }
 }
 
+/// On the `PATH`.
 const PROGRAMS: [str; 2] = ["7zz", "7z"]
 /// On Windows, 7-Zip's installer does not put it on the `PATH`. Only administrators can write to these places.
 const ON_WINDOWS: [str; 2] = ["C:\\Program Files\\7-Zip\\7z.exe", "C:\\Program Files (x86)\\7-Zip\\7z.exe"]
+/// Where Homebrew puts it. An app that is started from the Dock has only the system's `PATH`, without these.
+const ON_MACOS: [str; 4] = ["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz", "/usr/local/bin/7z"]
 /// How often the sink is asked while 7-Zip writes nothing.
 const POLL_NS: u64 = 200_000_000
 
-fn programs() -> [str; 2] { if std.os.target() is .Windows { ON_WINDOWS.clone() } else { PROGRAMS.clone() } }
+/// What to try, in this order.
+fn programs_on(os: std.os.Os) -> Vec<str> {
+    if os is .Windows { return ON_WINDOWS.to_vec() }
+    let all = PROGRAMS.to_vec()
+    if os is .MacOs { for program in ON_MACOS { all.push(program.clone()) } }
+    all
+}
 
 /// A computer without 7-Zip.
 pub layer SevenZip.Absent: SevenZip {
@@ -44,10 +53,10 @@ pub layer SevenZip.Absent: SevenZip {
     }
 }
 
-/// The 7-Zip on this computer's `PATH`, and on Windows the one that its installer put there.
+/// The 7-Zip on this computer's `PATH`, or where it is usually put, see [[programs_on]].
 pub layer SevenZip.Installed: SevenZip needs { std.sys.Process, std.sys.Clock } {
     fn installed() -> bool {
-        for program in programs() {
+        for program in programs_on(std.os.target()) {
             let found = try {
                 let _ = std.sys.Process.run_status(std.sys.command(program))?
                 true
@@ -62,7 +71,7 @@ pub layer SevenZip.Installed: SevenZip needs { std.sys.Process, std.sys.Clock } 
     }
 
     fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError } {
-        for program in programs() {
+        for program in programs_on(std.os.target()) {
             let cmd = std.sys.command(program)
             cmd.args = args.clone()
             // Nothing else of this process's environment reaches it; names come out as UTF-8.

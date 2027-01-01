@@ -160,3 +160,11 @@ test "the next start removes only staging folders that are surely ours" {
         assert std.sys.Fs.exists("/p/.bdownloader-unpack-theirs/new")?
     }
 }
+
+test "7-Zip is looked for on the PATH, and where each system's installer puts it" {
+    assert programs_on(.Linux) == ["7zz", "7z"]
+    // From the Dock, an app does not have Homebrew's folders on its PATH.
+    assert programs_on(.MacOs) ==
+        ["7zz", "7z", "/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz", "/usr/local/bin/7z"]
+    assert programs_on(.Windows) == ["C:\\Program Files\\7-Zip\\7z.exe", "C:\\Program Files (x86)\\7-Zip\\7z.exe"]
+}

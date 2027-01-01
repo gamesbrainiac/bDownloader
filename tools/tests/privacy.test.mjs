@@ -1,7 +1,6 @@
 // "Nothing is collected by default". There is no Docker here, so these check how the harness reads
 // the recorder's logs and which commands it builds, with a fake Docker. The real container run is
-// scripts/privacy-test. bDownloader does not exist yet: these three scenarios become real for the
-// app in phase 6. Until then they only show that the harness would catch it.
+// scripts/privacy-test, which also tries the real app with --app.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HarnessError, runProgram } from '../privacy/harness.mjs';
@@ -95,4 +94,31 @@ test('[privacy] Crash', async () => {
 
   await assert.rejects(run(fakeDocker({ exits: [134], crashFile: false }), crash), /no local file/);
   await assert.rejects(run(fakeDocker({ exits: ['0'] }), crash), /did not crash/);
+});
+
+test('a session may ask for the links that the user added, and for nothing else', async () => {
+  const links = [{ name: 'added.test', port: 8080 }];
+  const link = [{ proto: 'dns', name: 'added.test', type: 1 }, { proto: 'tcp', dst: RECORDER, port: 8080 }];
+  assert.deepEqual(await run(fakeDocker({ sends: () => link }), { links }), []);
+  const more = [
+    { proto: 'dns', name: 'other.test', type: 1 },
+    { proto: 'tcp', dst: RECORDER, port: 443 },
+    { proto: 'tcp', dst: '1.1.1.1', port: 8080 },
+  ];
+  assert.deepEqual(await run(fakeDocker({ sends: () => [...link, ...more] }), { links }), [
+    'DNS query other.test', `TCP to ${RECORDER} port 443`, 'TCP to 1.1.1.1 port 8080',
+  ]);
+  // A session that never got as far as the link proves nothing.
+  await assert.rejects(run(fakeDocker(), { links }), /never asked for the link/);
+  await assert.rejects(run(fakeDocker({ sends: () => link.slice(0, 1) }), { links }), /never asked for the link/);
+});
+
+test('a program of another image gets its files, and is stopped when it says that it is done', async () => {
+  const fake = fakeDocker();
+  const docker = async (args) =>
+    args[0] === 'logs' && args.at(-1) === 't-program' ? { status: 0, stdout: 'session: done\n', stderr: '' } : fake.docker(args);
+  const options = { image: 'app-image', mounts: ['/a:/app:ro'], done: 'session: done', seconds: 1 };
+  assert.deepEqual(await run({ docker }, options), []);
+  assert.match(fake.calls.find((a) => a[0] === 'create').join(' '), /-v \/a:\/app:ro app-image app --flag$/);
+  await assert.rejects(run(fakeDocker(), { ...options, done: 'never', seconds: 0.3 }), /timed out waiting for the program to print/);
 });
