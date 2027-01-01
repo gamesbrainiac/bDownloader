@@ -1,0 +1,19 @@
+Package {
+    name: "videos"
+    // A plugin has no access to files, the network or anything else of the computer.
+    caps: []
+    // What the app calls in the built file. See the end of lib.blood.
+    ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }
+    deps: [
+        Dep {
+            name: "bd.plugin"
+            source: .Git {
+                url: "https://github.com/gamesbrainiac/bdownloader"
+                // The commit of the SDK: 40 hexadecimal characters. `bdownloader plugin new` fills it in.
+                rev: "SDK_COMMIT"
+                path: "pkg/plugin"
+            }
+            caps: []
+        }
+    ]
+}
