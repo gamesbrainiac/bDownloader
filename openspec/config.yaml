@@ -12,7 +12,8 @@ context: |
   - Native desktop app using Blood's `ui` package.
   - Platforms: macOS arm64, Linux x86-64 and Linux arm64. No Windows build.
   - Networking is pure Blood over TLS 1.3. libcurl is used ONLY for servers that do not support
-    TLS 1.3, and for connections through a proxy.
+    TLS 1.3 or that refuse its handshake before showing a certificate, and for connections through
+    a proxy.
   - Site plugins are compiled Blood packages.
   - First services: a fake host for tests, Real-Debrid, TorBox and Premiumize.
   - bDownloader collects no user information unless the user explicitly agrees to it.

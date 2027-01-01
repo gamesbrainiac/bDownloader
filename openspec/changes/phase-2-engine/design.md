@@ -17,10 +17,17 @@ Routing:
 | Case | Backend |
 |---|---|
 | A proxy applies to the host | Curl |
-| The native handshake fails because the server has no TLS 1.3 | Curl, and for that host until the app closes |
+| The native handshake fails with one of the three errors below | Curl, and for that host until the app closes |
 | Everything else | Native |
 
-Any other TLS error, such as a bad certificate, is final. It must never lead to a second try with curl, because that could turn a refused connection into an accepted one. Spike phase-1 2.1 found the exact error to test for. Curl has certificate checks on and a minimum of TLS 1.2. An attacker on the network can force the fallback, but still needs a valid certificate.
+Any other TLS error, such as a bad certificate, is final. It must never lead to a second try with curl, because that could turn a refused connection into an accepted one. 
+The errors that lead to curl are `RequestError.Tls` with kind `Handshake` and exactly one of these details (see `docs/findings/tls.md`):
+- `Alert { code: 70, at: ServerHello }` and `Protocol { rule: VersionDowngrade, at: ServerHello }`: the server has no TLS 1.3.
+- `Alert { code: 40, at: ServerHello }`: a general refusal. Some TLS 1.2 servers send it, and sometimes a TLS 1.3 server does. The owner chose to try curl here too. It comes before any certificate, so it cannot hide a refused one.
+
+Downloads set `total_ms: 0`, because Blood's default ends every request after 60 seconds.
+
+Curl has certificate checks on and a minimum of TLS 1.2. An attacker on the network can force the fallback, but still needs a valid certificate.
 
 The list of hosts that needed curl is kept in memory only, because it shows which sites the user visits.
 

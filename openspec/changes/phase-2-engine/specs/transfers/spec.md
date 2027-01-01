@@ -106,7 +106,7 @@ Temporary failures SHALL be retried with growing waits, and permanent failures S
 - **THEN** the download fails after 5 retries and shows the last error
 
 ### Requirement: Backend choice
-Transfers SHALL use pure Blood, except through a proxy or for a server without TLS 1.3, where they SHALL use libcurl.
+Transfers SHALL use pure Blood. They SHALL use libcurl only through a proxy, or if the server has no TLS 1.3 or refuses the TLS 1.3 handshake before it shows a certificate.
 
 #### Scenario: Modern server
 - **GIVEN** a server with TLS 1.3
@@ -115,6 +115,11 @@ Transfers SHALL use pure Blood, except through a proxy or for a server without T
 
 #### Scenario: Server with TLS 1.2 only
 - **GIVEN** a server with TLS 1.2 only
+- **WHEN** a file is downloaded
+- **THEN** libcurl is used, and the file is identical to the server's
+
+#### Scenario: Server refuses without a clear reason
+- **GIVEN** a server with TLS 1.2 only that answers with a general handshake failure
 - **WHEN** a file is downloaded
 - **THEN** libcurl is used, and the file is identical to the server's
 
