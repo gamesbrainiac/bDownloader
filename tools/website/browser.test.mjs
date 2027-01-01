@@ -272,7 +272,7 @@ test('a missing page is styled at any depth and leads home', async (t) => {
   assert.equal(page.url(), home);
 });
 
-for (const name of ['tutorial', 'guide']) {
+for (const name of ['tutorial', 'guide', 'reference']) {
   test(`the plugin ${name} fits any screen, loads nothing from others, and needs no JavaScript`, async (t) => {
     for (const width of [320, 360, 768, 1440]) {
       const options = { viewport: { width, height: 800 }, javaScriptEnabled: false };

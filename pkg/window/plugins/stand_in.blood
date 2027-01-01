@@ -58,6 +58,11 @@ fn made_up(path: str) -> Option<Vec<u8>> {
     match path {
         "/home/you/videos.wasm" => .Some(videos("1.0", ["videos.test"])),
         "/home/you/videos-2.wasm" => .Some(videos("2.0", ["videos.test", "cdn-videos.test"])),
+        "/home/you/videos-3.wasm" => .Some(plugin_file(
+            bd.plugin.Manifest { id: "videos", name: "Videos", links: ["videos.test"], hosts: ["videos.test", "cdn-videos.test"] },
+            "3.0",
+            "Mallory",
+        )),
         "/home/you/mirror.wasm" => .Some(plugin_file(
             bd.plugin.Manifest { id: "mirror", name: "Mirror", links: ["fakehost.test"], hosts: ["fakehost.test"] },
             "0.3",
@@ -181,7 +186,7 @@ fn agree(mut engine: bd.window.StandIn, number: u64) {
     if attempt.number == number && engine.now_ms >= attempt.ready_ms {
         if engine.for_plugins.chosen.take() is .Some(chosen) {
             let id = chosen.details.manifest.id.clone()
-            let updated = engine.for_plugins.plugins.installed(id).is_some()
+            let how = How.of(engine.for_plugins.plugins, chosen)
             provide { std.sys.MemFs } {
                 try {
                     lay_out(engine.for_plugins.read_only)?
@@ -194,7 +199,8 @@ fn agree(mut engine: bd.window.StandIn, number: u64) {
                 }
             }
             if failed.is_empty() {
-                result = .Some(.Added { id, updated })
+                if how == .Replaced { engine.for_accounts.accounts = [a.clone() for a in engine.for_accounts.accounts if a.service != id] }
+                result = .Some(.Added { id, how })
                 admit(mut engine)
             } else {
                 engine.for_plugins.chosen = .Some(move chosen)
@@ -280,5 +286,6 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
     serve(mut engine, .Enable { id: "installed:notes", enabled: false })
     if picture == "plugins" { restart_without_file(mut engine, "installed:archive") }
     if picture == "plugins-update" { engine.for_plugins.suggested = "/home/you/videos-2.wasm" }
+    if picture == "plugins-replaced" { engine.for_plugins.suggested = "/home/you/videos-3.wasm" }
     if picture == "plugins-refused" { engine.for_plugins.suggested = "/home/you/simd.wasm" }
 }

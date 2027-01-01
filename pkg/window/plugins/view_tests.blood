@@ -98,6 +98,24 @@ test "an update shows both versions and the new host in words, and changes nothi
     assert ids(w).len() == 1
 }
 
+test "a file by another author is a replacement: it says so, shows no host as known, and takes no accounts over" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    w.engine.for_accounts.accounts = [bd.accounts.Account { id: "installed:videos/1", service: "installed:videos", enabled: true, premium: false, kind: "Free" }]
+    read(mut w, "/home/you/videos-3.wasm")?
+    assert w.says("Replace this plugin?")
+    assert w.says("This replaces \"Videos\" by \"Ann Author\" with a file by \"Mallory\".")
+    assert w.says("nothing checked who wrote it")
+    assert w.says("the accounts of the old one and their credentials are deleted")
+    assert !w.says("is installed. This file has version") && !w.says("new host, text")
+    assert w.says("these 2 hosts")
+    assert w.engine.for_plugins.plugins.list()[0].author == "Ann Author" && w.engine.for_accounts.accounts.len() == 1
+    w.press("Agree and replace, button")?
+    assert w.says("Plugin replaced")
+    assert w.engine.for_plugins.plugins.list()[0].author == "Mallory" && ids(w).len() == 1
+    assert w.engine.for_accounts.accounts.is_empty()
+}
+
 test "a refusal says why in the words of the store, and the path stays typed" {
     let w = opened()?
     read(mut w, "/home/you/greedy.wasm")?
@@ -323,9 +341,18 @@ test "many hosts can be reached with Tab and the arrow keys" {
     assert w.says("server-59.test, text")
 }
 
-test "the buttons stay in the window with the longest details of an update that was not saved" {
+test "the buttons stay in the window with the longest details of a file that was not saved" {
+    // An update, and a file that replaces a plugin by another author. Each letter is as wide as they get.
+    longest("W", "Agree and update, button")?
+    longest("M", "Agree and replace, button")?
+}
+
+/// Installs a plugin whose author is this letter a hundred times, and then reads one by `WW…`.
+fn longest(installed_by: str, button: str) fails { bd.window.NotShown } {
     let w = opened()?
-    add(mut w, VIDEOS)?
+    let first = bd.plugin.Manifest { id: "videos", name: installed_by.repeat(100), links: ["videos.test"], hosts: ["videos.test"] }
+    w.engine.for_plugins.files.insert("/first.wasm", plugin_file(first, "1.0", installed_by.repeat(100)))
+    add(mut w, "/first.wasm")?
     let hosts: Vec<str> = ["videos.test"]
     for i in 0..20 { hosts.push("server-$i.test") }
     // The longest name, version and author that the store takes.
@@ -334,9 +361,9 @@ test "the buttons stay in the window with the longest details of an update that 
     w.engine.for_plugins.files.insert("/long.wasm", plugin_file(manifest, long, long))
     w.engine.for_plugins.read_only = true
     read(mut w, "/long.wasm")?
-    w.press("Agree and update, button")?
+    w.press(button)?
     assert w.says("The change was not saved")
-    inside(w, "Agree and update, button")
+    inside(w, button)
     inside(w, "Cancel, button")
 }
 

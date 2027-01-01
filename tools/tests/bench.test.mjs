@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ENTRIES, LOADS, NETWORKS, SAME, load } from '../../bench/cases.mjs';
 import { compare, median, quantile, report } from '../../bench/report.mjs';
+import { expected } from '../../bench/server.mjs';
 
 test('bench: every load has files with names of their own, and both apps get the same settings', () => {
   for (const network of Object.keys(NETWORKS)) {
@@ -17,7 +18,7 @@ test('bench: every load has files with names of their own, and both apps get the
   assert.deepEqual(load('large', 'fast', false).map((f) => f.size), [5_000_000_000]);
   assert.equal(load('small', 'slow', false).length, 1000);
   const same = ENTRIES.filter((e) => e.settings);
-  assert.deepEqual(same.map((e) => [e.app, e.settings]), [['bdownloader', SAME], ['jdownloader', SAME]]);
+  assert.deepEqual(same.map((e) => [e.app, e.settings, e.headful]), [['bdownloader', SAME, true], ['jdownloader', SAME, true], ['jdownloader', SAME, false]]);
 });
 
 test('bench: medians and the middle half', () => {
@@ -47,4 +48,23 @@ test('bench: the report says that a stand-in or a quick run means nothing, and n
   assert.match(real, /JDownloader, same connections/);
   assert.match(real, /Fewer than 10 rounds/);
   assert.doesNotMatch(real, /stand-in/);
+});
+
+test('bench: where packets are lost, few connections are expected to get only a part of the network, and many all of it', () => {
+  assert.equal(expected(NETWORKS.slow, 8), 100);
+  // 1448 bytes * sqrt(3/2) / (20 ms * sqrt(1%)) is 7.09 Mbit/s for each.
+  assert.equal(expected(NETWORKS.lossy, 1).toFixed(2), '7.09');
+  assert.equal(expected(NETWORKS.lossy, 8).toFixed(1), '56.7');
+  assert.equal(expected(NETWORKS.lossy, 32), 100);
+});
+
+test('bench: the report says who had start pressed, what cannot be compared, and what a failed program said', () => {
+  const machine = { kind: 'machine', limits: {}, processors: 4 };
+  const killed = { kind: 'killed', network: 'slow', twice: 1e6, goes_on_s: 30.5, until_done_s: 2 };
+  const shown = report([machine, { ...killed, entry: 'bdownloader', pressed: false }, { ...killed, entry: 'jdownloader', pressed: true },
+    { kind: 'problem', network: 'slow', entry: 'jdownloader', why: 'not all files are there', found: { controller: 'IDLE' } }]);
+  assert.match(shown, /\| bDownloader \| 1 \| [^|]+\| 0 of 1 \|/);
+  assert.match(shown, /\| JDownloader, same connections \| 1 \| [^|]+\| 1 of 1 \|/);
+  assert.match(shown, /## What is not the same/);
+  assert.match(shown, /- slow, jdownloader: not all files are there\n\n {6}\{"controller":"IDLE"\}/);
 });

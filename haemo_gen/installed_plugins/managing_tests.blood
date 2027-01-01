@@ -27,55 +27,26 @@ test "Managing plugins > Update with another host" {
     }
 }
 
-// acceptance.steps.installed_plugins.adds_for_the_same_host needs std.sys.Fs.
+// acceptance.steps.installed_plugins.installed_by needs std.sys.Fs.
 priv fn case_9() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.installed_plugins.World.new()
-    // 10: Given a built-in plugin for `fakehost.test`
-    try { acceptance.steps.installed_plugins.built_in_for(mut w, "fakehost.test")? } catch {
-        e => fail haemo.step_failure("features/installed_plugins/managing.feature:10", 0, "$e")
+    // 10: Given an installed plugin for `videos.test` by `Ann`
+    try { acceptance.steps.installed_plugins.installed_by(mut w, "videos.test", "Ann")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:10", 0, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 11: When the user adds a plugin that also declares `fakehost.test`
-    try { acceptance.steps.installed_plugins.adds_for_the_same_host(mut w, "fakehost.test")? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:11", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:11", 1, "failed with std.sys.IoError or bd.store.Newer")
-    }
-    // 12: Then the user is asked which of the two to use, and only that one handles its links
-    try { acceptance.steps.installed_plugins.asked_which_to_use(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:12", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:12", 2, "failed with std.sys.IoError or bd.store.Newer")
+    // 11: When the user chooses a newer version by `Mallory`
+    acceptance.steps.installed_plugins.chooses_by(mut w, "Mallory")
+    // 12: Then the app says that it replaces the plugin by `Ann` with a file by `Mallory`, and shows all its hosts again
+    try { acceptance.steps.installed_plugins.says_it_replaces(mut w, "Ann", "Mallory")? } catch {
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:12", 2, "$e")
     }
 }
 
 @tag("installed-plugins")
-test "Managing plugins > Same host as a built-in plugin" {
+test "Managing plugins > File with another author" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:9")) }
-    }
-}
-
-// acceptance.steps.installed_plugins.installed_for needs std.sys.Fs.
-priv fn case_14() needs { std.sys.Fs } fails { haemo.StepFailure } {
-    let w = acceptance.steps.installed_plugins.World.new()
-    // 15: Given an installed plugin for `videos.test`
-    try { acceptance.steps.installed_plugins.installed_for(mut w, "videos.test")? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:15", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:15", 0, "failed with std.sys.IoError or bd.store.Newer")
-    }
-    // 16: When the user turns it off
-    try { acceptance.steps.installed_plugins.turns_it_off(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:16", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:16", 1, "failed with std.sys.IoError or bd.store.Newer")
-    }
-    // 17: Then links of `videos.test` are treated as direct links
-    try { acceptance.steps.installed_plugins.links_are_direct(mut w, "videos.test")? } catch {
-        e => fail haemo.step_failure("features/installed_plugins/managing.feature:17", 2, "$e")
-    }
-}
-
-@tag("installed-plugins")
-test "Managing plugins > Turning a plugin off" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
-        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:14")) }
     }
 }
 
@@ -83,54 +54,136 @@ test "Managing plugins > Turning a plugin off" {
 // acceptance.steps.installed_plugins.installed_with_account needs crypto.Crypto.
 // acceptance.steps.installed_plugins.installed_with_account needs std.sys.Fs.
 // acceptance.steps.installed_plugins.installed_with_account needs std.sys.Random.
-priv fn case_19() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+priv fn case_14() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
     let w = acceptance.steps.installed_plugins.World.new()
-    // 20: Given an installed plugin with an account
+    // 15: Given an installed plugin with an account
     try { acceptance.steps.installed_plugins.installed_with_account(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:20", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:20", 0, "failed with std.sys.IoError or bd.store.Newer or bd.secrets.Error or bd.accounts.Error")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:15", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:15", 0, "failed with std.sys.IoError or bd.store.Newer or bd.secrets.Error or bd.accounts.Error")
     }
-    // 21: When the user removes the plugin
-    try { acceptance.steps.installed_plugins.removes_the_plugin(mut w)? } catch {
+    // 16: When the user agrees to a newer version by `Mallory`
+    try { acceptance.steps.installed_plugins.agrees_to_file_by(mut w, "Mallory")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:16", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:16", 1, "$e")
+    }
+    // 17: Then the file by `Mallory` is used, and the account and its credentials are deleted
+    try { acceptance.steps.installed_plugins.file_is_used_without_account(mut w, "Mallory")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:17", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:17", 2, "$e")
+    }
+}
+
+@tag("installed-plugins")
+test "Managing plugins > Agreeing to a file with another author" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:14")) }
+    }
+}
+
+// acceptance.steps.installed_plugins.adds_for_the_same_host needs std.sys.Fs.
+priv fn case_19() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.installed_plugins.World.new()
+    // 20: Given a built-in plugin for `fakehost.test`
+    try { acceptance.steps.installed_plugins.built_in_for(mut w, "fakehost.test")? } catch {
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:20", 0, "$e")
+    }
+    // 21: When the user adds a plugin that also declares `fakehost.test`
+    try { acceptance.steps.installed_plugins.adds_for_the_same_host(mut w, "fakehost.test")? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:21", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/installed_plugins/managing.feature:21", 1, "$e")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:21", 1, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 22: Then its file and the credentials of its account are deleted
-    try { acceptance.steps.installed_plugins.file_and_credentials_deleted(mut w)? } catch {
+    // 22: Then the user is asked which of the two to use, and only that one handles its links
+    try { acceptance.steps.installed_plugins.asked_which_to_use(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:22", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/installed_plugins/managing.feature:22", 2, "$e")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:22", 2, "failed with std.sys.IoError or bd.store.Newer")
+    }
+}
+
+@tag("installed-plugins")
+test "Managing plugins > Same host as a built-in plugin" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+        try { case_19()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:19")) }
+    }
+}
+
+// acceptance.steps.installed_plugins.installed_for needs std.sys.Fs.
+priv fn case_24() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.installed_plugins.World.new()
+    // 25: Given an installed plugin for `videos.test`
+    try { acceptance.steps.installed_plugins.installed_for(mut w, "videos.test")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:25", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:25", 0, "failed with std.sys.IoError or bd.store.Newer")
+    }
+    // 26: When the user turns it off
+    try { acceptance.steps.installed_plugins.turns_it_off(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:26", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:26", 1, "failed with std.sys.IoError or bd.store.Newer")
+    }
+    // 27: Then links of `videos.test` are treated as direct links
+    try { acceptance.steps.installed_plugins.links_are_direct(mut w, "videos.test")? } catch {
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:27", 2, "$e")
+    }
+}
+
+@tag("installed-plugins")
+test "Managing plugins > Turning a plugin off" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+        try { case_24()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:24")) }
+    }
+}
+
+// acceptance.steps.installed_plugins.installed_with_account needs bd.secrets.SystemStore.
+// acceptance.steps.installed_plugins.installed_with_account needs crypto.Crypto.
+// acceptance.steps.installed_plugins.installed_with_account needs std.sys.Fs.
+// acceptance.steps.installed_plugins.installed_with_account needs std.sys.Random.
+priv fn case_29() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+    let w = acceptance.steps.installed_plugins.World.new()
+    // 30: Given an installed plugin with an account
+    try { acceptance.steps.installed_plugins.installed_with_account(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:30", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:30", 0, "failed with std.sys.IoError or bd.store.Newer or bd.secrets.Error or bd.accounts.Error")
+    }
+    // 31: When the user removes the plugin
+    try { acceptance.steps.installed_plugins.removes_the_plugin(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:31", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:31", 1, "$e")
+    }
+    // 32: Then its file and the credentials of its account are deleted
+    try { acceptance.steps.installed_plugins.file_and_credentials_deleted(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:32", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:32", 2, "$e")
     }
 }
 
 @tag("installed-plugins")
 test "Managing plugins > Removing a plugin" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
-        try { case_19()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:19")) }
+        try { case_29()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:29")) }
     }
 }
 
 // acceptance.steps.installed_plugins.an_installed_plugin needs std.sys.Fs.
-priv fn case_24() needs { std.sys.Fs } fails { haemo.StepFailure } {
+priv fn case_34() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.installed_plugins.World.new()
-    // 25: Given an installed plugin
+    // 35: Given an installed plugin
     try { acceptance.steps.installed_plugins.an_installed_plugin(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:25", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:25", 0, "failed with std.sys.IoError or bd.store.Newer")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:35", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:35", 0, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 26: When the app starts and stays idle
+    // 36: When the app starts and stays idle
     try { acceptance.steps.installed_plugins.starts_and_stays_idle(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:26", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:26", 1, "failed with std.sys.IoError or bd.store.Newer")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/installed_plugins/managing.feature:36", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/installed_plugins/managing.feature:36", 1, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 27: Then no request is made
+    // 37: Then no request is made
     try { acceptance.steps.installed_plugins.no_request_is_made(mut w)? } catch {
-        e => fail haemo.step_failure("features/installed_plugins/managing.feature:27", 2, "$e")
+        e => fail haemo.step_failure("features/installed_plugins/managing.feature:37", 2, "$e")
     }
 }
 
 @tag("installed-plugins")
 test "Managing plugins > No plugin is fetched" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
-        try { case_24()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:24")) }
+        try { case_34()? } catch { e => std.test.fail_msg(e.report("features/installed_plugins/managing.feature:34")) }
     }
 }

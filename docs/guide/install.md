@@ -17,9 +17,9 @@ To unpack RAR and 7z archives you also need [7-Zip](unpacking.md#which-archives)
 
 ## What differs between the systems
 
-- **macOS:** nobody has tried bDownloader on a Mac yet.
+- **macOS:** accounts cannot be saved yet, because the app is not connected to the Keychain yet.
 - **Linux:** you type the names of folders, because the app cannot open a file window there. Messages appear only in the app's window. Screen readers cannot read the window; you can use it with the keyboard alone, or use [the command line](command-line.md).
-- **Windows:** the app has not been put together for Windows yet. When it is, it will be **experimental**, and the name of the window will say so: our main tests cannot run there, so expect problems that the other versions do not have. Plugin files will not work there at first.
+- **Windows is experimental**, and the name of the window says so. Our main tests cannot run there, so expect problems that the other versions do not have. Plugin files do not work, and accounts cannot be saved yet.
 
 ## Updates
 

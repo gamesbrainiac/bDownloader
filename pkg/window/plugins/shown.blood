@@ -61,10 +61,26 @@ pub struct Details {
     pub hosts: Vec<Host>
     /// The installed version that the file would replace.
     pub from: Option<str>
+    /// What the user is told if the file would replace a plugin by another author. `from` is then empty.
+    pub replaces: Option<str>
     /// Whether the installed version is used now.
     pub in_use: bool
     /// Why the user's agreeing did not add it. Empty before that.
     pub failed: str
+}
+
+/// What a file did when the user agreed to it.
+@derive(Copy, Eq, Show)
+pub enum How {
+    New
+    Updated
+    /// It took the place of a plugin by another author.
+    Replaced
+}
+
+/// What this file will do.
+pub fn How.of(plugins: bd.pluginstore.Plugins, chosen: bd.pluginstore.Chosen) -> How {
+    if plugins.replaced_by(chosen).is_some() { .Replaced } else if plugins.update_from(chosen).is_some() { .Updated } else { .New }
 }
 
 /// How far the adding of a file is.
@@ -74,7 +90,7 @@ pub enum AddStep {
     Details { details: Details }
     /// `why` is for the plugin's author, and empty for most refusals.
     Refused { words: str, why: str }
-    Added { id: str, updated: bool }
+    Added { id: str, how: How }
 }
 
 /// The adding that the window asked for last.
@@ -170,6 +186,7 @@ pub fn AddStep.chosen(plugins: bd.pluginstore.Plugins, chosen: bd.pluginstore.Ch
             author: chosen.details.author.clone(),
             hosts,
             from: update.map { move u => u.from.clone() },
+            replaces: plugins.replaced_by(chosen).map { move old => bd.pluginstore.replaced_words(old, chosen) },
             in_use: plugins.is_used(id),
             failed: failed.clone(),
         },

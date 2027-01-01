@@ -6,11 +6,15 @@
 # Each case starts from an image of a distribution with nothing in it. It installs the .deb or .rpm, which
 # brings its dependencies, or only the documented requirements, and unpacks the .tar.gz or AppImage. The app
 # then runs there as a user, with no test tool in its container and no way out of the test's network. Its screen
-# and the hands that click are in a second container (docker/window, target `desktop`), and the fake host in a
-# third. The app is given a link on its command line interface and started as a person would; the file that it
+# is in a second container (docker/window, target `desktop`), and the fake host in a third. The file that it
 # saves must be byte for byte the fake host's. A .deb or .rpm is removed again, and only the user's files stay.
 #
-# BD_CASES      cases as "image kind" lines (default: below)
+# A case says how the download is started:
+#   line    with the app's setting "start automatically" on, by `bdownloader add` alone
+#   window  with a new app, by `bdownloader add` and then as a person would: refuse web pages, open the link
+#           grabber and press "Start all". The places are those of the window as it opens, 900 x 600.
+#
+# BD_CASES      cases as "image kind how" lines (default: below)
 # FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
 # HTTPS_PROXY, BUILD_CA_FILE or SSL_CERT_FILE  used if set
 #
@@ -27,14 +31,16 @@ ubuntu22=ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c82
 ubuntu24=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 trixie=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 fedora=fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
-cases=${BD_CASES:-"$ubuntu22 deb
-$ubuntu24 deb
-$trixie deb
-$fedora rpm
-$ubuntu22 tar.gz
-$ubuntu24 AppImage"}
+cases=${BD_CASES:-"$ubuntu22 deb window
+$ubuntu24 deb line
+$trixie deb line
+$fedora rpm line
+$ubuntu22 tar.gz line
+$ubuntu24 AppImage line"}
 
 name=bd-installed-$$
+# The version of the app's saved files.
+format=$(sed -n 's/^pub const FORMAT: u64 = \([0-9]*\)$/\1/p' "$root/pkg/store/lib.blood")
 file=first.bin
 size=3000000
 url=http://direct.test:8080/files/$size/$file
@@ -92,10 +98,14 @@ downloaded() {
     [ -n "$got" ] && [ "$got" = "$want" ]
 }
 
+# The shell of the app's container: the processes of the app that have not ended. The image has no pgrep.
+running='running() { for p in /proc/[0-9]*; do
+    ! grep -qxE "bdownloader|AppRun" "$p/comm" 2>/dev/null || grep -qE "^State:.Z" "$p/status" || echo "${p#/proc/}"; done; }'
+
 # One case. Says why on failure and returns 1.
-empty_system() { # IMAGE KIND
-    local image=$1 kind=$2 command window files
-    echo "=== ${image%@*} $kind"
+empty_system() { # IMAGE KIND HOW
+    local image=$1 kind=$2 how=$3 command window files
+    echo "=== ${image%@*} $kind, started by the $([ "$how" = window ] && echo window || echo command line)"
     docker rm -f "$name-screen" "$name-app" "$name-prepare" >/dev/null 2>&1 || :
     docker volume rm "$name-x" >/dev/null 2>&1 || :
     docker run --name "$name-prepare" ${online[@]+"${online[@]}"} -v "$packages:/pkg:ro" \
@@ -110,15 +120,20 @@ empty_system() { # IMAGE KIND
     in_app 'mkdir -p -m 700 /tmp/run && mkdir -p ~/Downloads && echo mine >~/Downloads/mine'
     command=$(in_app 'cat /usr/local/etc/app-command')
     within 30 hands 'xdotool getdisplaygeometry >/dev/null 2>&1' || { echo "FAIL  no screen" >&2; return 1; }
+    # The setting, as a saved file of the app has it. A setting that a file lacks keeps its first value.
+    [ "$how" != line ] || in_app "mkdir -p -m 700 ~/.local/share/bdownloader &&
+        echo '{\"version\":$format,\"app\":\"test\",\"data\":{\"start_automatically\":true}}' >~/.local/share/bdownloader/settings.json"
     docker exec -d --user tester "$name-app" bash -c "$command >/tmp/app.log 2>&1"
     window=$(hands "timeout 60 xdotool search --sync --onlyvisible --name '^bDownloader\$' | head -1") || window=
     [ -n "$window" ] || { in_app 'cat /tmp/app.log' >&2; echo "FAIL  no window" >&2; return 1; }
     sleep 3
-    click 129 546 # do not allow web pages
+    [ "$how" != window ] || click 129 546 # do not allow web pages
     in_app "timeout 30 $command add '$url'" || { echo "FAIL  the command line takes no link" >&2; return 1; }
-    click 160 22 # Link grabber
-    sleep 2
-    click 140 67 # Start all
+    if [ "$how" = window ]; then
+        click 160 22 # Link grabber
+        sleep 2
+        click 140 67 # Start all
+    fi
     want=$(expected)
     [ ${#want} = 64 ] || { echo "FAIL  the fake host gives no checksum" >&2; return 1; }
     within 60 downloaded || {
@@ -127,10 +142,11 @@ empty_system() { # IMAGE KIND
         return 1
     }
     echo "ok    the app downloads a file from the fake host, byte for byte"
-    # As the system does at the end of a session. The image has no pkill.
-    in_app 'for p in /proc/[0-9]*; do ! grep -qx bdownloader "$p/comm" 2>/dev/null || kill "${p#/proc/}" || :; done'
-    within 30 in_app '! grep -qx bdownloader /proc/[0-9]*/comm 2>/dev/null' ||
-        { echo "FAIL  the app does not end" >&2; return 1; }
+    # As the system does at the end of a session. In the AppImage the program's name is AppRun. A worker that the
+    # AppImage's start has not yet collected (state Z) has ended.
+    in_app "$running"'; [ -n "$(running)" ] && kill $(running)' || { echo "FAIL  the app was no longer running" >&2; return 1; }
+    within 30 in_app "$running"'; [ -z "$(running)" ]' ||
+        { in_app 'grep -H -E "^(Name|State|PPid)" /proc/[0-9]*/status; cat /tmp/app.log' >&2; echo "FAIL  the app does not end" >&2; return 1; }
     case $kind in
         deb | rpm)
             if [ "$kind" = deb ]; then files=$(docker exec "$name-app" dpkg -L bdownloader); else files=$(docker exec "$name-app" rpm -ql bdownloader); fi
@@ -149,9 +165,9 @@ empty_system() { # IMAGE KIND
 }
 
 status=0
-while read -r image kind; do
+while read -r image kind how; do
     [ -n "$image" ] || continue
-    empty_system "$image" "$kind" </dev/null || status=1
+    empty_system "$image" "$kind" "${how:-line}" </dev/null || status=1
     docker rm -f "$name-screen" "$name-app" "$name-prepare" >/dev/null 2>&1 || :
     docker rmi "$name-installed" >/dev/null 2>&1 || :
 done <<EOC

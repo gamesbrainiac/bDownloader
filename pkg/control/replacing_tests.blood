@@ -1,0 +1,78 @@
+namespace bd.control
+
+/// Files run nothing here.
+layer NoFile: bd.worker.Pretended {
+    fn answer(_plugin: str, _call: bd.plugin.Call) -> bd.worker.Behaviour { .Crashes }
+}
+
+/// A file for videos.test with this version and author, as `bd.pluginstore` takes it.
+fn videos_by(author: str, version: str) -> Result<bd.pluginstore.Chosen, bd.pluginstore.Refused> {
+    let manifest = bd.plugin.Manifest { id: "videos", name: "Videos", links: ["videos.test"], hosts: ["videos.test"] }
+    let out: Vec<u8> = Vec.filled(10_000, 0)
+    let length = bd.plugin.file_manifest(manifest, version, author, mut out).to_u64()
+    let file = bd.worker.pretend_file(.Plugin { sdk: bd.plugin.file_sdk(), manifest: std.text.from_utf8_lossy(out.slice(0, length)) })
+    provide { NoFile, bd.worker.Programs.Pretend } {
+        provide { bd.worker.DescribeInWorkers(.{ program: "/app", args: [], memory: 0 }) } { try bd.pluginstore.choose(file) }
+    }
+}
+
+const VIDEOS: str = "installed:videos"
+const ACCOUNT: str = "installed:videos/1"
+
+/// What is left of an account of the installed plugin: in the list, in the vault, and the cookies of its session.
+fn left() -> (bool, bool, bool) needs { Ways, std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.people) { mut p =>
+        let credentials: Option<std.Redacted<str>> = try p.vault.get(ACCOUNT)
+        (p.list.get(ACCOUNT).is_some(), credentials is .Some(_), p.jars.lookup(ACCOUNT) is .Some(_))
+    }
+}
+
+/// Adds an account that the plugin has accepted, with a session.
+fn sign_in() needs { Ways, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { bd.accounts.Error } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let .Ok(chosen) = videos_by("Ann", "1.0") else { assert false; return }
+    std.sync.Shared.with_mutex(held.people) { mut p =>
+        let gate = bd.consent.Gate.new()
+        let typed: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter2") }]
+        let pending = bd.accounts.start_adding(chosen.details.manifest.clone()).agree(mut p.list, mut gate, typed)
+        let _ = p.list.finish_add(mut p.vault, mut gate, move pending, .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Premium" } })?
+        p.jars.insert(ACCOUNT.clone(), bd.plugin.Cookies.new())
+    }
+}
+
+/// The user has agreed to this file, and the engine installs it. Returns what the window then shows.
+fn agreed_to(chosen: bd.pluginstore.Chosen) -> Option<bd.window.plugins.How>
+    needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b => b.adding_plugin = .Some(AddingPlugin { attempt: 1, step: .Installing { chosen: chosen.clone() } }) }
+    install_plugin(1)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        if b.adding_plugin is .Some(AddingPlugin { step: .Over { step: .Added { how, .. } }, .. }) { .Some(how) } else { .None }
+    }
+}
+
+test "an update keeps the accounts of its plugin, and a file by another author and a removal leave nothing of them" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            assert agreed_to(videos_by("Ann", "1.0")?) == .Some(.New)
+            sign_in()?
+            assert agreed_to(videos_by("Ann", "2.0")?) == .Some(.Updated)
+            assert left() == (true, true, true)
+            assert agreed_to(videos_by("Mallory", "3.0")?) == .Some(.Replaced)
+            assert left() == (false, false, false)
+            sign_in()?
+            remove_plugin(VIDEOS)
+            assert left() == (false, false, false)
+        }
+    }
+}

@@ -71,6 +71,16 @@ The user SHALL control which plugins are used, and the app SHALL never fetch one
 - **WHEN** the user chooses a newer version that also declares `cdn-videos.test`
 - **THEN** `cdn-videos.test` is shown as new, and the old version is used until the user agrees
 
+#### Scenario: File with another author
+- **GIVEN** an installed plugin for `videos.test` by `Ann`
+- **WHEN** the user chooses a newer version by `Mallory`
+- **THEN** the app says that it replaces the plugin by `Ann` with a file by `Mallory`, and shows all its hosts again
+
+#### Scenario: Agreeing to a file with another author
+- **GIVEN** an installed plugin with an account
+- **WHEN** the user agrees to a newer version by `Mallory`
+- **THEN** the file by `Mallory` is used, and the account and its credentials are deleted
+
 #### Scenario: Same host as a built-in plugin
 - **GIVEN** a built-in plugin for `fakehost.test`
 - **WHEN** the user adds a plugin that also declares `fakehost.test`

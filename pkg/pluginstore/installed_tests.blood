@@ -31,6 +31,30 @@ test "an update replaces the version before it, and its file" {
     }
 }
 
+/// What the store has of plugins with this id after the same file by another author was installed: how many choices,
+/// and the author.
+fn after_a_file_by(author: str) -> (u64, str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer, Refused } {
+    let plugins = nothing()
+    let built_in: Vec<bd.plugin.Manifest> = [manifest("other", ["videos.test"])]
+    add(mut plugins, "videos", "videos.test", "1.0")?
+    plugins.choose_between(plugins.questions(built_in)[0], "other")?
+    let again = chosen(file(manifest("videos", ["videos.test"]), "2.0"))?
+    again.details.author = author.clone()
+    let same = plugins.list()[0].author == author
+    assert plugins.replaced_by(again).is_some() != same && plugins.update_from(again).is_some() == same
+    plugins.install(again)?
+    let now = plugins.list()[0].author.clone()
+    (plugins.choices.len(), now)
+}
+
+test "what the user chose between two plugins does not go on to a file by another author" {
+    provide { std.sys.MemFs } {
+        let same = chosen(file(manifest("videos", ["videos.test"]), "1.0"))?.details.author
+        assert after_a_file_by(same)? == (1, same.clone())
+        assert after_a_file_by("$same ")? == (0, "$same ")
+    }
+}
+
 /// Whether the gate lets the plugin ask this host for a page.
 fn reaches(mut gate: bd.consent.Gate, host: str) -> bool {
     let reason: bd.consent.Reason = .Plugin { plugin: "installed:videos", link: 1, url: "https://link.test/" }

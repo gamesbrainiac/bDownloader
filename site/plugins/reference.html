@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<!-- Made by tools/site-pages.mjs from docs/plugins/reference.md. Do not edit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Plugin SDK reference - bDownloader</title>
+<meta name="description" content="Every type and function of the SDK for bDownloader plugins, with its fields, values and limits.">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="28" height="28"> bDownloader</a>
+    <nav aria-label="Plugins"><a href="tutorial.html">Tutorial</a> <a href="guide.html">Guide</a> <a href="reference.html" aria-current="page">Reference</a></nav>
+  </div>
+</header>
+<main id="main" class="wrap doc" tabindex="-1">
+<h1>Plugin SDK reference</h1>
+<p class="small"><strong>In development.</strong> bDownloader has no release yet. This page is for when there is one.</p>
+<nav aria-label="On this page">
+<ul>
+<li><a href="#the-manifest">The manifest</a></li>
+<li><a href="#tasks-and-calls">Tasks and calls</a></li>
+<li><a href="#steps">Steps</a></li>
+<li><a href="#requests-and-answers">Requests and answers</a></li>
+<li><a href="#secrets">Secrets</a></li>
+<li><a href="#waits-and-captchas">Waits and captchas</a></li>
+<li><a href="#accounts">Accounts</a></li>
+<li><a href="#results">Results</a></li>
+<li><a href="#testing">Testing</a></li>
+<li><a href="#the-plugin-file">The plugin file</a></li>
+</ul>
+</nav>
+<p>Every item is in the namespace <code>bd.plugin</code>, so write <code>bd.plugin.Manifest</code> for <code>Manifest</code>.</p>
+<ul>
+<li><a href="#the-manifest">The manifest</a>: <a href="#manifest"><code>Manifest</code></a>, <a href="#signinway"><code>SignInWay</code></a>, <a href="#signinfield"><code>SignInField</code></a>, <a href="#plugin"><code>Plugin</code></a></li>
+<li><a href="#tasks-and-calls">Tasks and calls</a>: <a href="#call"><code>Call</code></a>, <a href="#callhas"><code>Call.has</code></a>, <a href="#task"><code>Task</code></a>, <a href="#event"><code>Event</code></a></li>
+<li><a href="#steps">Steps</a>: <a href="#step"><code>Step</code></a>, <a href="#step_seconds"><code>STEP_SECONDS</code></a>, <a href="#step_limit"><code>STEP_LIMIT</code></a></li>
+<li><a href="#requests-and-answers">Requests and answers</a>: <a href="#request"><code>Request</code></a>, <a href="#body"><code>Body</code></a>, <a href="#field"><code>Field</code></a>, <a href="#text"><code>text</code></a>, <a href="#answer"><code>Answer</code></a>, <a href="#answerheader"><code>Answer.header</code></a>, <a href="#header"><code>Header</code></a>, <a href="#request_limit"><code>REQUEST_LIMIT</code></a>, <a href="#sign_in_request_limit"><code>SIGN_IN_REQUEST_LIMIT</code></a>, <a href="#body_limit"><code>BODY_LIMIT</code></a></li>
+<li><a href="#secrets">Secrets</a>: <a href="#value"><code>Value</code></a>, <a href="#secret"><code>secret</code></a>, <a href="#bearer"><code>bearer</code></a>, <a href="#keep"><code>Keep</code></a>, <a href="#shortest_secret"><code>SHORTEST_SECRET</code></a></li>
+<li><a href="#waits-and-captchas">Waits and captchas</a>: <a href="#captchakind"><code>CaptchaKind</code></a></li>
+<li><a href="#accounts">Accounts</a>: <a href="#accountinfo"><code>AccountInfo</code></a></li>
+<li><a href="#results">Results</a>: <a href="#file"><code>File</code></a>, <a href="#foundlink"><code>FoundLink</code></a>, <a href="#links_limit"><code>LINKS_LIMIT</code></a>, <a href="#reason"><code>Reason</code></a></li>
+<li><a href="#testing">Testing</a>: <a href="#test_play"><code>test_play</code></a>, <a href="#play"><code>play</code></a>, <a href="#job"><code>Job</code></a>, <a href="#secret-1"><code>Secret</code></a>, <a href="#script"><code>Script</code></a>, <a href="#cookies"><code>Cookies</code></a>, <a href="#cookiesnew"><code>Cookies.new</code></a>, <a href="#scripted"><code>Scripted</code></a>, <a href="#reply"><code>reply</code></a>, <a href="#reply_redirect"><code>reply_redirect</code></a>, <a href="#response"><code>Response</code></a>, <a href="#userdoes"><code>UserDoes</code></a>, <a href="#played"><code>Played</code></a>, <a href="#playedsecret"><code>Played.secret</code></a>, <a href="#outcome"><code>Outcome</code></a>, <a href="#download"><code>Download</code></a>, <a href="#fault"><code>Fault</code></a>, <a href="#sent"><code>Sent</code></a>, <a href="#sentheader"><code>Sent.header</code></a>, <a href="#scripterror"><code>ScriptError</code></a>, <a href="#scripterrormessage"><code>ScriptError.message</code></a></li>
+<li><a href="#the-plugin-file">The plugin file</a>: <a href="#file_sdk"><code>file_sdk</code></a>, <a href="#file_manifest"><code>file_manifest</code></a>, <a href="#file_step"><code>file_step</code></a>, <a href="#sdk_version"><code>SDK_VERSION</code></a>, <a href="#sdkversion"><code>SdkVersion</code></a>, <a href="#bad_call"><code>BAD_CALL</code></a>, <a href="#no_room"><code>NO_ROOM</code></a></li>
+</ul>
+<h2 id="the-manifest">The manifest</h2>
+<p>A plugin is a package with a constant <code>MANIFEST</code> and a function <code>step</code>. The manifest says which links the plugin takes and which hosts it may reach.</p>
+<h3 id="manifest">Manifest</h3>
+<pre><code>pub struct Manifest</code></pre>
+<p>What the app must know of a plugin before it runs any of its code. It is a constant, so the compiler works it out and a plugin cannot do anything here.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>id</code></strong> <code>str</code> — The package's name without <code>bd.plugins.</code>.</li>
+<li><strong><code>name</code></strong> <code>str</code> — The name to show.</li>
+<li><strong><code>links</code></strong> <code>Vec&lt;str&gt;</code> (optional, default <code>[]</code>) — The hosts whose links it takes, with their subdomains. Empty for a service that takes links to other hosts, which it lists itself when asked to <a href="#task"><code>Task.ListHosts</code></a>.</li>
+<li><strong><code>hosts</code></strong> <code>Vec&lt;str&gt;</code> — The hosts that its requests may go to, as <code>host</code> or <code>host:port</code>. Subdomains are not included. Secrets and cookies go to these hosts only.</li>
+<li><strong><code>sign_in</code></strong> <code>Vec&lt;</code><a href="#signinway"><code>SignInWay</code></a><code>&gt;</code> (optional, default <code>[]</code>) — The ways to sign in, the best one first. Empty if it has no accounts.</li>
+<li><strong><code>plain_http</code></strong> <code>bool</code> (optional, default <code>false</code>) — Lets secrets go over <code>http</code>. Only for the fake host in tests.</li>
+</ul>
+<h3 id="signinway">SignInWay</h3>
+<pre><code>pub enum SignInWay</code></pre>
+<p>How a user signs in to an account. See <a href="#manifest"><code>Manifest.sign_in</code></a>.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Form</code></strong> <code>{ fields: Vec&lt;</code><a href="#signinfield"><code>SignInField</code></a><code>&gt; }</code> — The user types these. Each becomes a secret with the field's name.</li>
+<li><strong><code>Code</code></strong> — The user enters a code on the service's page. The plugin gets no secrets at first, and shows the code with <a href="#step"><code>Step.ShowCode</code></a>.</li>
+</ul>
+<h3 id="signinfield">SignInField</h3>
+<pre><code>pub struct SignInField</code></pre>
+<p>One thing that the user types to sign in.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>secret</code></strong> <code>str</code> — The secret's name, such as <code>password</code>.</li>
+<li><strong><code>label</code></strong> <code>str</code> — What the app writes next to the field, such as <code>Password</code>.</li>
+<li><strong><code>hidden</code></strong> <code>bool</code> (optional, default <code>true</code>) — Whether the value is hidden while the user types, and taken out of what the plugin gets. Turn it off only for a user name.</li>
+</ul>
+<h3 id="plugin">Plugin</h3>
+<pre><code>pub struct Plugin</code></pre>
+<p>An entry of the registry. A function that needs any access cannot be stored in <code>step</code>, so the compiler refuses such a plugin.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>manifest</code></strong> <a href="#manifest"><code>Manifest</code></a> — The plugin's constant <code>MANIFEST</code>.</li>
+<li><strong><code>step</code></strong> <code>fn(</code><a href="#call"><code>Call</code></a><code>) -&gt; </code><a href="#step"><code>Step</code></a> — The plugin's function <code>step</code>.</li>
+</ul>
+<h2 id="tasks-and-calls">Tasks and calls</h2>
+<p>The app calls <code>step</code> with a <a href="#call"><code>Call</code></a>: what to do, and what happened last. The plugin keeps nothing between calls.</p>
+<h3 id="call">Call</h3>
+<pre><code>pub struct Call</code></pre>
+<p>What a plugin is asked, with all that it may know.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>task</code></strong> <a href="#task"><code>Task</code></a> — The same for the whole run.</li>
+<li><strong><code>event</code></strong> <a href="#event"><code>Event</code></a> — What happened since the last step.</li>
+<li><strong><code>then</code></strong> <code>str</code> (optional, default <code>""</code>) — The <code>then</code> of the last step, and empty at the start.</li>
+<li><strong><code>secrets</code></strong> <code>Vec&lt;str&gt;</code> (optional, default <code>[]</code>) — The names of the secrets that there are. Empty means that no account is used.</li>
+</ul>
+<h3 id="callhas">Call.has</h3>
+<pre><code>pub fn Call.has(call: Call, secret: str) -&gt; bool</code></pre>
+<p>Whether there is a secret with this name.</p>
+<p>Types: <a href="#call"><code>Call</code></a></p>
+<h3 id="task">Task</h3>
+<pre><code>pub enum Task</code></pre>
+<p>What the plugin is to do. It is the same on every call of a run.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Download</code></strong> <code>{ url: str }</code> — Find the file behind this link. Ends in <code>Ready</code>, or in <code>Links</code> if there are several files. It also runs again when a file's link has expired, so never return an old one.</li>
+<li><strong><code>SignIn</code></strong> — Turn what the user typed, or a code, into secrets that work. Ends in <code>Account</code>. It also runs when a session has ended: then the kept secrets are there, and the plugin must use them and not show a code.</li>
+<li><strong><code>CheckAccount</code></strong> — See whether the account works. Ends in <code>Account</code>.</li>
+<li><strong><code>ListHosts</code></strong> — For a service: list the hosts that it can download from now. Ends in <code>Hosts</code>.</li>
+</ul>
+<h3 id="event">Event</h3>
+<pre><code>pub enum Event</code></pre>
+<p>Why <code>step</code> is called: the start, or the end of what the last step asked for.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Start</code></strong> — The first call of a run.</li>
+<li><strong><code>Answered</code></strong> <code>{ answer: </code><a href="#answer"><code>Answer</code></a><code> }</code> — The answer to <code>Ask</code>.</li>
+<li><strong><code>Waited</code></strong> — The time of <code>Wait</code>, <code>NotReady</code> or <code>ShowCode</code> is over.</li>
+<li><strong><code>Typed</code></strong> <code>{ text: str }</code> — The user's answer to a captcha.</li>
+<li><strong><code>Clicked</code></strong> <code>{ x: u64, y: u64 }</code> — Where the user clicked, in the picture's own pixels from its top left corner.</li>
+<li><strong><code>CaptchaExpired</code></strong> — The captcha is no longer valid. Show a new one, with <code>wrong: false</code>.</li>
+</ul>
+<h2 id="steps">Steps</h2>
+<p><code>step</code> returns a <a href="#step"><code>Step</code></a>, which says what the app does next.</p>
+<h3 id="step">Step</h3>
+<pre><code>pub enum Step</code></pre>
+<p>What to do next. The steps with <code>then</code> go on: the next call has the same <code>then</code>. The others end the run.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Ask</code></strong> <code>{ request: </code><a href="#request"><code>Request</code></a><code>, then: str }</code> — Make a request. At most 50 for one link.</li>
+<li><strong><code>Wait</code></strong> <code>{ seconds: u64, then: str }</code> — The site makes this user wait, for 3600 seconds at most. For a longer wait, fail with <code>Limit</code>.</li>
+<li><strong><code>NotReady</code></strong> <code>{ percent: Option&lt;u64&gt;, seconds: u64, then: str }</code> — A service is still fetching the file. The app shows <code>percent</code> and comes back after <code>seconds</code> or later: it waits longer each time, so that 50 requests are enough for some hours.</li>
+<li><strong><code>ShowCode</code></strong> <code>{ page: str, code: str, seconds: u64, then: str }</code> — Show a code that the user enters on this page, which must be <code>https</code> on a host of the manifest. The app shows the code until the run ends, and comes back after <code>seconds</code>, which is at most 60. To look again later, use <code>Wait</code>. Return this once only.</li>
+<li><strong><code>Captcha</code></strong> <code>{ picture: </code><a href="#request"><code>Request</code></a><code>, kind: </code><a href="#captchakind"><code>CaptchaKind</code></a><code>, wrong: bool, seconds: Option&lt;u64&gt;, then: str }</code> — Show a captcha. The app gets the picture, which counts as a request. <code>wrong</code> says that the user's last answer was wrong. <code>seconds</code> is how long the captcha is valid, if that is known.</li>
+<li><strong><code>Ready</code></strong> <code>{ file: </code><a href="#file"><code>File</code></a><code> }</code> — The end of <code>Download</code>.</li>
+<li><strong><code>Links</code></strong> <code>{ links: Vec&lt;</code><a href="#foundlink"><code>FoundLink</code></a><code>&gt; }</code> — The end of <code>Download</code> if the link is not one file but up to 500. The app puts them in the link grabber in its place. Each is then treated as a link from a web page, with a plugin of its own if there is one.</li>
+<li><strong><code>Account</code></strong> <code>{ account: </code><a href="#accountinfo"><code>AccountInfo</code></a><code> }</code> — The end of <code>SignIn</code> and <code>CheckAccount</code>.</li>
+<li><strong><code>Hosts</code></strong> <code>{ hosts: Vec&lt;str&gt; }</code> — The end of <code>ListHosts</code>. Leave out hosts that are down.</li>
+<li><strong><code>Failed</code></strong> <code>{ reason: </code><a href="#reason"><code>Reason</code></a><code> }</code> — There is no file or account, and <code>reason</code> says why. It ends any task.</li>
+</ul>
+<h3 id="step_seconds">STEP_SECONDS</h3>
+<pre><code>pub const STEP_SECONDS: u64 = 5</code></pre>
+<p>How long a plugin may take for one step.</p>
+<h3 id="step_limit">STEP_LIMIT</h3>
+<pre><code>pub const STEP_LIMIT: u64 = 262_144</code></pre>
+<p>The longest step that the app reads, in bytes of JSON. Steps are small; a plugin never sends a page back.</p>
+<h2 id="requests-and-answers">Requests and answers</h2>
+<p>A plugin does not use the network itself. It returns <a href="#step"><code>Step.Ask</code></a> with a <a href="#request"><code>Request</code></a>, and gets an <a href="#answer"><code>Answer</code></a> with the next call.</p>
+<h3 id="request">Request</h3>
+<pre><code>pub struct Request</code></pre>
+<p>A request: GET without a body, and POST with one.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>url</code></strong> <code>str</code> — The address, with its scheme, such as <code>https://api.test/file</code>.</li>
+<li><strong><code>query</code></strong> <code>Vec&lt;</code><a href="#field"><code>Field</code></a><code>&gt;</code> (optional, default <code>[]</code>) — Added to the URL. Values are encoded for you.</li>
+<li><strong><code>headers</code></strong> <code>Vec&lt;</code><a href="#field"><code>Field</code></a><code>&gt;</code> (optional, default <code>[]</code>) — Only <code>Accept</code>, <code>Authorization</code>, <code>Origin</code>, <code>Referer</code>, and names that start with <code>X-</code>.</li>
+<li><strong><code>body</code></strong> <a href="#body"><code>Body</code></a> (optional, default <code>.None</code>) — What is sent. Without a body the request is a GET, and otherwise a POST.</li>
+<li><strong><code>follow</code></strong> <code>bool</code> (optional, default <code>true</code>) — Turn this off to see a redirect instead of following it, such as after a login.</li>
+<li><strong><code>keep</code></strong> <code>Vec&lt;</code><a href="#keep"><code>Keep</code></a><code>&gt;</code> (optional, default <code>[]</code>) — Secrets in the answer. Only in <code>SignIn</code>.</li>
+</ul>
+<h3 id="body">Body</h3>
+<pre><code>pub enum Body</code></pre>
+<p>What a request sends.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>None</code></strong> — Nothing: a GET.</li>
+<li><strong><code>Form</code></strong> <code>{ fields: Vec&lt;</code><a href="#field"><code>Field</code></a><code>&gt; }</code> — <code>application/x-www-form-urlencoded</code>.</li>
+<li><strong><code>Json</code></strong> <code>{ fields: Vec&lt;</code><a href="#field"><code>Field</code></a><code>&gt; }</code> — A JSON object whose values are strings.</li>
+</ul>
+<h3 id="field">Field</h3>
+<pre><code>pub struct Field</code></pre>
+<p>One name and value in the query, the headers or the body of a <a href="#request"><code>Request</code></a>. Make one with <a href="#text"><code>text</code></a>, <a href="#secret"><code>secret</code></a> or <a href="#bearer"><code>bearer</code></a>.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>name</code></strong> <code>str</code> — The name of the query parameter, header or body field.</li>
+<li><strong><code>value</code></strong> <a href="#value"><code>Value</code></a> — Plain text, or the name of a secret.</li>
+</ul>
+<h3 id="text">text</h3>
+<pre><code>pub fn text(name: str, value: str) -&gt; Field</code></pre>
+<p>A field with plain text.</p>
+<p>Types: <a href="#field"><code>Field</code></a></p>
+<h3 id="answer">Answer</h3>
+<pre><code>pub struct Answer</code></pre>
+<p>A server's answer. Any status can come here, such as 404 or 429.</p>
+<p>The app has taken out cookies, and has put <code>(secret)</code> in the place of every secret that it knows.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>status</code></strong> <code>u16</code> — The HTTP status, such as 200.</li>
+<li><strong><code>url</code></strong> <code>str</code> — The address that answered, after redirects. Resolve a page's links against it.</li>
+<li><strong><code>headers</code></strong> <code>Vec&lt;</code><a href="#header"><code>Header</code></a><code>&gt;</code> (optional, default <code>[]</code>) — The headers of the answer, without cookies. Find one with <a href="#answerheader"><code>Answer.header</code></a>.</li>
+<li><strong><code>body</code></strong> <code>str</code> (optional, default <code>""</code>) — The body as text. What is not UTF-8 is replaced.</li>
+</ul>
+<h3 id="answerheader">Answer.header</h3>
+<pre><code>pub fn Answer.header(answer: Answer, name: str) -&gt; Option&lt;str&gt;</code></pre>
+<p>The first header with this name, in any letter case.</p>
+<p>Types: <a href="#answer"><code>Answer</code></a></p>
+<h3 id="header">Header</h3>
+<pre><code>pub struct Header</code></pre>
+<p>A header of an answer.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>name</code></strong> <code>str</code> — The header's name, in any letter case.</li>
+<li><strong><code>value</code></strong> <code>str</code> — The header's value.</li>
+</ul>
+<h3 id="request_limit">REQUEST_LIMIT</h3>
+<pre><code>pub const REQUEST_LIMIT: u64 = 50</code></pre>
+<p>The most requests for one link, with redirects and pictures.</p>
+<h3 id="sign_in_request_limit">SIGN_IN_REQUEST_LIMIT</h3>
+<pre><code>pub const SIGN_IN_REQUEST_LIMIT: u64 = 400</code></pre>
+<p>The same for signing in, where the app asks every few seconds whether the user has entered a code.</p>
+<h3 id="body_limit">BODY_LIMIT</h3>
+<pre><code>pub const BODY_LIMIT: u64 = 2_097_152</code></pre>
+<p>The longest body that a plugin gets. Read at most one byte more than this.</p>
+<h2 id="secrets">Secrets</h2>
+<p>A plugin names a secret, such as a password or a token, and never sees its value.</p>
+<h3 id="value">Value</h3>
+<pre><code>pub enum Value</code></pre>
+<p>A value, or the name of a secret. The app puts the secret in when it sends the request, and only sends it to a host of the manifest.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Text</code></strong> <code>{ text: str }</code> — The text itself.</li>
+<li><strong><code>Secret</code></strong> <code>{ name: str, before: str }</code> — <code>before</code> is put in front of the secret, such as <code>Bearer </code>.</li>
+</ul>
+<h3 id="secret">secret</h3>
+<pre><code>pub fn secret(name: str, secret: str) -&gt; Field</code></pre>
+<p>A field that holds the secret with the name <code>secret</code>.</p>
+<p>Types: <a href="#field"><code>Field</code></a></p>
+<h3 id="bearer">bearer</h3>
+<pre><code>pub fn bearer(secret: str) -&gt; Field</code></pre>
+<p>The header <code>Authorization: Bearer</code> with this secret.</p>
+<p>Types: <a href="#field"><code>Field</code></a></p>
+<h3 id="keep">Keep</h3>
+<pre><code>pub struct Keep</code></pre>
+<p>Takes a secret out of a JSON answer, such as a token. The app stores it under the name <code>secret</code> and the plugin gets <code>(secret)</code> in its place. Name every secret that an answer can have. Nothing happens if the answer does not have it.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>path</code></strong> <code>str</code> — The keys on the way to it, such as <code>data.access_token</code>.</li>
+<li><strong><code>secret</code></strong> <code>str</code> — The name to store the value under.</li>
+</ul>
+<h3 id="shortest_secret">SHORTEST_SECRET</h3>
+<pre><code>pub const SHORTEST_SECRET: u64 = 3</code></pre>
+<p>The shortest hidden secret, in bytes. A shorter one cannot be told from ordinary text, so a run with one does not start.</p>
+<p>A longer one is taken out of answers wherever it stands, also inside a word. So a user's password such as <code>name</code> can take away the words that a plugin looks for. Then report <code>OutOfDate</code>, as for any missing part.</p>
+<p>It is found as it is, in HTML (<code>&amp;amp;</code>, <code>&amp;#38;</code>, <code>&amp;#x26;</code>), in an address or a form (<code>%26</code>, and <code>+</code> for a space), in JSON and scripts (<code>\u0026</code>, <code>\"</code>), and as base64 of the secret alone. It is not found in two of these at once, in other forms, in base64 together with other text, or if the page changes or shortens it.</p>
+<h2 id="waits-and-captchas">Waits and captchas</h2>
+<p>To make the user wait, return <a href="#step"><code>Step.Wait</code></a> or, while a service fetches a file, <a href="#step"><code>Step.NotReady</code></a>. To ask the user something, return <a href="#step"><code>Step.Captcha</code></a>. The next call has the <a href="#event"><code>Event</code></a> that ended it.</p>
+<h3 id="captchakind">CaptchaKind</h3>
+<pre><code>pub enum CaptchaKind</code></pre>
+<p>How the user solves a captcha.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Text</code></strong> — The user types what the picture shows. The answer is <a href="#event"><code>Event.Typed</code></a>.</li>
+<li><strong><code>Click</code></strong> — The user clicks a place in the picture. The answer is <a href="#event"><code>Event.Clicked</code></a>.</li>
+</ul>
+<h2 id="accounts">Accounts</h2>
+<p>A plugin with accounts lists its <a href="#signinway"><code>SignInWay</code></a>s in the manifest, and handles <a href="#task"><code>Task.SignIn</code></a> and <a href="#task"><code>Task.CheckAccount</code></a>. <a href="#step"><code>Step.ShowCode</code></a> is for sign-in with a code.</p>
+<h3 id="accountinfo">AccountInfo</h3>
+<pre><code>pub struct AccountInfo</code></pre>
+<p>What the service says of an account.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>premium</code></strong> <code>bool</code> — Whether the account is paid for now.</li>
+<li><strong><code>kind</code></strong> <code>str</code> — What the service calls it, such as <code>Pro</code>.</li>
+<li><strong><code>until</code></strong> <code>Option&lt;i64&gt;</code> (optional, default <code>.None</code>) — When it ends, in seconds since 1970.</li>
+<li><strong><code>traffic_left</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — In bytes, if the service says.</li>
+</ul>
+<h2 id="results">Results</h2>
+<p>A run ends with <a href="#step"><code>Step.Ready</code></a>, <a href="#step"><code>Step.Links</code></a>, <a href="#step"><code>Step.Account</code></a>, <a href="#step"><code>Step.Hosts</code></a> or <a href="#step"><code>Step.Failed</code></a>.</p>
+<h3 id="file">File</h3>
+<pre><code>pub struct File</code></pre>
+<p>The file, as a link that works now.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>request</code></strong> <a href="#request"><code>Request</code></a> — A request without a body. It may go to any host. Secrets and headers are only allowed for a host of the manifest, and are not sent on if that host redirects to another.</li>
+<li><strong><code>name</code></strong> <code>Option&lt;str&gt;</code> (optional, default <code>.None</code>) — The file's name, if the site says it. Without it, the app names the file after the user's link.</li>
+<li><strong><code>size</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — In bytes, if the site says. 0 counts as not said.</li>
+<li><strong><code>connections</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — The most connections that the site allows for this file.</li>
+</ul>
+<h3 id="foundlink">FoundLink</h3>
+<pre><code>pub struct FoundLink</code></pre>
+<p>A link to one file, which must work without the account's secrets.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>url</code></strong> <code>str</code> — The address of the link.</li>
+<li><strong><code>name</code></strong> <code>Option&lt;str&gt;</code> (optional, default <code>.None</code>) — The file's name, if the site says it.</li>
+<li><strong><code>size</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — In bytes, if the site says. 0 counts as not said.</li>
+</ul>
+<h3 id="links_limit">LINKS_LIMIT</h3>
+<pre><code>pub const LINKS_LIMIT: u64 = 500</code></pre>
+<p>The most links that a plugin can find in one.</p>
+<h3 id="reason">Reason</h3>
+<pre><code>pub enum Reason</code></pre>
+<p>Why there is no file or no account, chosen by what the app does then. A <code>message</code> is the service's own text, for the user.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Gone</code></strong> — The file does not exist, or may not be shared. The link fails.</li>
+<li><strong><code>NeedAccount</code></strong> — The site gives this file only to paying users.</li>
+<li><strong><code>WrongLogin</code></strong> <code>{ message: str }</code> — The user name, password, key or code was refused. The user must act.</li>
+<li><strong><code>SessionEnded</code></strong> — The session or token is no longer valid. The app signs in again once and starts over.</li>
+<li><strong><code>AccountExpired</code></strong> — The account is no longer premium.</li>
+<li><strong><code>TrafficUsedUp</code></strong> <code>{ seconds: Option&lt;u64&gt; }</code> — The account's traffic is used up. The app tries the next account or service.</li>
+<li><strong><code>Limit</code></strong> <code>{ seconds: Option&lt;u64&gt; }</code> — This user may not download from the host for now. Its other downloads wait too.</li>
+<li><strong><code>TooManyRequests</code></strong> <code>{ seconds: Option&lt;u64&gt; }</code> — The app asked too often. It sends nothing until the time has passed, or chooses a time itself.</li>
+<li><strong><code>NotSupported</code></strong> <code>{ message: str }</code> — The service cannot get files from this host now, or never could. The app tries the next one.</li>
+<li><strong><code>TryLater</code></strong> <code>{ message: str }</code> — A failure that may pass. The app tries again later.</li>
+<li><strong><code>CaptchaNotSupported</code></strong> — A captcha that is not a picture.</li>
+<li><strong><code>OutOfDate</code></strong> <code>{ missing: str }</code> — The page does not have what the plugin expects. <code>missing</code> says what, for the log.</li>
+<li><strong><code>Refused</code></strong> <code>{ message: str }</code> — Anything else that the service refuses, such as a locked account.</li>
+</ul>
+<h2 id="testing">Testing</h2>
+<p><a href="#test_play"><code>test_play</code></a> runs a plugin in a test against a <a href="#script"><code>Script</code></a> of requests and answers, without a network, a clock or a user. It returns what happened, as <a href="#played"><code>Played</code></a>. If the plugin does something else than the script says, the test fails and shows what. <a href="#play"><code>play</code></a> is the same and gives the <a href="#scripterror"><code>ScriptError</code></a> instead.</p>
+<h3 id="test_play">test_play</h3>
+<pre><code>pub fn test_play(plugin: Plugin, move job: Job, script: Script) -&gt; Played needs { test.Asserts } fails { ScriptError }</code></pre>
+<p><a href="#play"><code>play</code></a> for a <code>test</code> block. If the run does not go as the script says, the test fails and shows why, with <a href="#scripterrormessage"><code>ScriptError.message</code></a>. With <code>play</code> alone, <code>blood test</code> names only the type of the error. A <code>test</code> block has <code>std.test.Asserts</code>, so there is nothing to provide.</p>
+<p>Types: <a href="#plugin"><code>Plugin</code></a>, <a href="#job"><code>Job</code></a>, <a href="#script"><code>Script</code></a>, <a href="#played"><code>Played</code></a>, <a href="#scripterror"><code>ScriptError</code></a></p>
+<h3 id="play">play</h3>
+<pre><code>pub fn play(plugin: Plugin, move job: Job, script: Script) -&gt; Played fails { ScriptError }</code></pre>
+<p>Runs the plugin's function here. Each call and step is also written and read as JSON.</p>
+<p>Types: <a href="#plugin"><code>Plugin</code></a>, <a href="#job"><code>Job</code></a>, <a href="#script"><code>Script</code></a>, <a href="#played"><code>Played</code></a>, <a href="#scripterror"><code>ScriptError</code></a></p>
+<h3 id="job">Job</h3>
+<pre><code>pub struct Job</code></pre>
+<p>What to run a plugin for.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>task</code></strong> <a href="#task"><code>Task</code></a> — What the plugin is to do.</li>
+<li><strong><code>link</code></strong> <code>u64</code> (optional, default <code>0</code>) — The link's number at the gate. Only for <code>Download</code>.</li>
+<li><strong><code>account</code></strong> <code>str</code> (optional, default <code>""</code>) — The account's name at the gate, which is not shown to the plugin. Empty to use none.</li>
+<li><strong><code>secrets</code></strong> <code>Vec&lt;</code><a href="#secret-1"><code>Secret</code></a><code>&gt;</code> (optional, default <code>[]</code>) — The account's secrets. The plugin gets only their names.</li>
+</ul>
+<h3 id="secret-1">Secret</h3>
+<pre><code>pub struct Secret</code></pre>
+<p>A value that the plugin names but never sees, such as a password or a token.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>name</code></strong> <code>str</code> — The name that a <a href="#request"><code>Request</code></a> uses for it.</li>
+<li><strong><code>value</code></strong> <code>Redacted&lt;str&gt;</code> — The secret itself. It is not shown when printed.</li>
+<li><strong><code>hidden</code></strong> <code>bool</code> (optional, default <code>true</code>) — Whether to take it out of answers. Off for a user name.</li>
+</ul>
+<h3 id="script">Script</h3>
+<pre><code>pub struct Script</code></pre>
+<p>What the plugin meets. Everything must happen in this order, and all of it.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>replies</code></strong> <code>Vec&lt;</code><a href="#scripted"><code>Scripted</code></a><code>&gt;</code> (optional, default <code>[]</code>) — The requests that the plugin must make, in order, each with its answer.</li>
+<li><strong><code>user</code></strong> <code>Vec&lt;</code><a href="#userdoes"><code>UserDoes</code></a><code>&gt;</code> (optional, default <code>[]</code>) — What the user does with each captcha.</li>
+<li><strong><code>private</code></strong> <code>Vec&lt;str&gt;</code> (optional, default <code>[]</code>) — Values in the replies that the plugin must never see, such as the tokens of a sign-in. The job's secrets and those that the plugin has the app keep are always checked.</li>
+<li><strong><code>cookies</code></strong> <a href="#cookies"><code>Cookies</code></a> (optional, default <code>Cookies.new()</code>) — The cookies at the start, such as those that a sign-in left in <a href="#played"><code>Played</code></a>.</li>
+</ul>
+<h3 id="cookies">Cookies</h3>
+<pre><code>pub struct Cookies</code></pre>
+<p>The cookies of one account, or of one link without an account. They are kept in memory only. In a test, give those of <a href="#played"><code>Played</code></a> to the next <a href="#script"><code>Script</code></a> to go on where the last run ended.</p>
+<p>A plugin never sees them. They go only to the hosts of its manifest, and only over <code>https</code> unless the manifest allows <code>http</code>.</p>
+<h3 id="cookiesnew">Cookies.new</h3>
+<pre><code>pub fn Cookies.new() -&gt; Cookies</code></pre>
+<p>No cookies.</p>
+<p>Types: <a href="#cookies"><code>Cookies</code></a></p>
+<h3 id="scripted">Scripted</h3>
+<pre><code>pub struct Scripted</code></pre>
+<p>One request and its answer.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>request</code></strong> <code>str</code> — As it is sent, with the secrets in it: <code>GET https://api.test/file?id=1</code>.</li>
+<li><strong><code>response</code></strong> <a href="#response"><code>Response</code></a> — What the request gets.</li>
+</ul>
+<h3 id="reply">reply</h3>
+<pre><code>pub fn reply(request: str, status: u16, body: str) -&gt; Scripted</code></pre>
+<p>A scripted request that gets this text.</p>
+<p>Types: <a href="#scripted"><code>Scripted</code></a></p>
+<h3 id="reply_redirect">reply_redirect</h3>
+<pre><code>pub fn reply_redirect(request: str, to: str) -&gt; Scripted</code></pre>
+<p>A scripted request that is sent somewhere else.</p>
+<p>Types: <a href="#scripted"><code>Scripted</code></a></p>
+<h3 id="response">Response</h3>
+<pre><code>pub struct Response</code></pre>
+<p>A server's answer, as it came.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>status</code></strong> <code>u16</code> — The HTTP status.</li>
+<li><strong><code>headers</code></strong> <code>Vec&lt;</code><a href="#header"><code>Header</code></a><code>&gt;</code> (optional, default <code>[]</code>) — The headers, with their cookies.</li>
+<li><strong><code>body</code></strong> <code>Vec&lt;u8&gt;</code> (optional, default <code>[]</code>) — The body, as bytes.</li>
+</ul>
+<h3 id="userdoes">UserDoes</h3>
+<pre><code>pub enum UserDoes</code></pre>
+<p>What the user of a <a href="#script"><code>Script</code></a> does with one captcha.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Types</code></strong> <code>{ text: str }</code> — Types this answer, to a captcha of <a href="#captchakind"><code>CaptchaKind.Text</code></a>.</li>
+<li><strong><code>Clicks</code></strong> <code>{ x: u64, y: u64 }</code> — Clicks here, on a captcha of <a href="#captchakind"><code>CaptchaKind.Click</code></a>.</li>
+<li><strong><code>TooLate</code></strong> — Nothing, until the captcha is no longer valid.</li>
+</ul>
+<h3 id="played">Played</h3>
+<pre><code>pub struct Played</code></pre>
+<p>What happened, for the test to check.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>outcome</code></strong> <a href="#outcome"><code>Outcome</code></a> — How the run ended.</li>
+<li><strong><code>sent</code></strong> <code>Vec&lt;</code><a href="#sent"><code>Sent</code></a><code>&gt;</code> — The requests that the plugin made, in order.</li>
+<li><strong><code>shown</code></strong> <code>Vec&lt;str&gt;</code> — What the user saw while nothing else happened, in order: <code>wait 30</code>, <code>not ready 40% 10</code>, <code>code AB-12 https://example.test/device 5</code>, <code>captcha text</code>, <code>captcha click</code>.</li>
+<li><strong><code>secrets</code></strong> <code>Vec&lt;</code><a href="#secret-1"><code>Secret</code></a><code>&gt;</code> — The secrets at the end, such as new ones after <code>SignIn</code>.</li>
+<li><strong><code>cookies</code></strong> <a href="#cookies"><code>Cookies</code></a> — The cookies at the end.</li>
+</ul>
+<h3 id="playedsecret">Played.secret</h3>
+<pre><code>pub fn Played.secret(played: Played, name: str) -&gt; Option&lt;str&gt;</code></pre>
+<p>The value of a secret at the end, for a comparison in a test.</p>
+<p>Types: <a href="#played"><code>Played</code></a></p>
+<h3 id="outcome">Outcome</h3>
+<pre><code>pub enum Outcome</code></pre>
+<p>How a run ended.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Ready</code></strong> <code>{ download: </code><a href="#download"><code>Download</code></a><code> }</code> — The file of a <code>Download</code>.</li>
+<li><strong><code>Links</code></strong> <code>{ links: Vec&lt;</code><a href="#foundlink"><code>FoundLink</code></a><code>&gt; }</code> — For the link grabber, as links that a web page gave. There is at least one.</li>
+<li><strong><code>Account</code></strong> <code>{ account: </code><a href="#accountinfo"><code>AccountInfo</code></a><code> }</code> — What the service says of the account, after <code>SignIn</code> or <code>CheckAccount</code>.</li>
+<li><strong><code>Hosts</code></strong> <code>{ hosts: Vec&lt;str&gt; }</code> — Each is a host name that could be read, in lower case.</li>
+<li><strong><code>Failed</code></strong> <code>{ reason: </code><a href="#reason"><code>Reason</code></a><code> }</code> — The plugin's reason. Its texts have no secrets and no control characters.</li>
+<li><strong><code>CaptchaWrong</code></strong> — The user gave the wrong answer too often.</li>
+<li><strong><code>Unreachable</code></strong> — A server did not answer. This says nothing about the link or the account.</li>
+<li><strong><code>Broken</code></strong> <code>{ fault: </code><a href="#fault"><code>Fault</code></a><code> }</code> — Show <code>plugin error</code>, except for <a href="#fault"><code>Fault.NotSecure</code></a>. What happened is for the log.</li>
+</ul>
+<h3 id="download">Download</h3>
+<pre><code>pub struct Download</code></pre>
+<p>Where the file is. The URL may be good for only a short time, so do not save it.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>url</code></strong> <code>Redacted&lt;str&gt;</code> — The address of the file. It is not shown when printed.</li>
+<li><strong><code>headers</code></strong> <code>Redacted&lt;Vec&lt;</code><a href="#header"><code>Header</code></a><code>&gt;&gt;</code> — For the host of <code>url</code> only. Leave them out after a redirect to another host.</li>
+<li><strong><code>private</code></strong> <code>bool</code> — Whether the URL or a header holds a secret. Then ask the gate with <code>Account</code> as the reason. If not, tell the gate about the URL with <code>add_page_link</code>, and ask with <code>UserLink</code>.</li>
+<li><strong><code>name</code></strong> <code>Option&lt;str&gt;</code> — The site's suggestion. Make it a safe file name before use.</li>
+<li><strong><code>size</code></strong> <code>Option&lt;u64&gt;</code> — The size in bytes, if the site said one above 0.</li>
+<li><strong><code>connections</code></strong> <code>Option&lt;u64&gt;</code> — The most connections for this file, if the site said.</li>
+</ul>
+<h3 id="fault">Fault</h3>
+<pre><code>pub enum Fault</code></pre>
+<p>Why the app stopped a run: the plugin broke a rule, or its process failed.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>NotAllowed</code></strong> <code>{ host: str }</code> — A request to a host that the plugin may not use, or not with a secret.</li>
+<li><strong><code>NotSecure</code></strong> — A server redirected from <code>https</code> to <code>http</code>. This is the site's doing, so show that the connection is not secure enough.</li>
+<li><strong><code>TooManyRequests</code></strong> — More requests than <a href="#request_limit"><code>REQUEST_LIMIT</code></a>, or <a href="#sign_in_request_limit"><code>SIGN_IN_REQUEST_LIMIT</code></a> when signing in.</li>
+<li><strong><code>TooManySteps</code></strong> — So many steps that the plugin seems to go on for ever.</li>
+<li><strong><code>BadStep</code></strong> <code>{ why: str }</code> — A step that makes no sense, such as an account at the end of a download.</li>
+<li><strong><code>SecretTooShort</code></strong> <code>{ name: str }</code> — A secret of less than <a href="#shortest_secret"><code>SHORTEST_SECRET</code></a> characters, which could not be hidden from the plugin. The user has to choose a longer one.</li>
+<li><strong><code>AnswerTooLong</code></strong> — The answer is longer than a plugin may get.</li>
+<li><strong><code>NoAnswer</code></strong> — No step within 5 seconds.</li>
+<li><strong><code>Crashed</code></strong> — The plugin's process ended.</li>
+<li><strong><code>BadMessage</code></strong> — The plugin's process sent something that is not a step.</li>
+<li><strong><code>NotStarted</code></strong> — The plugin's process could not be started.</li>
+<li><strong><code>Cancelled</code></strong> — The app stopped waiting for the step.</li>
+<li><strong><code>WrongTurn</code></strong> — The app called a function of <code>Run</code> that does not fit what the run waits for.</li>
+</ul>
+<h3 id="sent">Sent</h3>
+<pre><code>pub struct Sent</code></pre>
+<p>One request that the plugin made, as it was sent.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>request</code></strong> <code>str</code> — As in <a href="#scripted"><code>Scripted</code></a>.</li>
+<li><strong><code>headers</code></strong> <code>Vec&lt;</code><a href="#header"><code>Header</code></a><code>&gt;</code> — All its headers, with secrets and cookies filled in.</li>
+<li><strong><code>body</code></strong> <code>str</code> — The body, with secrets filled in. Empty for a GET.</li>
+</ul>
+<h3 id="sentheader">Sent.header</h3>
+<pre><code>pub fn Sent.header(sent: Sent, name: str) -&gt; Option&lt;str&gt;</code></pre>
+<p>The header that was sent with this name.</p>
+<p>Types: <a href="#sent"><code>Sent</code></a></p>
+<h3 id="scripterror">ScriptError</h3>
+<pre><code>pub enum ScriptError</code></pre>
+<p>Why <a href="#play"><code>play</code></a> failed: the plugin did not do what the <a href="#script"><code>Script</code></a> says.</p>
+<p>Variants:</p>
+<ul>
+<li><strong><code>Unexpected</code></strong> <code>{ got: str, want: str }</code> — The plugin made another request than the script says, or one more.</li>
+<li><strong><code>Unused</code></strong> <code>{ what: str }</code> — The run ended before this was used.</li>
+<li><strong><code>NoUserAnswer</code></strong> — The plugin showed a captcha, but the script has no fitting answer.</li>
+<li><strong><code>SecretSeen</code></strong> <code>{ call: u64 }</code> — The plugin got a secret's value. Use <a href="#keep"><code>Keep</code></a> for a secret in an answer.</li>
+</ul>
+<h3 id="scripterrormessage">ScriptError.message</h3>
+<pre><code>pub fn ScriptError.message(error: ScriptError) -&gt; str</code></pre>
+<p>What happened, in words for the author of a plugin: for <a href="#scripterror"><code>ScriptError.Unexpected</code></a>, the request that the plugin made and the one that the script has next. <a href="#test_play"><code>test_play</code></a> shows it.</p>
+<p>Types: <a href="#scripterror"><code>ScriptError</code></a></p>
+<h2 id="the-plugin-file">The plugin file</h2>
+<p>Users install a plugin as one WebAssembly file, which exports <code>bd_sdk</code>, <code>bd_manifest</code> and <code>bd_step</code>. The functions here are their whole bodies. The exports must be in your own package, and its <code>package.blood</code> must name them: <code>ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }</code>.</p>
+<h3 id="file_sdk">file_sdk</h3>
+<pre><code>pub fn file_sdk() -&gt; u32</code></pre>
+<p>The whole body of the export <code>bd_sdk</code>, which tells the app the SDK's version:</p>
+<pre><code>@export("bd_sdk")
+pub fn sdk() -&gt; u32 { bd.plugin.file_sdk() }</code></pre>
+<h3 id="file_manifest">file_manifest</h3>
+<pre><code>pub fn file_manifest(manifest: Manifest, version: str, author: str, mut out: [u8]) -&gt; i64</code></pre>
+<p>The whole body of the export <code>bd_manifest</code>, which the app calls once to see what the plugin is. <code>version</code> is your plugin's own, and <code>author</code> is the name that the user sees:</p>
+<pre><code>@export("bd_manifest")
+pub fn manifest(mut out: [u8]) -&gt; i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Ann", mut out) }</code></pre>
+<p>Types: <a href="#manifest"><code>Manifest</code></a></p>
+<h3 id="file_step">file_step</h3>
+<pre><code>pub fn file_step(step: fn(Call) -&gt; Step, call: [u8], mut out: [u8]) -&gt; i64</code></pre>
+<p>The whole body of the export <code>bd_step</code>, which the app calls for each step. <code>step</code> is your plugin's function:</p>
+<pre><code>@export("bd_step")
+pub fn file_step(call: [u8], mut out: [u8]) -&gt; i64 { bd.plugin.file_step(step, call, mut out) }</code></pre>
+<p>Types: <a href="#call"><code>Call</code></a>, <a href="#step"><code>Step</code></a></p>
+<h3 id="sdk_version">SDK_VERSION</h3>
+<pre><code>pub const SDK_VERSION: SdkVersion = SdkVersion { major: 1, minor: 0 }</code></pre>
+<p>The version of this SDK. A plugin file carries the one that it was built with.</p>
+<p><code>minor</code> rises when something is added, and files with a lower one go on working. <code>major</code> rises when that is impossible.</p>
+<h3 id="sdkversion">SdkVersion</h3>
+<pre><code>pub struct SdkVersion</code></pre>
+<p>A version of the SDK. See <a href="#sdk_version"><code>SDK_VERSION</code></a>.</p>
+<p>Fields:</p>
+<ul>
+<li><strong><code>major</code></strong> <code>u32</code> — Rises when plugins must change.</li>
+<li><strong><code>minor</code></strong> <code>u32</code> — Rises when something is added.</li>
+</ul>
+<h3 id="bad_call">BAD_CALL</h3>
+<pre><code>pub const BAD_CALL: i64 = -1</code></pre>
+<p>What <a href="#file_step"><code>file_step</code></a> gives for a call that it cannot read.</p>
+<h3 id="no_room">NO_ROOM</h3>
+<pre><code>pub const NO_ROOM: i64 = -2</code></pre>
+<p>What <a href="#file_manifest"><code>file_manifest</code></a> and <a href="#file_step"><code>file_step</code></a> give if the answer does not fit into the buffer.</p>
+</main>
+</body>
+</html>

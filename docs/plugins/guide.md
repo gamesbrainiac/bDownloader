@@ -486,8 +486,9 @@ plugins, and never fetches or updates one by itself.
 2. Run the tests, build the file, and check it with `bdownloader plugin check`.
 3. Publish the file with its SHA-256, so that users can compare it.
 
-**Keep the `id` the same for ever.** A file with the same `id` is an update, and keeps the user's accounts. With another `id`
-it is another plugin.
+**Keep the `id` the same for ever.** A file with the same `id` and the same author is an update, and keeps the
+user's accounts. With another author in `file_manifest` it replaces the plugin: the app says so, shows all hosts again and
+deletes the accounts. So do not change how you write your name. With another `id` it is another plugin.
 
 A plugin built with SDK 1.0 goes on working in later versions of the app. If yours needs something newer, users of an older app
 are told that it needs a newer bDownloader.

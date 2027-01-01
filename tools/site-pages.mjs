@@ -12,9 +12,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 export const PAGES = [
   { name: 'tutorial', short: 'Tutorial', about: 'Write a plugin for bDownloader: from nothing to a plugin that downloads a file from a file host.' },
   { name: 'guide', short: 'Guide', about: 'How plugins for bDownloader do what file hosts need: waits, captchas, accounts, link lists and errors.' },
+  { name: 'reference', short: 'Reference', about: 'Every type and function of the SDK for bDownloader plugins, with its fields, values and limits.' },
 ];
-// The reference stays on GitHub: with it the website would be over its limit, see tools/tests/website.test.mjs.
-const ELSEWHERE = { reference: 'https://github.com/gamesbrainiac/bDownloader/blob/main/docs/plugins/reference.md' };
 
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
@@ -22,7 +21,6 @@ function address(href) {
   if (/^https:\/\/[^\s"<>]+$/.test(href) || /^#[a-z0-9_-]+$/.test(href)) return href;
   const [, name, part = ''] = /^([a-z]+)\.md(#[a-z0-9_-]+)?$/.exec(href) ?? [];
   if (PAGES.some((page) => page.name === name)) return `${name}.html${part}`;
-  if (Object.hasOwn(ELSEWHERE, name ?? '')) return ELSEWHERE[name] + part;
   throw new Error(`a link that the website cannot follow: ${href}`);
 }
 
@@ -51,6 +49,14 @@ export function body(markdown) {
   const lines = markdown.trimEnd().split('\n');
   const out = [];
   const sections = [];
+  // As GitHub does: the second heading with the same words ends in -1.
+  const used = new Map();
+  const idOf = (text) => {
+    const id = slug(text);
+    const before = used.get(id) ?? 0;
+    used.set(id, before + 1);
+    return before ? `${id}-${before}` : id;
+  };
   const starts = /^(#|```|\||- |\d+\. |<!--|>|~~~)/;
   for (let i = 0; i < lines.length; ) {
     const line = lines[i];
@@ -58,7 +64,7 @@ export function body(markdown) {
     if (!line.trim() || /^<!--.*-->$/.test(line)) i += 1;
     else if ((match = /^(#{1,3}) (.+)$/.exec(line))) {
       const level = match[1].length;
-      const id = slug(match[2]);
+      const id = idOf(match[2]);
       if (level === 2) sections.push({ id, title: inline(match[2]) });
       out.push(level === 1 ? `<h1>${inline(match[2])}</h1>` : `<h${level} id="${id}">${inline(match[2])}</h${level}>`);
       i += 1;
@@ -67,6 +73,11 @@ export function body(markdown) {
       if (end < 0) throw new Error(`line ${i + 1}: the block has no end`);
       out.push(`<pre><code>${escape(lines.slice(i + 1, end).join('\n'))}</code></pre>`);
       i = end + 1;
+    } else if (/^ {4}\S/.test(line) && !lines[i - 1]?.trim() && out.at(-1)?.startsWith('<p>')) {
+      // After a list it could belong to the last item, so it is not understood there.
+      const code = [];
+      while (/^ {4}/.test(lines[i] ?? '')) code.push(lines[i++].slice(4));
+      out.push(`<pre><code>${escape(code.join('\n'))}</code></pre>`);
     } else if (line.startsWith('|')) {
       const rows = [];
       while (lines[i]?.startsWith('|')) rows.push(lines[i++]);
@@ -118,7 +129,7 @@ export function page({ name, about }, markdown) {
 <header class="top">
   <div class="wrap">
     <a class="brand" href="../"><img src="../icon.svg" alt="" width="28" height="28"> bDownloader</a>
-    <nav aria-label="Plugins">${pages.join(' ')} <a href="${ELSEWHERE.reference}">Reference</a></nav>
+    <nav aria-label="Plugins">${pages.join(' ')}</nav>
   </div>
 </header>
 <main id="main" class="wrap doc" tabindex="-1">

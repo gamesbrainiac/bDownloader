@@ -76,6 +76,10 @@ const calls = {
     state.grabber = state.grabber.filter((p) => !packages.includes(p.uuid));
     save();
   },
+  '/downloadsV2/queryLinks': () => state.downloads.flatMap((p) => p.links).map((l) => ({
+    name: l.url.split('/').pop(), bytesTotal: l.size, finished: !!l.done, running: !!l.running && !l.done,
+  })),
+  '/downloadcontroller/getCurrentState': () => (state.downloads.some((p) => p.links.some((l) => l.running && !l.done)) ? 'RUNNING' : 'IDLE'),
   '/downloadcontroller/start': () => { for (const p of state.downloads) for (const l of p.links) l.running = false; start(); return true; },
 };
 
