@@ -41,10 +41,10 @@ pub fn TestWindow.open_framed(move engine: StandIn, frame: ui.WaylandFrame) -> T
     w
 }
 
-/// The engine and the state that it has come to, to go on with in another window.
-pub fn TestWindow.into_parts(move w: TestWindow) -> (StandIn, State) {
-    let TestWindow { engine, state, .. } = move w
-    (move engine, move state)
+/// The engine, the state that it has come to and what it asked of the desktop, to go on with in another window.
+pub fn TestWindow.into_parts(move w: TestWindow) -> (StandIn, State, Vec<Desktop>) {
+    let TestWindow { engine, state, desktop, .. } = move w
+    (move engine, move state, move desktop)
 }
 
 /// Has the user do these things, one after the other.
@@ -84,8 +84,16 @@ pub fn TestWindow.pass(mut w: TestWindow, ms: u64) {
 /// Gives the engine what the user asked, and shows what it then has.
 pub fn TestWindow.refresh(mut w: TestWindow) {
     for request in move w.state.take_requests() { w.engine.serve(move request) }
-    for ask in move w.state.take_desktop() { w.desktop.push(move ask) }
     w.state.arrive(w.engine.everything())
+    let load = false
+    for ask in move w.state.take_desktop() {
+        if ask is .LoadPicture { .. } { load = true }
+        w.desktop.push(move ask)
+    }
+    if load {
+        w.send(.PictureLoaded { image: ui.ImageId { raw: 1 } })
+        return
+    }
     w.scene.invalidate()
     w.play([])
 }

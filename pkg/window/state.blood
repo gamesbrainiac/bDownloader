@@ -45,6 +45,8 @@ pub enum Msg {
     PasteAsked
     /// The text of the clipboard, after [[Desktop.ReadClipboard]].
     Pasted { text: str }
+    /// The window has the picture of the last [[Desktop.LoadPicture]].
+    PictureLoaded { image: ui.ImageId }
     /// The user wants to close the window, with our button or the desktop's.
     CloseAsked
     Bar { act: ui.WaylandFrameAct }
@@ -64,7 +66,10 @@ pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
     if move accounts is .Some(part) { s.shown.accounts = move part }
     if move settings is .Some(part) { s.shown.settings = move part }
     if move privacy is .Some(part) { s.shown.privacy = move part }
-    if move questions is .Some(part) { s.shown.questions = move part }
+    if move questions is .Some(part) {
+        s.shown.questions = move part
+        bd.window.questions.arrived(mut s.questions, s.shown.questions, mut s.desktop)
+    }
     if move importing is .Some(part) { s.shown.importing = move part }
 }
 
@@ -84,18 +89,18 @@ const STATUS_H: f32 = 30.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let bar_h: f32 = if s.frame.app_draws { BAR_H } else { 0.0 }
-    let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - STATUS_H, 0.0) }
+    let asked_h = bd.window.questions.height(s.shown.questions, s.questions)
+    let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - asked_h - STATUS_H, 0.0) }
     let look = bd.window.parts.Look.new(s.theme, room)
     let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
     v.col("window", ui.Box { h: .Fill, style: root }) { mut v =>
         title_bar(mut v, TITLE, s.frame, look)
         tabs(s, look, mut v)
         v.col("view", ui.Box { h: .Fixed(room.h) }) { mut v => draw_tab(s, look, mut v) }
-        status_line(s.shown.status, look, mut v)
-        // Over everything else, whatever tab is open.
         v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
             bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
         }
+        status_line(s.shown.status, look, mut v)
     }
     v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .PasteAsked)
 }
@@ -155,6 +160,7 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tab = .Grabber
             cmds.send(.Grabber { msg: .Pasted { text } })
         },
+        .PictureLoaded { image } => cmds.send(.Questions { msg: .PictureLoaded { image } }),
         .CloseAsked => cmds.send(.Questions { msg: .CloseAsked }),
         // The desktop answers a close with a message of its own, so both ways to close are one.
         .Bar { act } => s.desktop.push(.Bar { act }),

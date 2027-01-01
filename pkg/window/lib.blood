@@ -43,6 +43,16 @@ pub enum Desktop {
     Bar { act: ui.WaylandFrameAct }
     /// Open a web page that the user asked for, in the browser.
     OpenPage { url: str }
+    /// Give the window this picture in place of the last one, and send it back as [[Msg.PictureLoaded]].
+    LoadPicture { picture: Picture }
+}
+
+/// A picture that the window can show. Each pixel has 4 bytes: red, green, blue and alpha.
+@derive(Eq, Show)
+pub struct Picture {
+    pub width: u64
+    pub height: u64
+    pub rgba: Vec<u8>
 }
 
 /// Where a view can send the user.

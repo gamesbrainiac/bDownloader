@@ -31,9 +31,9 @@ Every view has a folder, and is already in the tabs, the state, the snapshot and
 | `draw(shown, state, look, mut v)` | Draws it. `look` has the colours, and the size of the view in `look.room`. |
 | `on(mut state, msg, shown, mut out)` | Changes the state. `out` takes requests, commands for the window, and where to go next. |
 
-`stand_in.blood` has `show`, which makes `Shown` from the stand-in engine; `serve`, which does a request; and `sample`, which adds something to see for pictures. Need something that the engine cannot do yet? Put it in a struct of your own here, and give `StandIn` one field for it.
+`stand_in.blood` has `show`, which makes `Shown` from the stand-in engine; `serve`, which does a request; and `sample`, which adds something to see for pictures. What the real packages cannot do yet goes into `Made`, which `StandIn` has as `for_<view>`.
 
-`questions` has no tab: it is drawn over every view. `bd.window.Msg.Pasted` goes to the link grabber, and `CloseAsked` to the questions.
+`questions` has no tab: a question has its place under every view, and [`arrived`](questions/view.blood) can ask the desktop for a picture. `bd.window.Msg.Pasted` goes to the link grabber, and `CloseAsked` to the questions.
 
 ## Rules
 - **Draw only what is seen.** Use `parts.long_list` for a list that can be long.

@@ -1,5 +1,9 @@
 namespace bd.window.grabber
 
+/// What the stand-in makes up for this view, or holds for it.
+@derive(Copy)
+pub struct Made {}
+
 pub fn show(engine: bd.window.StandIn) -> Shown { Shown.of(engine.grabber) }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {

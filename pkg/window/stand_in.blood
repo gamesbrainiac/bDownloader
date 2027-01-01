@@ -20,6 +20,12 @@ pub struct StandIn {
     pub sizes: Map<str, u64>
     /// The time in milliseconds since the start.
     pub now_ms: i64 = 0
+    pub for_grabber: bd.window.grabber.Made = bd.window.grabber.Made {}
+    pub for_accounts: bd.window.accounts.Made = bd.window.accounts.Made {}
+    pub for_settings: bd.window.settings.Made = bd.window.settings.Made {}
+    pub for_privacy: bd.window.privacy.Made = bd.window.privacy.Made {}
+    pub for_questions: bd.window.questions.Made = bd.window.questions.Made {}
+    pub for_importing: bd.window.importing.Made = bd.window.importing.Made {}
     /// What a transfer would know of each download. The queue itself holds no bytes.
     priv known: Map<bd.model.DownloadId, Known>
     priv last_download: u64 = 0
@@ -36,9 +42,19 @@ struct Known {
     resumable: bool = true
 }
 
-/// An engine with nothing in it, and with the settings of a new installation.
+/// An engine with nothing in it. The user has started the app before, and does not want links from web pages.
 pub fn StandIn.new() -> StandIn {
-    let settings = bd.model.Settings.new()
+    let saved = bd.model.SettingValues { click_n_load: .Refused }
+    let restored = bd.model.Settings.restore(move saved)
+    StandIn.with(move restored.settings)
+}
+
+/// The engine of a new installation, which starts for the first time.
+pub fn StandIn.first_start() -> StandIn {
+    StandIn.with(move bd.model.Settings.new())
+}
+
+fn StandIn.with(move settings: bd.model.Settings) -> StandIn {
     StandIn {
         queue: bd.engine.Queue.new(bd.engine.Limits.at_once(settings.values().downloads_at_once)),
         grabber: bd.grabber.Grabber.new(),

@@ -31,16 +31,26 @@ pub fn main() -> u8 {
                 },
             }
         }
-        let (engine, state) = bd.window.TestWindow.into_parts(move used)
-        run(move engine, move state, live)
+        let (engine, state, asked) = bd.window.TestWindow.into_parts(move used)
+        run(move engine, move state, move asked, live)
     }
 }
 
-fn run(move engine: bd.window.StandIn, move state: bd.window.State, live: bool) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Stdio } {
+fn run(
+    move engine: bd.window.StandIn,
+    move state: bd.window.State,
+    move asked: Vec<bd.window.Desktop>,
+    live: bool,
+) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Stdio } {
     let r = ui.app.Runner.open<Win, bd.window.Msg>()
     defer r.close()
     let window: u64 = 0
     let said = ""
+    let image = ui.ImageId.none()
+    let pictures: Vec<bd.window.Picture> = []
+    for ask in move asked {
+        if move ask is .LoadPicture { picture } { pictures.push(move picture) }
+    }
     while r.next(
         mut state,
         { s, mut sh =>
@@ -61,6 +71,7 @@ fn run(move engine: bd.window.StandIn, move state: bd.window.State, live: bool) 
                     .ReadClipboard => {
                         if ui.engine.host_clipboard_read(window) is .Some(text) { cmds.send(.Pasted { text }) }
                     },
+                    .LoadPicture { picture } => pictures.push(move picture),
                     .OpenPage { url } => std.sys.Stdio.eprintln("open $url"),
                 }
             }
@@ -77,6 +88,14 @@ fn run(move engine: bd.window.StandIn, move state: bd.window.State, live: bool) 
         if frame != state.frame {
             state.frame = frame
             r.invalidate(.Main)
+        }
+        for picture in move std.mem.take(mut pictures) {
+            let _ = r.with_window(.Main) { mut sh =>
+                image = sh.replace_image(image, picture.rgba, picture.width, picture.height)
+            }
+            let _ = r.send(mut state, .Main, .PictureLoaded { image }) { mut s, move msg, mut cmds =>
+                bd.window.on(mut s, move msg, mut cmds)
+            }
         }
         if live {
             let status = state.shown.status
