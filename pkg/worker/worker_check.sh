@@ -25,7 +25,7 @@ cat >"$tmp/app/package.blood" <<'P'
 Package {
     name: "app"
     entry: "app.main"
-    caps: [.Clock, .Env, .Process, .Stdio]
+    caps: [.Clock, .Env, .Process, .Scheduler, .Stdio]
     deps: [
         Dep { name: "bd.consent", caps: [] }
         Dep { name: "bd.plugin", caps: [] }
@@ -38,7 +38,8 @@ cat >"$tmp/app/main.blood" <<'B'
 namespace app
 
 const LINK: str = "https://sample.test/f/1"
-const MEMORY: u64 = 536_870_912
+/// Higher than the limit that a worker keeps itself, for the case that the system has none, as on macOS.
+const NO_LIMIT: u64 = 17_179_869_184
 
 /// Misbehaves as the link says.
 fn bad_step(call: bd.plugin.Call) -> bd.plugin.Step {
@@ -99,7 +100,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 1 {
-            try { bd.worker.serve(registry())? } catch {
+            try { provide { std.tasks.PoolTasks } { bd.worker.serve(registry())? } } catch {
                 std.sys.IoError { .. } | std.json.Bad { .. } => return 1
             }
             return 0
@@ -110,7 +111,7 @@ pub fn main() -> u8 {
 
 fn check(program: str) -> u8 needs { bd.worker.Programs, bd.worker.Pace, std.sys.Clock, std.sys.Stdio } {
     let failed = false
-    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", "plugins"], memory: MEMORY }
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["worker", "plugins"], memory: bd.worker.MEMORY }
     let sample = bd.worker.Worker.new(command, "sample")
     defer bd.worker.Worker.stop(move sample)
     let broken = bd.worker.Worker.new(command, "bad")
@@ -166,6 +167,12 @@ fn check(program: str) -> u8 needs { bd.worker.Programs, bd.worker.Pace, std.sys
         say(what == "$want", "$url: $what after $took ms", mut failed)
         say(broken.step(bad("")).is_ok(), "  and the next link works", mut failed)
     }
+
+    let unlimited = bd.worker.Worker.new(bd.worker.WorkerCommand { program: program.clone(), args: ["worker", "plugins"], memory: NO_LIMIT }, "bad")
+    let from = std.sys.Clock.now()
+    let got = unlimited.step(bad("memory"))
+    say(got == .Err(.Crashed), "memory, without a limit of the system: $got after ${since(from) / 1_000} ms", mut failed)
+    unlimited.stop()
 
     let starts: u64 = 0
     for _ in 0..20 {

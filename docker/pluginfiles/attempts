@@ -1,24 +1,44 @@
 #!/usr/bin/env bash
 # What a plugin file could do if it broke out of the engine: each attempt works in a process that has opened no plugin
-# file. In one that has, it ends the process, or on macOS is refused.
+# file. In one that has, it ends the process, or on macOS is refused. What it tries to reach is a server on this
+# machine that the program starts. Then: what a worker has open, if the app has files open that it did not mean to share.
 #
 #   docker/pluginfiles/attempts PROGRAM FILE     the program files_check, and a plugin file that works
 set -uo pipefail
 failed=0
-for name in read_file write_file connect local_socket start become signal_app run_memory other_output; do
+mac=$([ "$(uname)" != Darwin ] || echo yes)
+names="read_file write_file connect local_socket send_packet listen find_name start become signal_app run_memory"
+# macOS takes back no file that is open, so there a worker must have none: the last check.
+[ -n "$mac" ] || names="$names other_output map_open_file"
+for name in $names; do
     before=$("$1" attempt "$name" 2>/dev/null </dev/null)
     after=$("$1" attempt "$name" "$2" 2>/dev/null </dev/null)
     status=$?
     # 159 is the end by SIGSYS, the signal for a system call that is not allowed.
     if [ "$before" = yes ] && [ "$after" = open ] && [ "$status" = 159 ]; then
         echo "ok   $name ends the process"
-    elif [ "$(uname)" = Darwin ] && [ "$before" = yes ] && [ "$after" = "open
+    elif [ -n "$mac" ] && [ "$before" = yes ] && [ "$after" = "open
 no" ] && [ "$status" = 0 ]; then
         echo "ok   $name is refused"
+    elif [ -n "$mac" ] && [ "$name" = run_memory ] && [ "$after" = "open
+yes" ]; then
+        # A known difference, docs/findings/wasm.md: such memory only helps code that has already broken out.
+        echo "note memory that can be run is not refused on macOS"
     else
         echo "FAIL $name: before \"$before\", after \"$after\", status $status"
         failed=$((failed + 1))
     fi
 done
+
+got=$("$1" "$1" open-files | tr '\n' ',')
+want="0 pipe,1 pipe,2 null,"
+# On Linux the two files of the app are there too, and the filter lets nobody use them: other_output and map_open_file.
+[ -n "$mac" ] || want="${want}3 file,40 file,"
+if [ "$got" = "$want" ]; then
+    echo "ok   a worker has open: $got"
+else
+    echo "FAIL a worker has open \"$got\" and not \"$want\""
+    failed=$((failed + 1))
+fi
 echo "$failed attempts got through"
 [ "$failed" = 0 ]

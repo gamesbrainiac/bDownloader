@@ -36,13 +36,18 @@ pub enum Opened {
 
 /// The program of the worker process: answers each call until the input ends.
 ///
-/// It has no way to report a bad call, and needs none: it ends, and the app sees that.
-pub fn serve(plugins: Vec<bd.plugin.Plugin>) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+/// It has no way to report a bad call, and needs none: it ends, and the app sees that. It also ends when a step makes
+/// it larger than [[MEMORY]].
+pub fn serve(plugins: Vec<bd.plugin.Plugin>) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad } {
+    serve_with { question => ask_watched(plugins, question) }?
+}
+
+fn serve_with(run: |Question| -> Option<bd.plugin.Step>) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let input = Input {}
     while input.line()? is .Some(line) {
         let question = std.json.decode_bytes<Question>(line)?
         let id = question.id
-        let .Some(step) = ask(plugins, move question) else { return }
+        let .Some(step) = run(question) else { return }
         say(std.json.encode(Reply { id, step }))?
     }
 }
@@ -104,7 +109,29 @@ fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
 }
 
-fn ask(plugins: Vec<bd.plugin.Plugin>, move question: Question) -> Option<bd.plugin.Step> {
+/// The most memory that the process of a built-in plugin may use, in bytes. An app gives the same limit to the system
+/// in [[WorkerCommand]], but macOS has none, so the process looks itself.
+pub const MEMORY: u64 = 536_870_912
+
+/// A step, while another thread looks at the memory. Short steps end before the first look.
+fn ask_watched(plugins: Vec<bd.plugin.Plugin>, question: Question) -> Option<bd.plugin.Step> needs { std.tasks.Tasks } {
+    scope {
+        let watch = fork { end_if_too_large() }
+        let step = ask(plugins, question)
+        std.tasks.Task.cancel(move watch)
+        step
+    }
+}
+
+fn end_if_too_large() needs { std.tasks.Tasks } {
+    loop {
+        std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled {} => return }
+        // The most that it ever used. This ends the whole process, as any crash does.
+        assert (std.perf.peak_rss_bytes() ?? 0) <= MEMORY
+    }
+}
+
+fn ask(plugins: Vec<bd.plugin.Plugin>, question: Question) -> Option<bd.plugin.Step> {
     for plugin in plugins {
         if plugin.manifest.id == question.plugin {
             let step = plugin.step

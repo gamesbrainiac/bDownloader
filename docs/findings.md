@@ -35,12 +35,12 @@ only; macOS and Linux arm64 were not tried. Each page says how to run it again a
 
 ## Plugins as WebAssembly files ([full](findings/wasm.md))
 - A `bd.plugin` plugin builds to one file without imports. WAMR's classic interpreter runs it from Blood, and
-  stops loops, memory use and bad files. A page of 100 KB takes 15 ms. Tried on Linux x86-64 only.
+  stops loops, memory use and bad files. A page of 100 KB takes 15 ms. Tried on Linux x86-64 and macOS arm64.
 - Plugin files must be built without SIMD. WAMR's memory limit does not cover what a module declares, so check that.
 - A package from Git may not hold functions that need access, or an author's `blood check` refuses it.
   So `bd.plugin` and `bd.consent` have none; `bd.worker` and `bd.store` do.
-- Before the worker opens a plugin file, it gives up its rights: on Linux it can then only compute and answer. macOS is
-  written and not tried. On Windows plugin files do not run yet.
+- Before the worker opens a plugin file, it gives up its rights: on Linux it can then only compute and answer. On macOS it can
+  also make memory that can be run. What was open stays open there, so the worker gets only its pipes. On Windows plugin files do not run yet.
 
 ## Windows ([full](findings/windows.md))
 - Seen in one run on a GitHub runner: windows, TLS 1.3, files, locks and worker processes work, and so do the
