@@ -254,6 +254,7 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
 }
 
 /// The places of the packages that a link may move to, which are all but its own.
+@derive(Copy)
 struct Targets {
     own: u64
     count: u64
