@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The container test of installed plugins: adds and runs plugin files in the engine that we ship, in real worker
-# processes. Most of the files are hostile (hostile.c). `attempts` then tries what a file could do that broke out of the
+# processes. Most of the files are hostile (hostile.c, attacks.mjs). `attempts` then tries what a file could do that broke out of the
 # engine. Needs Docker, Git, and Blood on PATH.
 #
 #   docker/pluginfiles/run
@@ -22,13 +22,13 @@ inside() {
     docker run --rm --init --network none --user "$(id -u):$(id -g)" -v "$work:/work" \
         -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs "$image" "$@"
 }
-if ! { (cd "$work" && blood pkg fetch) && inside check/build files && inside check/build program; } >"$work/build.log" 2>&1; then
+if ! { (cd "$work" && blood pkg fetch) && inside check/build files && inside node check/attacks.mjs files && inside check/build program; } >"$work/build.log" 2>&1; then
     cat "$work/build.log" >&2
     exit 2
 fi
 
 status=0
-inside timeout 120 /work/files_check /work/files_check /work/files >"$work/out.txt" 2>&1 || status=1
+inside timeout 240 /work/files_check /work/files_check /work/files >"$work/out.txt" 2>&1 || status=1
 inside /work/check/attempts /work/files_check /work/files/sample.wasm >>"$work/out.txt" 2>&1 || status=1
 grep -qx '0 failed' "$work/out.txt" || status=1
 cat "$work/out.txt"

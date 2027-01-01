@@ -1,6 +1,6 @@
 /// Adds and runs real plugin files, good and hostile, in real worker processes. docker/pluginfiles/run builds the
-/// files and starts it: `files_check PROGRAM FOLDER`, where PROGRAM is this program. `files_check PROGRAM kept FILE`
-/// only uses that plugin file for a link. `files_check attempt NAME [FILE]` and `files_check PROGRAM open-files` are for
+/// files, ../attacks.mjs writes more, and it starts this: `files_check PROGRAM FOLDER`, where PROGRAM is this program.
+/// `files_check PROGRAM kept FILE` only uses that plugin file for a link. `files_check attempt NAME [FILE]` and `files_check PROGRAM open-files` are for
 /// `attempts`. With the argument `plugin-file` it is a worker process, as the app will be.
 namespace files_check
 
@@ -48,6 +48,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, bd.store.Newer } {
                     adding(mut r, files)
                     running(mut r, files, installed)?
                     sample(mut r, files, installed)?
+                    attacks(mut r, files, args[0], installed)?
                 }
             }
         }

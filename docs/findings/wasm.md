@@ -179,7 +179,8 @@ Apple's own profile `pure-computation` gave the same answers.
   all but the two pipes and `/dev/null`. If it cannot, it starts nothing. `docker/pluginfiles/attempts` leaves two files open in the app and checks what the worker has.
 - **Memory of built-in plugins.** The process looks at the most memory that it ever used, every 50 ms while a step runs, and ends above
   512 MB. It does so on every system. Without a limit of the system, a plugin that fills the memory ended after 0.16 s here. Before, macOS ended it
-  only after the 5 seconds. Plugin files have their 64 MB in the engine.
+  only after the 5 seconds. Plugin files have their 64 MB in the engine, and
+  the engine itself has 256 MB for a file's code, tables and variables: see [the attacks](plugin-attacks.md).
 - **Memory that can be run** is a known difference. It gives an attacker nothing new to reach: it only makes it easier to use a hole in
   the engine, after which the sandbox still holds.
 
