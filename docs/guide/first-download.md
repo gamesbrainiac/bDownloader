@@ -33,7 +33,7 @@ Click a file or a package to pick it. The buttons above the list are for what yo
 
 | Button | What it does |
 |---|---|
-| **Pause**, **Start** | Stops, and goes on where it stopped. Some servers cannot do that: then the file starts from the beginning. |
+| **Pause**, **Start** | Stops, and goes on where it stopped. Some servers cannot do that. Then the app first says how much would be thrown away, and asks. |
 | **Disable**, **Enable** | The file stays in the list, but is passed over. |
 | **Start over** | Throws away what is there of an unfinished file, and begins again. It asks first. |
 | **Move to top** | The next one to start. |
@@ -55,6 +55,6 @@ At first bDownloader downloads 3 files at once, with up to 4 connections for eac
 
 ## Closing the window
 
-If downloads are running, the app asks before it closes, and names those that would have to start from the beginning. The others go on the next time.
+When you close the window, the app ends. If downloads are running, the app asks before it closes, and names those that would have to start from the beginning. When you open it again, the others go on by themselves.
 
 Next: [packages and the link grabber](link-grabber.md)

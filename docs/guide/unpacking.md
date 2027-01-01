@@ -11,7 +11,7 @@ The files go to the folder of the archive, or to the **Unpack folder** that you 
 | `.zip`, `.tar`, `.gz`, `.xz`, `.zst` | Nothing more. Very large ones may need 7-Zip. |
 | `.rar`, `.7z`, archives in several parts, and archives with a password | 7-Zip |
 
-**On Linux**, install the package `7zip`, or `p7zip` on some systems, with the program with which you install other software. Some systems leave RAR out of it: then also install the package `7zip-rar`, or take 7-Zip from [7-zip.org](https://www.7-zip.org). If something is missing, the download list says what.
+**On Linux**, install the package `7zip`, or `p7zip` on some systems, with the program with which you install other software. Some systems leave RAR out of it: then also install the package `7zip-rar`, or take 7-Zip from [7-zip.org](https://www.7-zip.org). If something is missing, a message in the window says what. After you have installed it, start bDownloader again, and it unpacks the archive.
 
 bDownloader uses the program `7zz` or `7z`, if it is where your system looks for programs.
 
@@ -31,7 +31,7 @@ The list is in **Settings**, under **Passwords**.
 ## Harmful archives
 
 - An archive that tries to write outside its folder is refused.
-- Unpacking stops at 50 GiB or 10,000 files, so that an archive cannot fill your disk. If you trust a larger one, raise **Largest unpacked size** or **Most unpacked files** under **Unpacking**.
+- Unpacking stops at 50 GiB or 10,000 files, so that an archive cannot fill your disk. The app then asks. Press **Unpack anyway** if you trust the archive, or **Leave it**. To have larger ones unpacked without a question, raise **Largest unpacked size** or **Most unpacked files** under **Unpacking**.
 - If a file of the same name is there already, nothing is unpacked, and the app names the file.
 - If an archive is damaged, nothing half-written is left, and the archive stays.
 

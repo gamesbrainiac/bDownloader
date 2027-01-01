@@ -48,7 +48,7 @@ bDownloader does not have these:
 - Torrents and streams
 
 **In the app**
-- Changing a package in the link grabber, or moving files between packages
+- Changing the name, folder or password of a package in the link grabber, or making a new package there for a link
 - Priorities, other than **Move to top**
 - Downloading at set times, and getting a new internet address by itself (reconnect)
 - Control from a phone or a browser (MyJDownloader)
