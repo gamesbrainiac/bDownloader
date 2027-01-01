@@ -664,10 +664,11 @@ Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P3LG-101 Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and…
-status: ready
+status: done
+agent: haiku-1
 depends: P1F-501
 group: phase-3-link-grabber
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T14:24:24Z
 x-model: haiku
 x-openspec: phase-3-link-grabber#1.1
 
@@ -677,6 +678,8 @@ verify: `scripts/verify` exits 0
 
 Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:23:42Z haiku-1: claimed
+- 2027-01-01T14:24:24Z haiku-1: done
 
 ### P3LG-102 Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public…
 status: done
@@ -811,10 +814,11 @@ Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P4AP-101 Scaffold `pkg/accounts`, `pkg/secrets` and…
-status: ready
+status: done
+agent: haiku-1
 depends: P1F-501
 group: phase-4-accounts-plugins
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T14:24:24Z
 x-model: haiku
 x-openspec: phase-4-accounts-plugins#1.1
 
@@ -824,6 +828,8 @@ verify: `scripts/verify` exits 0
 
 Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:23:42Z haiku-1: claimed
+- 2027-01-01T14:24:24Z haiku-1: done
 
 ### P4AP-102 Read the official API documentation of Real-Debrid, TorBox and Premiumize, and…
 status: done
@@ -1012,10 +1018,11 @@ Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P5EI-101 Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and…
-status: ready
+status: done
+agent: haiku-1
 depends: P1F-501
 group: phase-5-extraction-import
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T14:24:24Z
 x-model: haiku
 x-openspec: phase-5-extraction-import#1.1
 
@@ -1025,6 +1032,8 @@ verify: `scripts/verify` exits 0
 
 Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:23:42Z haiku-1: claimed
+- 2027-01-01T14:24:24Z haiku-1: done
 
 ### P5EI-102 Describe JDownloader's settings and list files in…
 status: doing

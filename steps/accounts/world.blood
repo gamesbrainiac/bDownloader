@@ -1,0 +1,10 @@
+namespace acceptance.steps.accounts
+
+/// The state shared by the steps of the accounts suite.
+/// @world
+@derive(Copy)
+pub struct World {}
+
+pub fn World.new() -> World {
+    World {}
+}

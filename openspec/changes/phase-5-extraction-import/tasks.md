@@ -2,7 +2,7 @@
 
 ## 1. Base
 
-- [ ] 1.1 [model:haiku] [after:phase-1-foundation#5.1] Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and `jdownloader-import`, each with an empty World; verify: `scripts/verify` exits 0
+- [x] 1.1 [model:haiku] [after:phase-1-foundation#5.1] Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and `jdownloader-import`, each with an empty World; verify: `scripts/verify` exits 0
 - [ ] 1.2 [model:sonnet] [after:phase-1-foundation#5.1] Describe JDownloader's settings and list files in `docs/protocols/jdownloader-files.md`, from files of a real installation made for the purpose, and not from its source. Add small made-up fixtures; verify: each field has a fixture, and nothing personal is in them
 
 ## 2. Extraction

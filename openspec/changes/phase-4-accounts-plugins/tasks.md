@@ -2,7 +2,7 @@
 
 ## 1. Base
 
-- [ ] 1.1 [model:haiku] [after:phase-1-foundation#5.1] Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,premiumize}`, and the four suites, each with an empty World; verify: `scripts/verify` exits 0
+- [x] 1.1 [model:haiku] [after:phase-1-foundation#5.1] Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,premiumize}`, and the four suites, each with an empty World; verify: `scripts/verify` exits 0
 - [x] 1.2 [model:sonnet] [after:-] Read the official API documentation of Real-Debrid, TorBox and Premiumize, and record sign-in, supported hosts, link requests, errors and limits in `docs/protocols/`. Check each service's terms for use by third-party apps; verify: every claim links to an official page, and open points are listed for the owner
 - [ ] 1.3 [model:opus] [after:1.1,phase-2-engine#2.1] Design the plugin interface in `pkg/plugin` and the worker process that runs it, and a harness that runs a plugin against a script. Measure the worker's cost and check a memory limit; verify: a sample plugin with a wait, a captcha and an account passes, in the worker and in the harness
 

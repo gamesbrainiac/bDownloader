@@ -1,0 +1,10 @@
+namespace acceptance.steps.site_plugins
+
+/// The state shared by the steps of the site_plugins suite.
+/// @world
+@derive(Copy)
+pub struct World {}
+
+pub fn World.new() -> World {
+    World {}
+}
