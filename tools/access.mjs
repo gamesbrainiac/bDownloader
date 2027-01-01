@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Checks every Blood package manifest (package.blood) against tools/access.json.
 // A package may declare only the host access (caps, test_caps) and FFI that its entry allows.
+// Plugins (plugins/*) have further rules, from docs/findings/plugins.md: the compiler does not refuse a
+// manifest that widens a plugin's access, so verify runs this before anything builds or runs Blood code.
 // Usage: node tools/access.mjs [repoRoot]   Exit 0 = clean, 1 = failures, 2 = cannot run.
 
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
@@ -206,9 +208,10 @@ export function findManifests(root) {
   if (existsSync(join(root, 'package.blood'))) {
     found.push('.');
   }
-  const walk = (dir) => {
+  // Nothing under plugins/ is skipped: the workspace takes every directory there.
+  const walk = (dir, skip) => {
     for (const entry of readdirSync(dir).sort()) {
-      if (SKIP_DIRS.has(entry) || entry.startsWith('.')) {
+      if (skip && (SKIP_DIRS.has(entry) || entry.startsWith('.'))) {
         continue;
       }
       const full = join(dir, entry);
@@ -218,13 +221,13 @@ export function findManifests(root) {
       if (existsSync(join(full, 'package.blood'))) {
         found.push(relative(root, full).split(sep).join('/'));
       }
-      walk(full);
+      walk(full, skip);
     }
   };
   for (const dir of SEARCH_DIRS) {
     const full = join(root, dir);
     if (existsSync(full) && statSync(full).isDirectory()) {
-      walk(full);
+      walk(full, dir !== 'plugins');
     }
   }
   return found;
@@ -284,16 +287,190 @@ export function checkPackage(path, source, config) {
   return failures;
 }
 
+// ---- Rules for plugins --------------------------------------------------------------------------
+
+const PLUGIN_PREFIX = 'bd.plugins.';
+
+// Every `Head { ... }` block in a manifest, with the names written in it.
+function blocks(source, head) {
+  const { clean, mask } = scanBlood(source);
+  const found = [];
+  for (const match of mask.matchAll(new RegExp(`\\b${head}\\s*\\{`, 'g'))) {
+    let end = match.index + match[0].length;
+    for (let depth = 1; depth > 0 && end < mask.length; end++) {
+      depth += mask[end] === '{' ? 1 : mask[end] === '}' ? -1 : 0;
+    }
+    found.push({ clean: clean.slice(match.index, end), mask: mask.slice(match.index, end) });
+  }
+  return found.map((block) => ({
+    ...block,
+    name: /\bname\s*:\s*"([^"]*)"/.exec(block.clean)?.[1],
+    via: /\bvia\s*:\s*\[([^\]]*)\]/.exec(block.clean)?.[1].match(/[^",\s]+/g) ?? [],
+    // `allow_ffi: false` is the only way to write it that allows nothing.
+    allows: [...block.mask.matchAll(/\b(allow_ffi|allow_callbacks)\b(?!\s*:\s*false\b)/g)].map((m) => m[1]),
+  }));
+}
+
+const EMPTY_CAPS = /\bcaps\s*:\s*\[\s*\]/;
+
+// A plugin's manifest may hold a name, `caps: []` and dependencies written as `Dep { name, caps: [] }`,
+// and nothing else. Anything this does not recognise is refused.
+function hasPlainShape(source) {
+  const { clean } = scanBlood(source);
+  const text = '"[^"\\\\\\n]*"';
+  const noCaps = 'caps\\s*:\\s*\\[\\s*\\]';
+  const named = `name\\s*:\\s*${text}`;
+  const dep = `Dep\\s*\\{\\s*(?:${named}\\s*[,\\n]\\s*${noCaps}|${noCaps}\\s*[,\\n]\\s*${named})\\s*,?\\s*\\}`;
+  const entry = `(?:${named}|${noCaps}|(?:test_)?deps\\s*:\\s*\\[\\s*(?:${dep}\\s*(?:,\\s*|(?=[D\\]])))*\\])`;
+  return new RegExp(`^\\s*Package\\s*\\{\\s*(?:${entry}(?:[ \\t\\r]*[,\\n]\\s*|\\s*(?=\\})))*\\}\\s*$`).test(clean);
+}
+
+function checkPluginManifest(path, source, config) {
+  const failures = [];
+  const parsed = parseManifest(source);
+  if (parsed.error) {
+    return failures; // checkPackage has said so.
+  }
+  const dir = path.slice('plugins/'.length);
+  if (dir.includes('/') || path === 'plugins') {
+    return [`${path}: a plugin is a package directly in plugins/, and holds no other package`];
+  }
+  const label = `${parsed.name ?? dir} (${path})`;
+  if (parsed.name !== PLUGIN_PREFIX + dir) {
+    failures.push(`${label}: a plugin here must be named ${PLUGIN_PREFIX}${dir}`);
+  }
+  const { mask } = scanBlood(source);
+  for (const field of ['test_caps', 'ffi', 'src']) {
+    if (new RegExp(`\\b${field}\\s*:`).test(mask)) {
+      failures.push(`${label} has ${field}, which a plugin may not have`);
+    }
+  }
+  const listed = config.plugins.deps ?? [];
+  for (const dep of blocks(source, 'Dep')) {
+    if (!listed.includes(dep.name)) {
+      failures.push(`${label} depends on ${dep.name}, which is not in access.json's list for plugins`);
+    } else if (!EMPTY_CAPS.test(dep.mask)) {
+      failures.push(`${label}: its Dep on ${dep.name} must say caps: []`);
+    }
+  }
+  // Missing or non-empty caps are already reported; do not report the shape for them as well.
+  if (failures.length === 0 && parsed.capsPresent && parsed.caps.length === 0 && !hasPlainShape(source)) {
+    failures.push(`${label}: a plugin's manifest may hold only name, caps, deps and test_deps, written plainly`);
+  }
+  return failures;
+}
+
+// Each .blood file of a plugin declares the plugin's own namespace only, and has no `dbg`, which could
+// print credentials, and no `now_ns`, which `caps` does not cover. Both words are refused anywhere in
+// the file, so that nothing has to be parsed to find them.
+function checkPluginSources(root) {
+  const failures = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(join(root, dir)).sort()) {
+      const path = `${dir}/${entry}`;
+      if (statSync(join(root, path)).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (!entry.endsWith('.blood') || entry === 'package.blood') {
+        continue;
+      }
+      const [, plugin, ...inside] = path.split('/');
+      if (inside.length === 0 || !existsSync(join(root, 'plugins', plugin, 'package.blood'))) {
+        failures.push(`${path}: a .blood file in plugins/ must belong to a plugin's package`);
+        continue;
+      }
+      const source = readFileSync(join(root, path), 'utf8');
+      const own = PLUGIN_PREFIX + plugin;
+      const code = source.replace(/^\s*\/\/.*$/gm, '');
+      const declared = [...code.matchAll(/\bnamespace\b\s*([\w.]*)/g)].map((m) => m[1]);
+      if (declared.length === 0) {
+        failures.push(`${path}: declares no namespace; write namespace ${own}`);
+      }
+      for (const name of declared.filter((name) => name !== own)) {
+        failures.push(`${path}: declares namespace ${name}; a plugin may only use ${own}`);
+      }
+      for (const word of ['dbg', 'now_ns']) {
+        if (new RegExp(`\\b${word}\\b`).test(source)) {
+          failures.push(`${path}: has ${word}, which a plugin may not use`);
+        }
+      }
+    }
+  };
+  if (existsSync(join(root, 'plugins'))) {
+    walk('plugins');
+  }
+  return failures;
+}
+
+// No `Dep` or `Grant` on the way to a plugin may allow FFI or callbacks: a plugin's C code would then
+// run when the program starts. The packages a plugin may use are held to the same list.
+function checkWayToPlugins(root, manifests, config) {
+  const failures = [];
+  const packages = manifests.map((path) => {
+    const source = readFileSync(join(root, path, 'package.blood'), 'utf8');
+    return { path, source, name: parseManifest(source).name, deps: blocks(source, 'Dep') };
+  });
+  // Everything that is a plugin or depends, however far, on one.
+  const leads = new Set(packages.filter((p) => p.path.startsWith('plugins/')).map((p) => p.name));
+  const isPlugin = (name) => leads.has(name) || name?.startsWith(PLUGIN_PREFIX);
+  for (let size = -1; size !== leads.size; ) {
+    size = leads.size;
+    for (const p of packages) {
+      if (p.deps.some((dep) => isPlugin(dep.name))) {
+        leads.add(p.name);
+      }
+    }
+  }
+  const listed = config.plugins.deps ?? [];
+  for (const p of packages) {
+    for (const dep of p.deps) {
+      if (listed.includes(p.name) && !listed.includes(dep.name)) {
+        failures.push(`${p.name} (${p.path}) is on the list for plugins, so it may not depend on ${dep.name}`);
+      }
+      if (isPlugin(dep.name) || listed.includes(p.name)) {
+        for (const allow of dep.allows) {
+          failures.push(`${p.path}: ${allow} on the Dep on ${dep.name}, which leads to a plugin`);
+        }
+      }
+      const pluginDep = dep.name?.startsWith(PLUGIN_PREFIX);
+      if (pluginDep && !p.path.startsWith('plugins/') && !EMPTY_CAPS.test(dep.mask)) {
+        failures.push(`${p.path}: the Dep on ${dep.name} must say caps: []`);
+      }
+    }
+  }
+  const files = manifests.map((path) => join(path, 'package.blood'));
+  for (const file of ['workspace.blood', ...files]) {
+    if (!existsSync(join(root, file))) {
+      continue;
+    }
+    for (const grant of blocks(readFileSync(join(root, file), 'utf8'), 'Grant')) {
+      if (grant.via.some(isPlugin)) {
+        const gives = /\bcaps\s*:/.test(grant.mask) && !EMPTY_CAPS.test(grant.mask);
+        for (const what of [...grant.allows, ...(gives ? ['caps'] : [])]) {
+          failures.push(`${file}: a Grant via ${grant.via.join(', ')} gives ${what} on the way to a plugin`);
+        }
+      }
+    }
+  }
+  return failures;
+}
+
 // Checks a whole workspace. Returns { checked: [paths], failures: [strings] }.
 export function checkWorkspace(root) {
   const config = loadConfig(root);
   const checked = [];
   const failures = [];
-  for (const path of findManifests(root)) {
+  const manifests = findManifests(root);
+  for (const path of manifests) {
     checked.push(path);
     const source = readFileSync(join(root, path, 'package.blood'), 'utf8');
     failures.push(...checkPackage(path, source, config));
+    if (path === 'plugins' || path.startsWith('plugins/')) {
+      failures.push(...checkPluginManifest(path, source, config));
+    }
   }
+  failures.push(...checkPluginSources(root), ...checkWayToPlugins(root, manifests, config));
   return { checked, failures };
 }
 

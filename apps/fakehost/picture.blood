@@ -1,0 +1,121 @@
+namespace bd.fakehost
+
+// Our own captchas: a few digits in a plain 5x7 letter shape, or a row of squares of which one is
+// filled. Number `n` always gives the same picture and the same answer, so a script can know both.
+
+/// Each digit as seven rows of five points, the left one in the highest of five bits.
+const DIGITS: [u8; 70] = [
+    14, 17, 19, 21, 25, 17, 14,
+    4, 12, 4, 4, 4, 4, 14,
+    14, 17, 1, 2, 4, 8, 31,
+    31, 2, 4, 2, 1, 17, 14,
+    2, 6, 10, 18, 31, 2, 2,
+    31, 16, 30, 1, 1, 17, 14,
+    6, 8, 16, 30, 17, 17, 14,
+    31, 1, 2, 4, 8, 8, 8,
+    14, 17, 17, 14, 17, 17, 14,
+    14, 17, 17, 15, 1, 2, 12,
+]
+
+const SCALE: u64 = 6
+
+/// The four digits of text captcha `n`.
+pub fn text_answer(n: u64) -> str {
+    let value = content_key("captcha", n, 1) % 10_000
+    let out = ""
+    for place in [1_000u64, 100, 10, 1] { std.text.push_u64(mut out, value / place % 10) }
+    move out
+}
+
+/// A square in a picture, in the picture's own pixels.
+@derive(Copy, Eq, Show)
+pub struct Square {
+    left: u64
+    top: u64
+    side: u64
+}
+
+/// The filled square of point captcha `n`. A click anywhere in it is right.
+pub fn point_answer(n: u64) -> Square {
+    square(n, content_key("point", n, 1) % 4)
+}
+
+priv fn square(n: u64, i: u64) -> Square {
+    Square { left: 16 + i * 56, top: 12 + content_key("top", n * 4 + i, 1) % 24, side: 32 }
+}
+
+pub fn text_picture(n: u64) -> Vec<u8> {
+    let width: u64 = 16 + 4 * 6 * SCALE
+    let height: u64 = 16 + 7 * SCALE
+    let pixels = Vec.filled(width * height, 255u8)
+    let answer = text_answer(n)
+    for i in 0..answer.len() {
+        let digit = (answer.byte(i) - '0').to_u64()
+        for row in 0..7u64 {
+            let bits = DIGITS[digit * 7 + row].to_u64()
+            for column in 0..5u64 {
+                if (bits >> (4 - column)) & 1 == 1 {
+                    paint(mut pixels, width, 11 + i * 6 * SCALE + column * SCALE, 8 + row * SCALE, SCALE)
+                }
+            }
+        }
+    }
+    png(width, height, pixels)
+}
+
+pub fn point_picture(n: u64) -> Vec<u8> {
+    let width: u64 = 240
+    let height: u64 = 80
+    let pixels = Vec.filled(width * height, 255u8)
+    let filled = point_answer(n)
+    for i in 0..4u64 {
+        let s = square(n, i)
+        if s == filled {
+            paint(mut pixels, width, s.left, s.top, s.side)
+            continue
+        }
+        for at in 0..s.side {
+            paint(mut pixels, width, s.left + at, s.top, 1)
+            paint(mut pixels, width, s.left + at, s.top + s.side - 1, 1)
+            paint(mut pixels, width, s.left, s.top + at, 1)
+            paint(mut pixels, width, s.left + s.side - 1, s.top + at, 1)
+        }
+    }
+    png(width, height, pixels)
+}
+
+/// Blackens a square of `side` pixels.
+priv fn paint(mut pixels: Vec<u8>, width: u64, left: u64, top: u64, side: u64) {
+    for y in top..top + side {
+        for x in left..left + side { pixels[y * width + x] = 0 }
+    }
+}
+
+/// An 8-bit grey PNG.
+priv fn png(width: u64, height: u64, pixels: Vec<u8>) -> Vec<u8> {
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be(width.to_u32())
+    header.push_u32_be(height.to_u32())
+    for b in [8u8, 0, 0, 0, 0] { header.push_byte(b) }
+    let rows = std.bytes.Bytes.new()
+    for y in 0..height {
+        rows.push_byte(0) // no filter
+        for x in 0..width { rows.push_byte(pixels[y * width + x]) }
+    }
+    let out = std.bytes.Bytes.new()
+    for b in [137u8, 80, 78, 71, 13, 10, 26, 10] { out.push_byte(b) }
+    chunk(mut out, "IHDR", header.view_of())
+    let packed = std.compress.deflate.deflate_zlib(rows.view_of())
+    chunk(mut out, "IDAT", packed.view_of())
+    chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn chunk(mut out: std.bytes.Bytes, kind: str, data: [u8]) {
+    let checked = std.bytes.Bytes.new()
+    checked.push_str(kind)
+    checked.push_bytes(data)
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(checked.view_of())
+    out.push_u32_be(std.hash.crc32(checked.view_of()))
+}

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Starts the fake host and walks through its pages, waits, limits, accounts and captchas with curl,
+# then removes everything. Takes a few seconds, apart from the start.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+work=$(mktemp -d)
+trap '"$here/down" >/dev/null 2>&1 || :; rm -rf "$work"' EXIT
+"$here/up"
+
+port=${FAKEHOST_HTTP_PORT:-18080}
+base=http://127.0.0.1:$port
+fails=0
+curl() { command curl -sS --noproxy '*' -m 20 "$@"; }
+is() { # name, expected, actual
+    if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails + 1)); fi
+}
+code() { curl -o /dev/null -w '%{http_code}' "$@" || :; }
+has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; }
+# The value of the first `name="..."` in a page.
+attr() { grep -o "$1=\"[^\"]*\"" <<<"$2" | head -1 | cut -d'"' -f2 || :; }
+link_of() { grep -o 'class="download" href="[^"]*"' <<<"$1" | cut -d'"' -f4 || :; }
+# Starts a free download of $1 (path with options) and sets page, ticket and captcha.
+start() {
+    local path=${1%%\?*} query=
+    [ "$path" = "$1" ] || query="?${1#*\?}"
+    page=$(curl "$base$path/free$query")
+    ticket=$(grep -o 'name="ticket" value="[^"]*"' <<<"$page" | cut -d'"' -f4 || :)
+    action=$(attr action "$page")
+    captcha=$(attr src "$page")
+}
+solve() { # which: text, x or y
+    local n=${captcha#/captcha/}
+    n=${n%.png}
+    curl "$base/captcha/${n%-point}/answer" | sed -n "s/^$1=//p"
+}
+send() { curl -d "ticket=$ticket" "$@" "$base$action"; }
+png() { curl "$base$1" | head -c 8 | od -An -tx1 | tr -d ' \n'; }
+
+curl "$base/log/reset" >/dev/null
+
+echo "-- pages and waits"
+page=$(curl "$base/f/123?size=5000")
+is "file page: name and size" "yes yes" "$(has "$page" '>file-123.bin<') $(has "$page" '>5000<')"
+is "file page: free link" "/f/123/free?size=5000" "$(grep -o 'class="free" href="[^"]*"' <<<"$page" | cut -d'"' -f4 || :)"
+start /f/123
+is "free users wait 30 seconds" yes "$(has "$page" '<span class="wait">30</span>')"
+start '/f/123?wait=2&size=5000'
+answer=$(solve text)
+early=$(send -d "answer=$answer")
+is "too soon: no link, the same ticket" "yes no" "$(has "$early" too-soon) $(has "$early" 'class="download"')"
+sleep 2.2
+done_page=$(send -d "answer=$answer")
+link=$(link_of "$done_page")
+is "after the wait: the file" "200 5000" "$(curl -o /dev/null -w '%{http_code} %{size_download}' "$base$link")"
+is "a ticket works once" 410 "$(code -d "ticket=$ticket&answer=$answer" "$base$action")"
+is "a file the host does not have" 404 "$(code "$base/f/missing")"
+
+echo "-- captchas"
+start '/f/7?wait=0'
+is "text captcha is a PNG" 89504e470d0a1a0a "$(png "$captcha")"
+first=$captcha
+wrong=$(send -d answer=nope)
+captcha=$(attr src "$wrong")
+is "wrong answer: a new captcha" "yes yes" "$(has "$wrong" captcha-wrong) $([ "$captcha" != "$first" ] && echo yes)"
+is "right answer: the link" yes "$(has "$(send -d "answer=$(solve text)")" 'class="download"')"
+start '/f/7?wait=0&captcha=point'
+is "point captcha is a PNG" 89504e470d0a1a0a "$(png "$captcha")"
+x=$(solve x) y=$(solve y)
+is "click in the filled square" yes "$(has "$(send -d "x=$x&y=$y")" 'class="download"')"
+start '/f/7?wait=0&captcha=point'
+is "click beside it" yes "$(has "$(send -d 'x=1&y=1')" captcha-wrong)"
+start '/f/7?wait=0&captcha-ttl=1'
+answer=$(solve text)
+sleep 1.2
+late=$(send -d "answer=$answer")
+is "captcha that ran out" "yes no" "$(has "$late" captcha-expired) $(has "$late" captcha-wrong)"
+start '/f/7?wait=0&captcha=unsupported'
+is "captcha we cannot show" yes "$(has "$page" 'data-kind="puzzle"')"
+start '/f/7?wait=0&captcha=none'
+is "no captcha" yes "$(has "$(send)" 'class="download"')"
+
+echo "-- limits and changes"
+is "limit reached for 2 hours" yes "$(has "$(curl "$base/f/9/free?limit=7200")" '<span class="limit-seconds">7200</span>')"
+is "changed site: nothing expected is there" "200 no" "$(code "$base/f/9?changed") $(has "$(curl "$base/f/9?changed")" 'class="name"')"
+start '/f/9?wait=0&captcha=none&ttl=1&size=1000&dl=rate%3D100000'
+link=$(link_of "$(send)")
+is "link works, with its /files faults" 206 "$(code -r 500- "$base$link")"
+sleep 1.2
+is "link has expired" 410 "$(code -r 500- "$base$link")"
+
+echo "-- accounts"
+login() { curl -c "$work/$1" -o "$work/$1.body" -w '%{http_code}' -d "user=$1&password=${2:-$1-pass}" "$base/api/login"; }
+as() { curl -b "$work/$1" "${@:2}"; }
+is "sign in" 200 "$(login premium)"
+is "account type and expiry" '{"user":"premium","type":"premium","expires":"2099-01-01","traffic_left":100000000000}' "$(as premium "$base/api/account")"
+page=$(as premium "$base/f/5?size=3000")
+is "premium: link at once, no wait or captcha" "yes no no" "$(has "$page" 'class="download"') $(has "$page" 'class="wait"') $(has "$page" captcha)"
+is "premium: the file" "200 3000" "$(as premium -o /dev/null -w '%{http_code} %{size_download}' "$base$(link_of "$page")")"
+is "wrong password, with a reason" '401 {"error":"wrong user name or password"}' "$(login second nope) $(cat "$work/second.body")"
+is "service that does not answer properly" 503 "$(login down)"
+login empty >/dev/null
+page=$(as empty "$base/f/5")
+is "no traffic left" "yes no" "$(has "$page" 'class="traffic"') $(has "$page" 'class="download"')"
+login expired >/dev/null
+page=$(as expired "$base/f/5")
+is "expired account: told, and free" "yes yes" "$(has "$page" 'class="expired"') $(has "$page" 'class="free"')"
+is "expired account: its date" yes "$(has "$(as expired "$base/api/account")" '"expires":"2020-01-01"')"
+login free >/dev/null
+is "free account" yes "$(has "$(as free "$base/api/account")" '"type":"free"')"
+curl "$base/control/end-sessions" >/dev/null
+is "session ended" "401 401" "$(as premium -o /dev/null -w '%{http_code}' "$base/f/5") $(as premium -o /dev/null -w '%{http_code}' "$base/api/account")"
+is "signing in again" 200 "$(login premium)"
+login second x >/dev/null
+login second x >/dev/null
+login second x >/dev/null
+is "locked after three wrong passwords" 403 "$(login second)"
+
+echo "-- other hosts"
+curl "$base/log/reset" >/dev/null
+is "reset unlocks" 200 "$(login second)"
+page=$(as second "$base/f/5?host=localhost:$port&size=100")
+link=$(link_of "$page")
+is "final link on another host" "http://localhost:$port" "${link%/dl/*}"
+is "the file from there" 200 "$(as second -o /dev/null -w '%{http_code}' "$link")"
+is "redirect to another host" "200 ok" "$(as second -L -o "$work/away" -w '%{http_code}' "$base/away?to=http%3A%2F%2Flocalhost%3A$port%2Fhealth") $(cat "$work/away")"
+log=$(curl "$base/log")
+entry() { grep -o '{"method"[^}]*}' <<<"$log" | grep -F "\"target\":\"$1" || :; }
+is "log: the cookie went to its own host" yes "$(has "$(entry /f/5)" '"cookie":"session=')"
+is "log: and not to the other" yes "$(has "$(entry /dl/)" "\"host\":\"localhost:$port\",\"cookie\":\"\"")"
+is "log: no passwords" no "$(has "$log" second-pass)"
+
+echo "$fails failed"
+[ "$fails" = 0 ]

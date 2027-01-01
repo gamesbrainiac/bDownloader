@@ -1,14 +1,19 @@
 namespace bd.fakehost
 
-/// What the host reads from a request head.
+/// What the host reads from a request.
 pub struct Ask {
     method: str
     target: str
     range: Option<str>
     if_range: Option<str>
+    host: str = ""
+    cookie: str = ""
+    /// `Content-Length`: how many bytes of body follow the head.
+    length: u64 = 0
+    body: str = ""
 }
 
-/// Reads the request line and the two headers the host cares about.
+/// Reads the request line and the headers the host cares about.
 pub fn parse_head(head: str) -> Option<Ask> {
     let lines = head.split("\r\n")
     let first = lines[0].split(" ")
@@ -21,6 +26,9 @@ pub fn parse_head(head: str) -> Option<Ask> {
         match name {
             "range" => ask.range = .Some(move value)
             "if-range" => ask.if_range = .Some(move value)
+            "host" => ask.host = move value
+            "cookie" => ask.cookie = move value
+            "content-length" => ask.length = number(value) ?? 0
             _ => ()
         }
     }

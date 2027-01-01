@@ -13,6 +13,9 @@ pub struct Entry {
     range: str
     if_range: str
     status: u64
+    host: str
+    /// The `Cookie` header, so a test can see which host it was sent to.
+    cookie: str
 }
 
 /// The body of `/log`. `peak` is the most file requests that were open at once.
@@ -29,10 +32,11 @@ priv struct Book {
     open: u64 = 0
     seen: Map<str, u64> = Map.new()
     busy: Map<str, u64> = Map.new()
+    site: Site = Site {}
 }
 
 priv enum Phase {
-    /// Waiting for the end of the request head.
+    /// Waiting for the end of the request.
     Reading
     /// Hashing a file for `/sha256`, a piece at a time.
     Hashing { key: u64, size: u64, done: u64, hash: std.crypto.Sha256 }
@@ -74,12 +78,8 @@ priv fn start_reply(mut c: Conn, move reply: Reply, now: u64) {
     c.phase = .Sending
 }
 
-/// Decides the answer once the head is complete, and records the request.
-priv fn route(mut c: Conn, mut book: Book, head: str, now: u64) {
-    let .Some(ask) = parse_head(head) else {
-        start_reply(mut c, text_reply(400, "", "bad request\n"), now)
-        return
-    }
+/// Decides the answer once the request is complete, and records it.
+priv fn route(mut c: Conn, mut book: Book, ask: Ask, now: u64) {
     c.head_only = ask.method == "HEAD"
     let q = ask.target.find("?") catch { NotFound {} => ask.target.len() }
     let path = ask.target[0..q].clone()
@@ -92,6 +92,7 @@ priv fn route(mut c: Conn, mut book: Book, head: str, now: u64) {
     if path == "/log/reset" {
         book.log.clear()
         book.seen = Map.new()
+        book.site = Site {}
         book.peak = book.open
         start_reply(mut c, text_reply(200, "", "ok\n"), now)
         return
@@ -102,6 +103,10 @@ priv fn route(mut c: Conn, mut book: Book, head: str, now: u64) {
         return
     }
 
+    if visit(mut book.site, ask, path, query, now) is .Some(r) {
+        answer(mut c, mut book, ask, r.clone(), now)
+        return
+    }
     let seen = (book.seen.lookup(ask.target) ?? 0) + 1
     book.seen.insert(ask.target.clone(), seen)
     let faults = parse_faults(query) catch {
@@ -119,7 +124,17 @@ priv fn route(mut c: Conn, mut book: Book, head: str, now: u64) {
         c.phase = .Hashing { key, size, done: 0, hash: std.crypto.Sha256.new() }
         return
     }
-    let .Some((size, name)) = file_path(path, "files") else {
+    let found: Option<(u64, str)> = match link_path(path) {
+        .Some((token, size, name)) => {
+            if !link_works(book.site, token, now) {
+                answer(mut c, mut book, ask, text_reply(410, "", "link expired\n"), now)
+                return
+            }
+            .Some((size, name.clone()))
+        }
+        .None => file_path(path, "files")
+    }
+    let .Some((size, name)) = found else {
         answer(mut c, mut book, ask, text_reply(404, "", "not found\n"), now)
         return
     }
@@ -140,6 +155,8 @@ priv fn answer(mut c: Conn, mut book: Book, ask: Ask, move reply: Reply, now: u6
             range: ask.range.clone() ?? "",
             if_range: ask.if_range.clone() ?? "",
             status: reply.status,
+            host: ask.host.clone(),
+            cookie: ask.cookie.clone(),
         })
     }
     start_reply(mut c, move reply, now)
@@ -159,7 +176,9 @@ priv fn refill(mut c: Conn) -> bool {
     if c.reply.rate > 0 { n = std.num.min(n, std.num.max(c.reply.rate / 20, 1)) }
     c.tx.clear()
     c.sent = 0
-    if c.reply.text.is_empty() {
+    if !c.reply.raw.is_empty() {
+        c.tx.push_bytes(c.reply.raw.slice(c.made, c.made + n).view_of())
+    } else if c.reply.text.is_empty() {
         fill(c.reply.key, c.reply.start + c.made, n, mut c.tx)
     } else {
         c.tx.push_bytes(std.bytes.of_str(c.reply.text[c.made..c.made + n].clone()).view_of())
@@ -179,7 +198,17 @@ priv fn step(fd: std.os.Fd, mut c: Conn, mut book: Book, now: u64) -> Step needs
                 std.Malformed {} => return .Finished
             }
             let end = text.find("\r\n\r\n") catch { NotFound {} => return .Moved }
-            route(mut c, mut book, text[0..end].clone(), now)
+            let .Some(ask) = parse_head(text[0..end].clone()) else {
+                start_reply(mut c, text_reply(400, "", "bad request\n"), now)
+                return .Moved
+            }
+            let from = end + 4
+            if ask.length > HEAD_LIMIT { return .Finished }
+            // The body may arrive later than the head.
+            if text.len() - from < ask.length { return .Moved }
+            if !text.is_char_boundary(from + ask.length) { return .Finished }
+            ask.body = text[from..from + ask.length].clone()
+            route(mut c, mut book, ask, now)
             .Moved
         }
         .Hashing { .. } => {

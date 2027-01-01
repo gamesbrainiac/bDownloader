@@ -6,6 +6,8 @@ pub struct Reply {
     /// Header lines, each ending in CRLF. `Connection: close` is added when sent.
     headers: str = ""
     text: str = ""
+    /// A body that is not text, such as a picture.
+    raw: Vec<u8> = []
     key: u64 = 0
     start: u64 = 0
     len: u64 = 0
@@ -93,6 +95,14 @@ priv fn faulted(f: Faults, move r: Reply) -> Reply {
     move r
 }
 
+/// `/dl/<token>/<size>/<name>`, as (token, size, name).
+pub fn link_path(path: str) -> Option<(str, u64, str)> {
+    let parts = path.split("/")
+    if parts.len() != 5 || parts[1] != "dl" { return .None }
+    let .Some((size, name)) = file_path("/dl/${parts[3]}/${parts[4]}", "dl") else { return .None }
+    .Some((parts[2].clone(), size, name.clone()))
+}
+
 /// `/redirect/<n>/<path>` leads, through `n` answers of 302, to `/<path>` with the same query.
 pub fn redirect_reply(path: str, query: str) -> Option<Reply> {
     if !path.starts_with("/redirect/") { return .None }
@@ -114,7 +124,11 @@ pub fn head_text(r: Reply) -> str {
         200 => "OK"
         206 => "Partial Content"
         302 => "Found"
+        400 => "Bad Request"
+        401 => "Unauthorized"
+        403 => "Forbidden"
         404 => "Not Found"
+        410 => "Gone"
         416 => "Range Not Satisfiable"
         429 => "Too Many Requests"
         503 => "Service Unavailable"

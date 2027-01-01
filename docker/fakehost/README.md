@@ -5,6 +5,7 @@ A file host for tests, never shipped. The code is `apps/fakehost`.
 ```sh
 docker/fakehost/up      # build, start, wait (needs blood and Docker; or set FAKEHOST_BIN)
 docker/fakehost/check   # start, try every fault and port with curl, remove
+docker/fakehost/walk    # start, walk through pages, waits, limits, accounts and captchas, remove
 docker/fakehost/down    # remove containers, network and docker/fakehost/.run
 ```
 
@@ -15,11 +16,45 @@ docker/fakehost/down    # remove containers, network and docker/fakehost/.run
 | `/files/<size>/<name>` | `<size>` bytes, fixed by name and size, made while sent. `HEAD` works |
 | `/sha256/<size>/<name>` | Their SHA-256 in hex (`?v=2` for the changed file) |
 | `/redirect/<n>/<path>` | `n` answers of 302, then `/<path>`; the query is kept |
-| `/log`, `/log/reset` | `{"peak","open","requests":[{"method","target","range","if_range","status"}]}` |
+| `/log`, `/log/reset` | `{"peak","open","requests":[{"method","target","range","if_range","status","host","cookie"}]}` |
 | `/health` | `ok` |
 
 Files support one range (206, 416), `If-Range`, `ETag` and `Last-Modified`. Every answer has
 `Connection: close`, so one request is one connection. `peak` is the most file requests open at once.
+
+## The site: pages, waits, limits, accounts and captchas
+
+`/log/reset` also forgets sessions, tickets, links and locked accounts.
+
+| Path | Answer |
+|---|---|
+| `/f/<id>` | The file's page: `.name`, `.size` and a link of class `free`, or for a premium session of class `download`. `/f/missing` is 404 |
+| `/f/<id>/free` | Starts a free download: `.wait` (seconds), a `.captcha`, a hidden `ticket` and the form's `action` |
+| `/f/<id>/get` | `POST ticket=..` with `answer=..` or `x=..&y=..`: the `.download` link. Otherwise the page again, with `.too-soon`, `.captcha-wrong` or `.captcha-expired`; 410 for a used or unknown ticket |
+| `/dl/<token>/<size>/<name>` | The file, as `/files`; 410 once the link has run out |
+| `/captcha/<n>.png`, `/captcha/<n>-point.png` | Four digits, or four squares of which one is filled |
+| `/captcha/<n>/answer` | `text=`, `x=` and `y=`, for scripts only |
+| `POST /api/login` | `user=..&password=..`: 200 with a `session` cookie, 401 wrong, 403 locked (3 wrong in a row), 503 for the user `down` |
+| `/api/account` | `{"user","type","expires","traffic_left"}`, or 401 |
+| `/control/end-sessions` | Ends every session; `/f/<id>` then answers 401 to an old cookie |
+| `/away?to=<url>` | 302 to any address |
+
+Accounts, each with the password `<user>-pass`: `premium` and `second` (premium), `free`, `expired` (premium until
+2020-01-01) and `empty` (premium, no traffic left).
+
+Options in the query of `/f/<id>` are carried into its links:
+
+| Query | Effect |
+|---|---|
+| `size=N` | The file's size (default 100000) |
+| `wait=S` | The free wait (default 30) |
+| `captcha=K` | `text` (default), `point`, `unsupported` or `none` |
+| `captcha-ttl=S` | How long a captcha is valid (default 300) |
+| `ttl=S` | How long the direct link works (default 3600) |
+| `limit=S` | The free download page says that the limit is reached for S seconds |
+| `changed` | The site was rebuilt: the page has none of the above |
+| `host=H` | The direct link is `http://H/dl/...` |
+| `dl=Q` | Faults for the direct link, percent-encoded, for example `dl=rate%3D1000` |
 
 ## Faults (query, joined with `&`)
 

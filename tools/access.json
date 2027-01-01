@@ -1,5 +1,5 @@
 {
-  "_comment": "Allowed maximum host access per package, from the layout table in openspec/config.yaml. Keys are package directories relative to the repository root. A package's declared caps and test_caps must be a subset of caps here, and it may use FFI only when ffi is true. plugins/* use the plugins rule and need no entry. bd.net and bd.fakehost have what Blood's own http package declares, because a package must cover the access of what it depends on.",
+  "_comment": "Allowed maximum host access per package, from the layout table in openspec/config.yaml. Keys are package directories relative to the repository root. A package's declared caps and test_caps must be a subset of caps here, and it may use FFI only when ffi is true. plugins/* use the plugins rule and need no entry; deps lists the only packages a plugin may depend on. bd.net and bd.fakehost have what Blood's own http package declares, because a package must cover the access of what it depends on.",
   "packages": {
     "pkg/model": { "name": "bd.model", "caps": [], "ffi": false },
     "pkg/engine": { "name": "bd.engine", "caps": [], "ffi": false },
@@ -17,5 +17,5 @@
     "apps/fakehost": { "name": "bd.fakehost", "caps": [".Clock", ".Fs", ".Net", ".Process", ".Random", ".Scheduler"], "ffi": false },
     ".": { "name": "acceptance", "caps": [".Clock", ".Env", ".Fs", ".Net", ".Process"], "ffi": false }
   },
-  "plugins": { "caps": [], "ffi": false }
+  "plugins": { "caps": [], "ffi": false, "deps": ["bd.consent", "bd.model", "bd.plugin"] }
 }

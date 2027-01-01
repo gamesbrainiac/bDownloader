@@ -1,0 +1,327 @@
+namespace bd.fakehost
+
+// The file host as a person sees it: pages, waits, limits, accounts and captchas. A page's options
+// are in its query and are carried into the links on it, so a URL alone says how the host behaves.
+// The README lists them.
+
+const SECOND: u64 = 1_000_000_000
+const LOCK_AFTER: u64 = 3
+
+/// An account the host knows. The passwords are made up for tests.
+@derive(Copy, Eq)
+priv enum Kind { Premium, Free, Expired, Empty }
+
+priv fn account(user: str) -> Option<(str, Kind)> {
+    match user {
+        "premium" => .Some(("premium-pass", .Premium))
+        "second" => .Some(("second-pass", .Premium))
+        "free" => .Some(("free-pass", .Free))
+        "expired" => .Some(("expired-pass", .Expired))
+        "empty" => .Some(("empty-pass", .Empty))
+        _ => .None
+    }
+}
+
+/// A free download that was started.
+priv struct Ticket {
+    file: str
+    ready_ns: u64
+    captcha: u64
+    captcha_end_ns: u64
+}
+
+/// What the host remembers. `/log/reset` forgets all of it.
+pub struct Site {
+    made: u64 = 0
+    sessions: Map<str, str> = Map.new()
+    wrong: Map<str, u64> = Map.new()
+    tickets: Map<str, Ticket> = Map.new()
+    /// Direct links: token to the time it stops working.
+    links: Map<str, u64> = Map.new()
+}
+
+/// `a=1&b` text as pairs, percent-decoded.
+priv fn pairs(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for pair in text.split("&") {
+        if pair.is_empty() { continue }
+        let eq = pair.find("=") catch { NotFound {} => pair.len() }
+        let value = if eq == pair.len() { "" } else { pair[eq + 1..pair.len()].clone() }
+        let plain = ""
+        std.enc.push_percent_decode_lossy(mut plain, value)
+        out.insert(pair[0..eq].clone(), move plain)
+    }
+    move out
+}
+
+priv fn option_number(options: Map<str, str>, key: str, fallback: u64) -> u64 {
+    let .Some(text) = options.lookup(key) else { return fallback }
+    // Capped at a year, so times made from it cannot overflow.
+    std.num.min(std.num.parse_u64(text) ?? fallback, 31_536_000)
+}
+
+priv fn html(status: u64, body: str) -> Reply {
+    text_reply(status, "Content-Type: text/html; charset=utf-8\r\n", "<!doctype html>\n<title>Fake host</title>\n$body\n")
+}
+
+priv fn json(status: u64, headers: str, body: str) -> Reply {
+    text_reply(status, "${headers}Content-Type: application/json\r\n", "$body\n")
+}
+
+priv fn picture(move png: Vec<u8>) -> Reply {
+    let size = png.len()
+    Reply { headers: "Content-Type: image/png\r\nContent-Length: $size\r\n", len: size, raw: move png }
+}
+
+priv fn not_found() -> Reply {
+    text_reply(404, "", "not found\n")
+}
+
+/// Whether `/dl/<token>/...` still works.
+pub fn link_works(s: Site, token: str, now: u64) -> bool {
+    if s.links.lookup(token) is .Some(end) { now < end } else { false }
+}
+
+/// Answers a request for a page, a captcha, the account API or a test control. `.None` for any
+/// other path.
+pub fn visit(mut s: Site, ask: Ask, path: str, query: str, now: u64) -> Option<Reply> {
+    let parts = path.split("/")
+    if parts.len() < 2 { return .None }
+    // The query goes into pages as it is.
+    if query.contains("\"") || query.contains("<") { return .Some(text_reply(400, "", "bad request\n")) }
+    match parts[1] {
+        "f" => .Some(file_pages(mut s, ask, parts, query, now))
+        "captcha" => .Some(captcha_pages(parts))
+        "api" => .Some(api(mut s, ask, path))
+        "control" => {
+            if path != "/control/end-sessions" { return .Some(not_found()) }
+            s.sessions = Map.new()
+            .Some(text_reply(200, "", "ok\n"))
+        }
+        // `/away?to=<url>` sends the request to any other address.
+        "away" => {
+            let to = pairs(query).lookup("to") ?? ""
+            if path != "/away" || to.is_empty() || to.contains("\r") || to.contains("\n") {
+                return .Some(not_found())
+            }
+            .Some(text_reply(302, "Location: $to\r\n", ""))
+        }
+        _ => .None
+    }
+}
+
+priv fn plain_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if !letter && !(c >= '0' && c <= '9') && c != '-' && c != '_' { return false }
+    }
+    true
+}
+
+/// The signed-in user, `.None` without a session cookie. An ended session gives `""`.
+priv fn signed_in(s: Site, cookie: str) -> Option<str> {
+    for part in cookie.split(";") {
+        let item = part.trim()
+        if item.starts_with("session=") {
+            return .Some(s.sessions.lookup(item[8..item.len()].clone()) ?? "")
+        }
+    }
+    .None
+}
+
+/// `/f/<id>`, `/f/<id>/free` and `/f/<id>/get`.
+priv fn file_pages(mut s: Site, ask: Ask, parts: Vec<str>, query: str, now: u64) -> Reply {
+    if parts.len() < 3 || parts.len() > 4 || !plain_id(parts[2]) || parts[2] == "missing" { return not_found() }
+    let id = parts[2].clone()
+    let options = pairs(query)
+    let ending = if query.is_empty() { "" } else { "?$query" }
+    // The site was rebuilt: nothing a reader of the old pages looks for is here.
+    if options.contains("changed") { return html(200, "<p>Welcome to our new site.</p>") }
+    let step = if parts.len() == 4 { parts[3].clone() } else { "" }
+    match step {
+        "" => {
+            let notice = ""
+            if signed_in(s, ask.cookie) is .Some(user) {
+                let .Some((_, kind)) = account(user) else {
+                    return html(401, "<p class=\"signed-out\">Your session has ended.</p>")
+                }
+                match kind {
+                    .Premium => return html(200, "${facts(id, options)}\n${download_link(mut s, id, options, now)}")
+                    .Expired => notice = "<p class=\"expired\">Your premium account has expired.</p>\n"
+                    .Empty => notice = "<p class=\"traffic\">No traffic left.</p>\n"
+                    .Free => ()
+                }
+            }
+            html(200, "$notice${facts(id, options)}\n<a class=\"free\" href=\"/f/$id/free$ending\">Free download</a>")
+        }
+        "free" => {
+            if options.contains("limit") {
+                let seconds = option_number(options, "limit", 7_200)
+                return html(200, "<p class=\"limit\">Download limit reached. Wait <span class=\"limit-seconds\">$seconds</span> seconds.</p>")
+            }
+            s.made += 1
+            let ticket = Ticket {
+                file: id.clone(),
+                ready_ns: now + option_number(options, "wait", 30) * SECOND,
+                captcha: s.made,
+                captcha_end_ns: captcha_end(options, now),
+            }
+            let name = "${s.made}"
+            let page = ticket_page(name, ticket, options, ending, "", now)
+            s.tickets.insert(move name, move ticket)
+            html(200, page)
+        }
+        "get" => finish_free(mut s, ask, id, options, query, now)
+        _ => not_found()
+    }
+}
+
+priv fn facts(id: str, options: Map<str, str>) -> str {
+    "<h1 class=\"name\">file-$id.bin</h1>\n<span class=\"size\">${option_number(options, "size", 100_000)}</span>"
+}
+
+priv fn captcha_end(options: Map<str, str>, now: u64) -> u64 {
+    now + option_number(options, "captcha-ttl", 300) * SECOND
+}
+
+/// A new direct link. `host=` puts it on another host, and `dl=` gives it the faults of `/files`.
+priv fn download_link(mut s: Site, id: str, options: Map<str, str>, now: u64) -> str {
+    s.made += 1
+    let token = "t${s.made}"
+    s.links.insert(token.clone(), now + option_number(options, "ttl", 3_600) * SECOND)
+    let size = option_number(options, "size", 100_000)
+    let origin = if options.lookup("host") is .Some(host) { "http://$host" } else { "" }
+    let faults = if options.lookup("dl") is .Some(dl) { "?$dl" } else { "" }
+    "<a class=\"download\" href=\"$origin/dl/$token/$size/file-$id.bin$faults\">Download</a>"
+}
+
+/// What a free user sees between asking for a file and getting it.
+priv fn ticket_page(name: str, ticket: Ticket, options: Map<str, str>, ending: str, notice: str, now: u64) -> str {
+    let left = if now >= ticket.ready_ns { 0 } else { (ticket.ready_ns - now + SECOND - 1) / SECOND }
+    let n = ticket.captcha
+    let kind = options.lookup("captcha") ?? "text"
+    let captcha = match kind {
+        "none" => ""
+        "text" => "<div class=\"captcha\" data-kind=\"text\"><img src=\"/captcha/$n.png\"><input name=\"answer\"></div>\n"
+        "point" => "<div class=\"captcha\" data-kind=\"point\"><img src=\"/captcha/$n-point.png\"><input name=\"x\"><input name=\"y\"></div>\n"
+        _ => "<div class=\"captcha\" data-kind=\"puzzle\"></div>\n"
+    }
+    let action = "/f/${ticket.file}/get$ending"
+    "$notice<span class=\"wait\">$left</span>\n<form action=\"$action\" method=\"post\">\n<input type=\"hidden\" name=\"ticket\" value=\"$name\">\n$captcha</form>"
+}
+
+/// The end of a free download: the wait must be over and the captcha answered in time.
+priv fn finish_free(mut s: Site, ask: Ask, id: str, options: Map<str, str>, query: str, now: u64) -> Reply {
+    let ending = if query.is_empty() { "" } else { "?$query" }
+    // The answer comes in the form body; a query works too.
+    let sent = pairs(ask.body)
+    let name = sent.lookup("ticket") ?? options.lookup("ticket") ?? ""
+    let .Some(ticket) = s.tickets.remove(name) else {
+        return html(410, "<p class=\"no-ticket\">Start the download again.</p>")
+    }
+    if ticket.file != id { return html(410, "<p class=\"no-ticket\">Start the download again.</p>") }
+    if now < ticket.ready_ns {
+        let page = ticket_page(name, ticket, options, ending, "<p class=\"too-soon\">Please wait.</p>\n", now)
+        s.tickets.insert(name.clone(), move ticket)
+        return html(200, page)
+    }
+    let kind = options.lookup("captcha") ?? "text"
+    let x = sent.lookup("x") ?? options.lookup("x") ?? ""
+    let y = sent.lookup("y") ?? options.lookup("y") ?? ""
+    let right = match kind {
+        "none" => true
+        "text" => (sent.lookup("answer") ?? options.lookup("answer") ?? "") == text_answer(ticket.captcha)
+        "point" => inside(point_answer(ticket.captcha), x, y)
+        _ => false
+    }
+    let late = kind != "none" && now >= ticket.captcha_end_ns
+    if right && !late { return html(200, download_link(mut s, id, options, now)) }
+    let notice = if late {
+        "<p class=\"captcha-expired\">The captcha has run out.</p>\n"
+    } else {
+        "<p class=\"captcha-wrong\">Wrong answer.</p>\n"
+    }
+    s.made += 1
+    let next = Ticket {
+        file: id.clone(),
+        ready_ns: ticket.ready_ns,
+        captcha: s.made,
+        captcha_end_ns: captcha_end(options, now),
+    }
+    let page = ticket_page(name, next, options, ending, notice, now)
+    s.tickets.insert(name.clone(), move next)
+    html(200, page)
+}
+
+priv fn inside(square: Square, x: str, y: str) -> bool {
+    let across = std.num.parse_u64(x) catch {
+        std.Malformed {} => return false
+        std.Overflow {} => return false
+    }
+    let down = std.num.parse_u64(y) catch {
+        std.Malformed {} => return false
+        std.Overflow {} => return false
+    }
+    across >= square.left && across - square.left < square.side && down >= square.top && down - square.top < square.side
+}
+
+/// `/captcha/<n>.png`, `/captcha/<n>-point.png` and, for scripts only, `/captcha/<n>/answer`.
+priv fn captcha_pages(parts: Vec<str>) -> Reply {
+    if parts.len() < 3 || parts.len() > 4 { return not_found() }
+    let file = parts[2].clone()
+    let point = file.ends_with("-point.png")
+    let tail: u64 = if point { 10 } else if file.ends_with(".png") { 4 } else { 0 }
+    let digits = file[0..file.len() - tail].clone()
+    let n = std.num.parse_u64(digits) catch {
+        std.Malformed {} => return not_found()
+        std.Overflow {} => return not_found()
+    }
+    // Keeps the sums on `n` far from overflow.
+    if n > 1_000_000_000 { return not_found() }
+    if parts.len() == 3 && tail > 0 {
+        return picture(if point { point_picture(n) } else { text_picture(n) })
+    }
+    if parts.len() == 4 && tail == 0 && parts[3] == "answer" {
+        let s = point_answer(n)
+        let half = s.side / 2
+        return text_reply(200, "", "text=${text_answer(n)}\nx=${s.left + half}\ny=${s.top + half}\n")
+    }
+    not_found()
+}
+
+/// `POST /api/login` with `user=..&password=..`, and `GET /api/account` with the session cookie.
+priv fn api(mut s: Site, ask: Ask, path: str) -> Reply {
+    if path == "/api/login" && ask.method == "POST" {
+        let form = pairs(ask.body)
+        let user = form.lookup("user") ?? ""
+        // This user stands for a service that does not answer properly.
+        if user == "down" { return json(503, "", "{\"error\":\"service unavailable\"}") }
+        if (s.wrong.lookup(user) ?? 0) >= LOCK_AFTER { return json(403, "", "{\"error\":\"account locked\"}") }
+        let password = form.lookup("password") ?? ""
+        let right = if account(user) is .Some((expected, _)) { password == expected } else { false }
+        if !right {
+            s.wrong.insert(user.clone(), (s.wrong.lookup(user) ?? 0) + 1)
+            return json(401, "", "{\"error\":\"wrong user name or password\"}")
+        }
+        let _ = s.wrong.remove(user)
+        s.made += 1
+        let session = "s${s.made}"
+        s.sessions.insert(session.clone(), user.clone())
+        return json(200, "Set-Cookie: session=$session; Path=/; HttpOnly\r\n", "{\"session\":\"$session\"}")
+    }
+    if path == "/api/account" {
+        let user = signed_in(s, ask.cookie) ?? ""
+        let .Some((_, kind)) = account(user) else { return json(401, "", "{\"error\":\"session ended\"}") }
+        let type_name = if kind == .Free { "free" } else { "premium" }
+        let expires = match kind {
+            .Free => ""
+            .Expired => "2020-01-01"
+            _ => "2099-01-01"
+        }
+        let traffic: u64 = if kind == .Premium { 100_000_000_000 } else { 0 }
+        return json(200, "", "{\"user\":\"$user\",\"type\":\"$type_name\",\"expires\":\"$expires\",\"traffic_left\":$traffic}")
+    }
+    not_found()
+}

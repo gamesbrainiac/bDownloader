@@ -1,0 +1,86 @@
+namespace bd.fakehost
+
+const T0: u64 = 1_000_000_000_000
+
+priv fn page(mut s: Site, target: str, cookie: str, body: str, after_s: u64) -> Reply {
+    let q = target.find("?") catch { NotFound {} => target.len() }
+    let query = if q == target.len() { "" } else { target[q + 1..target.len()].clone() }
+    let method = if body.is_empty() { "GET" } else { "POST" }
+    let ask = Ask { method, target: target.clone(), range: .None, if_range: .None, cookie: cookie.clone(), body: body.clone() }
+    let .Some(r) = visit(mut s, ask, target[0..q].clone(), query, T0 + after_s * 1_000_000_000) else {
+        return text_reply(0, "", "not a page")
+    }
+    r.clone()
+}
+
+test "a free download waits, then wants the captcha" {
+    let s = Site {}
+    assert page(mut s, "/f/123", "", "", 0).text.contains("href=\"/f/123/free\"")
+    let form = page(mut s, "/f/123/free", "", "", 0).text.clone()
+    assert form.contains("<span class=\"wait\">30</span>") && form.contains("src=\"/captcha/1.png\"")
+    let answer = "ticket=1&answer=${text_answer(1)}"
+    assert page(mut s, "/f/123/get", "", answer, 20).text.contains("<span class=\"wait\">10</span>")
+    let wrong = page(mut s, "/f/123/get", "", "ticket=1&answer=x", 30).text.clone()
+    assert wrong.contains("captcha-wrong") && wrong.contains("/captcha/2.png")
+    let done = page(mut s, "/f/123/get", "", "ticket=1&answer=${text_answer(2)}", 31).text.clone()
+    assert done.contains("href=\"/dl/t3/100000/file-123.bin\"")
+    assert page(mut s, "/f/123/get", "", answer, 32).status == 410
+}
+
+test "a late captcha is replaced, and a link runs out" {
+    let s = Site {}
+    let _ = page(mut s, "/f/a/free?wait=0&captcha-ttl=5&ttl=9", "", "", 0)
+    let late = page(mut s, "/f/a/get?wait=0&captcha-ttl=5&ttl=9", "", "ticket=1&answer=${text_answer(1)}", 6)
+    assert late.text.contains("captcha-expired")
+    let done = page(mut s, "/f/a/get?wait=0&captcha-ttl=5&ttl=9", "", "ticket=1&answer=${text_answer(2)}", 7)
+    assert done.text.contains("/dl/t3/")
+    assert link_works(s, "t3", T0 + 15 * 1_000_000_000)
+    assert !link_works(s, "t3", T0 + 16 * 1_000_000_000)
+}
+
+test "a click in the filled square is right" {
+    let s = Site {}
+    let square = point_answer(1)
+    let _ = page(mut s, "/f/a/free?wait=0&captcha=point", "", "", 0)
+    let outside = "ticket=1&x=${square.left + square.side}&y=${square.top}"
+    assert page(mut s, "/f/a/get?captcha=point", "", outside, 1).text.contains("captcha-wrong")
+    let next = point_answer(2)
+    let click = "ticket=1&x=${next.left}&y=${next.top}"
+    assert page(mut s, "/f/a/get?captcha=point", "", click, 1).text.contains("class=\"download\"")
+}
+
+test "signing in, and what each account sees" {
+    let s = Site {}
+    let ok = page(mut s, "/api/login", "", "user=premium&password=premium-pass", 0)
+    assert ok.status == 200 && ok.headers.contains("Set-Cookie: session=s1")
+    assert page(mut s, "/api/account", "session=s1", "", 0).text.contains("\"type\":\"premium\"")
+    assert page(mut s, "/f/1", "session=s1", "", 0).text.contains("class=\"download\"")
+    let _ = page(mut s, "/api/login", "", "user=expired&password=expired-pass", 0)
+    let old = page(mut s, "/f/1", "session=s3", "", 0).text.clone()
+    assert old.contains("class=\"expired\"") && old.contains("class=\"free\"")
+    let _ = page(mut s, "/control/end-sessions", "", "", 0)
+    assert page(mut s, "/f/1", "session=s1", "", 0).status == 401
+}
+
+test "three wrong passwords lock an account" {
+    let s = Site {}
+    for _ in 0..3 { assert page(mut s, "/api/login", "", "user=free&password=no", 0).status == 401 }
+    assert page(mut s, "/api/login", "", "user=free&password=free-pass", 0).status == 403
+    assert page(mut s, "/api/login", "", "user=down&password=x", 0).status == 503
+}
+
+test "limits, a changed site and another host" {
+    let s = Site {}
+    assert page(mut s, "/f/1/free?limit=7200", "", "", 0).text.contains(">7200</span>")
+    assert !page(mut s, "/f/1?changed", "", "", 0).text.contains("class=\"name\"")
+    assert page(mut s, "/away?to=http%3A%2F%2Ftracker.test%2Fx", "", "", 0).headers.contains("Location: http://tracker.test/x\r\n")
+    let _ = page(mut s, "/f/1/free?wait=0&captcha=none&host=files.test:8080", "", "", 0)
+    let done = page(mut s, "/f/1/get?captcha=none&host=files.test:8080", "", "ticket=1", 0)
+    assert done.text.contains("href=\"http://files.test:8080/dl/")
+}
+
+test "the captcha picture is a PNG of the known size" {
+    let png = text_picture(7)
+    assert png.len() > 40 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G'
+    assert text_answer(7).len() == 4 && text_answer(7) == text_answer(7)
+}
