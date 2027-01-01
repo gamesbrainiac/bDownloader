@@ -22,6 +22,10 @@ agents:
   sonnet-10: { model: sonnet, role: features }
   opus-5: { model: opus, role: website }
   opus-4: { model: opus, role: hard parts }
+  sonnet-11: { model: sonnet, role: features }
+  sonnet-12: { model: sonnet, role: features }
+  opus-6: { model: opus, role: hard parts }
+  opus-7: { model: opus, role: hard parts }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -412,15 +416,21 @@ Log:
 - 2027-01-01T14:14:58Z opus-1: done
 
 ### P2E-202 Plan segments and split them while running
-status: ready
+status: doing
+agent: opus-1
+lease: 2027-01-01T15:08:32Z
 depends: P2E-201
 group: phase-2-engine
+updated: 2027-01-01T14:23:32Z
 x-model: opus
 x-openspec: phase-2-engine#2.2
 
 Plan segments and split them while running. Cover "Several connections"
 
 verify: those scenarios pass, and a property test shows that segments never overlap or leave a gap
+
+Log:
+- 2027-01-01T14:23:32Z opus-1: claimed
 
 ### P2E-203 Add resume and validators
 status: ready
@@ -463,15 +473,21 @@ Log:
 - 2027-01-01T13:55:45Z sonnet-3: done
 
 ### P2E-206 Check checksums
-status: ready
+status: doing
+agent: sonnet-2
+lease: 2027-01-01T15:08:29Z
 depends: P2E-201
 group: phase-2-engine
+updated: 2027-01-01T14:23:29Z
 x-model: haiku
 x-openspec: phase-2-engine#2.6
 
 Check checksums (MD5, SHA-1, SHA-256) as a stream. Cover "Checksums"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T14:23:29Z sonnet-2: claimed
 
 ### P2E-301 Write the native layer over `http.Client.Reactor` and `tls.awslc`
 status: done
@@ -513,15 +529,21 @@ Log:
 - 2027-01-01T14:18:57Z opus-2: done
 
 ### P2E-303 Route between the backends
-status: ready
+status: doing
+agent: opus-4
+lease: 2027-01-01T15:08:29Z
 depends: P2E-301, P2E-302
 group: phase-2-engine
+updated: 2027-01-01T14:23:29Z
 x-model: opus
 x-openspec: phase-2-engine#3.3
 
 Route between the backends. Cover "Backend choice"
 
 verify: those scenarios pass, and a container test confirms each against real servers
+
+Log:
+- 2027-01-01T14:23:29Z opus-4: claimed
 
 ### P2E-401 Choose what runs next
 status: done
@@ -643,14 +665,18 @@ Log:
 
 ### P3LG-101 Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and…
 status: ready
-depends: P2E-602
+depends: P1F-501
 group: phase-3-link-grabber
+updated: 2027-01-01T14:23:36Z
 x-model: haiku
 x-openspec: phase-3-link-grabber#1.1
 
 Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and `watch-folder`, each with an empty World
 
 verify: `scripts/verify` exits 0
+
+Log:
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P3LG-102 Describe Click'n'Load and `.crawljob` in `docs/protocols/`, from public…
 status: done
@@ -771,8 +797,9 @@ verify: those scenarios pass, and a container test uses a real folder
 
 ### P3LG-501 Connect all three to the engine in the headless test program
 status: ready
-depends: P3LG-204, P3LG-205, P3LG-302, P3LG-402
+depends: P3LG-204, P3LG-205, P3LG-302, P3LG-402, P2E-602
 group: phase-3-link-grabber
+updated: 2027-01-01T14:23:36Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#5.1
 
@@ -780,16 +807,23 @@ Connect all three to the engine in the headless test program
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
+Log:
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+
 ### P4AP-101 Scaffold `pkg/accounts`, `pkg/secrets` and…
 status: ready
-depends: P3LG-501
+depends: P1F-501
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:23:36Z
 x-model: haiku
 x-openspec: phase-4-accounts-plugins#1.1
 
 Scaffold `pkg/accounts`, `pkg/secrets` and `plugins/{fakehost,realdebrid,torbox,premiumize}`, and the four suites, each with an empty World
 
 verify: `scripts/verify` exits 0
+
+Log:
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P4AP-102 Read the official API documentation of Real-Debrid, TorBox and Premiumize, and…
 status: done
@@ -812,14 +846,18 @@ Log:
 
 ### P4AP-103 Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin…
 status: ready
-depends: P2E-602
+depends: P4AP-101, P2E-201
 group: phase-4-accounts-plugins
+updated: 2027-01-01T14:23:36Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#1.3
 
 Design the plugin interface in `pkg/plugin`, and a harness that runs a plugin against a script
 
 verify: a sample plugin with a wait, a captcha and an account passes
+
+Log:
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P4AP-201 Choose plugins and generate the registry
 status: ready
@@ -959,9 +997,9 @@ verify: it passes with recorded answers
 
 ### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
 status: ready
-depends: P4AP-401, P4AP-502, P4AP-503, P4AP-504, P4AP-505
+depends: P4AP-401, P4AP-502, P4AP-503, P4AP-504, P4AP-505, P3LG-501
 group: phase-4-accounts-plugins
-updated: 2027-01-01T13:50:50Z
+updated: 2027-01-01T14:23:36Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#6.1
 
@@ -971,17 +1009,22 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P5EI-101 Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and…
 status: ready
-depends: P3LG-501
+depends: P1F-501
 group: phase-5-extraction-import
+updated: 2027-01-01T14:23:36Z
 x-model: haiku
 x-openspec: phase-5-extraction-import#1.1
 
 Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and `jdownloader-import`, each with an empty World
 
 verify: `scripts/verify` exits 0
+
+Log:
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P5EI-102 Describe JDownloader's settings and list files in…
 status: doing
@@ -1068,14 +1111,18 @@ verify: those scenarios pass
 
 ### P5EI-401 Close the phase
 status: ready
-depends: P5EI-203, P5EI-303
+depends: P5EI-203, P5EI-303, P3LG-501
 group: phase-5-extraction-import
+updated: 2027-01-01T14:23:36Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#4.1
 
 Close the phase
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+Log:
+- 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
 status: ready
@@ -1425,15 +1472,21 @@ Log:
 - 2027-01-01T14:22:22Z sonnet-7: done
 
 ### P7R-112 Try Windows on a GitHub runner: build and unit test every package, and open a…
-status: ready
+status: doing
+agent: opus-6
+lease: 2027-01-01T15:08:28Z
 depends: P7R-111, P2E-302
 group: phase-7-release
+updated: 2027-01-01T14:23:28Z
 x-model: opus
 x-openspec: phase-7-release#1.12
 
 Try Windows on a GitHub runner: build and unit test every package, and open a window. Record what each part needs in `docs/findings/windows.md`
 
 verify: every claim links to a run
+
+Log:
+- 2027-01-01T14:23:28Z opus-6: claimed
 
 ### P7R-113 Write the Windows versions of the parts that need one, and build the…
 status: ready
