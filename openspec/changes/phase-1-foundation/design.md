@@ -28,7 +28,14 @@ A pair passes if its probability is above 0.7. Exactly 0.7 fails.
 
 **Results are kept** in `conformance/report.json`, keyed by a SHA-256 of the question, the step and the code. Only new or changed pairs are sent, so most runs send nothing. CI recomputes the keys and checks the report without a key or network access. The report says what was judged, not who judged it, so a reviewer must still look at changes to it.
 
-A trial with Jev 1.14 gave 0.92 for a matching step, 0.02 for an empty body and 0.02 for a check of the wrong value.
+Jev gets the step, the generated call, the function with its helpers, and what haemo's matchers do. Without the call and the matchers, 6 of 22 correct steps failed, because nothing showed how `£4.50` becomes 450.
+
+**What a live trial showed** (Jev 1.14.0, Haemoglobin's cart example, 1 January 2027):
+- All 22 correct steps scored above 0.7, the lowest 0.73.
+- Of 8 functions broken on purpose, 7 were caught. The miss was `haemo.equal("items", w.cart.total(), want)`, which scored 0.85: a right label can hide a wrong value.
+- One unchanged step scored 0.75 in one run and 0.63 in another, so scores near the limit are not stable.
+
+So Jev adds to the rule that a scenario must be seen to fail first, and does not replace it. Nobody may run the check again just to get a better score.
 
 **When a pair fails**, fix the code or make the step say what is really checked. Do not reword a step until it scores well.
 

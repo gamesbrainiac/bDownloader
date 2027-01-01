@@ -40,11 +40,10 @@ Log:
 - 2027-01-01T13:34:52Z haiku-1: done
 
 ### P1F-102 Write `docker/Dockerfile`: base image by digest, and Blood 0.0.30, `haemo`…
-status: doing
+status: done
 agent: sonnet-1
-lease: 2027-01-01T14:18:29Z
 group: phase-1-foundation
-updated: 2027-01-01T13:33:29Z
+updated: 2027-01-01T13:36:53Z
 x-model: sonnet
 x-openspec: phase-1-foundation#1.2
 
@@ -54,11 +53,15 @@ verify: the image builds and prints every tool's version
 
 Log:
 - 2027-01-01T13:33:29Z sonnet-1: claimed
+- 2027-01-01T13:36:53Z sonnet-1: done
 
 ### P1F-103 Write `scripts/verify` with `--docker`
-status: ready
+status: doing
+agent: sonnet-1
+lease: 2027-01-01T14:24:44Z
 depends: P1F-101, P1F-102
 group: phase-1-foundation
+updated: 2027-01-01T13:39:44Z
 x-model: sonnet
 x-openspec: phase-1-foundation#1.3
 
@@ -66,13 +69,15 @@ Write `scripts/verify` with `--docker`. Cover "One verify command" and "Verify i
 
 verify: those tests pass and `scripts/verify --docker` exits 0
 
+Log:
+- 2027-01-01T13:39:44Z sonnet-1: claimed
+
 ### P1F-201 Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local…
-status: doing
+status: done
 agent: opus-1
-lease: 2027-01-01T14:19:59Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:34:59Z
+updated: 2027-01-01T13:39:36Z
 x-model: opus
 x-openspec: phase-1-foundation#2.1
 
@@ -82,6 +87,7 @@ verify: a runnable snippet tells TLS 1.2-only, expired certificate and refused c
 
 Log:
 - 2027-01-01T13:34:59Z opus-1: claimed
+- 2027-01-01T13:39:36Z opus-1: done
 
 ### P1F-202 Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half…
 status: doing
@@ -167,12 +173,11 @@ Log:
 - 2027-01-01T13:35:40Z sonnet-3: done
 
 ### P1F-303 Write the Jev client, the report and the command
-status: doing
+status: done
 agent: sonnet-3
-lease: 2027-01-01T14:21:07Z
 depends: P1F-302
 group: phase-1-foundation
-updated: 2027-01-01T13:36:07Z
+updated: 2027-01-01T13:38:03Z
 x-model: sonnet
 x-openspec: phase-1-foundation#3.3
 
@@ -182,6 +187,7 @@ verify: `node --test tools/tests/conformance.test.mjs` passes without network ac
 
 Log:
 - 2027-01-01T13:36:07Z sonnet-3: claimed
+- 2027-01-01T13:38:03Z sonnet-3: done
 
 ### P1F-304 Write `tools/access.mjs`, which compares each package's `caps` with…
 status: done

@@ -1,0 +1,9 @@
+# The image needs only its npm lockfile. Everything else, including any local secret, stays out of
+# the build context. A new COPY in docker/Dockerfile needs a line here.
+*
+!docker
+docker/*
+!docker/npm
+docker/npm/*
+!docker/npm/package.json
+!docker/npm/package-lock.json

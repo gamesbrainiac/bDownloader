@@ -9,13 +9,14 @@
 //     function: str                         full name, such as cart.steps.add
 //     file:     str, fnLine: number         where the function is, relative to root
 //     source:   str                         doc comment through closing brace, as written
-//     helpers:  [{ name, source }]          sorted by name: functions of the same step file that
-//                                           it calls, transitively, and the {param} parsers that
-//                                           the generated call uses
+//     helpers:  [{ name, source }]          sorted by name: functions of any file under steps/
+//                                           that it calls, transitively, and the {param} parsers
+//                                           that the generated call uses
+//     call:     str                         the generated call, as written: how values reach the function
 //     argument?: str                        doc string, or data table as | a | b | lines
 //   }
 //
-//   canonical(pair) -> str              stable text to hash: keyword, step, argument, function and
+//   canonical(pair) -> str              stable text to hash: keyword, step, argument, call, function and
 //                                       the tokens of source and helpers. It does not change with
 //                                       line numbers, layout or the files' places.
 //
@@ -220,26 +221,27 @@ function calls(tokens, out = []) {
 
 const isTypeName = (part) => /^\p{Lu}/u.test(part ?? '');
 
-// The functions among `local` that a call may reach. A call on a value (`w.check(…)`) may reach
-// any method of that name, because types are not known here.
-function targets(call, fn, local) {
+// The step functions that a call may reach, in any file: Blood has no imports, so another file's
+// function is called by its namespace's path. A call on a value (`w.check(…)`) may reach any method
+// of that name, because types are not known here.
+function targets(call, fn, all) {
   const parts = call.name.split('.');
   const last = parts.at(-1);
-  const exact = local.filter((f) => f.name === call.name || f.name === `${fn.space}.${call.name}`);
+  const exact = all.filter((f) => f.name === call.name || f.name === `${fn.space}.${call.name}`);
   if (exact.length && !call.method) return exact;
   if (parts.length === 1 && !call.method) return [];
   if (parts.length > 1 && isTypeName(parts.at(-2))) return [];
-  return local.filter((f) => {
+  return all.filter((f) => {
     const own = f.name.split('.');
     return own.at(-1) === last && isTypeName(own.at(-2));
   });
 }
 
-function helpersOf(fn, local, parsers) {
+function helpersOf(fn, all, parsers) {
   const found = new Map();
   const visit = (f) => {
     for (const call of calls(f.body)) {
-      for (const target of targets(call, f, local)) {
+      for (const target of targets(call, f, all)) {
         if (target === fn || found.has(target.name)) continue;
         found.set(target.name, target);
         visit(target);
@@ -328,6 +330,7 @@ export function collectPairs(root) {
     throw new Error(`${root}: there are features but no generated tests in haemo_gen/; run haemo`);
   }
 
+  const every = [...functions.values()].flat();
   const pairs = new Map();
   for (const file of generated) {
     const text = read(root, file);
@@ -381,13 +384,17 @@ export function collectPairs(root) {
         argument = unquote(last[0].text);
       }
 
+      // A table or doc string is already in `argument`, so the call only names it.
+      const written = args.map((a) => a.map((x) => x.text).join(' '));
+      if (argument !== undefined) written[written.length - 1] = 'argument';
+      const call = `${fn.name}(${written.join(', ')})`;
+
       const key = JSON.stringify([keyword, step, fn.name]);
       const old = pairs.get(key);
       if (old) {
         if (argument !== undefined && argument < old.argument) old.argument = argument;
         continue;
       }
-      const local = [...functions.values()].flat().filter((f) => f.file === fn.file);
       pairs.set(key, {
         keyword,
         step,
@@ -397,7 +404,8 @@ export function collectPairs(root) {
         file: fn.file,
         fnLine: fn.line,
         source: fn.source,
-        helpers: helpersOf(fn, local, parsers),
+        helpers: helpersOf(fn, every, parsers),
+        call,
         ...(argument === undefined ? {} : { argument }),
       });
     }
@@ -419,6 +427,7 @@ export function canonical(pair) {
     pair.keyword,
     pair.step,
     pair.argument ?? null,
+    pair.call,
     pair.function,
     normal(pair.source),
     pair.helpers.map((h) => [h.name, normal(h.source)]),

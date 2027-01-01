@@ -163,3 +163,33 @@ test('canonical ignores lines, layout and location but not code, helpers or argu
   assert.notEqual(canonical({ ...p, argument: 'other' }), original);
   assert.equal(canonical({ ...p, line: 99, fnLine: 99, file: 'x', feature: 'y' }), original);
 });
+
+test('a helper in another step file is included, so a change to it changes the pair', (t) => {
+  const steps = `namespace p.steps
+
+/// @then it says:
+pub fn says(mut w: World, want: str) {
+    near(want)
+    p.util.far(want)
+}
+`;
+  const other = (body) => ({
+    'steps/near.blood': 'namespace p.steps\n\nfn near(x: str) {}\n',
+    'steps/util/far.blood': `namespace p.util\n\npub fn far(x: str) { deeper(x) }\n\nfn deeper(x: str) { ${body} }\n`,
+  });
+  const pair = (body) => collectPairs(temp(t, { ...docFiles(steps), ...other(body) }))[0];
+  assert.deepEqual(pair('').helpers.map((h) => h.name), ['p.steps.near', 'p.util.deeper', 'p.util.far']);
+  assert.notEqual(canonical(pair('panic(x)')), canonical(pair('')));
+});
+
+test('the call shows how values from the step reach the function', () => {
+  const pairs = collectPairs(cart);
+  const call = (step) => pairs.find((p) => p.step === step).call;
+  assert.equal(call('the total is £3.00'), 'cart.steps.total_is(mut w, cart . steps . pence ( "£3.00" ) ?)');
+  assert.match(call('these items:'), /, argument\)$/);
+});
+
+test('a different call changes the key', () => {
+  const p = collectPairs(cart)[0];
+  assert.notEqual(canonical({ ...p, call: 'other()' }), canonical(p));
+});

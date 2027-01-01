@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Builds the development image (docker/Dockerfile) and prints the version of every tool in it.
+#
+#   scripts/docker-build [extra `docker build` arguments]
+#
+# IMAGE          tag to build (default: bdownloader-dev)
+# BUILD_CA_FILE  extra CA bundle for the build only (default: $SSL_CERT_FILE, if set)
+# HTTPS_PROXY    passed to the build if set; never kept in the image
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+args=(--file "$root/docker/Dockerfile" --tag "$image")
+
+# The image user matches yours, so files written to a mounted checkout stay yours.
+uid=$(id -u)
+if [ "$uid" != 0 ]; then
+    args+=(--build-arg "DEV_UID=$uid" --build-arg "DEV_GID=$(id -g)")
+fi
+
+proxy=${HTTPS_PROXY:-${https_proxy:-}}
+if [ -n "$proxy" ]; then
+    # The proxy carries HTTPS only, so apt must use it too.
+    args+=(--build-arg "HTTPS_PROXY=$proxy" --build-arg "https_proxy=$proxy" --build-arg APT_HTTPS=1)
+    no_proxy_list=${NO_PROXY:-${no_proxy:-}}
+    if [ -n "$no_proxy_list" ]; then
+        args+=(--build-arg "NO_PROXY=$no_proxy_list" --build-arg "no_proxy=$no_proxy_list")
+    fi
+    # A proxy on this machine's loopback is only reachable from the host network.
+    case "$proxy" in
+        *//127.0.0.1:* | *//localhost:*) args+=(--network host) ;;
+    esac
+fi
+
+ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+if [ -n "$ca" ]; then
+    args+=(--secret "id=ca,src=$ca")
+fi
+
+DOCKER_BUILDKIT=1 docker build "${args[@]}" "$@" "$root"
+
+docker run --rm --network none "$image" bash -euc '
+    echo "user: $(id -un) ($(id -u))"
+    blood --version
+    haemo --version
+    echo "node $(node --version)"
+    echo "openspec $(openspec --version)"
+    echo "boardy $(boardy --version)"
+    echo "gitleaks $(gitleaks version)"
+    clang --version | head -n 1
+    git --version
+'
