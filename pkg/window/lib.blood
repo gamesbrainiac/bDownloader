@@ -15,12 +15,13 @@ pub enum Tab {
     Downloads
     Grabber
     Accounts
+    Plugins
     Privacy
     Settings
     Importing
 }
 
-pub const TABS: [Tab; 6] = [.Downloads, .Grabber, .Accounts, .Privacy, .Settings, .Importing]
+pub const TABS: [Tab; 7] = [.Downloads, .Grabber, .Accounts, .Plugins, .Privacy, .Settings, .Importing]
 
 /// The smallest size that the window may have, and its first. Every view fits into it.
 pub const SMALLEST: ui.Size = ui.Size { w: 900.0, h: 600.0 }
@@ -31,6 +32,7 @@ pub fn Tab.title(tab: Tab) -> str {
         .Downloads => "Downloads",
         .Grabber => "Link grabber",
         .Accounts => "Accounts",
+        .Plugins => "Plugins",
         .Privacy => "Privacy",
         .Settings => "Settings",
         .Importing => "Import",
@@ -46,6 +48,8 @@ pub enum Desktop {
     Bar { act: ui.WaylandFrameAct }
     /// Open a web page that the user asked for, in the browser.
     OpenPage { url: str }
+    /// Open a folder that the user asked for, in the file manager.
+    OpenFolder { path: str }
     /// Give the window this picture in place of the last one, and send it back as [[Msg.PictureLoaded]].
     LoadPicture { picture: Picture }
 }

@@ -1,0 +1,171 @@
+namespace bd.window.downloads
+
+/// `films` with a.mkv, finished, b.mkv, at 30 MiB, and c.mkv, at 20 MiB, and `books` with d.pdf.
+fn films_and_books() -> (bd.window.TestWindow, Vec<bd.model.DownloadId>) {
+    let engine = bd.window.StandIn.new()
+    let ids = engine.put("films", ["https://files.test/a.mkv", "https://files.test/b.mkv", "https://files.test/c.mkv"])
+    for id in engine.put("books", ["https://files.test/d.pdf"]) { ids.push(id) }
+    engine.write(ids[0], 100 * MIB)
+    engine.write(ids[1], 30 * MIB)
+    engine.write(ids[2], 20 * MIB)
+    (bd.window.TestWindow.open(engine), ids)
+}
+
+fn press_row(mut w: bd.window.TestWindow, name: str) fails { bd.window.NotShown } {
+    let .Some(r) = w.place("$name, text") else { fail bd.window.NotShown { words: name.clone() } }
+    w.input([.Down { x: r.x + 2.0, y: r.y + 2.0 }, .Up { x: r.x + 2.0, y: r.y + 2.0 }])
+}
+
+fn left(w: bd.window.TestWindow) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for p in w.engine.packages {
+        for id in p.downloads { ids.push(id.n) }
+    }
+    ids
+}
+
+test "a package with both kinds says what is lost and what stays, and removes all its files" {
+    let (w, ids) = films_and_books()
+    press_row(mut w, "films")?
+    w.press("Remove, button")?
+    assert w.says("50 MiB would be thrown away., text")
+    assert w.says("The finished file stays in /downloads., text")
+    assert w.focused() == "Cancel, button"
+    w.press("Remove and throw away, button")?
+    assert left(w) == [ids[3].n]
+    assert !w.says("films") && w.says("d.pdf")
+    assert w.says("Removed from the list. The file stays in /downloads.")
+    // The next row is picked, and the keys are on the list.
+    assert w.state.downloads.picked == .Some(.Package { id: w.engine.packages[0].id })
+    assert w.focused() == "Download list, list"
+    assert w.engine.queue.downloads().len() == 4
+    for d in w.engine.queue.downloads() {
+        assert d.state.disabled == (d.id != ids[3])
+    }
+}
+
+test "Escape and Cancel leave everything as it is" {
+    let (w, _) = films_and_books()
+    press_row(mut w, "b.mkv")?
+    w.key(.Delete)
+    assert w.says("30 MiB would be thrown away.")
+    assert !w.says("finished file")
+    w.key(.Escape)
+    assert !w.says(", dialog") && w.says("b.mkv") && left(w).len() == 4
+    assert w.focused() == "Download list, list"
+    // A Mac's delete key.
+    w.key(.Backspace)
+    w.press("Cancel, button")?
+    assert !w.says(", dialog") && left(w).len() == 4
+}
+
+test "Delete does nothing while the list does not have the keys" {
+    let (w, _) = films_and_books()
+    press_row(mut w, "a.mkv")?
+    for _ in 0..40 {
+        if w.focused() == "Add links, button" { break }
+        w.key(.Tab)
+    }
+    assert w.focused() == "Add links, button"
+    w.key(.Delete)
+    assert left(w).len() == 4
+}
+
+test "after a file the next one of its package is picked, and after the last the one above" {
+    let (w, ids) = films_and_books()
+    press_row(mut w, "a.mkv")?
+    w.press("Remove, button")?
+    assert w.state.downloads.picked == .Some(.File { id: ids[1] })
+    press_row(mut w, "c.mkv")?
+    w.press("Remove, button")?
+    w.press("Remove and throw away, button")?
+    assert w.state.downloads.picked == .Some(.File { id: ids[1] })
+}
+
+test "the question says what is true now, and goes when its download is gone" {
+    let (w, ids) = films_and_books()
+    press_row(mut w, "b.mkv")?
+    w.press("Remove, button")?
+    w.engine.write(ids[1], 40 * MIB)
+    w.refresh()
+    assert w.says("40 MiB would be thrown away.")
+    // It finishes while the question is open, so nothing is lost any more.
+    w.engine.write(ids[1], 100 * MIB)
+    w.refresh()
+    assert !w.says("thrown away")
+    assert w.says("The finished file stays in /downloads.")
+    assert w.says("Remove from the list, button")
+    w.engine.serve(.Downloads { request: .Remove { ids: [ids[1]] } })
+    w.refresh()
+    assert !w.says(", dialog")
+    assert w.says("a.mkv, text")
+}
+
+test "a finished file is asked about before it is started over, and the answer starts it" {
+    let (w, ids) = films_and_books()
+    press_row(mut w, "a.mkv")?
+    w.press("Start over, button")?
+    assert w.says("100 MiB would be downloaded again., text") && !w.says("thrown away")
+    assert w.says("The finished file stays in /downloads.")
+    w.press("Start over now, button")?
+    // The three others have all the places.
+    assert w.around("a.mkv").contains("waiting, text")
+    assert w.around("a.mkv").contains("0%, text")
+    assert w.engine.queue.downloads()[0].id == ids[0]
+}
+
+test "clearing finished ones keeps the others, and says where the files stay" {
+    let (w, ids) = films_and_books()
+    w.engine.write(ids[3], 100 * MIB)
+    w.engine.packages[1].folder = "/books"
+    w.refresh()
+    w.press("Clear finished, button")?
+    assert left(w) == [ids[1].n, ids[2].n]
+    assert w.says("Removed from the list. The files stay where they are.")
+    assert !w.says("Clear finished")
+    // The next thing that the user does takes the line away.
+    press_row(mut w, "b.mkv")?
+    assert !w.says("Removed from the list")
+}
+
+test "removing everything leaves the empty list, with the line about the file" {
+    let engine = bd.window.StandIn.new()
+    let ids = engine.put("one", ["https://files.test/a.mkv"])
+    engine.write(ids[0], 100 * MIB)
+    let w = bd.window.TestWindow.open(engine)
+    w.key(.Down)
+    w.press("Remove, button")?
+    assert w.says("Removed from the list. The file stays in /downloads.")
+    assert w.says("No downloads yet.")
+    assert w.says("Remove, button, dimmed") && w.says("Open folder, button, dimmed")
+}
+
+test "a package is enabled if any of its files is disabled, and else disabled" {
+    let (w, ids) = films_and_books()
+    press_row(mut w, "b.mkv")?
+    w.press("Disable, button")?
+    assert w.engine.queue.downloads()[1].state.disabled
+    assert w.engine.queue.downloads()[1].state.phase == .Waiting
+    press_row(mut w, "films")?
+    w.press("Enable, button")?
+    for d in w.engine.queue.downloads() { assert !d.state.disabled }
+    w.press("Disable, button")?
+    // The finished one is left as it is.
+    for d in w.engine.queue.downloads() { assert d.state.disabled == (d.id == ids[1] || d.id == ids[2]) }
+}
+
+test "every button above the list is inside the window, also with the longer words" {
+    let (w, ids) = films_and_books()
+    let _ = w.engine.queue.control([ids[1]], .Disable)
+    w.refresh()
+    press_row(mut w, "films")?
+    // A closed package says `Open package`, and one with a disabled file says `Enable`.
+    w.key(.Left)
+    let names = ["Start", "Pause", "Enable", "Start over", "Move to top", "Try again", "Remove", "Open folder", "Open package"]
+    let end: f32 = 0.0
+    for name in names {
+        let .Some(r) = w.place("$name, button") else { fail bd.window.NotShown { words: name.clone() } }
+        assert r.x >= end && r.x + r.w <= 900.0 - 12.0
+        end = r.x + r.w
+    }
+}

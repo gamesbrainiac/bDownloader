@@ -9,3 +9,20 @@ Feature: Privacy view
   Scenario: Consents in one place
     When the user opens the privacy settings
     Then every consent is listed with its text and a switch
+
+  Scenario: Deleting all app data asks first
+    When the user presses `Delete all app data`
+    Then the app asks whether to delete it, with the focus on `Keep my data`
+    And the question names the settings, the download list, the accounts, the plugins and the log
+    And the question says that downloaded files stay
+
+  Scenario: User keeps the app data
+    Given an app with a download, which asks whether to delete all app data
+    When the user presses `Keep my data`
+    Then the question is gone, and the download is still in the list
+
+  Scenario: User deletes the app data
+    Given an app with a download, which asks whether to delete all app data
+    When the user presses `Delete the data`
+    Then the download list is empty
+    And the app says that downloaded files are still there

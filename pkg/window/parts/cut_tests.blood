@@ -1,0 +1,26 @@
+namespace bd.window.parts
+
+/// A text whose characters are all 10 points wide.
+fn even(text: str) -> Vec<Glyph> {
+    let all: Vec<Glyph> = []
+    let start: u64 = 0
+    for end in 1..=text.len() {
+        if !text.is_char_boundary(end) { continue }
+        all.push(Glyph { start, end, w: 10.0 })
+        start = end
+    }
+    all
+}
+
+test "a host keeps its end, which says whose it is, and other texts keep their start" {
+    let host = "videos.test.cdn.other.test"
+    assert host[tail(even(host), 105.0)..host.len()] == "other.test"
+    assert host[0..head(even(host), 110.0)] == "videos.test"
+}
+
+test "cutting does not split a character, and nothing may fit" {
+    let text = "éèü"
+    assert text[0..head(even(text), 20.0)] == "éè"
+    assert text[tail(even(text), 20.0)..text.len()] == "èü"
+    assert head(even(text), 5.0) == 0 && tail(even(text), 5.0) == text.len()
+}

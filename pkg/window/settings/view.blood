@@ -36,7 +36,7 @@ const RESET_W: f32 = 220.0
 const LABEL_H: f32 = 21.0
 const ROW_H: f32 = 30.0
 /// What the group of the passwords has above and below its list.
-const AROUND_LIST: f32 = 290.0
+const AROUND_LIST: f32 = 320.0
 
 const NAME_RULES: [bd.model.NameTaken; 3] = [.Number, .Replace, .Skip]
 const KINDS: [Option<bd.model.ProxyKind>; 3] = [.None, .Some(.Http), .Some(.Socks5)]
@@ -247,6 +247,7 @@ fn passwords(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<
     let values = s.base(shown)
     let all = values.archive_passwords[..]
     bd.window.parts.soft(mut v, "what", "Tried on protected archives, after the package's own password.", look)
+    v.text("plain", "Saved on this computer without encryption. Do not use passwords of accounts here.", ui.StyleId.none())
     v.row("new", ui.Box { gap: 12.0 }) { mut v =>
         v.col("field", ui.Box {}) { mut v => input(mut v, .NewPassword, "New archive password", "", shown, s, look) }
         v.col("add", ui.Box { w: .Fixed(RESET_W), pad: ui.Insets { left: 0.0, top: LABEL_H, right: 0.0, bottom: 0.0 } }) { mut v =>

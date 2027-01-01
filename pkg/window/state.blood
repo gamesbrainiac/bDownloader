@@ -8,6 +8,7 @@ pub struct Shown {
     pub downloads: bd.window.downloads.Shown = bd.window.downloads.Shown {}
     pub grabber: bd.window.grabber.Shown = bd.window.grabber.Shown {}
     pub accounts: bd.window.accounts.Shown = bd.window.accounts.Shown {}
+    pub plugins: bd.window.plugins.Shown = bd.window.plugins.Shown {}
     pub settings: bd.window.settings.Shown = bd.window.settings.Shown {}
     pub privacy: bd.window.privacy.Shown = bd.window.privacy.Shown {}
     pub questions: bd.window.questions.Shown = bd.window.questions.Shown {}
@@ -22,6 +23,7 @@ pub struct State {
     pub downloads: bd.window.downloads.State = bd.window.downloads.State {}
     pub grabber: bd.window.grabber.State = bd.window.grabber.State {}
     pub accounts: bd.window.accounts.State = bd.window.accounts.State {}
+    pub plugins: bd.window.plugins.State = bd.window.plugins.State {}
     pub settings: bd.window.settings.State = bd.window.settings.State {}
     pub privacy: bd.window.privacy.State = bd.window.privacy.State {}
     pub questions: bd.window.questions.State = bd.window.questions.State {}
@@ -36,6 +38,7 @@ pub enum Msg {
     Downloads { msg: bd.window.downloads.Msg }
     Grabber { msg: bd.window.grabber.Msg }
     Accounts { msg: bd.window.accounts.Msg }
+    Plugins { msg: bd.window.plugins.Msg }
     Settings { msg: bd.window.settings.Msg }
     Privacy { msg: bd.window.privacy.Msg }
     Questions { msg: bd.window.questions.Msg }
@@ -66,11 +69,12 @@ pub fn State.theme(s: State) -> ui.tokens.Theme {
 
 /// Takes over what the engine sent. Draw the window again after it.
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
-    let Snapshot { status, downloads, grabber, accounts, settings, privacy, questions, importing } = move snapshot
+    let Snapshot { status, downloads, grabber, accounts, plugins, settings, privacy, questions, importing } = move snapshot
     if status is .Some(part) { s.shown.status = part }
     if move downloads is .Some(part) { s.shown.downloads = move part }
     if move grabber is .Some(part) { s.shown.grabber = move part }
     if move accounts is .Some(part) { s.shown.accounts = move part }
+    if move plugins is .Some(part) { s.shown.plugins = move part }
     if move settings is .Some(part) {
         s.shown.settings = move part
         bd.window.settings.arrived(mut s.settings, s.shown.settings)
@@ -118,12 +122,17 @@ fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Ms
         v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
             bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
         }
-        status_line(s.shown.status, look, mut v)
+        status_line(s.shown.status, bd.window.questions.put_off(s.questions), look, mut v)
     }
 }
 
 /// What the views draw over the whole window: the open one's dialogs, and the questions' above them.
 fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if s.tab == .Downloads {
+        v.scope("downloads-over", |move msg: bd.window.downloads.Msg| -> Msg { .Downloads { msg } }) { mut v =>
+            bd.window.downloads.draw_over(s.shown.downloads, s.downloads, look, mut v)
+        }
+    }
     if s.tab == .Grabber {
         v.scope("grabber-over", |move msg: bd.window.grabber.Msg| -> Msg { .Grabber { msg } }) { mut v =>
             bd.window.grabber.draw_over(s.shown.grabber, s.grabber, look, mut v)
@@ -132,6 +141,16 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     if s.tab == .Accounts {
         v.scope("accounts-over", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
             bd.window.accounts.draw_over(s.shown.accounts, s.accounts, look, mut v)
+        }
+    }
+    if s.tab == .Privacy {
+        v.scope("privacy-over", |move msg: bd.window.privacy.Msg| -> Msg { .Privacy { msg } }) { mut v =>
+            bd.window.privacy.draw_over(s.privacy, look, mut v)
+        }
+    }
+    if s.tab == .Plugins {
+        v.scope("plugins-over", |move msg: bd.window.plugins.Msg| -> Msg { .Plugins { msg } }) { mut v =>
+            bd.window.plugins.draw_over(s.shown.plugins, s.plugins, look, mut v)
         }
     }
     v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
@@ -149,6 +168,9 @@ fn draw_tab(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         },
         .Accounts => v.scope("accounts", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
             bd.window.accounts.draw(s.shown.accounts, s.accounts, look, mut v)
+        },
+        .Plugins => v.scope("plugins", |move msg: bd.window.plugins.Msg| -> Msg { .Plugins { msg } }) { mut v =>
+            bd.window.plugins.draw(s.shown.plugins, s.plugins, look, mut v)
         },
         .Privacy => v.scope("privacy", |move msg: bd.window.privacy.Msg| -> Msg { .Privacy { msg } }) { mut v =>
             bd.window.privacy.draw(s.shown.privacy, s.privacy, look, mut v)
@@ -175,11 +197,16 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     }
 }
 
-fn status_line(status: Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn status_line(status: Status, put_off: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let strip = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(12.0, 0.0) })
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, style: strip }) { mut v =>
+    v.row("status", ui.Box { h: .Fixed(STATUS_H), gap: 16.0, align: .Center, style: strip }) { mut v =>
         v.text("counts", "${status.running} running, ${status.waiting} waiting", soft)
+        // Opening a view shows it again.
+        if put_off > 0 {
+            let words = if put_off == 1 { "1 question put off" } else { "$put_off questions put off" }
+            v.text("later", words, soft)
+        }
         v.space()
         v.text("speed", bd.window.parts.speed(status.speed), ui.StyleId.none())
     }
@@ -187,7 +214,10 @@ fn status_line(status: Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) 
 
 pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
     match move sent {
-        .Open { tab } => s.tab = tab,
+        .Open { tab } => {
+            s.tab = tab
+            bd.window.questions.bring_back(mut s.questions)
+        },
         .ChangeTheme => {
             let values = s.shown.settings.values.clone()
             values.theme = if values.theme == .Dark { .Light } else { .Dark }
@@ -218,6 +248,11 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             bd.window.accounts.on(mut s.accounts, move msg, s.shown.accounts, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Accounts { msg } }, { move request => Request.Accounts { request } })
         },
+        .Plugins { msg } => {
+            let out = Out<bd.window.plugins.Msg, bd.window.plugins.Request> { cmds: ui.Cmds.new() }
+            bd.window.plugins.on(mut s.plugins, move msg, s.shown.plugins, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Plugins { msg } }, { move request => Request.Plugins { request } })
+        },
         .Settings { msg } => {
             let out = Out<bd.window.settings.Msg, bd.window.settings.Request> { cmds: ui.Cmds.new() }
             bd.window.settings.on(mut s.settings, move msg, s.shown.settings, mut out)
@@ -226,9 +261,14 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         .Privacy { msg } => {
             let out = Out<bd.window.privacy.Msg, bd.window.privacy.Request> { cmds: ui.Cmds.new() }
             bd.window.privacy.on(mut s.privacy, move msg, s.shown.privacy, mut out)
+            for request in out.requests {
+                if request is .DeleteAll { s.forget_views() }
+            }
             s.pass_on(mut cmds, move out, { move msg => Msg.Privacy { msg } }, { move request => Request.Privacy { request } })
         },
         .Questions { msg } => {
+            // The question goes away with its button, so the focus goes to the open tab.
+            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
             let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
             bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })
@@ -239,6 +279,16 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pass_on(mut cmds, move out, { move msg => Msg.Importing { msg } }, { move request => Request.Importing { request } })
         },
     }
+}
+
+/// Empties what the views hold of the user's, such as typed text, for when all app data is deleted.
+fn State.forget_views(mut s: State) {
+    s.downloads = bd.window.downloads.State {}
+    s.grabber = bd.window.grabber.State {}
+    s.accounts = bd.window.accounts.State {}
+    s.plugins = bd.window.plugins.State {}
+    s.settings = bd.window.settings.State {}
+    s.importing = bd.window.importing.State {}
 }
 
 /// Gives what a view's `on` asked for to where it belongs.

@@ -1,0 +1,200 @@
+/// What the engine shows of the installed plugins, and of one that is being added.
+namespace bd.window.plugins
+
+/// Whether a plugin is run.
+@derive(Copy, Eq)
+pub enum Standing {
+    On
+    Off
+    /// Its saved file is not the one that the user agreed to.
+    Changed
+}
+
+/// An installed plugin. Its author wrote the name, version and author.
+pub struct Row {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub author: str
+    pub state: Standing
+    /// Every host that it may contact or whose links it takes.
+    pub hosts: Vec<str>
+}
+
+/// Something that the user is told until they dismiss it.
+pub struct Message {
+    pub words: str
+    pub about: About
+}
+
+/// What a dismissed [[Message]] was about.
+pub enum About {
+    Notice { notice: bd.pluginstore.Notice }
+    /// A change that the user asked for and that was not made.
+    Failure
+}
+
+/// Two plugins that take links of `host`, of which the user may choose one.
+pub struct Conflict {
+    pub host: str
+    pub first_id: str
+    pub first: str
+    pub second_id: str
+    pub second: str
+}
+
+/// A host that a file asks for.
+pub struct Host {
+    pub name: str
+    /// The installed version does not have it.
+    pub new: bool
+}
+
+/// What the user sees of a file before they agree to it.
+pub struct Details {
+    pub name: str
+    pub version: str
+    pub author: str
+    /// The new ones first.
+    pub hosts: Vec<Host>
+    /// The installed version that the file would replace.
+    pub from: Option<str>
+    /// Whether the installed version is used now.
+    pub in_use: bool
+    /// Why the user's agreeing did not add it. Empty before that.
+    pub failed: str
+}
+
+/// How far the adding of a file is.
+pub enum AddStep {
+    /// The file is being read and checked.
+    Working
+    Details { details: Details }
+    /// `why` is for the plugin's author, and empty for most refusals.
+    Refused { words: str, why: str }
+    Added { id: str, updated: bool }
+}
+
+/// The adding that the window asked for last.
+pub struct Adding {
+    /// The `attempt` of its [[Request.Add]].
+    pub attempt: u64
+    pub step: AddStep
+}
+
+pub struct Shown {
+    /// A path to start the field for the file with. Empty if none.
+    pub suggested: str = ""
+    pub plugins: Vec<Row> = []
+    pub messages: Vec<Message> = []
+    pub conflicts: Vec<Conflict> = []
+    pub adding: Option<Adding> = .None
+}
+
+/// `built_in` are the plugins of this version of the app, `notices` what the user has not dismissed, and
+/// `failed` the words about the last change that was not made.
+pub fn Shown.of(
+    suggested: str,
+    plugins: bd.pluginstore.Plugins,
+    built_in: Vec<bd.plugin.Manifest>,
+    notices: [bd.pluginstore.Notice],
+    failed: Option<str>,
+    move adding: Option<Adding>,
+) -> Shown {
+    let rows: Vec<Row> = []
+    for installed in plugins.list() { rows.push(row(plugins, installed)) }
+    let messages: Vec<Message> = []
+    if failed is .Some(words) { messages.push(Message { words: words.clone(), about: .Failure }) }
+    for notice in notices {
+        // Adding the plugin again answers the notice about its file.
+        if notice is .FileChanged { name } && !still_changed(rows, name) { continue }
+        messages.push(Message { words: bd.pluginstore.notice_words(notice), about: .Notice { notice: notice.clone() } })
+    }
+    let conflicts: Vec<Conflict> = []
+    for q in plugins.questions(built_in) {
+        conflicts.push(
+            Conflict {
+                host: q.host.clone(),
+                first_id: q.first.id.clone(),
+                first: q.first.name.clone(),
+                second_id: q.second.id.clone(),
+                second: q.second.name.clone(),
+            },
+        )
+    }
+    Shown { suggested: suggested.clone(), plugins: rows, messages, conflicts, adding: move adding }
+}
+
+fn row(plugins: bd.pluginstore.Plugins, installed: bd.pluginstore.Installed) -> Row {
+    let manifest = installed.manifest.clone()
+    let state: Standing = if !installed.enabled { .Off } else if plugins.is_used(manifest.id) { .On } else { .Changed }
+    let hosts = manifest.hosts.clone()
+    for host in manifest.links { if !hosts.contains(host) { hosts.push(host.clone()) } }
+    Row {
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: installed.version.clone(),
+        author: installed.author.clone(),
+        state,
+        hosts,
+    }
+}
+
+/// Whether a plugin with this name is installed and not run.
+fn still_changed(rows: [Row], name: str) -> bool {
+    for row in rows { if row.name == name && row.state != .On { return true } }
+    false
+}
+
+/// The step after a file was checked and found good.
+pub fn AddStep.chosen(plugins: bd.pluginstore.Plugins, chosen: bd.pluginstore.Chosen, failed: str) -> AddStep {
+    let id = chosen.details.manifest.id.clone()
+    let update = plugins.update_from(chosen)
+    let hosts: Vec<Host> = []
+    let old: Vec<Host> = []
+    for name in chosen.hosts() {
+        if update is .Some(u) && u.new_hosts.contains(name) {
+            hosts.push(Host { name: name.clone(), new: true })
+        } else {
+            old.push(Host { name: name.clone(), new: false })
+        }
+    }
+    for host in move old { hosts.push(move host) }
+    .Details {
+        details: Details {
+            name: chosen.details.manifest.name.clone(),
+            version: chosen.details.version.clone(),
+            author: chosen.details.author.clone(),
+            hosts,
+            from: update.map { move u => u.from.clone() },
+            in_use: plugins.is_used(id),
+            failed: failed.clone(),
+        },
+    }
+}
+
+/// The step after a file was refused.
+pub fn AddStep.refused(refused: bd.pluginstore.Refused) -> AddStep {
+    let why = if refused is .NotAPlugin { why } { why.clone() } else { "" }
+    .Refused { words: bd.pluginstore.refusal_words(refused), why }
+}
+
+/// What the user is told when the file could not be read at all.
+pub fn unreadable(path: str) -> str {
+    "$path cannot be read. Check the path, and that you may open the file."
+}
+
+/// What the user is told when a change to the plugins could not be saved.
+pub fn not_saved() -> str {
+    "The change was not saved, because the app's data folder could not be written."
+}
+
+/// What the user is told when a plugin was not removed.
+pub fn not_removed_words(error: bd.pluginstore.NotRemoved) -> str {
+    let why = match error {
+        .Account { error: account } => account.words(),
+        .Storage { .. } => "The app's data folder could not be written.",
+        .Newer { newer } => newer.words(),
+    }
+    "The plugin was not removed. $why"
+}

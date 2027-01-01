@@ -7,8 +7,14 @@ pub struct Made {
 }
 
 pub fn show(engine: bd.window.StandIn) -> Shown {
+    // The removed ones are in no package.
+    let listed: Set<bd.model.DownloadId> = Set.new()
+    for p in engine.packages {
+        for id in p.downloads { let _ = listed.insert(id) }
+    }
     let list: Vec<Entry> = []
     for d in engine.downloads() {
+        if !listed.contains(d.id) { continue }
         let bytes = d.progress.total()
         let waiting = engine.for_downloads.waiting.lookup(d.id)
         list.push(Entry { download: d.clone(), bytes, waiting })
@@ -36,7 +42,24 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             engine.start_waiting()
         },
         .MoveToTop { id } => engine.queue.move_to_top(id) catch { NotFound {} => return },
+        .Remove { ids } => forget(mut engine, ids),
+        .RemoveFinished => {
+            let ids = [d.id for d in engine.queue.downloads() if d.state.phase is .Finished]
+            forget(mut engine, ids)
+        },
     }
+}
+
+/// The queue cannot drop a download, so a removed one stays in it, disabled so that it neither runs nor
+/// waits, and leaves its package.
+fn forget(mut engine: bd.window.StandIn, ids: Vec<bd.model.DownloadId>) {
+    let _ = engine.queue.control(ids.view_of(), .Disable)
+    let gone: Set<bd.model.DownloadId> = Set.new()
+    for id in ids { let _ = gone.insert(id) }
+    for p in mut engine.packages {
+        p.downloads = [id for id in p.downloads if !gone.contains(id)]
+    }
+    engine.packages = [p.clone() for p in engine.packages if !p.downloads.is_empty()]
 }
 
 pub fn sample(mut engine: bd.window.StandIn, picture: str) {

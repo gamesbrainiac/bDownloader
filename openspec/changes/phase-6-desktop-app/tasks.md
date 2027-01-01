@@ -15,6 +15,8 @@
 - [x] 2.5 [model:sonnet] [after:1.2] Write the privacy view. Cover "Privacy view"; verify: those scenarios pass
 - [x] 2.6 [model:sonnet] [after:1.2] Write the questions. Cover "Questions"; verify: those scenarios pass
 - [x] 2.7 [model:sonnet] [after:1.2] Write the import view; verify: tests go from folder to preview to result
+- [x] 2.8 [model:sonnet] [after:2.1,phase-2-engine#4.4] Add the missing actions to the downloads view: remove, clear finished, open the folder, enable and disable, and a question before unfinished data is thrown away. Cover the rest of "Downloads view"; verify: those scenarios pass
+- [x] 2.9 [model:sonnet] [after:2.5] Add "delete all app data" to the privacy view, with a question first; verify: its scenarios pass, and downloaded files stay
 
 ## 3. System
 
@@ -24,5 +26,5 @@
 
 ## 4. Gate
 
-- [ ] 4.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,2.5,2.6,2.7] Check keyboard use and names in every view. Cover "Keyboard and readability"; verify: those scenarios pass
+- [x] 4.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,2.5,2.6,2.7,2.8,2.9] Check keyboard use and names in every view. Cover "Keyboard and readability"; verify: those scenarios pass
 - [ ] 4.2 [model:opus] [after:1.3,3.1,3.2,3.3,4.1] Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view; verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change

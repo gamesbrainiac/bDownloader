@@ -1,0 +1,341 @@
+namespace bd.window.plugins
+
+const VIDEOS: str = "/home/you/videos.wasm"
+
+/// A window with the plugins open, and none added yet.
+fn opened() -> bd.window.TestWindow fails { bd.window.NotShown } {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Plugins, button")?
+    w
+}
+
+/// Gives the path of a file and has it read.
+fn read(mut w: bd.window.TestWindow, path: str) fails { bd.window.NotShown } {
+    w.press("Add a plugin, button")?
+    w.fill("Plugin file", path)?
+    w.press("Read file, button")?
+    w.pass(1000)
+}
+
+fn add(mut w: bd.window.TestWindow, path: str) fails { bd.window.NotShown } {
+    read(mut w, path)?
+    w.press("Agree and add, button")?
+    w.press("Done, button")?
+}
+
+fn ids(w: bd.window.TestWindow) -> Vec<str> {
+    [p.manifest.id.clone() for p in w.engine.for_plugins.plugins.list()]
+}
+
+test "with no plugin the view says what plugins are for, and offers to add one" {
+    let w = opened()?
+    assert w.says("Plugins teach bDownloader more sites")
+    assert w.says("never fetches a plugin by itself")
+    assert w.says("Add a plugin, button")
+    assert !w.says("Remove, button")
+    assert !w.says("Turn off, button")
+}
+
+test "a file is read while a working state shows, and its details come before anything is saved" {
+    let w = opened()?
+    w.press("Add a plugin, button")?
+    w.fill("Plugin file", VIDEOS)?
+    w.press("Read file, button")?
+    assert w.says("Reading and checking the file")
+    w.pass(1000)
+    assert w.says("The plugin comes from a file, and nothing checked who wrote it.")
+    assert w.says("The author wrote this:")
+    assert w.says("Name: Videos, text")
+    assert w.says("Version: 1.0, text")
+    assert w.says("Author: Ann Author, text")
+    assert w.says("videos.test, text")
+    assert ids(w).is_empty()
+}
+
+test "agreeing adds the plugin, and the list says it is on" {
+    let w = opened()?
+    read(mut w, VIDEOS)?
+    w.press("Agree and add, button")?
+    assert w.says("Plugin added")
+    w.press("Done, button")?
+    assert ids(w) == ["installed:videos"]
+    let row = w.around("Videos")
+    assert row.contains("1.0, text")
+    assert row.contains("by Ann Author, text")
+    assert row.contains("on, text")
+}
+
+test "cancelling the details or the reading saves nothing" {
+    let w = opened()?
+    read(mut w, VIDEOS)?
+    w.press("Cancel, button")?
+    assert ids(w).is_empty()
+    assert w.engine.for_plugins.chosen.is_none()
+    w.press("Add a plugin, button")?
+    w.fill("Plugin file", VIDEOS)?
+    w.press("Read file, button")?
+    w.key(.Escape)
+    w.pass(1000)
+    assert !w.says("Agree and add")
+    assert ids(w).is_empty()
+    assert w.engine.for_plugins.chosen.is_none()
+}
+
+test "an update shows both versions and the new host in words, and changes nothing before the user agrees" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    read(mut w, "/home/you/videos-2.wasm")?
+    assert w.says("Update this plugin?")
+    assert w.says("Version 1.0 is installed. This file has version 2.0.")
+    assert w.says("Until you agree, the installed version is used.")
+    assert w.around("cdn-videos.test").contains("new host, text")
+    assert !w.around("videos.test").contains("new host, text")
+    assert w.engine.for_plugins.plugins.list()[0].version == "1.0"
+    w.press("Agree and update, button")?
+    assert w.says("Plugin updated")
+    w.press("Done, button")?
+    assert w.engine.for_plugins.plugins.list()[0].version == "2.0"
+    assert ids(w).len() == 1
+}
+
+test "a refusal says why in the words of the store, and the path stays typed" {
+    let w = opened()?
+    read(mut w, "/home/you/greedy.wasm")?
+    assert w.says("a plugin may not ask for the host \"com\"")
+    assert !w.says("For the plugin's author")
+    assert w.state.plugins.path.value == "/home/you/greedy.wasm"
+    w.fill("Plugin file", "/home/you/notes.txt")?
+    w.press("Read file, button")?
+    w.pass(1000)
+    assert w.says("not a bDownloader plugin")
+    assert w.says("For the plugin's author: it is not a WebAssembly module")
+    assert w.state.plugins.path.value == "/home/you/notes.txt"
+    w.fill("Plugin file", "/home/you/simd.wasm")?
+    w.press("Read file, button")?
+    w.pass(1000)
+    assert w.says("BLOOD_CPU=-mno-simd128")
+    w.fill("Plugin file", "/home/you/nothing.wasm")?
+    w.press("Read file, button")?
+    w.pass(1000)
+    assert w.says("/home/you/nothing.wasm cannot be read.")
+    assert ids(w).is_empty()
+}
+
+test "a plugin with a host that another takes asks which one gets the links, and can be answered later" {
+    let w = opened()?
+    read(mut w, "/home/you/mirror.wasm")?
+    w.press("Agree and add, button")?
+    assert w.says("Both take links of fakehost.test")
+    assert w.focused().starts_with("Decide later, button")
+    w.press("Decide later, button")?
+    assert w.engine.for_plugins.plugins.questions(built_in()).len() == 1
+    w.press("Choose a plugin for fakehost.test, button")?
+    assert w.says("Use “Fake host” (built in), button")
+    w.press("Use “Mirror” (added by you), button")?
+    assert w.engine.for_plugins.plugins.questions(built_in()).is_empty()
+    assert !w.says("Choose a plugin for")
+    assert w.engine.for_plugins.plugins.handler(built_in(), "https://fakehost.test/f/1").map { move m => m.id.clone() } == .Some("installed:mirror")
+}
+
+test "two installed plugins with one name are told apart in the question" {
+    let w = opened()?
+    for (id, path) in [("one", "/a.wasm"), ("two", "/b.wasm")] {
+        let manifest = bd.plugin.Manifest { id: id.clone(), name: "Same", links: ["same.test"], hosts: ["same.test"] }
+        w.engine.for_plugins.files.insert(path.clone(), plugin_file(manifest, "1", "Ann"))
+    }
+    add(mut w, "/a.wasm")?
+    read(mut w, "/b.wasm")?
+    w.press("Agree and add, button")?
+    assert w.says("Use “Same” (added first), button")
+    assert w.says("Use “Same” (added later), button")
+}
+
+test "a plugin is turned off and on again" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    w.press("Turn off, button")?
+    assert w.around("Videos").contains("off, text")
+    assert !w.engine.for_plugins.plugins.is_used("installed:videos")
+    w.press("Turn on, button")?
+    assert w.around("Videos").contains("on, text")
+}
+
+test "a change that cannot be saved is said, and can be dismissed" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    w.engine.for_plugins.read_only = true
+    w.press("Turn off, button")?
+    assert w.says("The change was not saved")
+    assert w.around("Videos").contains("on, text")
+    w.press("Dismiss, button")?
+    assert !w.says("The change was not saved")
+    read(mut w, "/home/you/videos-2.wasm")?
+    w.press("Agree and update, button")?
+    assert w.says("The change was not saved")
+    assert w.says("Agree and update, button")
+}
+
+test "removing asks first and says what is deleted, and then the plugin and its accounts are gone" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    w.engine.for_accounts.accounts = [bd.accounts.Account { id: "installed:videos/1", service: "installed:videos", enabled: true, premium: false, kind: "Free" }]
+    w.press("Remove, button")?
+    assert w.says("Its file and the credentials of its accounts are deleted")
+    assert w.focused().starts_with("Cancel, button")
+    w.press("Cancel, button")?
+    assert ids(w).len() == 1
+    w.press("Remove, button")?
+    w.press("Remove plugin, button")?
+    assert ids(w).is_empty()
+    assert w.engine.for_accounts.accounts.is_empty()
+    assert w.says("Plugins teach bDownloader more sites")
+}
+
+test "a removing that fails shows why, and the plugin stays" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    w.engine.for_plugins.read_only = true
+    w.press("Remove, button")?
+    w.press("Remove plugin, button")?
+    assert ids(w).len() == 1
+    assert w.says("The plugin was not removed. The app's data folder could not be written.")
+    let failed: bd.pluginstore.NotRemoved = .Account { error: .NotFound { id: "a/1" } }
+    assert not_removed_words(failed) == "The plugin was not removed. There is no account a/1."
+}
+
+test "a changed file is said in words and as a notice, until the user dismisses it or adds the plugin again" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    restart_without_file(mut w.engine, "installed:videos")
+    w.refresh()
+    assert w.around("Videos").contains("file has changed, not used, text")
+    assert w.says("The file of the plugin \"Videos\" has changed")
+    read(mut w, VIDEOS)?
+    w.press("Agree and update, button")?
+    w.press("Done, button")?
+    assert !w.says("has changed")
+    assert w.around("Videos").contains("on, text")
+    restart_without_file(mut w.engine, "installed:videos")
+    w.refresh()
+    w.press("Dismiss, button")?
+    assert !w.says("The file of the plugin")
+    assert w.around("Videos").contains("file has changed, not used, text")
+}
+
+test "the details of an installed plugin list its hosts" {
+    let w = opened()?
+    add(mut w, "/home/you/videos-2.wasm")?
+    w.press("Details, button")?
+    assert w.says("About this plugin")
+    assert w.says("videos.test, text")
+    assert w.says("cdn-videos.test, text")
+    assert w.says("Author: Ann Author, text")
+    w.press("Close, button")?
+    assert !w.says("About this plugin")
+}
+
+test "many and long hosts and names fit, and the keyboard scrolls to the last host" {
+    let w = opened()?
+    let hosts: Vec<str> = ["videos.test"]
+    for i in 0..60 { hosts.push("a-very-long-name-of-a-server-number-$i.files.videos-of-the-world.test") }
+    let name = "An extraordinarily long name that an author gave their plugin for all of it"
+    let manifest = bd.plugin.Manifest { id: "big", name: name.clone(), links: ["videos.test"], hosts }
+    w.engine.for_plugins.files.insert("/big.wasm", plugin_file(manifest, "1.0.0-beta.with.a.long.tail", "A very long author name with many words in it"))
+    read(mut w, "/big.wasm")?
+    assert !w.says("number-59")
+    w.key(.End)
+    assert w.says("number-59")
+    assert w.says("Name: $name, text")
+    inside(w, "Agree and add, button")
+    inside(w, "Cancel, button")
+    w.press("Agree and add, button")?
+    w.press("Done, button")?
+    inside(w, "Remove, button")
+    w.press("Details, button")?
+    inside(w, "Close, button")
+}
+
+fn inside(w: bd.window.TestWindow, words: str) {
+    let .Some(r) = w.place(words) else {
+        assert false
+        return
+    }
+    assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= bd.window.SMALLEST.w && r.y + r.h <= bd.window.SMALLEST.h
+}
+
+test "all tabs and the theme button fit into the smallest window" {
+    let w = opened()?
+    for tab in bd.window.TABS { inside(w, "${tab.title()}, button") }
+    inside(w, "Light colours, button")
+    w.press("Light colours, button")?
+    inside(w, "Dark colours, button")
+}
+
+test "the focus is where the user goes on" {
+    let w = opened()?
+    w.press("Add a plugin, button")?
+    assert w.focused().starts_with("Plugin file, ")
+    w.fill("Plugin file", VIDEOS)?
+    w.key(.Enter)
+    assert w.focused().starts_with("Cancel, button")
+    w.pass(1000)
+    // Not on agreeing, so that a second Enter does not agree.
+    assert w.focused().starts_with("Cancel, button")
+    w.key(.Enter)
+    assert w.focused().starts_with("Add a plugin, button")
+    assert ids(w).is_empty()
+    add(mut w, VIDEOS)?
+    w.press("Details, button")?
+    assert w.focused().starts_with("Close, button")
+    w.key(.Escape)
+    assert w.focused().starts_with("Details, button")
+    w.press("Remove, button")?
+    w.key(.Escape)
+    assert w.focused().starts_with("Remove, button")
+}
+
+test "the arrow keys pick the plugin that is acted on" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    read(mut w, "/home/you/mirror.wasm")?
+    w.press("Agree and add, button")?
+    w.press("Decide later, button")?
+    w.key(.Up)
+    w.press("Turn off, button")?
+    assert w.around("Videos").contains("off, text")
+    assert w.around("Mirror").contains("on, text")
+}
+
+test "many hosts can be reached with Tab and the arrow keys" {
+    let w = opened()?
+    let hosts: Vec<str> = ["videos.test"]
+    for i in 0..60 { hosts.push("server-$i.test") }
+    let manifest = bd.plugin.Manifest { id: "big", name: "Big", links: ["videos.test"], hosts }
+    w.engine.for_plugins.files.insert("/big.wasm", plugin_file(manifest, "1", "Ann"))
+    read(mut w, "/big.wasm")?
+    let reached: Vec<str> = []
+    for _ in 0..4 {
+        w.key(.Tab)
+        reached.push(w.focused())
+    }
+    assert reached.contains("Hosts, list")
+    for _ in 0..70 { w.key(.Down) }
+    assert w.says("server-59.test, text")
+}
+
+test "the buttons stay in the window with the longest details of an update that was not saved" {
+    let w = opened()?
+    add(mut w, VIDEOS)?
+    let hosts: Vec<str> = ["videos.test"]
+    for i in 0..20 { hosts.push("server-$i.test") }
+    // The longest name, version and author that the store takes.
+    let long = std.text.from_utf8_lossy(Vec.filled<u8>(100, 'W'))
+    let manifest = bd.plugin.Manifest { id: "videos", name: long.clone(), links: ["videos.test"], hosts }
+    w.engine.for_plugins.files.insert("/long.wasm", plugin_file(manifest, long, long))
+    w.engine.for_plugins.read_only = true
+    read(mut w, "/long.wasm")?
+    w.press("Agree and update, button")?
+    assert w.says("The change was not saved")
+    inside(w, "Agree and update, button")
+    inside(w, "Cancel, button")
+}

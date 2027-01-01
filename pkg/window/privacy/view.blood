@@ -1,37 +1,59 @@
-/// The consents of the app, and the hosts that it has contacted.
+/// The consents of the app, the hosts that it has contacted, and a way to delete all that it has saved.
 namespace bd.window.privacy
 
 @derive(Copy, Eq)
 pub enum Part {
     Consents
     Activity
+    YourData
 }
 
 /// What only the window knows.
 @derive(Copy)
 pub struct State {
     pub part: Part = .Consents
+    /// The place of a consent on the page that is shown.
+    pub consent: u64 = 0
     /// How far the activity list is scrolled.
     pub offset: f32 = 0.0
+    /// Whether the question is open that comes before deleting all app data.
+    pub asking: bool = false
 }
 
 @derive(Copy, Eq)
 pub enum Msg {
     Open { part: Part }
+    /// Show the page of consents that begins at this place.
+    Page { from: u64 }
     /// The switch of the consent at this place was used.
     Switch { at: u64 }
     Scrolled { offset: f32 }
+    AskDelete
+    Keep
+    Delete
 }
 
 pub enum Request {
     /// The user agrees to the consent as it is shown.
     TurnOn { consent: str }
     TurnOff { consent: str }
+    /// Stop all downloads, delete all that the app has saved, and go on as a new installation. Downloaded files stay.
+    DeleteAll
 }
 
 const PARTS_H: f32 = 46.0
 const NOTE_H: f32 = 28.0
 const ROW_H: f32 = 32.0
+
+/// What the consents have around them: the page's margins, the promise and the button for the next page.
+const AROUND_CARDS: f32 = 115.0
+/// A card without its purpose: its margins, switch, recipient and gaps.
+const CARD_H: f32 = 74.0
+const NOTICE_H: f32 = 52.0
+const LINE_H: f32 = 18.0
+/// Fewer characters than a line of a card takes, so that no card is taken for lower than it is.
+const LINE_CHARS: u64 = 68
+const CARD_GAP: f32 = 12.0
 
 const HOST_W: f32 = 210.0
 const TIMES_W: f32 = 80.0
@@ -43,21 +65,56 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     v.row("parts", ui.Box { h: .Fixed(PARTS_H), gap: 4.0, align: .Center, style }) { mut v =>
         bd.window.parts.tab(mut v, "Consents", s.part == .Consents, look, .Open { part: .Consents })
         bd.window.parts.tab(mut v, "Activity", s.part == .Activity, look, .Open { part: .Activity })
+        bd.window.parts.tab(mut v, "Your data", s.part == .YourData, look, .Open { part: .YourData })
     }
     let h = std.num.max<f32>(look.room.h - PARTS_H, 0.0)
     match s.part {
-        .Consents => v.col("consents", ui.Box { h: .Fixed(h) }) { mut v => consents(shown, look, mut v) },
+        .Consents => v.col("consents", ui.Box { h: .Fixed(h) }) { mut v => consents(shown, s, h, look, mut v) },
         .Activity => activity(shown, s, h, look, mut v),
+        .YourData => v.col("data", ui.Box { h: .Fixed(h) }) { mut v => your_data(shown, look, mut v) },
     }
 }
 
-fn consents(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+/// Where each page of consents begins. As many are on a page as fit into `h`, and at least one, because
+/// Tab does not reach what is scrolled out.
+fn pages(shown: Shown, h: f32) -> Vec<u64> {
+    let starts: Vec<u64> = [0]
+    let room = h - AROUND_CARDS
+    let used: f32 = 0.0
+    for i in 0..shown.consents.len() {
+        let c = shown.consents[i]
+        let lines = c.purpose.len() / LINE_CHARS + 1
+        let card = CARD_H + lines.to_f32() * LINE_H + if c.changed { NOTICE_H } else { 0.0 }
+        if used > 0.0 && used + card > room {
+            starts.push(i)
+            used = 0.0
+        }
+        used += card + CARD_GAP
+    }
+    starts
+}
+
+fn consents(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let starts = pages(shown, h)
+    let page: u64 = 0
+    for i in 0..starts.len() {
+        if starts[i] <= s.consent { page = i }
+    }
+    let first = starts[page]
+    let end = if page + 1 < starts.len() { starts[page + 1] } else { shown.consents.len() }
     bd.window.parts.page(mut v, "page", look) { mut v =>
         v.text("promise", "Apart from what your links and accounts need, nothing is sent unless its consent is on.", ui.StyleId.none())
         if shown.consents.is_empty() {
             bd.window.parts.soft(mut v, "none", "bDownloader has nothing to ask you.", look)
         }
-        for i in 0..shown.consents.len() {
+        if starts.len() > 1 {
+            let next = if page + 1 < starts.len() { starts[page + 1] } else { 0 }
+            v.row("pages", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                bd.window.parts.button(mut v, "more", "More consents", .Plain, look, .Page { from: next })
+                bd.window.parts.soft(mut v, "which", "${first + 1} to $end of ${shown.consents.len()}", look)
+            }
+        }
+        for i in first..end {
             consent(shown.consents[i], i, look, mut v)
         }
     }
@@ -97,10 +154,50 @@ fn activity(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: u
     }
 }
 
+fn your_data(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.page(mut v, "page", look) { mut v =>
+        v.text("where", "Your settings, download list, accounts, plugins, consents and log are saved on this computer only.", ui.StyleId.none())
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            bd.window.parts.button(mut v, "delete", "Delete all app data", .Plain, look, .AskDelete)
+        }
+        match shown.deletion {
+            .Some(.Done) => bd.window.parts.notice(
+                mut v, "done", .Info, "All app data was deleted. The files that you downloaded are still there.", look,
+            ),
+            .Some(.Failed { why }) => bd.window.parts.notice(
+                mut v, "failed", .Problem, "Not all of it could be deleted: $why", look,
+            ),
+            .None => {},
+        }
+    }
+}
+
+/// The question before all app data is deleted, over the whole window.
+pub fn draw_over(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if !s.asking { return }
+    bd.window.parts.dialog(
+        mut v, "ask", "Delete all app data?", look, .Keep,
+        { mut v =>
+            v.text("what", "This deletes your settings, the download list, your accounts, the plugins that you added, your consents and the log. Running downloads stop.", ui.StyleId.none())
+            v.text("stays", "The files that you downloaded stay where they are.", ui.StyleId.none())
+        },
+        { mut v =>
+            bd.window.parts.button(mut v, "keep", "Keep my data", .Plain, look, .Keep)
+            bd.window.parts.button(mut v, "delete", "Delete the data", .Main, look, .Delete)
+        },
+    )
+}
+
+/// Puts the focus back on the button that opened the question.
+fn close(mut s: State, mut out: bd.window.Out<Msg, Request>) {
+    s.asking = false
+    out.cmds.focus(ui.key("layers").child("window").child("view").child("privacy").child("data").child("page").child("across").child("page").child("buttons").child("delete"))
+}
+
 fn contact_row(c: Contact, reason_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let plain = v.style(ui.Style {})
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    bd.window.parts.cut_text(mut v, "host", c.host, HOST_W, plain, ui.Font {})
+    bd.window.parts.cut_host(mut v, "host", c.host, HOST_W, plain, ui.Font {})
     bd.window.parts.cut_text(mut v, "reason", c.reason, reason_w, soft, ui.Font {})
     v.text_box("times", c.times_words, .Fixed(TIMES_W), .Hug, soft)
     if c.times_words.is_empty() { v.decorative() }
@@ -109,11 +206,22 @@ fn contact_row(c: Contact, reason_w: f32, look: bd.window.parts.Look, mut v: ui.
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match msg {
         .Open { part } => s.part = part,
+        .Page { from } => s.consent = from,
         .Switch { at } => {
             if at >= shown.consents.len() { return }
             let c = shown.consents[at]
             out.requests.push(if c.on { .TurnOff { consent: c.id.clone() } } else { .TurnOn { consent: c.id.clone() } })
         },
         .Scrolled { offset } => s.offset = offset,
+        .AskDelete => {
+            s.asking = true
+            // On the answer that does no harm.
+            out.cmds.focus(ui.key("layers").child("privacy-over").child("ask").child("panel").child("buttons").child("keep"))
+        },
+        .Keep => close(mut s, mut out),
+        .Delete => {
+            close(mut s, mut out)
+            out.requests.push(.DeleteAll)
+        },
     }
 }

@@ -55,6 +55,9 @@ parts.field(mut v, "name", "Name", s.name, .None, look, .Some(.Save)) { move cha
 - `dialog` covers the window if `draw_over` draws it. The link grabber, the accounts and the questions have that function. To add it to a view, call it in `dialogs` in `state.blood`.
 
 ## Rules
+- **A focus ring needs room.** A control's style names it in `focus_for`, and the control is 4 points or
+  more from the edge of the window. `keyboard_tests.blood` checks Tab, the ring and the names in every tab;
+  add the parts and dialogs of a view to `places` and `every_dialog` there.
 - **Draw only what is seen.** Use `parts.long_list` for a list that can be long.
 - **`draw` does no work.** Sums and sorting belong in `Shown.of`.
 - **Every control has words**, and a state has a word or a symbol, not only a colour. Two buttons of one view do not have the same words: `Start photos`, not `Start` in every row.
@@ -77,7 +80,7 @@ test "the user pauses everything" {
 Run `blood test pkg/window`, and `haemo test --suite desktop_app` or `settings` for the scenarios. In `steps/`, each view has its own file, and the shared `World` has the window.
 
 ## See it
-`docker/window/run` checks that the real window opens and works. `docker/window/run --pictures DIR [NAME]...` takes pictures in light and dark. Each line of a view's `pictures` file is one picture: its name, and the controls to use first.
+`docker/window/run` checks that the real window opens and works. `docker/window/run --pictures DIR [NAME]...` takes pictures in light and dark. The newest ones are in [docs/findings/window.md](../../docs/findings/window.md): take them again when a view changes its look. Each line of a view's `pictures` file is one picture: its name, and the controls to use first.
 
 ```
 add-links: Link grabber, button | Add links, button

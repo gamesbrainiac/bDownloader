@@ -28,6 +28,8 @@ pub struct Place {
 
 pub struct PackageRow {
     pub id: bd.model.PackageId
+    /// Where its files are saved.
+    pub folder: str
     /// The sums of its files, and the state of the most telling one.
     pub cells: Cells
     /// What can be done to at least one of its files.
@@ -41,6 +43,10 @@ pub struct FileRow {
     pub id: bd.model.DownloadId
     pub cells: Cells
     pub can: Can
+    /// How many bytes are there. Of an unfinished file, removing or starting over throws them away.
+    pub done: u64
+    /// Whether the file is complete. The app never deletes such a file.
+    pub finished: bool
     /// Whether it is the first of the list.
     pub top: bool
     /// The name of its button for trying again, if it failed.
@@ -66,6 +72,8 @@ pub struct Can {
     pub pause: bool = false
     pub start_over: bool = false
     pub retry: bool = false
+    pub disable: bool = false
+    pub enable: bool = false
 }
 
 /// The numbers of one file, from which its package makes its sums.
@@ -119,11 +127,15 @@ pub fn Shown.of(
             can.pause = can.pause || file_can.pause
             can.start_over = can.start_over || file_can.start_over
             can.retry = can.retry || file_can.retry
+            can.disable = can.disable || file_can.disable
+            can.enable = can.enable || file_can.enable
             shown.places.insert(d.id, Place { package: shown.packages.len(), file: files.len() })
             files.push(FileRow {
                 id: d.id,
                 cells: file_cells(e, amount),
                 can: file_can,
+                done: amount.done,
+                finished: d.state.phase is .Finished,
                 top: i == 0,
                 retry: retries.lookup(d.id),
             })
@@ -134,6 +146,7 @@ pub fn Shown.of(
         let top = shown.packages.is_empty() && last + 1 == files.len()
         shown.packages.push(PackageRow {
             id: packages[p].id,
+            folder: packages[p].folder.clone(),
             cells: sum_cells(packages[p].name, amounts),
             can,
             top,
@@ -186,11 +199,13 @@ fn can_do(state: bd.model.State, done: u64) -> Can {
         .Finished { .. } => (false, false, false),
         .Failed { .. } => (false, false, true),
     }
-    let ended = match state.phase {
-        .Finished { .. } | .Failed { .. } => true,
-        .Waiting | .Running | .Paused { .. } | .WaitingFor { .. } => false,
+    // With nothing there, starting over only queues again what does not go on by itself.
+    let (stopped, finished) = match state.phase {
+        .Waiting | .Running => (false, false),
+        .Paused { .. } | .WaitingFor { .. } | .Failed { .. } => (true, false),
+        .Finished { .. } => (true, true),
     }
-    Can { start, pause, start_over: done > 0 || ended, retry }
+    Can { start, pause, start_over: done > 0 || stopped, retry, disable: !off && !finished, enable: off }
 }
 
 fn amount_of(e: Entry, speed: u64) -> Amount {

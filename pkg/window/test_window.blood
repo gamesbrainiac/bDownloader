@@ -19,8 +19,29 @@ pub struct TestWindow {
 pub struct Spoken {
     /// Its name and role, such as `Add links, button`.
     pub words: str
+    /// The name alone, without the role and the state.
+    pub name: str
+    /// The role of a control, such as `button`. Empty for what is not a control.
+    pub role: str
+    /// Whether the keyboard is to reach it: a button, a field, a switch, a radio button or a list that is not
+    /// dimmed.
+    pub control: bool
+    priv dialog: bool
     priv id: u64
     priv parent: u64
+}
+
+/// What Tab did in one round of a window: [[TestWindow.tab_round]].
+pub struct Round {
+    /// The controls of the window, or of its dialog, in reading order.
+    pub controls: Vec<str>
+    /// What had the focus after each press, one press more than there are controls.
+    pub stops: Vec<str>
+    /// The stops at which the window did not show the whole focus ring.
+    pub unmarked: Vec<str>
+    /// Whether each control had the focus once, one after the other in reading order, or with Shift against
+    /// it, and the first one again at the end.
+    pub in_order: bool
 }
 
 /// Nothing with these words is shown.
@@ -116,7 +137,89 @@ pub fn TestWindow.spoken(w: TestWindow) -> Vec<Spoken> {
     let removed: Vec<u64> = []
     let bytes: Vec<u8> = []
     let _ = w.scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
-    [Spoken { words: w.scene.a11y.speak(ui.Id { bits: n.id }), id: n.id, parent: n.parent } for n in nodes]
+    let all: Vec<Spoken> = []
+    for n in nodes {
+        let from = n.label_at.to_u64()
+        let name = std.text.from_utf8_slice(bytes.items.slice_u8(from, from + n.label_len.to_u64())) ?? ""
+        let role = n.role
+        let kind = control_role(n.role)
+        all.push(Spoken {
+            words: w.scene.a11y.speak(ui.Id { bits: n.id }),
+            name,
+            control: !kind.is_empty() && (n.flags & ui.DISABLED) == 0,
+            role: kind,
+            dialog: role == ui.engine.Role.Dialog.raw(),
+            id: n.id,
+            parent: n.parent,
+        })
+    }
+    all
+}
+
+/// What a screen reader calls this role, if the keyboard is to reach what has it. Otherwise nothing.
+fn control_role(role: u8) -> str {
+    let controls: [ui.engine.Role; 5] = [.Button, .TextField, .Switch, .RadioButton, .List]
+    for c in controls {
+        if c.raw() == role { return c.name().clone() }
+    }
+    ""
+}
+
+/// The controls in reading order. While a dialog is open, those of the one on top.
+pub fn TestWindow.controls(w: TestWindow) -> Vec<Spoken> {
+    let all = w.spoken()
+    let dialog: Option<u64> = .None
+    for s in all {
+        if s.dialog { dialog = .Some(s.id) }
+    }
+    let inside: Set<u64> = Set.new()
+    if dialog is .Some(id) { let _ = inside.insert(id) }
+    let found: Vec<Spoken> = []
+    for s in move all {
+        if dialog.is_some() {
+            if !inside.contains(s.parent) { continue }
+            let _ = inside.insert(s.id)
+        }
+        if s.control { found.push(move s) }
+    }
+    found
+}
+
+/// Presses Tab until what has the focus says these words. Returns whether it got there within a round.
+pub fn TestWindow.tab_to(mut w: TestWindow, words: str) -> bool {
+    for _ in 0..w.controls().len() + 1 {
+        w.key(.Tab)
+        if w.focused().starts_with(words) { return true }
+    }
+    false
+}
+
+/// Presses Tab, with Shift if `back`, once for each control and once more.
+pub fn TestWindow.tab_round(mut w: TestWindow, back: bool) -> Round {
+    let controls = w.controls()
+    let n = controls.len()
+    let round = Round { controls: [c.words.clone() for c in controls], stops: [], unmarked: [], in_order: n > 0 }
+    let step = if back { n.saturating_sub(1) } else { 1 }
+    let next: Option<u64> = .None
+    for _ in 0..n + 1 {
+        w.input([.Key { key: .Tab, mods: ui.Mods { shift: back } }])
+        let at = w.scene.focused().bits
+        // A round may start anywhere, such as at the field that a dialog gave the focus.
+        if next.is_none() {
+            for c in 0..n {
+                if controls[c].id == at { next = .Some(c) }
+            }
+        }
+        if next is .Some(c) {
+            if controls[c].id != at { round.in_order = false }
+            next = .Some((c + step) % n)
+        } else {
+            round.in_order = false
+        }
+        round.stops.push(w.focused())
+        if !w.focus_is_visible() { round.unmarked.push(w.focused()) }
+    }
+    round
 }
 
 /// The same as [[TestWindow.spoken]], only the words.
@@ -157,9 +260,32 @@ pub fn TestWindow.focused(w: TestWindow) -> str {
     w.scene.a11y.speak(w.scene.focused())
 }
 
-/// Whether the window shows where the focus is.
+/// Whether the window shows where the focus is: a ring is drawn around it, and none of the ring is cut off
+/// by the edge of the window, of what it scrolls in, or by the status line.
 pub fn TestWindow.focus_is_visible(w: TestWindow) -> bool {
-    w.scene.focus_visible()
+    if !w.scene.focus_visible() { return false }
+    let shown = w.scene.slab.shown
+    if shown.focus_anchor == ui.NO_NODE { return false }
+    let at = shown.focus_anchor.to_u64()
+    let ring = shown.presented[at].inset(-ui.engine.FOCUS_OUTSET)
+    let clip = shown.clip[at]
+    let clipped = clip.w > 0.0 && clip.h > 0.0
+    let in_clip = !clipped || within(ring, clip)
+    // The status line is drawn over what reaches under the view. A dialog is over the status line.
+    let bottom = if w.in_dialog() { SMALLEST.h } else { SMALLEST.h - STATUS_H }
+    in_clip && within(ring, ui.Rect { x: 0.0, y: 0.0, w: SMALLEST.w, h: bottom })
+}
+
+fn within(inner: ui.Rect, outer: ui.Rect) -> bool {
+    inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w
+        && inner.y + inner.h <= outer.y + outer.h
+}
+
+fn TestWindow.in_dialog(w: TestWindow) -> bool {
+    for s in w.spoken() {
+        if s.dialog { return true }
+    }
+    false
 }
 
 /// Uses the control with these words, such as `Add links, button`, as a click or Enter does.
