@@ -1,0 +1,57 @@
+namespace bd.update
+
+/// A version as releases have it: `1.2.3`, or `1.2.3-rc.1` for one that comes before it.
+@derive(std.Eq, std.Show)
+pub struct Version {
+    priv numbers: Vec<u64>
+    /// The parts after `-`. None for a finished version.
+    priv before: Vec<str>
+}
+
+/// The version that this text is, or none.
+pub fn Version.parse(text: str) -> Option<Version> {
+    if text.len() > 100 { return .None }
+    let dash = text.find("-") catch { NotFound {} => text.len() }
+    let numbers: Vec<u64> = []
+    for part in text[0..dash].clone().split(".") {
+        let .Some(n) = number(part) else { return .None }
+        if part.len() > 1 && part.starts_with("0") { return .None }
+        numbers.push(n)
+    }
+    if numbers.len() != 3 { return .None }
+    let before: Vec<str> = []
+    if dash < text.len() {
+        for part in text[dash + 1..text.len()].clone().split(".") {
+            if part.is_empty() { return .None }
+            for byte in std.bytes.of_str(part) { if !std.text.is_ascii_alnum(byte) { return .None } }
+            before.push(part.clone())
+        }
+    }
+    .Some(Version { numbers, before })
+}
+
+fn number(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    for byte in std.bytes.of_str(text) { if byte < '0' || byte > '9' { return .None } }
+    try std.num.parse_u64(text)
+}
+
+/// Whether it came after the other one. `1.2.0-rc.2` is after `1.2.0-rc.1`, and `1.2.0` after both.
+pub fn Version.is_after(version: Version, other: Version) -> bool {
+    for i in 0..3 {
+        if version.numbers[i] != other.numbers[i] { return version.numbers[i] > other.numbers[i] }
+    }
+    if version.before.is_empty() || other.before.is_empty() { return version.before.is_empty() && !other.before.is_empty() }
+    for i in 0..std.num.min(version.before.len(), other.before.len()) {
+        let (a, b) = (version.before[i].clone(), other.before[i].clone())
+        if a == b { continue }
+        return match (number(a), number(b)) {
+            (.Some(x), .Some(y)) => x > y,
+            // A number comes before a word.
+            (.Some(_), .None) => false,
+            (.None, .Some(_)) => true,
+            (.None, .None) => a > b,
+        }
+    }
+    version.before.len() > other.before.len()
+}

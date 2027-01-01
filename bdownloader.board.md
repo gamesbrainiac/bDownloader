@@ -1538,10 +1538,10 @@ Log:
 - 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-301 Use dialogs, notifications and the clipboard on macOS, with replacements on…
-status: ready
+status: done
 depends: P6DA-103
 group: phase-6-desktop-app
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-01T20:34:01Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#3.1
 
@@ -1551,12 +1551,13 @@ verify: tests pass with `Host.Memory` and with `Unsupported`
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T20:34:01Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-302 Write the command line
-status: ready
+status: done
 depends: P6DA-103
 group: phase-6-desktop-app
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-01T20:34:01Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#3.2
 
@@ -1566,6 +1567,7 @@ verify: those scenarios pass, and a container test uses two users
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T20:34:01Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-401 Check keyboard use and names in every view
 status: done
