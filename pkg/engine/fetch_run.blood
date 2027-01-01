@@ -38,10 +38,12 @@ pub fn Fetch.run(
     let orders = Vec.new_linear<std.sync.Channel<Connection.Order>>()
     defer release_all(move orders)
     for _ in 0..f.lines.len() { orders.push_linear(std.sync.Channel.unbounded<Connection.Order>()) }
+    let gathered = Gathered.new(f.lines.len())
+    defer std.sync.Shared.release_mutex(move gathered)
     scope {
-        let connections = fork { Connection.run_all(orders, news, limiter, ticket) }
+        let connections = fork { Connection.run_all(orders, news, gathered, limiter, ticket) }
         defer connections.cancel()
-        f.lead(gate, orders, news, target, go_on)
+        f.lead(gate, orders, news, gathered, target, go_on)
     }
 }
 
@@ -55,6 +57,7 @@ fn Fetch.lead(
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
     orders: Vec<std.sync.Channel<Connection.Order>>,
     news: std.sync.Channel<Connection.News>,
+    gathered: std.sync.Shared<std.sync.Mutex<Gathered>>,
     target: Fetch.Target,
     go_on: |Fetch| -> bool,
 ) needs { std.sys.Fs, std.sys.Clock } {
@@ -64,9 +67,32 @@ fn Fetch.lead(
     let data: Vec<u8> = []
     // Of the last answer that each connection got.
     let permits: Vec<Option<bd.consent.Permit>> = []
-    for _ in 0..Vec.len_linear(orders) { permits.push(.None) }
+    let reading: Vec<bool> = []
+    let count = Vec.len_linear(orders)
+    for _ in 0..count {
+        permits.push(.None)
+        reading.push(false)
+    }
+    // The next connection whose data is taken before it has all that it was told to read.
+    let early = count
+    let flushed_at = std.sys.Clock.now()
     loop {
         let .Some(command) = f.next() else {
+            // Here for each piece that was written, and at each tick.
+            if std.sys.Clock.now() - flushed_at >= FLUSH_EVERY_MS * 1_000_000 {
+                flushed_at = std.sys.Clock.now()
+                f.on(.FlushDue)
+                continue
+            }
+            if early < count {
+                let connection = early
+                early += 1
+                if reading[connection] {
+                    data = std.sync.Shared.with_mutex(gathered) { mut g => g.take(connection) }
+                    if !data.is_empty() { f.on(.Received { connection, bytes: data.len() }) }
+                }
+                continue
+            }
             // The channel only ends if the scope is cancelled.
             let arrived = news.recv() catch { std.sync.ChannelClosed {} => {
                 f.on(.Halted)
@@ -80,13 +106,20 @@ fn Fetch.lead(
                     f.on(.Answered { connection, head })
                 },
                 .Data(bytes) => {
+                    reading[connection] = false
                     data = bytes
                     f.on(.Received { connection, bytes: data.len() })
                 },
-                .End => f.on(.Ended { connection }),
-                .Failed(error) => f.on(.Lost { connection, error }),
+                .End => {
+                    reading[connection] = false
+                    f.on(.Ended { connection })
+                },
+                .Failed(error) => {
+                    reading[connection] = false
+                    f.on(.Lost { connection, error })
+                },
                 // Nothing may come from a silent server, so the caller is asked now and then.
-                .Tick => if !go_on(f) { f.on(.Halted) },
+                .Tick => if go_on(f) { early = 0 } else { f.on(.Halted) },
             }
             continue
         }
@@ -111,10 +144,12 @@ fn Fetch.lead(
                 let _ = orders[connection].send(.Open { request })
             },
             .Receive { connection, max_bytes } => {
-                if go_on(f) {
-                    let _ = orders[connection].send(.Read { max_bytes })
-                } else {
+                if !go_on(f) {
                     f.on(.Halted)
+                } else if !reading[connection] {
+                    // Otherwise its data was taken early, and it goes on with what it was told before.
+                    reading[connection] = true
+                    let _ = orders[connection].send(.Read { max_bytes })
                 }
             },
             .Close { connection } => {
@@ -126,7 +161,10 @@ fn Fetch.lead(
                 f.on(came)
             },
             .Write { connection, at } => f.on(write(part, connection, at, data)),
-            .Flush => f.on(flush(part)),
+            .Flush => {
+                f.on(flush(part))
+                flushed_at = std.sys.Clock.now()
+            },
             .Check => f.on(compare(f, target, go_on)),
             .Place => {
                 if !go_on(f) {

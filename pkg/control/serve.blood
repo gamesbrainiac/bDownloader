@@ -294,7 +294,8 @@ fn Control.serve_importing(mut c: Control, move request: bd.window.importing.Req
     needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     match move request {
         .Read { folder } => c.orders.jobs.push(.ReadJDownloader { folder }),
-        .Agree => c.import_agreed(),
+        // Another one can have been read since the user saw it.
+        .Agree { reads } => if reads == c.import_reads { c.import_agreed() },
         .Cancel => {
             if c.import_preview.take() is .Some(preview) { preview.cancel() }
             c.import_stage = .Folder { wrong: "" }
@@ -311,7 +312,7 @@ fn Control.preview_import(mut c: Control, folder: str, move found: Option<bd.imp
     }
     let listed = [row.download.clone() for row in bd.runner.Runner.snapshot().rows]
     let (grabber, _, _) = c.intake.parts()
-    let preview = bd.importer.preview(move all, listed, c.settings, grabber)
+    let preview = bd.importer.preview(move all, listed, c.settings, grabber, c.places.downloads)
     c.import_stage = bd.window.importing.Stage.previewed(folder, preview)
     c.import_preview = .Some(move preview)
 }
@@ -319,7 +320,7 @@ fn Control.preview_import(mut c: Control, folder: str, move found: Option<bd.imp
 /// Takes over what the preview showed. The importer works on copies, and what is new in them goes into the list.
 fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     let .Some(preview) = c.import_preview.take() else { return }
-    let (packages, settings) = (preview.packages, preview.settings.len())
+    let packages = preview.packages
     let now = bd.runner.Runner.snapshot()
     let listed = now.packages.clone()
     let downloads = [row.download.clone() for row in now.rows]
@@ -327,7 +328,7 @@ fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys
     let waited = c.intake.len()
     let usual = c.places.downloads.clone()
     let (grabber, _, _) = c.intake.parts()
-    preview.agree(mut listed, mut downloads, mut wanted, mut grabber, usual)
+    let done = preview.agree(mut listed, mut downloads, mut wanted, mut grabber, usual)
     c.intake.with_grabber { mut g => g = grabber.clone() }
     let links = downloads.len() - now.rows.len() + c.intake.len() - waited
     // The importer counts on from what is in the list now, and the runner from what ever was.
@@ -357,7 +358,7 @@ fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys
     let values = wanted.values()
     check_folders(mut values, c.settings.values(), mut c.refused)
     c.use_values(move values)
-    c.import_stage = .Imported { packages, links, settings }
+    c.import_stage = .Imported { packages, links, settings: done.settings, left: done.left }
     c.changed.downloads = true
     c.changed.grabber = true
     c.changed.settings = true

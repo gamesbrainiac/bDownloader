@@ -298,6 +298,13 @@ pub fn Intake.agree_folder(mut i: Intake, package: bd.model.PackageId) needs { s
     i.save()?
 }
 
+/// The user wants the package in the download folder, and not where a job asked for.
+pub fn Intake.use_download_folder(mut i: Intake, package: bd.model.PackageId) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    if i.grabber.asks_folder(package) is .None { return }
+    i.grabber.use_download_folder(package)
+    i.save()?
+}
+
 /// A queue that starts nothing, only to take downloads out of the grabber: [[bd.runner.Runner]] starts them.
 fn holding_queue() -> bd.engine.Queue { bd.engine.Queue.new(bd.engine.Limits.at_once(0)) }
 

@@ -3,6 +3,7 @@
 # without a window (main.blood), against docker/fakehost:
 #   - kill_tests.blood  a kill at every change on the disk, in memory
 #   - stopping.blood    pausing while servers are silent, and the processor time while nothing happens
+#   - calls.mjs         how many system calls a download makes for each MB, counted by count-calls.c
 #   - relay-check.mjs   the relay that kills.mjs counts bytes with
 #   - kills.mjs         50 downloads, 20 kills
 # curl is the libcurl that we ship (packaging/libcurl). Needs Docker, curl, and Blood on PATH.
@@ -44,6 +45,9 @@ trap '"$fake/down" >/dev/null 2>&1 9>&- || :; rm -rf "$work"' EXIT
 "$fake/up" >"$work/up.log" 2>&1 9>&- || { cat "$work/up.log" >&2; exit 2; }
 cp "$fake/.run/certs/ca.pem" "$work/ws/ca.pem"
 mkdir "$work/ws/kills"
+mkdir "$work/ws/calls"
+inside --network none "$image" sh -c 'clang -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE headless/count-calls.c -o count-calls &&
+    node headless/calls.mjs /work/program /work/count-calls /work/ca.pem /work/calls' || status=1
 
 inside --network host "$image" /work/program stop /work/stopping /work/ca.pem >"$work/stopping.txt" 2>&1 || status=1
 grep -v '^hash ' "$work/stopping.txt" || :

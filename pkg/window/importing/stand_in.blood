@@ -35,7 +35,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             engine.for_importing.waiting = .Some(move folder)
             if !engine.for_importing.slow { finish_reading(mut engine) }
         },
-        .Agree => agree(mut engine),
+        .Agree { reads } => if reads == engine.for_importing.reads { agree(mut engine) },
         .Cancel => {
             if engine.for_importing.preview.take() is .Some(preview) { preview.cancel() }
             engine.for_importing.stage = .Folder { wrong: "" }
@@ -55,7 +55,7 @@ pub fn finish_reading(mut engine: bd.window.StandIn) {
             let lock = hold_lock()?
             defer std.sys.Fs.close_quiet(move lock)
             let found = bd.importer.read_folder(folder)?
-            preview = .Some(bd.importer.preview(found, engine.downloads(), engine.settings, engine.grabber))
+            preview = .Some(bd.importer.preview(found, engine.downloads(), engine.settings, engine.grabber, USUAL_FOLDER))
         } catch {
             bd.importer.CloseFirst { .. } => wrong = bd.importer.CloseFirst {}.words(),
             bd.importer.NotJDownloader { folder: other, looked_for } => wrong = bd.importer.NotJDownloader { folder: other.clone(), looked_for: looked_for.clone() }.words(),
@@ -72,17 +72,16 @@ pub fn finish_reading(mut engine: bd.window.StandIn) {
 fn agree(mut engine: bd.window.StandIn) {
     let .Some(preview) = engine.for_importing.preview.take() else { return }
     let packages = preview.packages
-    let settings = preview.settings.len()
     let downloads = engine.downloads()
     let before = downloads.len()
     let grabbed = engine.grabber.len()
     let listed = engine.packages.clone()
-    preview.agree(mut listed, mut downloads, mut engine.settings, mut engine.grabber, USUAL_FOLDER)
+    let done = preview.agree(mut listed, mut downloads, mut engine.settings, mut engine.grabber, USUAL_FOLDER)
     let added = downloads.slice(before, downloads.len())
     let links = added.len() + engine.grabber.len() - grabbed
     engine.take_over(move listed, added)
     engine.queue.limits = bd.engine.Limits.at_once(engine.settings.values().downloads_at_once)
-    engine.for_importing.stage = .Imported { packages, links, settings }
+    engine.for_importing.stage = .Imported { packages, links, settings: done.settings, left: done.left }
 }
 
 /// What the importer suggests, if anything.

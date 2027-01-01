@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // The real container run behind scripts/privacy-test. See scripts/privacy-test for the usage.
-// With no program it uses the stand-ins. "First start", "No silent update check" and "Crash" are
-// only proven for a stand-in here: they become real for the app in phase 6, which passes its own
-// command.
+// With no program it uses the stand-ins, and with --app the real app, which docker/app/build makes.
 import { execFile, execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { IMAGE, runProgram } from './harness.mjs';
@@ -29,6 +30,7 @@ function build() {
   run('docker', ['build', '--network', 'none', '-t', IMAGE, `${root}/docker/privacy`]);
 }
 
+const APP_IMAGE = 'bd-window-desktop';
 const standin = (mode) => ['node', 'tools/privacy/standin.mjs', mode];
 const crashed = { crash: true, crashFile: '/tmp/crash.log' };
 // name, stand-in, what the harness must report (nothing = must pass)
@@ -44,15 +46,56 @@ const SUITE = [
   ['proof: crash report sent', 'crash-send', ['DNS query probe-crash-report.test'], crashed],
 ];
 
-async function suite(seconds) {
+// name, session of docker/app/session, the links that it adds
+const APP_SUITE = [
+  ['First start', 'first-start', []],
+  ['No silent update check', 'old-check', []],
+  ['A whole session without consent, only to the host of the added link', 'whole', [{ name: 'added.test', port: 8080 }]],
+];
+
+// The app as it ships, without the test plugins. APP_WS is a folder that docker/app/build has made.
+async function appSuite() {
+  const work = mkdtempSync(join(tmpdir(), 'bd-privacy-app-'));
+  const run = (command, args) =>
+    execFileSync(command, args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const app = join(work, 'app');
+    run('docker/app/fixtures', [app]);
+    if (!process.env.APP_WS) run('docker/app/build', [work]);
+    cpSync(join(process.env.APP_WS ?? join(work, 'ws'), 'bdownloader'), join(app, 'bdownloader'));
+    for (const file of ['hands.sh', 'session']) cpSync(join(root, 'docker/app', file), join(app, file));
+    writeFileSync(join(app, 'ca.crt'), run('docker', ['run', '--rm', 'bdownloader-dev', 'cat', '/etc/ssl/certs/ca-certificates.crt']));
+    run('docker', ['build', '-q', '--target', 'desktop', '-t', APP_IMAGE, 'docker/window']);
+    run('chmod', ['-R', 'a+rX', work]);
+    return await report(
+      APP_SUITE.map(([name, session, links]) => [
+        name, [], {
+          program: ['bash', '/app/session', session],
+          image: APP_IMAGE,
+          mounts: [`${app}:/app:ro`, `${app}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro`],
+          links, done: 'session: done', seconds: 180,
+        },
+      ]),
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+const suite = (seconds) =>
+  report(SUITE.map(([name, mode, expected = [], options = {}]) => [name, expected, { program: standin(mode), seconds, ...options }]));
+
+// Runs each [name, what must be reported, options of runProgram] and prints a line for it.
+async function report(runs) {
   const results = await Promise.all(
-    SUITE.map(async ([name, mode, expected = [], options = {}]) => {
+    runs.map(async ([name, expected, options]) => {
       try {
-        const attempts = await runProgram({ docker, root, program: standin(mode), seconds, ...options });
+        const attempts = await runProgram({ docker, root, ...options });
         const ok = expected.length
           ? expected.every((text) => attempts.some((a) => a.includes(text)))
           : attempts.length === 0;
-        const said = attempts.length ? `recorded ${attempts.join(', ')}` : 'nothing recorded';
+        const nothing = options.links?.length ? 'nothing else recorded' : 'nothing recorded';
+        const said = attempts.length ? `recorded ${attempts.join(', ')}` : nothing;
         return { ok, line: `${ok ? 'ok  ' : 'FAIL'} ${name}: ${expected.length ? 'harness failed it, ' : ''}${said}` };
       } catch (error) {
         return { ok: false, line: `FAIL ${name}: could not check: ${error.message}` };
@@ -70,11 +113,13 @@ async function main() {
       seconds: { type: 'string', default: '5' },
       crash: { type: 'boolean', default: false },
       'crash-file': { type: 'string' },
+      app: { type: 'boolean', default: false },
     },
   });
   const seconds = Number(values.seconds);
   if (!(seconds > 0)) throw new Error('--seconds must be a positive number');
   build();
+  if (values.app) return appSuite();
   if (!positionals.length) return suite(seconds);
   const attempts = await runProgram({
     docker, root, program: positionals, seconds, crash: values.crash, crashFile: values['crash-file'],

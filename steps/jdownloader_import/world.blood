@@ -52,7 +52,7 @@ pub fn World.open(mut w: World, folder: str) needs { std.sys.Fs } fails { std.sy
         },
         std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
     }
-    let preview = bd.importer.preview(found, w.downloads, w.settings, w.grabber)
+    let preview = bd.importer.preview(found, w.downloads, w.settings, w.grabber, USUAL_FOLDER)
     w.said = [note.words() for note in preview.notes]
     w.preview = .Some(preview)
 }
@@ -62,5 +62,5 @@ pub fn World.agree(mut w: World) fails { haemo.Mismatch } {
     let .Some(preview) = w.preview.take() else {
         fail haemo.Mismatch { what: "the preview", want: "shown", got: "none" }
     }
-    preview.agree(mut w.packages, mut w.downloads, mut w.settings, mut w.grabber, USUAL_FOLDER)
+    let _ = preview.agree(mut w.packages, mut w.downloads, mut w.settings, mut w.grabber, USUAL_FOLDER)
 }

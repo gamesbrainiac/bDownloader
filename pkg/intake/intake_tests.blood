@@ -100,6 +100,22 @@ test "a job that waits for its folder does not move until the user agrees" {
     }
 }
 
+test "a job whose folder the user does not want goes to the download folder, also after a start" {
+    provide { Device } {
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {
+            served(ONE)
+            job("a", "text=$ONE\ndownloadFolder=/elsewhere\n")?
+            let i = open()?
+            step(mut i, 0, true)?
+            i.use_download_folder(i.packages()[0].id)?
+            let again = open()?
+            let id = again.packages()[0].id
+            assert again.asks_folder(id) is .None && again.start(id)?
+            assert bd.runner.Runner.snapshot().packages[0].folder == DOWNLOADS
+        }
+    }
+}
+
 test "what a job asked for and has not yet moved is there after a start" {
     provide { Device } {
         provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), empty_list()) } {

@@ -1,11 +1,31 @@
 /// Decides how one file is downloaded. Nothing here acts: [[Fetch.run]] carries out the commands.
 namespace bd.engine
 
-/// The most bytes that one read asks for, and so the most that are in memory for a connection.
-pub const READ_BYTES: u64 = 65_536
+/// How much a connection collects before it is written, if it comes fast enough. Otherwise what is there is
+/// written every [[WAIT_STEP_MS]] milliseconds. About twice this is in memory for a connection.
+pub const READ_BYTES: u64 = 262_144
 
-/// How much is written between two flushes. After a crash at most this much is requested again.
-pub const FLUSH_BYTES: u64 = 8_388_608
+/// All connections of all downloads together collect at most about this much, unless that is less than
+/// [[LEAST_READ_BYTES]] for each.
+pub const ALL_READ_BYTES: u64 = 8_388_608
+
+/// Smaller reads cost much more processor time.
+pub const LEAST_READ_BYTES: u64 = 65_536
+
+/// What each connection may collect if there are at most this many at the same time.
+pub fn read_bytes_for(connections: u64) -> u64 {
+    std.num.clamp(ALL_READ_BYTES / std.num.max(connections, 1), LEAST_READ_BYTES, READ_BYTES)
+}
+
+/// What was written is flushed this often. The list is saved as often, and only flushed bytes are in it.
+pub const FLUSH_EVERY_MS: u64 = 1_000
+
+/// Or as soon as this much was written. It limits what is requested again after a power cut on a fast line, and how
+/// long one flush can keep a slow disk busy.
+pub const FLUSH_BYTES: u64 = 67_108_864
+
+/// After this much progress, the count of retries starts again.
+pub const PROGRESS_FOR_RETRIES: u64 = 8_388_608
 
 /// How many redirects in a row are followed.
 pub const MAX_REDIRECTS: u64 = 10
@@ -21,7 +41,8 @@ pub enum Fetch.Command {
     /// its own permit. If a server sent us here, that is from `Gate.redirect`, with the permit of the last
     /// answer that the connection `sent_by` got. Otherwise it is from `Gate.permit`.
     Request { connection: u64, url: str, sent_by: Option<u64>, range: Transfer.Range }
-    /// Read the next bytes of the connection's body.
+    /// Read this much of the connection's body, or until it ends. What is there can be `Received` in several
+    /// pieces. A `Receive` that comes in between does not start another read.
     Receive { connection: u64, max_bytes: u64 }
     /// Close what the connection has open.
     Close { connection: u64 }
@@ -64,6 +85,8 @@ pub enum Fetch.Event {
     /// The request or the body failed.
     Lost { connection: u64, error: Transfer.Error }
     Written { connection: u64, bytes: u64 }
+    /// [[FLUSH_EVERY_MS]] milliseconds have passed since the last flush, and there are no commands.
+    FlushDue
     Flushed
     /// Nothing written since the last flush counts.
     FlushFailed { full: bool }
@@ -136,7 +159,9 @@ pub struct Fetch.Limits {
     pub connections: u64
     /// How often a request that failed for a temporary reason is made again.
     pub retries: u64
-    /// No part that a connection gets is less than this. At least [[READ_BYTES]] is used, so that a read
+    /// How much a connection collects at most before it is written.
+    pub read_bytes: u64 = READ_BYTES
+    /// No part that a connection gets is less than this. At least `read_bytes` is used, so that a read
     /// that is under way never goes past the place where a part is cut.
     pub smallest_part: u64 = MIN_PART_BYTES
 }
@@ -150,7 +175,7 @@ pub struct Fetch.Limits {
 /// A connection that fails gives its part back, and the others go on without it. Only when the last one
 /// fails does the download fail or try again. A retry waits, longer each time, and then continues from
 /// the saved progress at the link's own address. In a file that arrives in parts, the
-/// count starts again after [[FLUSH_BYTES]] of progress. In one that does not, a retry begins at the first
+/// count starts again after [[PROGRESS_FOR_RETRIES]] bytes. In one that does not, a retry begins at the first
 /// byte, so progress gives none back: else a bad connection could go on for ever.
 pub struct Fetch {
     priv download: bd.model.Download
@@ -168,6 +193,7 @@ pub struct Fetch {
     /// The wall-clock time of that answer.
     priv now_s: Option<i64>
     priv smallest_part: u64
+    priv read_bytes: u64
     priv lines: Vec<Line>
     priv arriving: Arriving
     priv segments: Segments
@@ -203,7 +229,8 @@ pub fn Fetch.new(move download: bd.model.Download, limits: Fetch.Limits) -> Fetc
         waiting: .None,
         asked_ms: .None,
         now_s: .None,
-        smallest_part: std.num.max(limits.smallest_part, READ_BYTES),
+        smallest_part: std.num.max(limits.smallest_part, limits.read_bytes),
+        read_bytes: limits.read_bytes,
         lines,
         arriving: .Unknown,
         segments: Segments.new([], 1, MIN_PART_BYTES),
@@ -281,6 +308,7 @@ pub fn Fetch.on(mut f: Fetch, event: Fetch.Event) {
         .Written { connection, bytes } => f.written(connection, bytes),
         .Ended { connection } => f.body_ended(connection),
         .Lost { connection, error } => f.lost(connection, error),
+        .FlushDue => if f.unflushed.total() > 0 { f.flush_then(.GoOn) },
         .Flushed => {
             f.gained += f.unflushed.total()
             for range in f.unflushed.ranges() {
@@ -493,7 +521,7 @@ fn Fetch.read_on(mut f: Fetch, c: u64) {
     let rest = f.rest(c)
     match f.arriving {
         .Whole { end: .Some(0) } => f.leave(c),
-        .Whole { .. } | .Unknown => f.commands.push(.Receive { connection: c, max_bytes: READ_BYTES }),
+        .Whole { .. } | .Unknown => f.commands.push(.Receive { connection: c, max_bytes: f.read_bytes }),
         .InParts => if rest.start == rest.end {
             f.segments.release(c)
             if f.segments.take(c) is .Some(_) { f.request(c) } else { f.leave(c) }
@@ -502,7 +530,7 @@ fn Fetch.read_on(mut f: Fetch, c: u64) {
             f.request(c)
         } else {
             let left = std.num.min(rest.end, f.lines[c].promised) - rest.start
-            f.commands.push(.Receive { connection: c, max_bytes: std.num.min(left, READ_BYTES) })
+            f.commands.push(.Receive { connection: c, max_bytes: std.num.min(left, f.read_bytes) })
         },
     }
 }
@@ -596,7 +624,7 @@ fn Fetch.refused_by_status(mut f: Fetch, c: u64, head: Transfer.Head, reason: bd
 /// No connection is left. If the failure is temporary and there are retries left, what was written is
 /// saved, and the download waits and tries again.
 fn Fetch.all_failed(mut f: Fetch, reason: bd.model.FailReason, temporary: bool) {
-    if f.arriving is .InParts && f.gained + f.unflushed.total() >= FLUSH_BYTES {
+    if f.arriving is .InParts && f.gained + f.unflushed.total() >= PROGRESS_FOR_RETRIES {
         f.retries_left = f.retries
     }
     f.gained = 0

@@ -16,11 +16,13 @@ pub struct Limits {
 /// Connections are not reused: Blood sends a request again when a reused connection turns out to be
 /// closed, and a `Transfer` never sends a request twice.
 ///
+/// A read gets as much as the engine asks for, where there is so much, and not 16 KiB.
+///
 /// This one refuses private addresses. The reactor looks a name up once, refuses it if any of its
 /// addresses is private, and connects to one of those same addresses. So a name that gets another address
 /// in the meantime cannot get around it.
 pub fn reactor_config() -> http.ClientReactorConfig {
-    http.ClientReactorConfig.default().with_allow_http(true).with_max_idle_per_host(0)
+    http.ClientReactorConfig.default().with_allow_http(true).with_max_idle_per_host(0).with_read_chunk_bytes(bd.engine.READ_BYTES)
 }
 
 /// The same for [[OwnNetwork]]: private addresses are allowed too.

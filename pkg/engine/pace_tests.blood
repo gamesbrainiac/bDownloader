@@ -1,0 +1,38 @@
+/// How a connection collects data. docker/headless/src/pace_tests.blood has the same with slow servers.
+namespace bd.engine
+
+const MS: u64 = 1_000_000
+
+test "what came before the end of a broken body is written" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        Transfer.FakeControl.serve(SOURCE, .{ bytes: large(200 * KIB), validator: .Some(.ETag("\"v1\"")) })
+        Transfer.FakeControl.plan(SOURCE, .CutFile { after: 70 * KIB, error: .Lost { detail: "" } })
+        let (download, _) = run_all(running(.None)?, .{ connections: 1, retries: 0 }, .Number)
+        assert download.state.phase is .Failed { .. }
+        assert download.progress.total() == 70 * KIB
+    }
+}
+
+test "pauses only follow a wait, and are short for a body that has just begun" {
+    let p = Pace { began: 0, empty_at: 0, since: 0 }
+    // There was more: no pause.
+    assert p.after_read(READ_BYTES, 0, 100_000) == 0
+    // 10 MB/s would fill it in 26 ms, but the body is only 20 ms old.
+    let young = Pace { began: 0, empty_at: 0, since: 0 }
+    assert young.after_read(200_000, 0, 20 * MS) == 20 * MS / 8
+    let old = Pace { began: 0, empty_at: 980 * MS, since: 0 }
+    let pause = old.after_read(200_000, 990 * MS, 1_000 * MS)
+    assert pause > 25 * MS && pause < 27 * MS
+    // However slow the server is, somebody may want to stop soon.
+    assert old.after_read(10, 2_000 * MS, 9_000 * MS) == PAUSE_NS
+    // So fast that a pause is not worth it.
+    let fast = Pace { began: 0, empty_at: 999 * MS, since: 0 }
+    assert fast.after_read(READ_BYTES, 999 * MS, 1_000 * MS) == 0
+}
+
+test "many connections collect less each, so that the memory has a limit" {
+    assert read_bytes_for(12) == READ_BYTES
+    assert read_bytes_for(64) == 131_072
+    assert read_bytes_for(320) == LEAST_READ_BYTES
+    assert read_bytes_for(0) == READ_BYTES
+}

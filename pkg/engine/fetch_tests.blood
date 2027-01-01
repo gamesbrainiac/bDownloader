@@ -316,6 +316,9 @@ test "without a validator, the size decides" {
     assert f.download().validator is .Some(.ETag(tag)) && tag == "\"v3\""
 }
 
+/// So that files of several parts fit into the memory of a test.
+const SMALL_READ: u64 = 65_536
+
 /// Runs a download in the fake world until it ends, and returns it and the gate's activity list.
 fn run_all(
     move download: bd.model.Download,
@@ -383,10 +386,10 @@ test "each request and redirect has its own permit" {
 
 test "other connections go straight to the address that had the file, with their own permits" {
     provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
-        let bytes = large(3 * READ_BYTES)
+        let bytes = large(3 * SMALL_READ)
         Transfer.FakeControl.serve(MIRROR, .{ bytes: bytes.clone() })
         Transfer.FakeControl.plan(SOURCE, .Answer { head: redirect_to(MIRROR) })
-        let (download, activity) = run_all(running(.None)?, .{ connections: 3, retries: 0, smallest_part: READ_BYTES }, .Number)
+        let (download, activity) = run_all(running(.None)?, .{ connections: 3, retries: 0, smallest_part: SMALL_READ, read_bytes: SMALL_READ }, .Number)
         assert download.state.phase == .Finished { checked: false }
         assert [seen.url.clone() for seen in Transfer.FakeControl.seen()] == [SOURCE, MIRROR, MIRROR, MIRROR]
         assert [entry.host.clone() for entry in activity] == ["files.test", "mirror.test", "mirror.test", "mirror.test"]
@@ -496,12 +499,12 @@ test "a cancelled download is still running, and nothing stays open" {
 fn with_third_reply(reply: Transfer.Reply, finishes: bool)
     needs { Transfer, Transfer.FakeControl, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.test.Asserts }
     fails { bd.model.Refused, std.sys.IoError } {
-    let bytes = large(4 * READ_BYTES + 77)
+    let bytes = large(4 * SMALL_READ + 77)
     Transfer.FakeControl.serve(SOURCE, .{ bytes: bytes.clone() })
     Transfer.FakeControl.plan(SOURCE, .File)
     Transfer.FakeControl.plan(SOURCE, .File)
     Transfer.FakeControl.plan(SOURCE, reply.clone())
-    let limits = Fetch.Limits { connections: 4, retries: 0, smallest_part: READ_BYTES }
+    let limits = Fetch.Limits { connections: 4, retries: 0, smallest_part: SMALL_READ, read_bytes: SMALL_READ }
     let (download, _) = run_all(running(.None)?, limits, .Number)
     assert Transfer.FakeControl.open_bodies() == 0
     assert Transfer.FakeControl.seen().len() >= 3
@@ -540,13 +543,13 @@ test "a cancelled connection ends the others and leaves nothing open" {
 
 test "a download that stops and continues again and again gets every byte once" (seed: u64, mut t: std.Tape) {
     provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
-        let size = t.uint_span(1, 6 * READ_BYTES)
+        let size = t.uint_span(1, 6 * SMALL_READ)
         let bytes = large(size)
         Transfer.FakeControl.serve(SOURCE, .{ bytes: bytes.clone(), validator: .Some(.ETag("\"v1\"")) })
         let download = running(.None)?
         for _ in 0..6 {
             let reads = t.uint_span(1, 8)
-            let (stopped, _) = run_while(download, .{ connections: t.uint_span(1, 5), retries: 0, smallest_part: READ_BYTES }, .Number) { _ =>
+            let (stopped, _) = run_while(download, .{ connections: t.uint_span(1, 5), retries: 0, smallest_part: SMALL_READ, read_bytes: SMALL_READ }, .Number) { _ =>
                 reads = if reads == 0 { 0 } else { reads - 1 }
                 reads > 0
             }
@@ -562,7 +565,7 @@ test "a download that stops and continues again and again gets every byte once" 
             }
         }
         if download.state.phase == .Running {
-            let (finished, _) = run_all(download, .{ connections: 4, retries: 0, smallest_part: READ_BYTES }, .Number)
+            let (finished, _) = run_all(download, .{ connections: 4, retries: 0, smallest_part: SMALL_READ, read_bytes: SMALL_READ }, .Number)
             download = finished
         }
         assert download.state.phase == .Finished { checked: false }
@@ -889,14 +892,14 @@ test "saying no ends a long wait at once" {
 }
 
 test "progress gives retries back only where the server can resume" {
-    for (head, left) in [(part_head(0, 4 * FLUSH_BYTES, 4 * FLUSH_BYTES, "v1"), true), (ok_head(4 * FLUSH_BYTES), false)] {
+    for (head, left) in [(part_head(0, 4 * PROGRESS_FOR_RETRIES, 4 * PROGRESS_FOR_RETRIES, "v1"), true), (ok_head(4 * PROGRESS_FOR_RETRIES), false)] {
         let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 1 })
         let _ = to_do(mut f)
         let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
         let _ = wait_out(mut f)
         let _ = after(mut f, .Answered { connection: 0, head: head.clone() })
         let _ = after(mut f, .Prepared { name: "a.bin" })
-        let _ = take(mut f, 0, FLUSH_BYTES)
+        let _ = take(mut f, 0, PROGRESS_FOR_RETRIES)
         let _ = after(mut f, .Flushed)
         let _ = after(mut f, .Lost { connection: 0, error: .TimedOut })
         assert f.waiting().is_some() == left

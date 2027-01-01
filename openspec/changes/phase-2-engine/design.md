@@ -8,6 +8,10 @@ The first request asks for bytes from 0 and learns the size, the validator (`ETa
 
 Data goes to `<name>.part` in the target folder, and progress to the state folder. Progress is recorded only after the data is flushed, so after a crash we repeat some bytes but never skip any. The finished file is renamed into place.
 
+**Few and large steps.** Each read wakes several threads, whatever it gets, so a connection collects up to 256 KiB before it is written (less with many connections: about 8 MiB for all together, but at least 64 KiB each). What a slow server has sent is written every 200 ms, so progress shows, and a pause or a kill loses little. When data comes more slowly than it is read, a connection waits up to 40 ms between reads, but never more than an eighth of the time that its body has taken, so small files are not late. `docker/headless/calls.mjs` counts the system calls for each MB and has a limit.
+
+Blood's TLS reads one record of 16 KiB at a time, so HTTPS needs about 300 system calls for each MB, and HTTP 50.
+
 ## Backends
 `bd.engine` defines one service, `Transfer`, because a package without host access cannot depend on one that has it. `bd.net` and `bd.curl` give it two layers:
 1. **Native**: `http.Client.Reactor` with `tls.awslc`. TLS 1.3 only.

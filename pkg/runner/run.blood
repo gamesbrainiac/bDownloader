@@ -218,7 +218,8 @@ fn download(
     let known = d.clone()
     let stopped = false
     let problem: Option<Problem> = .None
-    let fetch = bd.engine.Fetch.new(d, .{ connections, retries: values.retries })
+    let read_bytes = bd.engine.read_bytes_for(values.downloads_at_once * values.connections_per_file)
+    let fetch = bd.engine.Fetch.new(d, .{ connections, retries: values.retries, read_bytes })
     fetch.run(gate, limiter, target) { f =>
         if stopped { return false }
         let now = f.download()

@@ -17,7 +17,13 @@ pub enum Stage {
     /// No folder is read. `wrong` says why the last one was not, and is empty otherwise.
     Folder { wrong: str }
     Preview { preview: PreviewShown }
-    Imported { packages: u64, links: u64, settings: u64 }
+    Imported {
+        packages: u64
+        links: u64
+        settings: u64
+        /// The settings that the user changed after the preview, which the import left alone.
+        left: Vec<str>
+    }
 }
 
 /// What an import would change.
@@ -28,7 +34,8 @@ pub struct PreviewShown {
     pub already_there: u64
     /// How many settings would change.
     pub settings: u64
-    /// The settings that change, and what is not imported, each group under a heading.
+    /// The folders outside the download folder, the settings that change, and what is not imported, each group under a
+    /// heading.
     pub lines: Vec<Line>
 }
 
@@ -46,6 +53,11 @@ pub fn Shown.of(suggested: str, reads: u64, stage: Stage) -> Shown {
 /// The step after `folder` was read.
 pub fn Stage.previewed(folder: str, p: bd.importer.Preview) -> Stage {
     let lines: Vec<Line> = []
+    // First, because whoever imports agrees to them.
+    if !p.folders.is_empty() {
+        lines.push(heading("Folders outside your download folder that will be used: ${p.folders.len()}"))
+        for path in p.folders { for part in whole(path) { lines.push(Line { title: part.clone(), text: path.clone() }) } }
+    }
     if p.settings.is_empty() {
         lines.push(heading("No settings change"))
     } else {
@@ -78,4 +90,21 @@ fn heading(text: str) -> Line {
 
 fn line(text: str) -> Line {
     Line { title: bd.window.parts.shorten(text, LINE_CHARS), text: text.clone() }
+}
+
+/// The path in pieces that each fit a row, so that none of it is cut out.
+fn whole(path: str) -> Vec<str> {
+    let pieces: Vec<str> = []
+    let piece = ""
+    let n: u64 = 0
+    for c in path.chars() {
+        piece.push_char(c)
+        n += 1
+        if n == LINE_CHARS {
+            pieces.push(std.mem.replace(mut piece, ""))
+            n = 0
+        }
+    }
+    if n > 0 { pieces.push(piece) }
+    pieces
 }

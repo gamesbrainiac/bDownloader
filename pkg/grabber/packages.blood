@@ -74,6 +74,14 @@ pub fn Grabber.agree_folder(mut g: Grabber, id: bd.model.PackageId) {
     }
 }
 
+/// The user does not want the folder that was asked for: the package goes to the download folder, and may move to the
+/// download list.
+pub fn Grabber.use_download_folder(mut g: Grabber, id: bd.model.PackageId) {
+    if g.asks_folder(id) is .None { return }
+    g.version += 1
+    g.packs[id.n - 1].asks = .None
+}
+
 /// The user moves a link to another package. It stays there.
 pub fn Grabber.move_link(mut g: Grabber, id: bd.model.DownloadId, to: bd.model.PackageId) fails { NotFound } {
     let e = g.link(id) ?? fail NotFound {}
