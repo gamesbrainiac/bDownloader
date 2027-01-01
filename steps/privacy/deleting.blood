@@ -1,0 +1,259 @@
+/// The steps of features/privacy/deleting.feature.
+namespace acceptance.steps.privacy
+
+/// Ends the app in the middle of its work on the disk.
+pub shareable service Kill {
+    /// After this many more files, folders and links were written or removed, every later change fails.
+    fn after(changes: u64)
+    /// Whether one more change can be made.
+    fn allows_one() -> bool
+}
+
+/// Never, until it is told.
+pub layer Kill.Memory: Kill {
+    let left: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(std.u64.MAX)
+    fn after(changes: u64) { std.sync.Shared.with_mutex(left, |mut n: u64| { n = changes }) }
+    fn allows_one() -> bool {
+        std.sync.Shared.with_mutex(left, |mut n: u64| {
+            if n == 0 { return false }
+            n -= 1
+            true
+        })
+    }
+}
+
+/// The file system below, on which [[Kill]] stops all changes.
+pub layer KillableDisk: std.sys.Fs needs { std.sys.Fs, Kill } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        if !Kill.allows_one() { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.write(path, bytes)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if !Kill.allows_one() { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// Writes a file, and sees that it is there.
+fn put(path: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, "x")?
+    haemo.is_true("$path is there", std.sys.Fs.exists(path)?)?
+}
+
+/// Starts and ends the app on its data folder, which makes the folder that every start makes.
+fn run_once(w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let .Some(running) = move bd.store.start(w.folders.data, .None)? else {
+        fail haemo.Mismatch { what: "the app", want: "started", got: "another one is running" }
+    }
+    running.close()
+}
+
+/// Files in the app's folders, with names that the app has now and one that it could have later.
+fn app_data(w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    for name in ["settings.json", "downloads.json", "downloads.previous.json", "consents.json", "logs/app.log", "credentials/accounts", "added later/x"] {
+        put("${w.folders.data}/$name")?
+    }
+}
+
+/// Every file, folder and link below this folder.
+fn everything_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return all }
+    for entry in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, entry.name)
+        all.push(path.clone())
+        if entry.kind is .Dir { for deeper in everything_in(path)? { all.push(deeper.clone()) } }
+    }
+    all
+}
+
+fn users_files_are_there(w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("there are files of the user to look at", !w.users_files.is_empty())?
+    for path in w.users_files { haemo.is_true("$path is kept", std.sys.Fs.exists(path)?)? }
+}
+
+/// @given app data and downloaded files on disk, one of them inside the data folder
+pub fn data_on_disk(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    run_once(w)?
+    app_data(w)?
+    w.downloads = ["$HOME/Downloads", "$DATA/logs/saved"]
+    w.users_files = ["$HOME/Downloads/a.zip", "$DATA/logs/saved/b.zip"]
+    for path in w.users_files { put(path)? }
+}
+
+/// Gives the plugin's file for what it is, as a worker process would.
+layer VideosPlugin: bd.worker.Describer {
+    fn describe(_file: [u8]) -> Result<bd.worker.Opened, bd.plugin.Fault> {
+        let manifest = bd.plugin.Manifest { id: "videos", name: "Videos", links: ["videos.test"], hosts: ["videos.test"] }
+        let out: Vec<u8> = Vec.filled(10_000, 0)
+        let length = bd.plugin.file_manifest(manifest, "1.0", "Ann", mut out).to_u64()
+        .Ok(.Plugin { sdk: bd.plugin.file_sdk(), manifest: std.text.from_utf8_lossy(out.slice(0, length)) })
+    }
+}
+
+/// @given an installed plugin
+pub fn installed_plugin(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    run_once(w)?
+    // The first eight bytes of every WebAssembly file, and nothing more.
+    let file = std.bytes.of_str("\0asm\x01\0\0\0")
+    let chosen = provide { VideosPlugin } { try bd.pluginstore.choose(file) }
+    let .Ok(plugin) = chosen else { fail haemo.Mismatch { what: "the plugin file", want: "a plugin", got: "refused" } }
+    let plugins = bd.pluginstore.Plugins.new(w.folders.data)
+    plugins.install(plugin)?
+    haemo.equal("files of plugins", everything_in("$DATA/plugins")?.len(), 1)?
+    haemo.is_true("the list of plugins is there", std.sys.Fs.exists("$DATA/plugins.json")?)?
+}
+
+/// @given a download folder that is a link to a folder inside the data folder
+pub fn linked_download_folder(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    run_once(w)?
+    app_data(w)?
+    put("$DATA/logs/saved/b.zip")?
+    std.sys.Fs.symlink("$DATA/logs/saved", "$HOME/Downloads")?
+    haemo.equal("where the link leads", std.sys.Fs.resolve("$HOME/Downloads")?, "$DATA/logs/saved")?
+    w.downloads = ["$HOME/Downloads"]
+    w.users_files = ["$DATA/logs/saved/b.zip"]
+}
+
+/// @given a link in the data folder to a folder with files of the user
+pub fn link_out_of_the_data_folder(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    run_once(w)?
+    w.users_files = ["$HOME/Pictures/cat.jpg", "$HOME/Pictures/old/dog.jpg"]
+    for path in w.users_files { put(path)? }
+    std.sys.Fs.symlink("$HOME/Pictures", "$DATA/pictures")?
+    haemo.equal("where the link leads", std.sys.Fs.resolve("$DATA/pictures")?, "$HOME/Pictures")?
+}
+
+const LOST: str = "/media/disk/films"
+
+/// @given a download folder on a disk that is not connected
+pub fn disk_is_not_connected(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    run_once(w)?
+    app_data(w)?
+    w.downloads = [LOST]
+    haemo.is_false("the disk is there", std.sys.Fs.exists("/media/disk")?)?
+}
+
+/// @given an app whose data folder is set to the user's home folder
+pub fn data_folder_is_home(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    put("$HOME/letter.txt")?
+    w.folders.data = HOME
+    w.folders.credentials = "$HOME/credentials"
+    run_once(w)?
+    app_data(w)?
+}
+
+/// Keeps a made-up password in the system's store.
+fn account_in_the_store(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore, bd.secrets.SystemStore.FakeControl } fails { haemo.Mismatch, std.sys.IoError, bd.secrets.SystemStore.Error } {
+    run_once(w)?
+    app_data(w)?
+    w.place = .System { name: "the Keychain" }
+    w.accounts = ["videos/1"]
+    bd.secrets.SystemStore.set("videos/1", std.bytes.of_str("hunter2"))?
+    haemo.equal("the password in the store", bd.secrets.SystemStore.FakeControl.held("videos/1"), .Some("hunter2"))?
+}
+
+/// @given an account whose password is in the system's store
+pub fn password_in_the_store(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore, bd.secrets.SystemStore.FakeControl } fails { haemo.Mismatch, std.sys.IoError, bd.secrets.SystemStore.Error } {
+    account_in_the_store(mut w)?
+}
+
+/// @given an account whose password the system's store does not delete
+pub fn store_refuses(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore, bd.secrets.SystemStore.FakeControl } fails { haemo.Mismatch, std.sys.IoError, bd.secrets.SystemStore.Error } {
+    account_in_the_store(mut w)?
+    bd.secrets.SystemStore.FakeControl.refuse(.Some(.Denied))
+    haemo.is_true("the store refuses to delete it", (try bd.secrets.SystemStore.delete("videos/1")) is .Err(.Denied))?
+}
+
+/// @given an app that was killed while it deleted all app data
+pub fn killed_while_deleting(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore, Kill } fails { haemo.Mismatch, std.sys.IoError } {
+    data_on_disk(mut w)?
+    Kill.after(5)
+    let outcome = bd.erase.delete_all(w.folders, w.downloads, w.place, w.accounts)
+    Kill.after(std.u64.MAX)
+    haemo.is_true("it had not finished", outcome != .Done)?
+    haemo.is_false("the credentials are still there", std.sys.Fs.exists("$DATA/credentials")?)?
+    haemo.is_true("the settings are still there", std.sys.Fs.exists("$DATA/settings.json")?)?
+}
+
+/// @when the user chooses to delete all app data
+pub fn delete_all(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore } fails { std.sys.IoError } {
+    w.before = everything_in("/")?
+    w.outcome = .Some(bd.erase.delete_all(w.folders, w.downloads, w.place, w.accounts))
+}
+
+/// @when the app starts again
+pub fn starts_again(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore } fails { haemo.Mismatch, std.sys.IoError } {
+    run_once(w)?
+    w.outcome = bd.erase.unfinished(w.folders, w.place)
+}
+
+/// Only the user's file in the data folder is left there, and the folders on the way to it.
+fn only_the_users_file_is_left(w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("how it ended", w.outcome, .Some(bd.erase.Outcome.Done))?
+    haemo.equal("what is left in the data folder", everything_in(DATA)?, ["$DATA/logs", "$DATA/logs/saved", "$DATA/logs/saved/b.zip"])?
+}
+
+/// @then everything in the app's folders is removed, and downloaded files are kept
+pub fn data_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    only_the_users_file_is_left(w)?
+    users_files_are_there(w)?
+}
+
+/// @then its file and the list of plugins are removed
+pub fn plugins_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("files of plugins", everything_in("$DATA/plugins")?.len(), 0)?
+    haemo.is_false("the list of plugins is there", std.sys.Fs.exists("$DATA/plugins.json")?)?
+}
+
+/// @then the downloaded files in it are kept
+pub fn linked_files_kept(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    only_the_users_file_is_left(w)?
+    users_files_are_there(w)?
+}
+
+/// @then the link is removed, and the files that it leads to are kept
+pub fn link_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_false("the link is there", std.sys.Fs.exists("$DATA/pictures")?)?
+    users_files_are_there(w)?
+}
+
+/// The words that the user sees after a deletion that failed.
+fn words(w: World) -> str fails { haemo.Mismatch } {
+    let .Some(.Failed { why }) = w.outcome else {
+        fail haemo.Mismatch { what: "how it ended", want: "a failure", got: "${w.outcome}" }
+    }
+    why.clone()
+}
+
+/// @then nothing is deleted, and the message names that folder
+pub fn nothing_deleted_names_folder(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("all files and folders", everything_in("/")?, w.before)?
+    haemo.contains_text("the message", words(w)?, LOST)?
+}
+
+/// @then nothing is deleted, and the user is told so
+pub fn nothing_deleted(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("all files and folders", everything_in("/")?, w.before)?
+    haemo.contains_text("the message", words(w)?, "Nothing was deleted.")?
+}
+
+/// @then the password is deleted from the system's store
+pub fn password_deleted(mut w: World) needs { bd.secrets.SystemStore.FakeControl } fails { haemo.Mismatch } {
+    haemo.equal("the password in the store", bd.secrets.SystemStore.FakeControl.held("videos/1"), .None)?
+}
+
+/// @then the user is told that the password is still there, and the other app data is kept
+pub fn told_about_the_store(mut w: World) needs { std.sys.Fs, bd.secrets.SystemStore.FakeControl } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the password in the store", bd.secrets.SystemStore.FakeControl.held("videos/1"), .Some("hunter2"))?
+    haemo.contains_text("the message", words(w)?, "the Keychain did not delete what you signed in to videos/1 with")?
+    haemo.equal("all files and folders", everything_in("/")?, w.before)?
+}
+
+/// @then the rest is removed, and downloaded files are kept
+pub fn rest_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    only_the_users_file_is_left(w)?
+    users_files_are_there(w)?
+}

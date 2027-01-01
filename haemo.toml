@@ -2,7 +2,7 @@
 # A suite name may hold only letters, digits and _, so saved-state is saved_state.
 [suites.privacy]
 world = "acceptance.steps.privacy.World"
-layers = ["std.sys.MemFs"]
+layers = ["std.sys.MemFs", "acceptance.steps.privacy.Kill.Memory", "acceptance.steps.privacy.KillableDisk", "bd.secrets.SystemStore.Fake"]
 
 [suites.transfers]
 world = "acceptance.steps.transfers.World"

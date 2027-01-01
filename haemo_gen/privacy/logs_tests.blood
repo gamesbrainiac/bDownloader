@@ -16,32 +16,7 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Logs stay private > Link with a token" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/privacy/logs.feature:4")) }
-    }
-}
-
-// acceptance.steps.privacy.data_on_disk needs std.sys.Fs.
-priv fn case_8() needs { std.sys.Fs } fails { haemo.StepFailure } {
-    let w = acceptance.steps.privacy.World.new()
-    // 9: Given app data and downloaded files on disk, one of them inside the data folder
-    try { acceptance.steps.privacy.data_on_disk(mut w)? } catch {
-        e => fail haemo.step_failure("features/privacy/logs.feature:9", 0, "$e")
-    }
-    // 10: When the user chooses to delete all app data
-    try { acceptance.steps.privacy.delete_all(mut w)? } catch {
-        e => fail haemo.step_failure("features/privacy/logs.feature:10", 1, "$e")
-    }
-    // 11: Then settings, history, logs, accounts and consents are removed, and downloaded files are kept
-    try { acceptance.steps.privacy.data_removed(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/logs.feature:11", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/privacy/logs.feature:11", 2, "$e")
-    }
-}
-
-@tag("privacy")
-test "Logs stay private > Delete everything" {
-    provide { std.sys.MemFs } {
-        try { case_8()? } catch { e => std.test.fail_msg(e.report("features/privacy/logs.feature:8")) }
     }
 }

@@ -1,0 +1,10 @@
+Package {
+    name: "bd.erasetest"
+    entry: "bd.erasetest.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "bd.erase", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+    ]
+}

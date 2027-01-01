@@ -17,7 +17,7 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Explicit consent > Consent is off by default" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/privacy/consent.feature:4")) }
     }
 }
@@ -40,7 +40,7 @@ priv fn case_8() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Explicit consent > Dismissed question" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
         try { case_8()? } catch { e => std.test.fail_msg(e.report("features/privacy/consent.feature:8")) }
     }
 }
@@ -63,7 +63,7 @@ priv fn case_13() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Explicit consent > Consent taken back" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/privacy/consent.feature:13")) }
     }
 }
@@ -87,7 +87,7 @@ priv fn case_18() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Explicit consent > Changed purpose" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
         try { case_18()? } catch { e => std.test.fail_msg(e.report("features/privacy/consent.feature:18")) }
     }
 }

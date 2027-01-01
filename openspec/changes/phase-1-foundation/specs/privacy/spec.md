@@ -69,7 +69,50 @@ Logs SHALL stay on the device, and SHALL NOT contain passwords, tokens or the qu
 - **WHEN** a download of `https://files.test/a.zip?token=abc` is logged
 - **THEN** the log has `https://files.test/a.zip` and not `abc`
 
+### Requirement: Deleting all app data
+The app SHALL delete all data that it keeps on the device when the user asks for it, and SHALL NOT delete files of the user.
+
 #### Scenario: Delete everything
 - **GIVEN** app data and downloaded files on disk, one of them inside the data folder
 - **WHEN** the user chooses to delete all app data
-- **THEN** settings, history, logs, accounts and consents are removed, and downloaded files are kept
+- **THEN** everything in the app's folders is removed, and downloaded files are kept
+
+#### Scenario: Plugins are deleted too
+- **GIVEN** an installed plugin
+- **WHEN** the user chooses to delete all app data
+- **THEN** its file and the list of plugins are removed
+
+#### Scenario: Download folder behind a link
+- **GIVEN** a download folder that is a link to a folder inside the data folder
+- **WHEN** the user chooses to delete all app data
+- **THEN** the downloaded files in it are kept
+
+#### Scenario: Link that leads out of the data folder
+- **GIVEN** a link in the data folder to a folder with files of the user
+- **WHEN** the user chooses to delete all app data
+- **THEN** the link is removed, and the files that it leads to are kept
+
+#### Scenario: Download folder that cannot be found
+- **GIVEN** a download folder on a disk that is not connected
+- **WHEN** the user chooses to delete all app data
+- **THEN** nothing is deleted, and the message names that folder
+
+#### Scenario: Wrong data folder
+- **GIVEN** an app whose data folder is set to the user's home folder
+- **WHEN** the user chooses to delete all app data
+- **THEN** nothing is deleted, and the user is told so
+
+#### Scenario: Credentials in the system's store
+- **GIVEN** an account whose password is in the system's store
+- **WHEN** the user chooses to delete all app data
+- **THEN** the password is deleted from the system's store
+
+#### Scenario: System's store refuses
+- **GIVEN** an account whose password the system's store does not delete
+- **WHEN** the user chooses to delete all app data
+- **THEN** the user is told that the password is still there, and the other app data is kept
+
+#### Scenario: Killed while deleting
+- **GIVEN** an app that was killed while it deleted all app data
+- **WHEN** the app starts again
+- **THEN** the rest is removed, and downloaded files are kept

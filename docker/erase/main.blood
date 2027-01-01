@@ -1,0 +1,31 @@
+/// Deletes all app data on a real disk, for docker/erase/run:
+///
+///     erase start DATA                        starts and ends the app there
+///     erase delete HOME DATA [DOWNLOADS..]    deletes, and says how it ended
+///     erase next HOME DATA                    what the next start of the app finds
+namespace bd.erasetest
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args[0] == "start" {
+            if bd.store.start(args[1], .None)? is .Some(running) { running.close() }
+            return 0
+        }
+        let folders = bd.erase.Folders { data: args[2].clone(), credentials: std.path.join(args[2], "credentials"), home: args[1].clone() }
+        let outcome: Option<bd.erase.Outcome> = provide { bd.secrets.SystemStore.Absent } {
+            if args[0] == "next" {
+                if bd.store.start(args[2], .None)? is .Some(running) { running.close() }
+                bd.erase.unfinished(folders, .File)
+            } else {
+                .Some(bd.erase.delete_all(folders, [args[i].clone() for i in 3..args.len()], .File, []))
+            }
+        }
+        std.sys.Stdio.write_out(match outcome {
+            .None => "nothing to do\n",
+            .Some(.Done) => "done\n",
+            .Some(.Failed { why }) => "$why\n",
+        })?
+    }
+    0
+}
