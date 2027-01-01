@@ -1,0 +1,96 @@
+/// What the engine shows of the link grabber.
+namespace bd.window.grabber
+
+/// The longest names, in characters, that a row shows before it cuts out their middle.
+const LINK_NAME_CHARS: u64 = 30
+const PACKAGE_NAME_CHARS: u64 = 44
+const HOST_CHARS: u64 = 20
+
+pub struct Shown {
+    pub packages: Vec<PackageRow> = []
+    /// What the last add did, in words. Empty before the first.
+    pub added: str = ""
+    /// Where each link is: the place of its package, and its place in that.
+    pub places: Map<bd.model.DownloadId, (u64, u64)> = Map.new()
+}
+
+pub struct PackageRow {
+    pub id: bd.model.PackageId
+    pub name: str
+    /// `name`, cut to fit its row.
+    pub title: str
+    /// Of all links together. Empty while one of them has no known size.
+    pub size: str
+    pub links: Vec<LinkRow>
+    /// How many links the packages before this one have.
+    pub before: u64
+}
+
+pub struct LinkRow {
+    pub id: bd.model.DownloadId
+    pub name: str
+    /// `name`, cut to fit its row.
+    pub title: str
+    pub host: str
+    /// Empty while it is not known.
+    pub size: str
+    /// `.None` before the online check.
+    pub state: Option<bd.grabber.LinkState>
+    pub already_downloaded: bool
+}
+
+/// The packages of the grabber with their links. Their ids go up, as the grabber has them.
+pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: Option<bd.grabber.Added>) -> Shown {
+    let packages: Vec<PackageRow> = []
+    let places: Map<bd.model.DownloadId, (u64, u64)> = Map.new()
+    let before: u64 = 0
+    for p in grabber.packages() {
+        let links: Vec<LinkRow> = []
+        let total: u64 = 0
+        let all_sized = true
+        for member in p.downloads {
+            let .Some(entry) = grabber.link(member) else { continue }
+            let .Some(seen) = checks.shown(grabber, member) else { continue }
+            if entry.link.size is .Some(bytes) { total = total.saturating_add(bytes) } else { all_sized = false }
+            places.insert(member, (packages.len(), links.len()))
+            links.push(LinkRow {
+                id: member,
+                title: cut(seen.name, LINK_NAME_CHARS),
+                name: seen.name.clone(),
+                host: cut(entry.link.host() ?? "", HOST_CHARS),
+                size: seen.size.clone(),
+                state: checks.state(member),
+                already_downloaded: entry.already_downloaded,
+            })
+        }
+        let size = if all_sized { bd.grabber.size_words(total) } else { "" }
+        let count = links.len()
+        packages.push(PackageRow { id: p.id, name: p.name.clone(), title: cut(p.name, PACKAGE_NAME_CHARS), size, links, before })
+        before += count
+    }
+    let words = if added is .Some(a) { a.words() } else { "" }
+    Shown { packages, added: words, places }
+}
+
+/// The text with `…` in place of its middle, if it has more than `most` characters. The end stays,
+/// which tells files of one name apart.
+fn cut(text: str, most: u64) -> str {
+    let starts: Vec<u64> = []
+    for i in 0..text.len() {
+        if text.is_char_boundary(i) { starts.push(i) }
+    }
+    if starts.len() <= most { return text.clone() }
+    let tail = most / 3
+    let head = most - tail - 1
+    "${text[0..starts[head]]}…${text[starts[starts.len() - tail]..text.len()]}"
+}
+
+/// The place of the package with this id, if it is there.
+pub fn Shown.package_at(shown: Shown, id: bd.model.PackageId) -> Option<u64> {
+    let (low, high): (u64, u64) = (0, shown.packages.len())
+    while low < high {
+        let mid = low + (high - low) / 2
+        if shown.packages[mid].id.n < id.n { low = mid + 1 } else { high = mid }
+    }
+    if low < shown.packages.len() && shown.packages[low].id == id { .Some(low) } else { .None }
+}

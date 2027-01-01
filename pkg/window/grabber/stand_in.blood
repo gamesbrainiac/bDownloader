@@ -1,20 +1,55 @@
 namespace bd.window.grabber
 
 /// What the stand-in makes up for this view, or holds for it.
-@derive(Copy)
-pub struct Made {}
+pub struct Made {
+    /// What an online check found. The stand-in checks nothing by itself.
+    pub checks: bd.grabber.Checks = bd.grabber.Checks.new()
+    /// What the last add did.
+    pub added: Option<bd.grabber.Added> = .None
+}
 
-pub fn show(engine: bd.window.StandIn) -> Shown { Shown.of(engine.grabber) }
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    Shown.of(engine.grabber, engine.for_grabber.checks, engine.for_grabber.added)
+}
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
     match move request {
-        .Add { text } => {
-            let _ = engine.grabber.add(bd.grabber.Batch { text, source: .User }, engine.queue.downloads())
+        .Add { text, package_name, passwords, folder } => {
+            let batch = bd.grabber.Batch { text, source: .User, package_name, passwords, folder }
+            engine.for_grabber.added = .Some(engine.grabber.add(move batch, engine.queue.downloads()))
         },
         .Start { package } => engine.start_package(package),
+        .StartAll => for p in engine.grabber.packages() { engine.start_package(p.id) },
+        .RemovePackage { package } => for p in engine.grabber.packages() {
+            if p.id != package { continue }
+            for link in p.downloads { remove(mut engine, link) }
+        },
+        .RemoveLink { link } => remove(mut engine, link),
     }
 }
 
-pub fn sample(mut engine: bd.window.StandIn, _picture: str) {
-    serve(mut engine, .Add { text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/readme.txt" })
+/// A link that is no longer there is passed over.
+fn remove(mut engine: bd.window.StandIn, link: bd.model.DownloadId) {
+    let _ = engine.grabber.remove(link) catch { NotFound {} => return }
+}
+
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if picture == "grabber-empty" { return }
+    serve(mut engine, .Add {
+        text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/beach.mkv https://mirror.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv https://other.test/readme.txt https://other.test/gone.iso",
+        package_name: .None,
+        passwords: [],
+        folder: .None,
+    })
+    let found: [(u64, bd.grabber.LinkState, Option<u64>); 5] = [
+        (0, .Online, .Some(734003200)),
+        (1, .Online, .Some(251658240)),
+        (3, .Page, .None),
+        (4, .Online, .Some(1536)),
+        (5, .Offline, .None),
+    ]
+    let links = engine.grabber.links()
+    for (at, state, size) in found {
+        engine.for_grabber.checks.record(mut engine.grabber, bd.grabber.Checked { id: links[at].id, state, size })
+    }
 }

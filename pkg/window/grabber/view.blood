@@ -1,61 +1,331 @@
 /// The links that wait for the user, in packages.
 namespace bd.window.grabber
 
-/// What the engine shows here.
-pub struct Shown {
-    pub packages: Vec<PackageRow> = []
+/// What only the window knows.
+pub struct State {
+    /// How far the list is scrolled.
+    pub offset: f32 = 0.0
+    /// The picked line. While it is `.None` or gone, the first line counts as picked.
+    pub picked: Option<Pick> = .None
+    /// The packages whose links are hidden. The others are open.
+    pub closed: Vec<bd.model.PackageId> = []
+    /// The dialog for adding links, while it is open. Closing it drops what was typed.
+    pub dialog: Option<Dialog> = .None
 }
 
-pub struct PackageRow {
-    pub id: bd.model.PackageId
-    pub name: str
-    pub links: u64
+/// A line by what it shows, so that it stays picked when a new snapshot moves it.
+@derive(Copy, Eq)
+pub enum Pick {
+    Package { id: bd.model.PackageId }
+    Link { id: bd.model.DownloadId }
 }
 
-/// The packages of the grabber.
-pub fn Shown.of(grabber: bd.grabber.Grabber) -> Shown {
-    let packages: Vec<PackageRow> = []
-    for p in grabber.packages() {
-        packages.push(PackageRow { id: p.id, name: p.name.clone(), links: p.downloads.len() })
-    }
-    Shown { packages }
+pub struct Dialog {
+    pub links: ui.TextField = ui.TextField {}
+    pub folder: ui.TextField = ui.TextField {}
+    pub name: ui.TextField = ui.TextField {}
+    pub password: ui.TextField = ui.TextField {}
+    /// Why the links were not added. Empty until then.
+    pub wrong: str = ""
 }
 
-@derive(Copy)
-pub struct State {}
+@derive(Copy, Eq)
+pub enum Box {
+    Links
+    Folder
+    Name
+    Password
+}
 
 pub enum Msg {
     /// Text from the clipboard, which may have links.
     Pasted { text: str }
     /// The user wants the dialog for adding links.
     AddAsked
-    Start { package: bd.model.PackageId }
+    Typed { into: Box, change: ui.FieldChange }
+    /// The user is done with the dialog.
+    AddDone
+    Cancel
+    Scrolled { offset: f32 }
+    /// A line of the list, and the offset at which all of it can be seen.
+    Row { at: u64, offset: f32 }
+    /// Shows or hides the links of the picked package.
+    Toggle
+    /// Hides the links around the picked line, and picks their package.
+    Close
+    Open
+    Start
+    StartAll
+    Remove
 }
 
 pub enum Request {
-    Add { text: str }
+    Add { text: str, package_name: Option<str>, passwords: Vec<str>, folder: Option<str> }
     Start { package: bd.model.PackageId }
+    StartAll
+    RemovePackage { package: bd.model.PackageId }
+    RemoveLink { link: bd.model.DownloadId }
 }
 
-pub fn draw(shown: Shown, _s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0) })
-    for i in 0..shown.packages.len() {
-        let p = shown.packages[i].clone()
-        v.row_ix(i, ui.Box { gap: 12.0, align: .Center, style: row }) { mut v =>
-            v.text("name", "${p.name}, ${p.links} links", ui.StyleId.none())
-            v.space()
-            bd.window.parts.button(mut v, "start", "Start ${p.name}", .Plain, look, .Start { package: p.id })
+const TOOLS_H: f32 = 46.0
+const ADDED_H: f32 = 24.0
+const ROW_H: f32 = 32.0
+
+const HOST_W: f32 = 160.0
+const SIZE_W: f32 = 80.0
+const COUNT_W: f32 = 80.0
+const STATE_W: f32 = 150.0
+const DONE_W: f32 = 150.0
+
+/// The picked line, its number and what is on it. `.None` if the list is empty.
+fn picked(shown: Shown, s: State, lines: Lines) -> Option<(u64, Line)> {
+    if shown.packages.is_empty() { return .None }
+    let found: Option<u64> = match s.picked {
+        .None => .None,
+        .Some(.Package { id }) => shown.package_at(id).map({ move at => lines.of_package(shown, at) }),
+        .Some(.Link { id }) => shown.places.lookup(id).map({ move place =>
+            let (package, at) = place
+            let first = lines.of_package(shown, package)
+            if lines.is_closed(package) { first } else { first + 1 + at }
+        }),
+    }
+    let i = found ?? 0
+    .Some((i, lines.at(shown, i)))
+}
+
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let lines = Lines.of(shown, s.closed)
+    let now = picked(shown, s, lines)
+    tools(shown, lines, now, look, mut v)
+    let note_h: f32 = if shown.added.is_empty() { 0.0 } else { ADDED_H }
+    if note_h > 0.0 {
+        let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), color: .Some(look.paint(look.colours.soft)) })
+        v.text_box("added", shown.added, .Fill, .Fixed(ADDED_H), style)
+    }
+    if shown.packages.is_empty() {
+        v.col("empty", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.text("none", "No links are waiting.", ui.StyleId.none())
+            bd.window.parts.soft(mut v, "how", "Choose Add links, or copy links and paste them anywhere in this window.", look)
+        }
+        return
+    }
+    let rows = bd.window.parts.Rows { count: lines.count(shown), row_h: ROW_H, h: look.room.h - TOOLS_H - note_h, offset: s.offset }
+    let chosen: Option<u64> = now.map({ move pair =>
+        let (i, _) = pair
+        i
+    })
+    bd.window.parts.pick_list(mut v, "list", "Waiting links", rows, chosen, look, { offset => .Scrolled { offset } }, { at, offset => .Row { at, offset } }) { i, mut v =>
+        match lines.at(shown, i) {
+            .Package { at } => package_row(shown.packages[at], !lines.is_closed(at), look, mut v),
+            .Link { package, at } => link_row(shown.packages[package].links[at], look, mut v),
+        }
+    }
+    // Only for the list, so that Enter still presses a button that has the focus.
+    v.on_key(.Enter, ui.Mods {}, .Toggle)
+    v.key(.Left, ui.Mods {}, .Close)
+    v.key(.Right, ui.Mods {}, .Open)
+}
+
+fn tools(shown: Shown, lines: Lines, now: Option<(u64, Line)>, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("tools", ui.Box { h: .Fixed(TOOLS_H), gap: 8.0, align: .Center, style }) { mut v =>
+        bd.window.parts.button(mut v, "add", "Add links", .Main, look, .AddAsked)
+        bd.window.parts.button_if(mut v, "all", "Start all", .Plain, !shown.packages.is_empty(), look, .StartAll)
+        v.space()
+        let .Some((_, line)) = now else { return }
+        match line {
+            .Package { at } => {
+                let words = if lines.is_closed(at) { "Show links" } else { "Hide links" }
+                bd.window.parts.button(mut v, "toggle", words, .Plain, look, .Toggle)
+                bd.window.parts.button(mut v, "start", "Start package", .Plain, look, .Start)
+                bd.window.parts.button(mut v, "remove", "Remove package", .Plain, look, .Remove)
+            },
+            .Link { .. } => {
+                bd.window.parts.button(mut v, "start", "Start package", .Plain, look, .Start)
+                bd.window.parts.button(mut v, "remove", "Remove link", .Plain, look, .Remove)
+            },
         }
     }
 }
 
-/// The dialogs of this view, over the whole window.
-pub fn draw_over(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+/// A column of a row, as wide in every row. A screen reader says `full`, and nothing if it is empty.
+fn cell<Msg>(mut v: ui.View<Msg>, key: str, text: str, full: str, w: ui.Sizing, style: ui.StyleId) {
+    v.text_box(key, text, w, .Hug, style)
+    if full.is_empty() { v.decorative() } else if full != text { v.describe_label(full) }
+}
 
-pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+fn package_row(p: PackageRow, open: bool, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    v.text_box("arrow", if open { "▾" } else { "▸" }, .Fixed(12.0), .Hug, soft)
+    v.decorative()
+    cell(mut v, "name", p.title, p.name, .Fill, bold)
+    if !open { cell(mut v, "closed", "closed", "closed", .Hug, soft) }
+    let count = if p.links.len() == 1 { "1 link" } else { "${p.links.len()} links" }
+    cell(mut v, "count", count, count, .Fixed(COUNT_W), soft)
+    cell(mut v, "size", p.size, p.size, .Fixed(SIZE_W), soft)
+    // Where a link has its state and whether it was downloaded.
+    v.spacer("rest", .Fixed(STATE_W + DONE_W + 12.0), .Hug)
+}
+
+fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    v.spacer("indent", .Fixed(24.0), .Hug)
+    cell(mut v, "name", l.title, l.name, .Fill, ui.StyleId.none())
+    cell(mut v, "host", l.host, l.host, .Fixed(HOST_W), soft)
+    cell(mut v, "size", l.size, l.size, .Fixed(SIZE_W), soft)
+    v.row("state", ui.Box { w: .Fixed(STATE_W), align: .Center }) { mut v =>
+        if l.state is .Some(state) {
+            let mark: bd.window.parts.Mark = match state {
+                .Online => .Finished,
+                .Offline => .Failed,
+                .Unknown => .Waiting,
+                .Page => .NeedsUser,
+            }
+            bd.window.parts.mark(mut v, "mark", mark, state.words(), look)
+        }
+    }
+    let done = if l.already_downloaded { "already downloaded" } else { "" }
+    cell(mut v, "done", done, done, .Fixed(DONE_W), soft)
+}
+
+/// The dialogs of this view, over the whole window.
+pub fn draw_over(_shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if s.dialog is .Some(d) { add_dialog(d, look, mut v) }
+}
+
+fn add_dialog(d: Dialog, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.dialog(mut v, "add", "Add links", look, .Cancel,
+        { mut v =>
+            let links: bd.window.parts.Note = if d.wrong.is_empty() {
+                .Hint { text: "Paste one or more links" }
+            } else {
+                .Wrong { text: d.wrong.clone() }
+            }
+            bd.window.parts.field(mut v, "links", "Links", d.links, links, look, .Some(.AddDone)) { move change => .Typed { into: .Links, change } }
+            bd.window.parts.field(mut v, "folder", "Folder", d.folder, .Hint { text: "Empty: the usual folder" }, look, .Some(.AddDone)) { move change => .Typed { into: .Folder, change } }
+            bd.window.parts.field(mut v, "name", "Package name", d.name, .Hint { text: "Empty: named after the files" }, look, .Some(.AddDone)) { move change => .Typed { into: .Name, change } }
+            bd.window.parts.password_field(mut v, "password", "Password for unpacking", d.password, .None, look, .Some(.AddDone)) { move change => .Typed { into: .Password, change } }
+        },
+        { mut v =>
+            bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
+            bd.window.parts.button(mut v, "done", "Add", .Main, look, .AddDone)
+        })
+}
+
+/// The field for the links, by the keys that lead to it: the window's layers, this view's dialog, and
+/// in it the parts' panel and field.
+fn links_field() -> ui.Id {
+    ui.key("layers").child("grabber-over").child("add").child("panel").child("links").child("input")
+}
+
+/// The words of the field, or `.None` if it has none.
+fn typed(f: ui.TextField) -> Option<str> {
+    let text = f.value.trim()
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+/// Closes the dialog and asks for its links, unless it has none.
+fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
+    let .Some(d) = std.mem.take(mut s.dialog) else { return }
+    if bd.grabber.find_links(d.links.value).links.is_empty() {
+        d.wrong = bd.grabber.Added { found: 0, added: [], left_out: false }.words()
+        s.dialog = .Some(move d)
+        return
+    }
+    let passwords: Vec<str> = if d.password.value.is_empty() { [] } else { [d.password.value.clone()] }
+    out.requests.push(.Add { text: d.links.value.clone(), package_name: typed(d.name), passwords, folder: typed(d.folder) })
+}
+
+/// What is picked once the picked line is gone: its neighbour below, or else the one above.
+fn neighbour(shown: Shown, line: Line) -> Option<Pick> {
+    match line {
+        .Package { at } => {
+            let next = if at + 1 < shown.packages.len() { at + 1 } else { at.saturating_sub(1) }
+            .Some(.Package { id: shown.packages[next].id })
+        },
+        .Link { package, at } => {
+            let p = shown.packages[package]
+            if p.links.len() == 1 { return neighbour(shown, .Package { at: package }) }
+            let next = if at + 1 < p.links.len() { at + 1 } else { at - 1 }
+            .Some(.Link { id: p.links[next].id })
+        },
+    }
+}
+
+fn set_open(mut s: State, id: bd.model.PackageId, open: bool) {
+    s.closed = [other for other in s.closed if other != id]
+    if !open { s.closed.push(id) }
+}
+
+/// What the user does with the picked line.
+fn on_picked(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let lines = Lines.of(shown, s.closed)
+    let .Some((_, line)) = picked(shown, s, lines) else { return }
+    let at = match line {
+        .Package { at } => at,
+        .Link { package, .. } => package,
+    }
+    let package = shown.packages[at].id
     match move msg {
-        .Pasted { text } => out.requests.push(.Add { text }),
-        .AddAsked => {},
-        .Start { package } => out.requests.push(.Start { package }),
+        .Toggle => if line is .Package { .. } { set_open(mut s, package, lines.is_closed(at)) },
+        .Close => {
+            set_open(mut s, package, false)
+            s.picked = .Some(.Package { id: package })
+        },
+        .Open => set_open(mut s, package, true),
+        .Start => {
+            s.picked = neighbour(shown, .Package { at })
+            out.requests.push(.Start { package })
+        },
+        .Remove => {
+            s.picked = neighbour(shown, line)
+            match line {
+                .Package { .. } => out.requests.push(.RemovePackage { package }),
+                .Link { at: link, .. } => out.requests.push(.RemoveLink { link: shown.packages[at].links[link].id }),
+            }
+        },
+        _ => {},
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .Pasted { text } => out.requests.push(.Add { text, package_name: .None, passwords: [], folder: .None }),
+        .AddAsked => {
+            if s.dialog.is_none() { s.dialog = .Some(Dialog {}) }
+            out.cmds.focus(links_field())
+        },
+        .Typed { into, change } => {
+            let .Some(d) = std.mem.take(mut s.dialog) else { return }
+            let _ = match into {
+                .Links => {
+                    d.wrong = ""
+                    d.links.apply_change(change)
+                },
+                .Folder => d.folder.apply_change(change),
+                .Name => d.name.apply_change(change),
+                .Password => d.password.apply_change(change),
+            }
+            s.dialog = .Some(move d)
+        },
+        .AddDone => add(mut s, mut out),
+        .Cancel => s.dialog = .None,
+        .Scrolled { offset } => s.offset = offset,
+        .Row { at, offset } => {
+            let lines = Lines.of(shown, s.closed)
+            if at >= lines.count(shown) { return }
+            s.offset = offset
+            s.picked = .Some(match lines.at(shown, at) {
+                .Package { at } => .Package { id: shown.packages[at].id },
+                .Link { package, at } => .Link { id: shown.packages[package].links[at].id },
+            })
+        },
+        .StartAll => out.requests.push(.StartAll),
+        .Toggle => on_picked(mut s, .Toggle, shown, mut out),
+        .Close => on_picked(mut s, .Close, shown, mut out),
+        .Open => on_picked(mut s, .Open, shown, mut out),
+        .Start => on_picked(mut s, .Start, shown, mut out),
+        .Remove => on_picked(mut s, .Remove, shown, mut out),
     }
 }
