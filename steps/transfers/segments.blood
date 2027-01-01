@@ -37,6 +37,8 @@ pub shareable service OpenConnections {
     fn closed(id: u64)
     /// The most that were open at the same time.
     fn most() -> u64
+    /// How many are open now.
+    fn open_now() -> u64
 }
 
 struct OpenNow {
@@ -58,6 +60,7 @@ pub layer OpenConnections.Memory: OpenConnections {
         })
     }
     fn most() -> u64 { std.sync.Shared.with_mutex(now, |mut n: OpenNow| { n.most }) }
+    fn open_now() -> u64 { std.sync.Shared.with_mutex(now, |mut n: OpenNow| { n.ids.len() }) }
 }
 
 /// Reports the connections of the [[Transfer]] around it. An answer that refuses, such as 429, sends no

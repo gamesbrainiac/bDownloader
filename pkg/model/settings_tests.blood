@@ -69,7 +69,6 @@ test "a saved value that is not allowed gets its first value, and the others sta
         downloads_at_once: 99,
         downloads_per_host: 99,
         connections_per_file: 0,
-        connections_per_host: 101,
         retries: 101,
         speed_limit: 1,
         proxy: .Some(Proxy { kind: .Http, host: "p", port: 0 }),
@@ -80,7 +79,7 @@ test "a saved value that is not allowed gets its first value, and the others sta
         clipboard_watching: true,
     }
     let restored = Settings.restore(move v)
-    assert restored.rejected.len() == 12
+    assert restored.rejected.len() == 11
     let kept = SettingValues { clipboard_watching: true }
     assert restored.settings.values() == kept
 }
@@ -89,4 +88,23 @@ test "a file that was saved before there was a theme loads, and is dark" {
     let saved = std.json.decode<SettingValues>("{\"downloads_at_once\":5}")?
     assert saved.theme == .Dark
     assert saved.downloads_at_once == 5
+}
+
+test "the watch folder is apart from the folders that servers name files in" {
+    for (watch, downloads, unpacked, wrong) in [
+        ("/dl", "/dl", "/u", true),
+        ("/dl/jobs", "/dl", "/u", true),
+        ("/home", "/home/dl", "/u", true),
+        ("/u/x/..", "/dl", "/u", true),
+        ("/dl-jobs", "/dl", "/u", false),
+        ("/jobs", "/dl", "/u", false),
+    ] {
+        let s = Settings.new()
+        let v = s.values()
+        v.download_folder = .Some(downloads.clone())
+        v.unpack_folder = .Some(unpacked.clone())
+        v.watch_folder = .Some(watch.clone())
+        let changed: Result<(), NotAllowed> = try s.change(move v)
+        assert changed.is_err() == wrong
+    }
 }

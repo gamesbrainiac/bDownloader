@@ -53,8 +53,6 @@ pub struct SettingValues {
     /// 0 is no limit.
     pub downloads_per_host: u64 = 0
     pub connections_per_file: u64 = 4
-    /// 0 is no limit.
-    pub connections_per_host: u64 = 0
     pub retries: u64 = 5
     /// In bytes per second. 0 is no limit.
     pub speed_limit: u64 = 0
@@ -134,7 +132,6 @@ pub fn Settings.restore(move values: SettingValues) -> RestoredSettings {
             "downloads at once" => values.downloads_at_once = first.downloads_at_once,
             "downloads per host" => values.downloads_per_host = first.downloads_per_host,
             "connections per file" => values.connections_per_file = first.connections_per_file,
-            "connections per host" => values.connections_per_host = first.connections_per_host,
             "retries" => values.retries = first.retries,
             "speed limit" => values.speed_limit = first.speed_limit,
             "proxy host" | "proxy port" | "proxy user name" => values.proxy = .None,
@@ -156,7 +153,6 @@ fn not_allowed(v: SettingValues) -> Vec<NotAllowed> {
     check_number(mut out, "downloads at once", v.downloads_at_once, 1, 20)
     check_number(mut out, "downloads per host", v.downloads_per_host, 0, 20)
     check_number(mut out, "connections per file", v.connections_per_file, 1, 16)
-    check_number(mut out, "connections per host", v.connections_per_host, 0, 100)
     check_number(mut out, "retries", v.retries, 0, 100)
     if v.speed_limit != 0 && (v.speed_limit < 1024 || v.speed_limit > 10737418240) {
         out.push(NotAllowed { setting: "speed limit", range: "0 for no limit, or from 1024 to 10737418240 bytes per second" })
@@ -176,6 +172,17 @@ fn not_allowed(v: SettingValues) -> Vec<NotAllowed> {
     check_number(mut out, "unpacked size", v.max_unpacked_bytes, 1048576, 17592186044416)
     check_number(mut out, "unpacked files", v.max_unpacked_files, 1, 1000000)
     check_folder(mut out, "watch folder", v.watch_folder)
+    // A server names the files that land in these folders, and could name one like a job file.
+    if v.watch_folder is .Some(watch) {
+        let downloads = if v.download_folder is .Some(path) { overlap(watch, path) } else { false }
+        let unpacked = if v.unpack_folder is .Some(path) { overlap(watch, path) } else { false }
+        if downloads || unpacked {
+            out.push(NotAllowed {
+                setting: "watch folder",
+                range: "a folder outside the download folder and the folder for unpacking, and not around them",
+            })
+        }
+    }
     out
 }
 
@@ -208,4 +215,30 @@ fn is_host(host: str) -> bool {
     }
     if host.starts_with("[") { return host.ends_with("]") }
     !host.contains(":")
+}
+
+/// Whether one of the folders is the other or lies inside it, as far as their paths show that. Links between
+/// folders are looked at when the watch folder is opened.
+pub fn overlap(first: str, second: str) -> bool {
+    // What is not a full path is refused for that.
+    if !is_full_path(first) || !is_full_path(second) { return false }
+    let (a, b) = (parts_of(first), parts_of(second))
+    let least = std.num.min(a.len(), b.len())
+    for i in 0..least {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn parts_of(path: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    for part in path.replace("\\", "/").split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if !parts.is_empty() { let _ = parts.pop() catch { NotFound {} => return parts } }
+            continue
+        }
+        parts.push(part.clone())
+    }
+    parts
 }

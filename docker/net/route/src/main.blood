@@ -1,5 +1,6 @@
 /// Runs `bd.engine.Transfer.Routed` over the real native and curl layers. Started by docker/net/route/run.
-/// Arguments: the CA file, and `servers` (against docker/fakehost) or `reach` (without a network).
+/// Arguments: the CA file, and `servers` (against docker/fakehost), `ends` (against ends.mjs) or `reach`
+/// (without a network).
 namespace route_check
 
 const PLAIN: str = "http://127.0.0.1:18080"
@@ -269,6 +270,27 @@ fn ranges(mut r: Report, backend: str, ending: str) needs { bd.engine.Transfer, 
     }
 }
 
+/// Answers of 100000 bytes that never say how long they are. Only an end that the server surely meant may
+/// pass for one: nobody can tell a file that was cut off in any other way from a whole one.
+fn ends(mut r: Report, backend: str) needs { bd.engine.Transfer, std.sys.Env, std.sys.Stdio } fails { bd.consent.Refused } {
+    for (name, scheme, server, meant) in [
+        ("a plain close", "http", "PLAIN_CLOSE", true),
+        ("a plain reset", "http", "PLAIN_RESET", false),
+        ("chunks with their last one", "http", "CHUNKED_WHOLE", true),
+        ("chunks without their last one", "http", "CHUNKED_CUT", false),
+        ("TLS 1.3 with close_notify", "https", "TLS13_NOTIFY", true),
+        ("TLS 1.3 without close_notify", "https", "TLS13_CUT", false),
+        ("TLS 1.3 and a reset", "https", "TLS13_RESET", false),
+        ("TLS 1.2 with close_notify", "https", "TLS12_NOTIFY", true),
+        ("TLS 1.2 without close_notify", "https", "TLS12_CUT", false),
+        ("TLS 1.2 and a reset", "https", "TLS12_RESET", false),
+    ] {
+        let got = fetch(request("$scheme://127.0.0.1:${std.sys.Env.var("END_$server") ?? "0"}/a.bin", .User)?)
+        r.check("$backend, $name: the bytes arrive", got.status == 200 && got.body.len() == 100_000, got.text())
+        r.check("$backend, $name: ${if meant { "the end" } else { "an error" }}", got.error.is_none() == meant, got.text())
+    }
+}
+
 /// Runs a check with curl alone.
 layer OnlyCurl: bd.engine.Transfer needs { bd.engine.CurlTransfer } {
     fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
@@ -285,11 +307,12 @@ pub fn main() -> u8 fails { std.sys.IoError, bd.consent.Refused } {
         let roots = std.sys.Fs.read(args[0])?
         let r = Report { failed: 0 }
         let reach = args[1] == "reach"
+        let only_ends = args[1] == "ends"
         // As the app is wired, with the test CA and with layers that count.
         provide { bd.curl.Live(.{ roots: roots.clone() }) } {
             provide { bd.engine.CurlTransfer.Over, WatchedCurl } {
                 provide { OnlyCurl } {
-                    if reach { ranges(mut r, "curl", "")? } else {
+                    if reach { ranges(mut r, "curl", "")? } else if only_ends { ends(mut r, "curl")? } else {
                         own_network(mut r, "curl")?
                         posts(mut r, "curl")?
                     }
@@ -302,6 +325,9 @@ pub fn main() -> u8 fails { std.sys.IoError, bd.consent.Refused } {
                                     if reach {
                                         ranges(mut r, "native", "")?
                                         ranges(mut r, "native", "6")?
+                                    } else if only_ends {
+                                        // TLS 1.2 goes to curl here too.
+                                        ends(mut r, "as in the app")?
                                     } else {
                                         servers(mut r)?
                                         proxies(mut r)?

@@ -107,6 +107,8 @@ trap '"$fake/down" >/dev/null 2>&1 9>&- || :; rm -rf "$work"' EXIT
 "$fake/up" >"$work/up.log" 2>&1 9>&- || { cat "$work/up.log" >&2; exit 2; }
 cp "$fake/.run/certs/ca.pem" "$work/ws/ca.pem"
 run servers inside --network host --add-host nas.test:127.0.0.1 "$image" /work/route_check /work/ca.pem servers
+cp "$fake/.run/certs/good.pem" "$work/ws/good.pem"
+run ends inside --network none "$image" node /work/route/ends.mjs /work/good.pem /work/route_check /work/ca.pem ends
 
 if [ "$status" = 0 ]; then echo "route test: passed"; else echo "route test: FAILED"; fi
 exit "$status"

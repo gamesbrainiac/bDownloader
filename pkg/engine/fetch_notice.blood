@@ -38,3 +38,13 @@ pub fn not_checked(download: bd.model.Download) -> Option<str> {
         .None
     }
 }
+
+/// What to tell the user about a finished download of which nothing confirmed the length. `.None` if the
+/// server told its length or its end, or if its checksum fitted.
+pub fn length_not_confirmed(download: bd.model.Download) -> Option<str> {
+    if download.state.phase == (bd.model.Phase.Finished { checked: false }) && download.length_unconfirmed {
+        .Some("The length of this file was not confirmed, because the server did not say it. The end of the file could be missing.")
+    } else {
+        .None
+    }
+}

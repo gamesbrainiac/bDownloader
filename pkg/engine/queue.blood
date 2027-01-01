@@ -99,10 +99,20 @@ pub fn Queue.add(mut q: Queue, move d: bd.model.Download) {
     q.list.push(move d)
 }
 
-/// Records that the archive of these downloads has been unpacked, see [[bd.model.Download.unpacked]].
+/// Takes a download out of the list, and returns it as it was. The caller ends its transfer. Call
+/// [[Queue.fill]] for the place that is free.
+pub fn Queue.remove(mut q: Queue, id: bd.model.DownloadId) -> bd.model.Download fails { NotFound } {
+    let gone = q.list.remove(q.position(id)?)?
+    let _ = q.forced.remove(id)
+    let _ = q.paused_by_queue.remove(id)
+    gone
+}
+
+/// Records that the archive of these downloads has been unpacked, see [[bd.model.Download.unpacked]]. One that
+/// was started over or removed in the meantime is passed over.
 pub fn Queue.mark_unpacked(mut q: Queue, ids: Vec<bd.model.DownloadId>) {
     for d in mut q.list {
-        if ids.contains(d.id) {
+        if ids.contains(d.id) && d.state.phase is .Finished {
             d.unpacked = true
         }
     }
@@ -119,6 +129,7 @@ pub fn Queue.record(mut q: Queue, id: bd.model.DownloadId, now: bd.model.Downloa
     q.list[i].link.size = now.link.size
     q.list[i].validator = now.validator.clone()
     q.list[i].resumable = now.resumable
+    q.list[i].length_unconfirmed = now.length_unconfirmed
 }
 
 /// Starts what may start now, and returns what it started, in that order. A held queue starts

@@ -8,6 +8,10 @@ struct Pack {
     origin: str
     /// The user moved in a link from somewhere else, so no page's link joins it any more.
     mixed: bool
+    /// The folder that was asked for and that the user has not agreed to.
+    asks: Option<str>
+    /// Under this key in [[Grabber.by_name]] further links may find it.
+    key: Option<str>
 }
 
 /// Tells sources apart: the user, and each page by its address. Requests whose page is not known may
@@ -17,6 +21,9 @@ fn origin_of(source: bd.model.Source, request: u64) -> str {
         .User => "user",
         .Page { address } if address == CNL_UNKNOWN_PAGE => "request $request",
         .Page { address } => "page $address",
+        // Apart from the user's own, so that one of them that waits holds none of those back.
+        .WatchFolder => "job",
+        .Clipboard => "clipboard",
     }
 }
 
@@ -51,6 +58,21 @@ pub fn Grabber.passwords(g: Grabber, id: bd.model.PackageId) -> Vec<str> {
     g.packs[id.n - 1].package.passwords.clone()
 }
 
+/// The folder that the package's source asked for and the user has not agreed to.
+pub fn Grabber.asks_folder(g: Grabber, id: bd.model.PackageId) -> Option<str> {
+    if id.n == 0 || id.n > g.packs.len() { return .None }
+    g.packs[id.n - 1].asks.clone()
+}
+
+/// The user agrees to the folder that was asked for: the package gets it, and may move to the download list.
+pub fn Grabber.agree_folder(mut g: Grabber, id: bd.model.PackageId) {
+    if id.n == 0 || id.n > g.packs.len() { return }
+    if g.packs[id.n - 1].asks is .Some(folder) {
+        g.packs[id.n - 1].package.folder = folder.clone()
+        g.packs[id.n - 1].asks = .None
+    }
+}
+
 /// The user moves a link to another package. It stays there.
 pub fn Grabber.move_link(mut g: Grabber, id: bd.model.DownloadId, to: bd.model.PackageId) fails { NotFound } {
     let e = g.link(id) ?? fail NotFound {}
@@ -76,7 +98,8 @@ pub fn Grabber.learn(mut g: Grabber, id: bd.model.DownloadId, name: Option<str>,
     if !renamed || e.placed { return }
     let link = g.entries[id.n - 1].link.clone()
     let old = g.packs[e.package.n - 1].package.clone()
-    let to = g.package_for(link, e.origin, .None, old.folder)
+    let asks = g.packs[e.package.n - 1].asks.clone()
+    let to = g.package_for(link, e.origin, .None, old.folder, asks)
     if to == e.package { return }
     let passwords = g.packs[e.package.n - 1].package.passwords.clone()
     g.packs[e.package.n - 1].drop_member(id)
@@ -224,7 +247,14 @@ fn auto_name(file: str) -> Auto {
 
 /// The package that the link belongs in, which is made if it is not there. Links of different
 /// sources never share one this way, so that a page's links do not start with the user's.
-fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, origin: str, given: Option<str>, folder: str) -> bd.model.PackageId {
+fn Grabber.package_for(
+    mut g: Grabber,
+    link: bd.model.Link,
+    origin: str,
+    given: Option<str>,
+    folder: str,
+    asks: Option<str>,
+) -> bd.model.PackageId {
     let wanted = if given is .Some(name) {
         Auto { name: name.clone(), shared: true }
     } else {
@@ -233,15 +263,17 @@ fn Grabber.package_for(mut g: Grabber, link: bd.model.Link, origin: str, given: 
     // A package name can become a folder, so it is made safe like a file name.
     let name = bd.engine.safe_name(wanted.name)
     // A safe name has no line break, and the length says where the folder ends.
-    let key = "$name\n${folder.len()}\n$folder$origin"
+    let waits = if asks is .Some(path) { "${path.len()}\n$path" } else { "-" }
+    let key = "$name\n${folder.len()}\n$folder$waits\n$origin"
     if wanted.shared {
         if g.by_name.get_cloned(key.clone()) is .Some(n) {
-            if link.source is .User || !g.packs[n - 1].mixed { return .{ n } }
+            if g.packs[n - 1].asks == asks && (link.source is .User || !g.packs[n - 1].mixed) { return .{ n } }
         }
     }
     let id = bd.model.PackageId { n: g.packs.len() + 1 }
     let package = bd.model.Package { id, name, folder: folder.clone(), downloads: [] }
-    g.packs.push(Pack { package, origin: origin.clone(), mixed: false })
+    let filed: Option<str> = if wanted.shared { .Some(key.clone()) } else { .None }
+    g.packs.push(Pack { package, origin: origin.clone(), mixed: false, asks: asks.clone(), key: filed })
     if wanted.shared { g.by_name.insert(key, id.n) }
     id
 }

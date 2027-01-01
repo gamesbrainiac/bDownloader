@@ -16,7 +16,7 @@ priv fn case_5() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Packages > Archive parts" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/packages.feature:5")) }
     }
 }
@@ -34,7 +34,7 @@ priv fn case_9() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Packages > Unrelated files" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/packages.feature:9")) }
     }
 }
@@ -51,7 +51,7 @@ priv fn case_13() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Packages > Name from the source" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/packages.feature:13")) }
     }
 }
@@ -68,7 +68,7 @@ priv fn case_17() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Packages > Missing part" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_17()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/packages.feature:17")) }
     }
 }
@@ -89,7 +89,7 @@ priv fn case_21() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Packages > User moves a file" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_21()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/packages.feature:21")) }
     }
 }

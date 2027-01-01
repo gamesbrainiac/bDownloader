@@ -21,6 +21,9 @@ pub struct Download {
     /// The archive that this file is a part of has been unpacked, so it is not unpacked again,
     /// also when the user deleted or kept the archive.
     pub unpacked: bool = false
+    /// Nothing said how long the file is, so a file that was cut off would look the same. A checksum that
+    /// fits settles it, see [[Phase.Finished]].
+    pub length_unconfirmed: bool = false
 }
 
 /// A waiting download with nothing written.
@@ -36,6 +39,7 @@ pub fn Download.new(id: DownloadId, move link: Link) -> Download {
         validator: .None,
         resumable: .None,
         unpacked: false,
+        length_unconfirmed: false,
     }
 }
 
@@ -60,6 +64,7 @@ pub fn Download.apply(mut d: Download, event: Event) fails { Refused } {
             d.validator = .None
             d.resumable = .None
             d.unpacked = false
+            d.length_unconfirmed = false
         },
         .Start => {
             if before.phase == (Phase.Failed { reason: .ChecksumFailed }) {

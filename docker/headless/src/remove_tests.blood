@@ -1,0 +1,157 @@
+/// Removing a download and starting one over, with a kill at every change on the disk, and on a disk that is full.
+namespace headless
+
+/// Starts the app on what is on the disk, removes or starts over `id` once its `.part` file is there, and lets the app
+/// run until it is done, or dead after this many more changes to the disk.
+fn act_until_kill(id: bd.model.DownloadId, remove: bool, changes: u64) needs { Killer, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let loaded = bd.runner.read("/state") catch {
+        std.sys.IoError { .. } => return,
+        bd.store.Newer { .. } => return,
+    }
+    let slow = bd.model.Settings.restore(.{ speed_limit: 1_000_000 }).settings.clone()
+    provide { bd.runner.Runner.Live("/state", slow, bd.consent.Gate.new(), loaded.list) } {
+        scope {
+            let work = fork { bd.runner.run() }
+            let acted = false
+            for _ in 0..2_000 {
+                std.tasks.sleep(std.time.millis(2)) catch { std.tasks.Cancelled {} => break }
+                let now = bd.runner.Runner.snapshot()
+                if !acted && now.rows.view_of().any({ row => row.download.id == id && row.bytes > 0 }) {
+                    acted = true
+                    Killer.arm(changes)
+                    if remove { bd.runner.Runner.remove([id]) } else { bd.runner.reset([id]) }
+                }
+                if Killer.is_dead() || (acted && is_over(bd.runner.Runner.snapshot())) { break }
+            }
+            bd.runner.Runner.close()
+            work.join_ok()
+        }
+    }
+}
+
+test "after a kill at any step of a removal, the download is there with its data or gone without a trace" {
+    let (at, came_back, was_gone): (u64, u64, u64) = (0, 0, 0)
+    loop {
+        let finished = false
+        provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Killer.Live } {
+            let list = listed(2)
+            bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: Vec.filled(400_000, 7), validator: .Some(.ETag("\"v1\"")) })
+            bd.store.save("/state", list)?
+            // The file of another program, and one that was finished before.
+            std.sys.Fs.make_dir_all("/dl")?
+            std.sys.write_text("/dl/other.part", "other")?
+            provide { DiskUntilKill } {
+                Killer.arm(std.u64.MAX)
+                act_until_kill(.{ n: 1 }, true, at)
+                finished = !Killer.is_dead()
+                Killer.arm(std.u64.MAX)
+            }
+            // What the next start finds. It settles what was left to do.
+            let saved = bd.store.load("/state")?.list
+            let removal_saved = !saved.downloads.view_of().any({ d => d.id.n == 1 })
+            // Before its file is made, nothing of it can be lost.
+            let named = saved.downloads.view_of().any({ d => d.id.n == 1 && d.file_name.is_some() })
+            if named { assert std.sys.Fs.exists("/dl/1.bin.part")? }
+            let next = bd.runner.read("/state")?.list
+            assert next.leaving.is_empty()
+            if removal_saved {
+                was_gone += 1
+                assert !std.sys.Fs.exists("/dl/1.bin.part")? && next.downloads.len() == 1
+            } else {
+                came_back += 1
+            }
+            assert !std.sys.Fs.exists("/dl/1.bin")?
+            assert std.sys.Fs.read_text("/dl/other.part")? == "other"
+            run_until_kill()
+            let done = files()?
+            assert done == (if removal_saved { "2.bin, other.part" } else { "1.bin, 2.bin, other.part" })
+            if removal_saved { assert bd.store.load("/state")?.list.downloads.len() == 1 }
+        }
+        if finished { break }
+        at += 1
+    }
+    // Kills before the removal was saved, and after.
+    assert came_back > 1 && was_gone > 2
+}
+
+/// Bytes of which no two parts are alike, so that one in the wrong place shows.
+fn counted(size: u64) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(size)
+    for n in 0..size / 8 { bytes.push_u64_le(n) }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+test "after a kill at any step of starting over, the file becomes whole and nothing else is left" {
+    let (at, kept, emptied): (u64, u64, u64) = (0, 0, 0)
+    loop {
+        let finished = false
+        provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Killer.Live } {
+            let bytes = counted(400_000)
+            bd.engine.Transfer.FakeControl.serve(url(1), .{ bytes: bytes.clone(), validator: .Some(.ETag("\"v1\"")) })
+            let list = listed(0)
+            list.downloads.push(bd.model.Download.new(.{ n: 1 }, .{ url: url(1), source: .User }))
+            list.packages[0].downloads = [.{ n: 1 }]
+            bd.store.save("/state", list)?
+            std.sys.Fs.make_dir_all("/dl")?
+            std.sys.write_text("/dl/other.part", "other")?
+            provide { DiskUntilKill } {
+                Killer.arm(std.u64.MAX)
+                act_until_kill(.{ n: 1 }, false, at)
+                finished = !Killer.is_dead()
+                Killer.arm(std.u64.MAX)
+            }
+            let next = bd.runner.read("/state")?.list
+            assert next.leaving.is_empty()
+            // A file that no download knows would stay forever.
+            let named = next.downloads[0].file_name.is_some()
+            if !named { assert !std.sys.Fs.exists("/dl/1.bin.part")? }
+            if named { kept += 1 } else { emptied += 1 }
+            run_until_kill()
+            assert files()? == "1.bin, other.part"
+            assert std.sys.Fs.read("/dl/1.bin")? == bytes
+        }
+        if finished { break }
+        at += 1
+    }
+    assert kept > 1 && emptied > 2
+}
+
+/// A disk that has no room for the list, until the `.part` file is gone.
+layer FullUntilDeleted: std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if std.sys.Fs.exists("/dl/1.bin.part")? { fail std.sys.io_of(std.os.ENOSPC, "") }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    ..
+}
+
+fn pause(ms: u64) needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(ms.to_i64())) catch { std.tasks.Cancelled {} => return }
+}
+
+test "removing a download makes room on a full disk" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let list = listed(2)
+        list.downloads[0].file_name = .Some("1.bin")
+        list.downloads[0].state.phase = .Paused { reason: .DiskFull }
+        list.downloads[1].state.phase = .Paused { reason: .User }
+        std.sys.Fs.make_dir_all("/dl")?
+        std.sys.write_text("/dl/1.bin.part", "data")?
+        let (before, after): (Option<bd.runner.Problem>, Option<bd.runner.Problem>) = (.None, .None)
+        provide { FullUntilDeleted, bd.runner.Runner.Live("/state", bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+            scope {
+                let work = fork { bd.runner.run() }
+                pause(300)
+                before = bd.runner.Runner.snapshot().problem
+                bd.runner.Runner.remove([.{ n: 1 }])
+                pause(2_500)
+                after = bd.runner.Runner.snapshot().problem
+                bd.runner.Runner.close()
+                work.join_ok()
+            }
+        }
+        assert before == .Some(.DiskFull) && after.is_none()
+        assert files()? == ""
+        assert [d.id.n for d in bd.store.load("/state")?.list.downloads] == [2]
+    }
+}

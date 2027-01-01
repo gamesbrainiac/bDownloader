@@ -15,7 +15,7 @@ pub struct Report {
     /// The first file of the archive.
     pub archive: str
     pub happened: Happened
-    /// The files of an archive that was unpacked now, for the caller to mark and save, see
+    /// The files of an archive that was unpacked now, which are marked and saved already, see
     /// [[bd.model.Download.unpacked]].
     pub unpacked: Vec<bd.model.DownloadId> = []
 }
@@ -45,6 +45,26 @@ pub fn Unpacker.try_again(mut u: Unpacker, archive: str, limits: Option<Limits> 
     let _ = u.tried.remove(archive)
     if limits is .Some(chosen) {
         u.lifted.insert(archive.clone(), chosen)
+    }
+}
+
+/// Forgets the archive that a download is a part of, and the limits that the user chose for it, so that a file
+/// which was downloaded again is unpacked again. The app calls it for each download that has just finished,
+/// right before [[Unpacker.finished]]: whatever was tried under that name was another file.
+pub fn Unpacker.forget(mut u: Unpacker, package: bd.model.Package, d: bd.model.Download, download_folder: str) {
+    let .Some(name) = file_of(d) else { return }
+    let .Some(part) = part_name(name) else { return }
+    let folder = folder_of(package, download_folder)
+    let paths = u.tried.items_view().to_vec()
+    u.lifted.for_each() { path, _ => paths.push(path.clone()) }
+    for path in paths {
+        // An archive is remembered by its first part, which this may not be.
+        let file = std.path.file_name(path) catch { std.NotFound { .. } => continue }
+        let .Some(first) = part_name(file) else { continue }
+        if first.archive == part.archive && first.naming == part.naming && std.path.join(folder, file) == path {
+            let _ = u.tried.remove(path)
+            let _ = u.lifted.remove(path)
+        }
     }
 }
 
@@ -200,6 +220,10 @@ fn free_staging(parent: str, id: u64) -> str needs { std.sys.Fs } fails { std.sy
 /// The passwords of the package are tried first, then the user's list. `download_folder` is the
 /// folder that a package without one of its own downloads to. A result of `NeedsPassword` is the
 /// question to the user.
+///
+/// `record` is `bd.runner.record_unpacking`: it saves that the files move, and then that the archive is
+/// unpacked. So a kill at any moment neither unpacks it twice nor leaves only some of its files: [[recover]]
+/// goes on at the next start.
 pub fn Unpacker.finished(
     mut u: Unpacker,
     package: bd.model.Package,
@@ -208,6 +232,7 @@ pub fn Unpacker.finished(
     settings: bd.model.SettingValues,
     download_folder: str,
     keep_going: |u64| -> bool,
+    record: |bd.model.UnpackStep| -> bool,
 ) -> Vec<Report> needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
     let reports: Vec<Report> = []
     if !settings.unpack {
@@ -247,21 +272,17 @@ pub fn Unpacker.finished(
             limits,
             passwords: joined(package_passwords, settings.archive_passwords),
         }
-        let outcome = unpack(job, keep_going)?
+        let plan = bd.model.Unpacking {
+            parts: [piece.id for piece in set.pieces],
+            staging: job.staging.clone(),
+            into: job.into.clone(),
+            delete: if settings.delete_archives { [std.path.join(folder, piece.name) for piece in set.pieces] } else { [] },
+        }
+        let outcome = unpack_recorded(job, plan, keep_going, record)?
         if !(outcome is .Cancelled) {
             let _ = u.tried.insert(archive.clone())
         }
-        if outcome is .Unpacked { .. } && settings.delete_archives {
-            for piece in set.pieces {
-                std.sys.Fs.remove(std.path.join(folder, piece.name))?
-            }
-        }
-        let unpacked: Vec<bd.model.DownloadId> = []
-        if outcome is .Unpacked { .. } {
-            for piece in set.pieces {
-                unpacked.push(piece.id)
-            }
-        }
+        let unpacked = if outcome is .Unpacked { .. } { plan.parts.clone() } else { [] }
         reports.push(Report { package: package.id, archive, happened: .Tried(outcome), unpacked })
     }
     reports

@@ -111,9 +111,11 @@ test "what a transfer learned is recorded, and what the user did stays" {
     learned.file_name = .Some("x")
     learned.link.size = .Some(9)
     learned.resumable = .Some(true)
+    learned.length_unconfirmed = true
     let _ = q.control([id], .Pause)
     q.record(id, learned)?
     let d = q.get(id)?
     assert d.state.phase == .Paused { reason: .User }
     assert d.progress.total() == 5 && d.file_name == .Some("x") && d.link.size == .Some(9) && d.resumable == .Some(true)
+    assert d.length_unconfirmed
 }

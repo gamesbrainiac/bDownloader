@@ -36,6 +36,7 @@ context: |
   - pkg/erase        bd.erase        []              "delete all app data": the app's folders and credentials, and nothing of the user's
   - pkg/runner       bd.runner       []              runs the queue and keeps the saved list; the app draws its snapshot
   - pkg/grabber      bd.grabber      []              link finding, grouping, .crawljob, Click'n'Load
+  - pkg/intake       bd.intake       []              pasted links, the watch folder and Click'n'Load into the runner
   - pkg/importer     bd.importer     []              reads JDownloader's files
   - pkg/plugin       bd.plugin       []              plugin interface and registry
   - pkg/worker       bd.worker       []              runs a plugin's steps in another process

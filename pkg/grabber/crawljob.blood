@@ -14,7 +14,7 @@ priv const MAX_JOB_PASSWORDS: u64 = 100
 priv const MAX_JOB_PASSWORD_BYTES: u64 = 256
 
 /// Where a job wants its files.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub enum JobFolder {
     /// The job names none, so the user's settings say where.
     Default
@@ -28,7 +28,7 @@ pub enum JobFolder {
 
 /// One job: links for the grabber, with what the file says about them. Its text has the number of the
 /// passwords, never the passwords.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Job {
     pub links: Vec<str>
     /// The name of the package that the links go into.
@@ -76,8 +76,8 @@ pub fn Job.agree_to_folder(mut job: Job) {
     }
 }
 
-/// What the grabber gets from the job. A folder that the user has not agreed to is not handed
-/// over: the grabber then has the usual one.
+/// What the grabber gets from the job. A folder that the user has not agreed to is not handed over: the
+/// grabber then has the usual one, and holds the links until the user agrees.
 pub fn Job.batch(job: Job) -> Batch {
     let folder: Option<str> = match job.folder {
         .Inside(path) | .Agreed(path) => .Some(path.clone()),
@@ -85,11 +85,13 @@ pub fn Job.batch(job: Job) -> Batch {
     }
     Batch {
         text: std.text.join(job.links, "\n"),
-        source: .User,
+        source: .WatchFolder,
         package_name: job.package_name.clone(),
         passwords: job.passwords.clone(),
         folder,
         file_name: job.file_name.clone(),
+        wish: if job.auto_start { .Start } else if job.auto_confirm { .Confirm } else { .Wait },
+        asks_folder: if job.folder is .Asks(path) { .Some(path.clone()) } else { .None },
     }
 }
 
@@ -100,10 +102,12 @@ pub fn Job.start_checked(job: Job, mut queue: bd.engine.Queue, first_id: u64) ->
     let added: Vec<bd.model.DownloadId> = []
     if !job.auto_start || job.waits_for_folder() { return added }
     for link in job.links {
+        // An address of the user's own network waits for the user, see [[leads_home]].
+        if leads_home(link) { continue }
         let id = bd.model.DownloadId { n: first_id + added.len() }
         queue.add(bd.model.Download.new(
             id,
-            bd.model.Link { url: link.clone(), name: job.file_name.clone(), source: .User },
+            bd.model.Link { url: link.clone(), name: job.file_name.clone(), source: .WatchFolder },
         ))
         added.push(id)
     }

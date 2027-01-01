@@ -5,6 +5,11 @@
 ///                                     `user|page URL`
 ///   headless run STATE CA SPEED       downloads until nothing is left to do, and then prints the list. SPEED is
 ///                                     the limit in bytes per second
+///   headless links STATE CA WATCH DOWNLOADS PASTED SECONDS [keep]
+///                                     takes links for SECONDS: the text of the file PASTED, the job files in the
+///                                     folder WATCH and what pages send to Click'n'Load. Then the user starts what
+///                                     still waits (unless `keep`), and it downloads until nothing is left to do
+///   headless retry STATE CA           starts the failed downloads of the saved list again, and prints them
 ///   headless stop STATE CA            checks pausing and the processor time against docker/fakehost
 ///
 /// Exit: 0 all went well, 1 a check failed, 3 another one runs on this state folder.
@@ -67,6 +72,10 @@ fn download_all() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.
         bd.runner.Runner.close()
         work.join_ok()
     }
+    print_list()?
+}
+
+fn print_list() needs { bd.runner.Runner, std.sys.Stdio } fails { std.sys.IoError } {
     let now = bd.runner.Runner.snapshot()
     for row in now.rows {
         let name = row.download.file_name ?? "-"
@@ -89,6 +98,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
         let settings = bd.model.Settings.new()
         let values = settings.values()
         if args[0] == "run" { values.speed_limit = std.num.parse_u64(args[3]) ?? 0 }
+        if args[0] == "links" {
+            values.start_automatically = true
+            values.click_n_load = .Allowed
+        }
         settings.change(values) catch { bd.model.NotAllowed { .. } => return 2 }
         let loaded = bd.runner.read(state)?
         for notice in loaded.notices { std.sys.Stdio.write_out("notice: ${notice.words()}\n")? }
@@ -101,7 +114,15 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
                         provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(.{}) } {
                             provide { bd.engine.Transfer.Routed } {
                                 provide { bd.runner.Runner.Live(state, settings, bd.consent.Gate.new(), loaded.list) } {
-                                    if args[0] == "run" { download_all()? } else { failed = stopping()? }
+                                    match args[0] {
+                                        "run" => download_all()?,
+                                        "links" => {
+                                            let keep = args.len() > 7 && args[7] == "keep"
+                                            take_links(args[3], args[4], args[5], std.num.parse_u64(args[6]) ?? 0, keep)?
+                                        }
+                                        "retry" => retry()?,
+                                        _ => failed = stopping()?,
+                                    }
                                 }
                             }
                         }

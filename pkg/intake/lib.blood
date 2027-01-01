@@ -1,0 +1,16 @@
+/// The ways links come in (pasted text, the watch folder, Click'n'Load), through the link grabber into the
+/// download list of [[bd.runner.Runner]]. The app and the headless test program wire this the same way:
+///
+///     let intake = bd.intake.Intake.open(state_folder, download_folder, .Some(watch_folder))?
+///     // pasted text and pages' events as they come
+///     intake.paste(text)
+///     intake.page(event)
+///     // and now and then
+///     intake.check(gate)
+///     intake.move_ready(settings)?
+///     // before the app ends
+///     intake.save()?
+///
+/// The whole link grabber is saved in `intake.json` and is there again after a start: by [[Intake.look]] when
+/// something has changed, before a job file moves to `added`, and before links move to the list.
+namespace bd.intake

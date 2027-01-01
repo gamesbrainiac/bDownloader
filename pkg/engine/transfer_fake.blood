@@ -7,6 +7,8 @@ pub struct Transfer.File {
     pub ranges: bool = true
     /// Whether the server says how long the file is. Without it, it does not answer ranges either.
     pub sized: bool = true
+    /// Whether a file without a length is sent in chunks, which have an end of their own.
+    pub chunked: bool = false
     pub validator: Option<bd.model.Validator> = .None
 }
 
@@ -191,6 +193,9 @@ fn FakeState.answer(s: FakeState, url: str, range: Option<Transfer.Range>) -> (T
         .None => {},
     }
     if !file.sized {
+        if file.chunked {
+            headers.push(bd.consent.Header { name: "Transfer-Encoding", value: "chunked" })
+        }
         return (Transfer.Head { status: 200, headers }, file.bytes.clone())
     }
     let wanted: Option<Transfer.Range> = if file.ranges { range } else { .None }

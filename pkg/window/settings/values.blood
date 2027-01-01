@@ -14,7 +14,6 @@ pub enum Setting {
     AtOnce
     PerHost
     PerFile
-    ConnectionsPerHost
     Retries
     Speed
     Proxy
@@ -39,7 +38,6 @@ pub fn Setting.name(s: Setting) -> str {
         .AtOnce => "downloads at once",
         .PerHost => "downloads per host",
         .PerFile => "connections per file",
-        .ConnectionsPerHost => "connections per host",
         .Retries => "retries",
         .Speed => "speed limit",
         .Proxy => "proxy",
@@ -66,7 +64,6 @@ pub fn Setting.reset(s: Setting, mut v: bd.model.SettingValues) {
         .AtOnce => v.downloads_at_once = first.downloads_at_once,
         .PerHost => v.downloads_per_host = first.downloads_per_host,
         .PerFile => v.connections_per_file = first.connections_per_file,
-        .ConnectionsPerHost => v.connections_per_host = first.connections_per_host,
         .Retries => v.retries = first.retries,
         .Speed => v.speed_limit = first.speed_limit,
         .Proxy => v.proxy = .None,
@@ -99,7 +96,6 @@ pub enum Field {
     AtOnce
     PerHost
     PerFile
-    ConnectionsPerHost
     Retries
     Speed
     UnpackedSize
@@ -111,8 +107,8 @@ pub enum Field {
     NewPassword
 }
 
-const FIELDS: [Field; 16] = [
-    .DownloadFolder, .UnpackFolder, .WatchFolder, .AtOnce, .PerHost, .PerFile, .ConnectionsPerHost, .Retries, .Speed,
+const FIELDS: [Field; 15] = [
+    .DownloadFolder, .UnpackFolder, .WatchFolder, .AtOnce, .PerHost, .PerFile, .Retries, .Speed,
     .UnpackedSize, .UnpackedFiles, .ProxyHost, .ProxyPort, .ProxyUser, .ProxyPassword, .NewPassword,
 ]
 
@@ -133,7 +129,6 @@ fn Field.text_of(f: Field, v: bd.model.SettingValues) -> str {
         .AtOnce => "${v.downloads_at_once}",
         .PerHost => "${v.downloads_per_host}",
         .PerFile => "${v.connections_per_file}",
-        .ConnectionsPerHost => "${v.connections_per_host}",
         .Retries => "${v.retries}",
         .Speed => "${v.speed_limit / KIB}",
         .UnpackedSize => gib(v.max_unpacked_bytes),
@@ -154,7 +149,6 @@ fn Field.put(f: Field, mut v: bd.model.SettingValues, text: str) {
         .AtOnce => v.downloads_at_once = number(text),
         .PerHost => v.downloads_per_host = number_or_none(text),
         .PerFile => v.connections_per_file = number(text),
-        .ConnectionsPerHost => v.connections_per_host = number_or_none(text),
         .Retries => v.retries = number(text),
         .Speed => {
             let kib = number_or_none(text)

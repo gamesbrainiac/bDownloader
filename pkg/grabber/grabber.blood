@@ -24,6 +24,22 @@ pub struct Batch {
     pub folder: Option<str> = .None
     /// The name for the file, used only if the text has one link.
     pub file_name: Option<str> = .None
+    /// What the source wants done without the user, once the links are checked.
+    pub wish: Wish = .Wait
+    /// A folder that was asked for and that the user has not agreed to. Until [[Grabber.agree_folder]],
+    /// nothing moves these links to the download list.
+    pub asks_folder: Option<str> = .None
+}
+
+/// What a job file can ask to be done without the user.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Wish {
+    /// The user decides, or the setting to start automatically.
+    Wait
+    /// Move to the download list, and do not start.
+    Confirm
+    /// Move to the download list and start.
+    Start
 }
 
 /// A link that waits in the grabber.
@@ -33,6 +49,7 @@ pub struct Entry {
     pub package: bd.model.PackageId
     /// The download list has a finished download of this address. The user decides what to do.
     pub already_downloaded: bool
+    pub wish: Wish
     /// The user or the source chose the package, so no later check moves the link.
     priv placed: bool
     /// Links go into one package by themselves only if this is the same, see [[origin_of]].
@@ -49,6 +66,10 @@ pub struct Added {
     pub added: Vec<bd.model.DownloadId>
     /// Whether a limit was reached, so that some links are left out.
     pub left_out: bool
+    /// Whether a link had a user name or password, which was taken out.
+    pub had_login: bool = false
+    /// Links that waited from elsewhere and are the user's own now, to be checked again.
+    pub own: Vec<bd.model.DownloadId> = []
 }
 
 /// The words that the user sees.
@@ -56,6 +77,7 @@ pub fn Added.words(a: Added) -> str {
     if a.found == 0 { return "no links found" }
     let words = "${a.found} links found, ${a.added.len()} added"
     if a.left_out { words.push(", some left out") }
+    if a.had_login { words.push(". A user name and password in a link are not supported, so they were taken out") }
     words
 }
 
@@ -69,38 +91,47 @@ pub struct Grabber {
     /// Packages that further links may join, by folder and name.
     priv by_name: std.BTreeMap<str, u64>
     priv count: u64
+    /// Grows with every batch, and is saved, so that two requests of unknown pages are never taken for one.
+    priv serial: u64
 }
 
 pub fn Grabber.new() -> Grabber {
-    Grabber { entries: [], packs: [], by_url: std.BTreeMap.new(), by_name: std.BTreeMap.new(), count: 0 }
+    Grabber { entries: [], packs: [], by_url: std.BTreeMap.new(), by_name: std.BTreeMap.new(), count: 0, serial: 0 }
 }
 
-/// Adds the links of a batch. A link that the grabber has is not added again. `downloads` is the
+/// Adds the links of a batch. A link that the grabber has is not added again; but one that the user adds
+/// themself, with the source `.User`, is the user's own from then on, whoever sent it first. `downloads` is the
 /// download list, to mark what is already downloaded.
 pub fn Grabber.add(mut g: Grabber, move batch: Batch, downloads: [bd.model.Download]) -> Added {
     let found = find_links(batch.text)
-    let added = Added { found: found.links.len(), added: [], left_out: found.left_out }
+    let added = Added { found: found.links.len(), added: [], left_out: found.left_out, had_login: found.had_login }
     if found.links.is_empty() { return added }
     let finished = finished_addresses(downloads)
     let given = batch.package_name.clone()
     let passwords = usable_passwords(batch.passwords)
     let file_name: Option<str> = if found.links.len() == 1 { batch.file_name.clone() } else { .None }
     let folder = batch.folder ?? ""
-    // Every batch that adds a link makes this number larger.
-    let origin = origin_of(batch.source, g.entries.len())
+    g.serial += 1
+    let origin = origin_of(batch.source, g.serial)
     for url in found.links {
-        if g.by_url.contains(url.clone()) { continue }
+        if g.by_url.get_cloned(url.clone()) is .Some(n) {
+            if batch.source is .User && !(g.entries[n - 1].link.source is .User) {
+                g.entries[n - 1].link.source = .User
+                added.own.push(.{ n })
+            }
+            continue
+        }
         if g.count == MAX_GRABBER_LINKS {
             added.left_out = true
             break
         }
         let id = bd.model.DownloadId { n: g.entries.len() + 1 }
         let link = bd.model.Link { url: url.clone(), name: file_name.clone(), source: batch.source.clone() }
-        let package = g.package_for(link, origin, given, folder)
+        let package = g.package_for(link, origin, given, folder, batch.asks_folder)
         g.packs[package.n - 1].take(id, passwords)
         let done = finished.contains(url.clone())
         g.by_url.insert(url.clone(), id.n)
-        g.entries.push(Entry { id, link, package, already_downloaded: done, placed: given.is_some(), origin: origin.clone(), removed: false })
+        g.entries.push(Entry { id, link, package, already_downloaded: done, placed: given.is_some(), origin: origin.clone(), removed: false, wish: batch.wish })
         g.count += 1
         added.added.push(id)
     }
@@ -157,4 +188,23 @@ pub fn Grabber.remove(mut g: Grabber, id: bd.model.DownloadId) fails { NotFound 
     let _ = g.by_url.remove(e.link.url.clone())
     g.entries[id.n - 1].removed = true
     g.count -= 1
+}
+
+/// Takes a whole package out of the grabber, as [[Grabber.remove]] does one link.
+pub fn Grabber.remove_package(mut g: Grabber, id: bd.model.PackageId) fails { NotFound } {
+    if id.n == 0 || id.n > g.packs.len() { fail NotFound {} }
+    if g.packs[id.n - 1].package.downloads.is_empty() { fail NotFound {} }
+    g.take_out(id)
+}
+
+/// Takes all links of the package out at once.
+fn Grabber.take_out(mut g: Grabber, id: bd.model.PackageId) {
+    let members = g.packs[id.n - 1].package.downloads.clone()
+    for member in members {
+        let url = g.entries[member.n - 1].link.url.clone()
+        let _ = g.by_url.remove(url)
+        g.entries[member.n - 1].removed = true
+        g.count -= 1
+    }
+    g.packs[id.n - 1].package.downloads = []
 }

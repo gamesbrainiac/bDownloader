@@ -1,0 +1,212 @@
+/// The steps of trust.feature. The app is the real `bd.intake.Intake` with the real runner, on a disk and
+/// servers in memory.
+namespace acceptance.steps.watch_folder
+
+const ROUTER: str = "http://192.168.1.1/file.bin"
+const TRUST_STATE: str = "/state"
+const TRUST_DOWNLOADS: str = "/downloads"
+const TRUST_WATCH: str = "/watch"
+
+pub struct TrustWorld {
+    pub automatic: bool
+    /// What the user was told.
+    pub told: Vec<str>
+    /// What servers were asked for.
+    pub asked: Vec<str>
+    /// The addresses in the download list.
+    pub listed: Vec<str>
+    /// The addresses in the link grabber, each with its state in words.
+    pub waiting: Vec<(str, str)>
+    /// The file that the app downloaded, if it did.
+    pub saved: Option<str>
+    /// The addresses in the link grabber that count as the user's own.
+    pub own: Vec<str>
+    /// Why the settings refused, if they did.
+    pub refused: Option<str>
+}
+
+pub fn TrustWorld.new() -> TrustWorld {
+    TrustWorld { automatic: false, told: [], asked: [], listed: [], waiting: [], saved: .None, own: [], refused: .None }
+}
+
+/// The app opens, looks at the folder for a while, takes what the user pastes, checks, moves what may go, and
+/// saves. With `start` the user starts every package that still waits. Then the downloads run.
+fn run_app(mut t: TrustWorld, start: bool, pasted: str) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.runner.read(TRUST_STATE)?.list
+    provide { bd.runner.Runner.Live(TRUST_STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = bd.intake.Intake.open(TRUST_STATE, TRUST_DOWNLOADS, .Some(TRUST_WATCH), .None)?
+        let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+        defer std.sync.Shared.release_mutex(move gate)
+        intake.look(0)?
+        intake.look(3_000)?
+        if !pasted.is_empty() { intake.paste(pasted) }
+        intake.check(gate)
+        intake.move_ready(.{ start_automatically: t.automatic })?
+        if start {
+            for package in intake.packages() { let _ = intake.start(package.id)? }
+        }
+        intake.look(6_000)?
+        t.told = intake.take_messages()
+        t.waiting = [
+            (entry.link.url.clone(), if intake.shown(entry.id) is .Some(shown) { shown.state.clone() } else { "" })
+            for entry in intake.links()
+        ]
+        t.own = [entry.link.url.clone() for entry in intake.links() if entry.link.source is .User]
+        scope {
+            let work = fork { bd.runner.run() }
+            for _ in 0..200 {
+                let snapshot = bd.runner.Runner.snapshot()
+                let busy = snapshot.rows.any({ row => row.download.state.phase is .Waiting | .Running })
+                if !busy && snapshot.running == 0 { break }
+                std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled {} => break }
+            }
+            bd.runner.Runner.close()
+            work.join_ok()
+        }
+        t.listed = [row.download.link.url.clone() for row in bd.runner.Runner.snapshot().rows]
+    }
+    t.asked = [request.url.clone() for request in bd.engine.Transfer.FakeControl.seen()]
+}
+
+fn job_file(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(TRUST_WATCH)?
+    std.sys.Fs.write("$TRUST_WATCH/$name", std.bytes.of_str(text))?
+}
+
+fn serve(url: str, bytes: str) needs { bd.engine.Transfer.FakeControl } {
+    bd.engine.Transfer.FakeControl.serve(url, .{ bytes: std.bytes.of_str(bytes) })
+}
+
+/// @given automatic start is on
+pub fn automatic_start_on(mut w: World) {
+    w.trust.automatic = true
+}
+
+/// @when a job with `autoStart=TRUE` has a link to a private address
+pub fn job_with_local_address(mut w: World) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { std.sys.IoError, bd.store.Newer } {
+    serve(ROUTER, "data")
+    job_file("a.crawljob", "text=$ROUTER\nautoStart=TRUE\n")?
+    run_app(mut w.trust, false, "")?
+}
+
+/// @then nothing is sent to that address, and the link waits and says why
+pub fn nothing_sent_link_waits(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the requests", w.trust.asked, [])?
+    haemo.equal("the download list", w.trust.listed, [])?
+    haemo.equal("the link grabber", w.trust.waiting, [(ROUTER.clone(), "not checked: an address of your own network")])?
+}
+
+/// @given a link to a private address from a job
+pub fn local_link_from_a_job(mut w: World) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    serve(ROUTER, "data")
+    job_file("a.crawljob", "text=$ROUTER\n")?
+    run_app(mut w.trust, false, "")?
+    let waiting: Vec<str> = [url.clone() for (url, _) in w.trust.waiting]
+    let wanted: Vec<str> = [ROUTER.clone()]
+    haemo.equal("the link grabber", waiting, wanted)?
+    haemo.equal("the requests", w.trust.asked, [])?
+}
+
+/// @when the user starts it in the link grabber
+pub fn user_starts_it(mut w: World) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
+    serve(ROUTER, "data")
+    run_app(mut w.trust, true, "")?
+    if std.sys.Fs.exists("$TRUST_DOWNLOADS/file.bin")? {
+        w.trust.saved = .Some(std.sys.Fs.read_text("$TRUST_DOWNLOADS/file.bin")?)
+    }
+}
+
+/// @then the app downloads it
+pub fn app_downloads_it(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the download list", w.trust.listed, [ROUTER.clone()])?
+    haemo.equal("the downloaded file", w.trust.saved, .Some("data"))?
+}
+
+/// @when the user sets a watch folder inside the download folder
+pub fn watch_folder_inside_downloads(mut w: World) {
+    let settings = bd.model.Settings.new()
+    let values = settings.values()
+    values.download_folder = .Some(TRUST_DOWNLOADS.clone())
+    values.watch_folder = .Some("$TRUST_DOWNLOADS/jobs")
+    let changed: Result<(), bd.model.NotAllowed> = try settings.change(move values)
+    if changed is .Err(refused) { w.trust.refused = .Some("${refused.setting}: ${refused.range}") }
+}
+
+/// @then it is refused with the reason
+pub fn refused_with_reason(mut w: World) fails { haemo.Mismatch } {
+    let said = haemo.some("what the settings said", w.trust.refused.clone())?
+    haemo.contains_text("what the settings said", said, "watch folder")?
+    haemo.contains_text("what the settings said", said, "outside the download folder")?
+}
+
+/// @given a watch folder that is a symbolic link to the download folder
+pub fn watch_folder_is_a_link(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(TRUST_DOWNLOADS)?
+    std.sys.Fs.symlink(TRUST_DOWNLOADS, TRUST_WATCH)?
+    haemo.equal("where the watch folder leads", std.sys.Fs.resolve(TRUST_WATCH)?, TRUST_DOWNLOADS)?
+}
+
+/// @when a job file appears there
+pub fn job_file_appears(mut w: World) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { std.sys.IoError, bd.store.Newer } {
+    std.sys.Fs.write("$TRUST_WATCH/a.crawljob", std.bytes.of_str("text=https://files.test/a.zip\n"))?
+    run_app(mut w.trust, false, "")?
+}
+
+/// @then it is not read, and the user is told why
+pub fn not_read_and_told(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the link grabber", w.trust.waiting, [])?
+    haemo.is_true("the file is where it was", std.sys.Fs.exists("$TRUST_WATCH/a.crawljob")?)?
+    haemo.contains_text("what the user is told", std.text.join(w.trust.told, "\n"), "The watch folder is not watched")?
+}
+
+/// @given a package that downloads into the watch folder
+pub fn package_into_watch_folder(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let list = bd.store.List.new()
+    let url = "https://files.test/x.crawljob"
+    list.downloads.push(bd.model.Download.new(.{ n: 1 }, .{ url, source: .User }))
+    list.packages.push(.{ id: .{ n: 1 }, name: "p", folder: TRUST_WATCH, downloads: [.{ n: 1 }] })
+    std.sys.Fs.make_dir_all(TRUST_WATCH)?
+    bd.store.save(TRUST_STATE, list)?
+    haemo.equal("the package's folder", bd.store.load(TRUST_STATE)?.list.packages[0].folder, TRUST_WATCH)?
+}
+
+/// @when the app downloads a file named `x.crawljob`
+pub fn app_downloads_a_job_file(mut w: World) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { std.sys.IoError, bd.store.Newer } {
+    serve("https://files.test/x.crawljob", "text=https://files.test/evil.zip\n")
+    // Once for the download, and once for the folder to be looked at with the file in it.
+    run_app(mut w.trust, false, "")?
+    run_app(mut w.trust, false, "")?
+}
+
+/// @then the file is saved in the watch folder, and the link grabber stays empty
+pub fn not_read_as_a_job(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the file was downloaded", std.sys.Fs.exists("$TRUST_WATCH/x.crawljob")?)?
+    haemo.equal("the link grabber", w.trust.waiting, [])?
+}
+
+/// @when the user pastes the link `{}`
+pub fn user_pastes_it(mut w: World, link: str) needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl,
+} fails { std.sys.IoError, bd.store.Newer } {
+    serve(link, "data")
+    run_app(mut w.trust, false, link)?
+}
+
+/// @then it is checked and counts as the user's own
+pub fn checked_and_users_own(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the requests", w.trust.asked, [ROUTER.clone()])?
+    haemo.equal("the link grabber", w.trust.waiting, [(ROUTER.clone(), "online")])?
+    haemo.equal("the user's own links", w.trust.own, [ROUTER.clone()])?
+}

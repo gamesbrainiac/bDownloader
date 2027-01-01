@@ -123,3 +123,15 @@ test "a taken name gets the next free number" {
     assert place("/d", "b.zip", .Skip, { p => there.contains(p) }) == .Save { name: "b (2).zip" }
     assert place("/d", "c.zip", .Number, { p => there.contains(p) }) == .Save { name: "c.zip" }
 }
+
+test "a name is not free while another download gives its .part file that name" {
+    for before in 0u64..4 {
+        // The other one finishes after this many looks at the disk.
+        let looks: u64 = 0
+        let placed = place("/d", "a.zip", .Number) { path =>
+            looks += 1
+            path == (if looks > before { "/d/a.zip" } else { "/d/a.zip.part" })
+        }
+        assert placed == .Save { name: "a (2).zip" }
+    }
+}

@@ -58,3 +58,33 @@ pub fn password_nowhere(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatc
         haemo.is_false("${file.name} has the password", saved.contains(PASSWORD))?
     }
 }
+
+const LOCAL_COPIED: str = "http://192.168.1.1/reboot"
+
+/// The app then checks what came in, as it does with every link.
+///
+/// @when the user copies a link to a private address
+pub fn copies_local_link(mut w: World) needs { std.sys.Fs, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl } fails {
+    std.sys.IoError, bd.store.Newer,
+} {
+    bd.engine.Transfer.FakeControl.serve(LOCAL_COPIED, .{ bytes: std.bytes.of_str("data") })
+    w.user_copies(LOCAL_COPIED)?
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(bd.consent.Gate.new())
+    defer std.sync.Shared.release_mutex(move gate)
+    let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
+    bd.grabber.check_links(gate, w.grabber.links(), .{}, results)
+    std.sync.Channel.close(results)
+    while true {
+        let found = results.recv() catch { std.sync.ChannelClosed {} => break }
+        w.check.checks.record(mut w.grabber, found)
+    }
+    std.sync.Channel.release(move results)
+}
+
+/// @then nothing is sent to that address, and the link says why it was not checked
+pub fn nothing_sent_and_says_why(mut w: World) needs { bd.engine.Transfer.FakeControl } fails { haemo.Mismatch } {
+    haemo.equal("the number of requests", bd.engine.Transfer.FakeControl.seen().len(), 0)?
+    let entry = haemo.some("the link", w.grabber.links().get_cloned(0))?
+    let shown = haemo.some("how it is shown", w.check.checks.shown(w.grabber, entry.id))?
+    haemo.equal("its state", shown.state, "not checked: an address of your own network")?
+}

@@ -230,12 +230,23 @@ fn outcome_of(stop: Stop, s: Staging) -> Outcome {
 /// user's folder that fails midway is taken back.
 pub fn unpack(job: Job, keep_going: |u64| -> bool) -> Outcome
     needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+    unpack_recorded(job, .{ parts: [], staging: job.staging.clone(), into: job.into.clone() }, keep_going) { _ => true }?
+}
+
+/// [[unpack]], which also deletes `plan.delete` if the result is `Unpacked`. `record` saves each step, and says
+/// whether it could. The staging folder stays if it is not sure that the next start will know what to do.
+fn unpack_recorded(
+    job: Job,
+    plan: bd.model.Unpacking,
+    keep_going: |u64| -> bool,
+    record: |bd.model.UnpackStep| -> bool,
+) -> Outcome needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
     // Fails if the folder is there, so two jobs never share it.
     std.sys.Fs.create_dir(job.staging)?
     let keep_staging = false
-    let result = try unpack_staged(job, mut keep_staging, keep_going)
+    let result = try unpack_staged(job, plan, mut keep_staging, keep_going, record)
     if !keep_staging {
-        std.sys.Fs.remove_tree(job.staging)?
+        remove_staging(job.staging)?
     }
     result?
 }
@@ -262,8 +273,13 @@ fn candidates(job: Job) -> Vec<str> {
     found
 }
 
-fn unpack_staged(job: Job, mut keep_staging: bool, keep_going: |u64| -> bool)
-    -> Outcome needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+fn unpack_staged(
+    job: Job,
+    plan: bd.model.Unpacking,
+    mut keep_staging: bool,
+    keep_going: |u64| -> bool,
+    record: |bd.model.UnpackStep| -> bool,
+) -> Outcome needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
     mark(job.staging)?
     let tried = candidates(job)
     let root = "${job.staging}/new"
@@ -297,14 +313,19 @@ fn unpack_staged(job: Job, mut keep_staging: bool, keep_going: |u64| -> bool)
             }
             return why.clone()
         }
-        return move_into_folder(job, root, mut keep_staging)?
+        return move_into_folder(job, plan, root, mut keep_staging, record)?
     }
     outcome
 }
 
 /// Moves what was unpacked, and accepted as a whole, into the user's folder.
-fn move_into_folder(job: Job, root: str, mut keep_staging: bool)
-    -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+fn move_into_folder(
+    job: Job,
+    plan: bd.model.Unpacking,
+    root: str,
+    mut keep_staging: bool,
+    record: |bd.model.UnpackStep| -> bool,
+) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
     let found: Vec<Staged> = []
     staged(root, "", mut found)?
     let names = clashes(found, job.into, job.on_existing)?
@@ -312,10 +333,25 @@ fn move_into_folder(job: Job, root: str, mut keep_staging: bool)
     if !names.is_empty() && (job.on_existing == .Ask || has_mixed(found, job.into)?) {
         return .Exists { names }
     }
+    if !record(.Moving(plan.clone())) {
+        // The list on disk does not say that the files move, so they stay. The caller says why.
+        keep_staging = !record(.NotMoved(plan.clone()))
+        return .Cancelled
+    }
     let changes: Vec<Change> = []
-    errdefer keep_staging = !take_back(changes)
-    let files = publish(found, job.staging, job.into, job.on_existing, mut changes)?
+    let moved = try publish(found, job.staging, job.into, job.on_existing, mut changes)
+    if moved.is_err() {
+        let all_back = take_back(changes)
+        keep_staging = !record(.NotMoved(plan.clone())) || !all_back
+    }
+    let files = moved?
+    for path in plan.delete { delete_if_there(path)? }
+    keep_staging = !record(.Unpacked(plan.clone()))
     .Unpacked { files }
+}
+
+fn delete_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
 }
 
 fn has_mixed(found: Vec<Staged>, into: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {

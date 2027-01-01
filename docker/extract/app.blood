@@ -1,0 +1,41 @@
+/// The app's part of unpacking without the rest of it, with the saved list of bd.runner. For kill-in-container.
+namespace bd.extracttest
+
+/// Saves a list of one package with these finished files, as it is after their download.
+fn save_finished(state: str, folder: str, names: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.store.List.new()
+    let ids: Vec<bd.model.DownloadId> = []
+    for name in names {
+        let id = bd.model.DownloadId { n: ids.len() + 1 }
+        let d = bd.model.Download.new(id, .{ url: "https://files.test/$name", source: .User })
+        d.file_name = .Some(name.clone())
+        d.state.phase = .Finished { checked: false }
+        list.downloads.push(d)
+        ids.push(id)
+    }
+    list.packages.push(.{ id: .{ n: 1 }, name: "p", folder: folder.clone(), downloads: ids })
+    bd.store.save(state, list)?
+}
+
+/// One start of the app. Prints what the user is told, and then whether each download counts as unpacked.
+fn start_app(state: str) needs { std.sys.Fs, std.sys.Stdio, bd.extract.SevenZip } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.runner.read(state)?.list
+    let settings = bd.model.Settings.new()
+    let values = settings.values()
+    provide { bd.runner.Runner.Live(state, settings, bd.consent.Gate.new(), list) } {
+        let before = bd.runner.Runner.snapshot()
+        let _ = bd.extract.recover(before.unpacking, before.packages, values, "/") { step => bd.runner.record_unpacking(step) }
+        let unpacker = bd.extract.Unpacker.new()
+        for package in before.packages {
+            let now = [row.download.clone() for row in bd.runner.Runner.snapshot().rows]
+            for report in unpacker.finished(package, [], now, values, "/", { _ => true }, { step => bd.runner.record_unpacking(step) })? {
+                say(match report.happened {
+                    .Tried(.Unpacked { files }) => "unpacked ${files.len()} files",
+                    .Tried(outcome) => "$outcome",
+                    .PartsMissing { names } => "missing ${std.text.join(names, " ")}",
+                })?
+            }
+        }
+    }
+    say("marked ${std.text.join(["${d.unpacked}" for d in bd.runner.read(state)?.list.downloads], " ")}")?
+}

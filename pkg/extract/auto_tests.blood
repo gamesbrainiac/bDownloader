@@ -46,7 +46,7 @@ fn reports(
     passwords: Vec<str> = [],
 ) -> Vec<Report> needs { std.sys.Fs } fails { std.sys.IoError } {
     let package = package_of(downloads.len())
-    provide { SevenZip.Absent } { u.finished(package, passwords, downloads, settings, "/dl") { _ => true }? }
+    provide { SevenZip.Absent } { u.finished(package, passwords, downloads, settings, "/dl", { _ => true }, { _ => true })? }
 }
 
 test "an archive is unpacked once, is kept, and goes where the user chose" {
@@ -82,6 +82,34 @@ test "a marked download is not unpacked again after a restart, unless a part was
         all[0].file_name = .Some("a.tar")
         all[0].apply(.Finish { checked: false })?
         assert reports(mut u, all, .{})?.len() == 1
+    }
+}
+
+test "an archive that was downloaded again is unpacked again" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/dl")?
+        std.sys.Fs.write("/dl/a.tar", two_files()?)?
+        let u = Unpacker.new()
+        let all = [download(1, "a.tar", DONE)?]
+        assert reports(mut u, all, .{})?.len() == 1
+        // Another file, and one of the same name in another folder, change nothing.
+        u.forget(package_of(1), download(1, "b.tar", DONE)?, "/dl")
+        u.forget(package_of(1), all[0], "/other")
+        assert reports(mut u, all, .{})?.is_empty()
+        u.forget(package_of(1), all[0], "/dl")
+        assert reports(mut u, all, .{})?.len() == 1
+    }
+}
+
+test "any part that was downloaded again brings back its archive, without the limits for the old one" {
+    provide { std.sys.MemFs } {
+        let u = Unpacker.new()
+        u.try_again("/dl/film.part1.rar", .Some(.{ max_bytes: 9, max_entries: 9 }))
+        let _ = u.tried.insert("/dl/film.part1.rar")
+        u.forget(package_of(1), download(1, "other.part2.rar", DONE)?, "/dl")
+        assert u.tried.len() == 1 && u.lifted.len() == 1
+        u.forget(package_of(1), download(1, "Film.part2.rar", DONE)?, "/dl")
+        assert u.tried.is_empty() && u.lifted.is_empty()
     }
 }
 

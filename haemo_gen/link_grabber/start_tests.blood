@@ -19,7 +19,7 @@ priv fn case_5() fails { haemo.StepFailure } {
 
 @tag("link-grabber")
 test "Starting downloads > User starts a package" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/start.feature:5")) }
     }
 }
@@ -44,7 +44,7 @@ priv fn case_9() needs { bd.engine.Transfer, bd.engine.Transfer.FakeControl } fa
 
 @tag("link-grabber")
 test "Starting downloads > Automatic start" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bd.engine.Transfer.Fake, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/link_grabber/start.feature:9")) }
     }
 }

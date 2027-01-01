@@ -75,3 +75,35 @@ The user SHALL be able to start, pause, stop, skip and reset single downloads, p
 #### Scenario: Stop after the current ones
 - **WHEN** the user chooses to stop after the running downloads
 - **THEN** they finish and no others start
+
+### Requirement: Removal
+The user SHALL be able to remove single downloads, packages and all finished downloads from the list. Removing SHALL never delete a finished file.
+
+#### Scenario: Running download is removed
+- **GIVEN** a running download
+- **WHEN** the user removes it
+- **THEN** its connections end
+- **AND** it is no longer in the list
+- **AND** its `.part` file is deleted
+
+#### Scenario: Finished download is removed
+- **GIVEN** a finished download
+- **WHEN** the user removes it
+- **THEN** it is no longer in the list
+- **AND** the finished file is still in its folder, with all its bytes
+
+#### Scenario: Last download of a package
+- **GIVEN** a package with one download, and another package
+- **WHEN** the user removes that download
+- **THEN** the package is no longer in the list
+
+#### Scenario: Finished downloads are cleared
+- **GIVEN** a finished, a failed and a waiting download
+- **WHEN** the user clears the finished ones
+- **THEN** the failed and the waiting download are still in the list
+- **AND** the finished one is not
+
+#### Scenario: Removed stays removed
+- **GIVEN** a download that was removed
+- **WHEN** the app is started again
+- **THEN** it is not in the list

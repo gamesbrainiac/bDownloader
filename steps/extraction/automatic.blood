@@ -35,7 +35,7 @@ fn download_ended(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip } fails 
         downloads: ids,
     }
     let settings = w.settings.clone()
-    let reports = w.unpacker.finished(package, [], w.downloads.view_of(), settings, FOLDER) { _ => true }?
+    let reports = w.unpacker.finished(package, [], w.downloads.view_of(), settings, FOLDER, { _ => true }, { _ => true })?
     for report in reports {
         w.reports.push(report.clone())
     }

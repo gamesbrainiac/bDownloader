@@ -35,6 +35,10 @@ pub enum Source {
     User
     /// Sent by a web page, whose address the user is shown.
     Page { address: str }
+    /// From a job file in the watch folder. Anything that can write there wrote it.
+    WatchFolder
+    /// Copied to the clipboard, which a web page can write.
+    Clipboard
 }
 
 /// Something to download.

@@ -13,5 +13,5 @@ pub fn Grabber.clipboard_changed(
 ) -> Option<Added> fails E {
     if !settings.clipboard_watching { return .None }
     let text = read()?
-    .Some(g.add(Batch { text, source: .User }, downloads))
+    .Some(g.add(Batch { text, source: .Clipboard }, downloads))
 }

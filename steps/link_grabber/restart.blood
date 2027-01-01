@@ -1,0 +1,100 @@
+/// The steps of restart.feature. The app is the real `bd.intake.Intake` with the real runner, whose state is
+/// on a disk in memory. It saves as it runs, when it looks at the watch folder.
+namespace acceptance.steps.link_grabber
+
+const RESTART_STATE: str = "/state"
+const RESTART_PAGE: str = "https://page.test"
+
+pub struct RestartWorld {
+    /// The links that the scenario added.
+    pub links: Vec<str>
+    /// What the link grabber had after the app was started again.
+    pub entries: Vec<bd.grabber.Entry>
+    pub packages: Vec<bd.model.Package>
+}
+
+pub fn RestartWorld.new() -> RestartWorld { RestartWorld { links: [], entries: [], packages: [] } }
+
+/// @given a package of pasted links with a name, a folder and a password
+pub fn package_of_pasted_links(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    w.restart.links = ["https://files.test/one.bin", "https://files.test/two.bin"]
+    let list = bd.runner.read(RESTART_STATE)?.list
+    provide { bd.runner.Runner.Live(RESTART_STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = bd.intake.Intake.open(RESTART_STATE, "/dl", .None, .None)?
+        intake.add(.{
+            text: std.text.join(w.restart.links, " "),
+            source: .User,
+            package_name: .Some("Holiday"),
+            folder: .Some("/dl/holiday"),
+            passwords: ["s3cret"],
+        })
+        haemo.equal("the links in the link grabber", intake.links().len(), 2)?
+        haemo.equal("the package's password", intake.packages()[0].passwords, ["s3cret"])?
+        intake.look(0)?
+    }
+}
+
+/// @given a link that a web page sent
+pub fn link_that_a_page_sent(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    w.restart.links = ["https://files.test/page.bin"]
+    let list = bd.runner.read(RESTART_STATE)?.list
+    provide { bd.runner.Runner.Live(RESTART_STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = bd.intake.Intake.open(RESTART_STATE, "/dl", .None, .None)?
+        let details = bd.grabber.CnlDetails { package: .None, passwords: [], source: .None }
+        intake.page(.Links { page: RESTART_PAGE, batch: .{ links: w.restart.links.clone(), details } })
+        haemo.equal("the links in the link grabber", intake.links().len(), 1)?
+        intake.look(0)?
+    }
+}
+
+/// @given a link that the user removed from the link grabber
+pub fn link_that_the_user_removed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    w.restart.links = ["https://files.test/gone.bin"]
+    let list = bd.runner.read(RESTART_STATE)?.list
+    provide { bd.runner.Runner.Live(RESTART_STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = bd.intake.Intake.open(RESTART_STATE, "/dl", .None, .None)?
+        intake.paste(w.restart.links[0])
+        intake.look(0)?
+        haemo.is_true("the link was there to remove", intake.remove(intake.links()[0].id))?
+        haemo.equal("the links in the link grabber", intake.links().len(), 0)?
+        intake.look(0)?
+    }
+}
+
+/// @when the app is started again
+pub fn app_is_started_again(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.runner.read(RESTART_STATE)?.list
+    provide { bd.runner.Runner.Live(RESTART_STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = bd.intake.Intake.open(RESTART_STATE, "/dl", .None, .None)?
+        w.restart.entries = intake.links()
+        w.restart.packages = intake.packages()
+    }
+}
+
+/// @then the link grabber has the package with the same links, name, folder and password
+pub fn same_package_after_restart(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the number of packages", w.restart.packages.len(), 1)?
+    let package = w.restart.packages[0].clone()
+    haemo.equal("the name", package.name, "Holiday")?
+    haemo.equal("the folder", package.folder, "/dl/holiday")?
+    haemo.equal("the password", package.passwords, ["s3cret"])?
+    let links = [entry.link.url.clone() for entry in w.restart.entries if entry.package == package.id]
+    haemo.equal("the links of the package", links, w.restart.links)?
+}
+
+/// @then the link still counts as one of that page
+pub fn link_counts_as_the_pages(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the number of links", w.restart.entries.len(), 1)?
+    let entry = w.restart.entries[0].clone()
+    haemo.equal("the link", entry.link.url, w.restart.links[0])?
+    let .Page { address } = entry.link.source else {
+        fail haemo.Mismatch { what: "who sent the link", want: "a page", got: "the user" }
+    }
+    haemo.equal("the page", address, RESTART_PAGE)?
+}
+
+/// @then the link grabber does not have it
+pub fn grabber_does_not_have_it(mut w: World) fails { haemo.Mismatch } {
+    let there = [entry.link.url.clone() for entry in w.restart.entries]
+    haemo.is_false("the link grabber has ${w.restart.links[0]}", there.contains(w.restart.links[0]))?
+}

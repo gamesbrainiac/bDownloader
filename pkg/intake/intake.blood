@@ -1,0 +1,376 @@
+namespace bd.intake
+
+/// The state file in the state folder. Only the user can read it: packages can hold passwords.
+const SAVED: str = "intake"
+
+/// The list saves what it gets within [[bd.runner.SAVE_EVERY_MS]]. After this long, and with no trouble to
+/// save, what has moved to the list no longer needs to be kept here.
+const FORGET_AFTER_MS: u64 = 5_000
+
+@derive(std.Json)
+struct Saved {
+    /// Of the job files that were read, see [[bd.grabber.FolderWatch.look]].
+    keys: Vec<str>
+    /// See [[Intake.own_files]].
+    own_files: Vec<str> = []
+    grabber: bd.grabber.SavedGrabber
+    moving: Vec<Moving>
+}
+
+/// A package that has gone to the download list and may not be saved there yet.
+@derive(std.Json)
+struct Moving {
+    /// The id in the list of each of the package's links.
+    ids: Vec<bd.model.DownloadId>
+    left: bd.grabber.SavedGrabber
+    /// The addresses that the user has removed from the list since. They do not come back.
+    gone: Vec<str> = []
+    /// When [[Intake.look]] first saw it.
+    since: Option<u64> = .None
+}
+
+/// The grabber with what feeds it. Several tasks must not use one at the same time.
+pub struct Intake {
+    priv state_folder: str
+    /// Where a package goes that names no folder.
+    priv download_folder: str
+    priv watch: Option<bd.grabber.FolderWatch>
+    priv watch_folder: str
+    /// Where servers name the files, which the watch folder must not be.
+    priv written_to: Vec<str>
+    /// The names of files that the app has downloaded into the watch folder. None is read as a job.
+    priv own_files: Set<str>
+    /// The user has been told that the watch folder cannot be used.
+    priv told_watch: bool
+    priv grabber: bd.grabber.Grabber
+    priv checks: bd.grabber.Checks
+    priv keys: Set<str>
+    priv moving: Vec<Moving>
+    /// There is something that is not saved yet.
+    priv changed: bool
+    priv messages: Vec<str>
+    /// What the last [[Intake.add]] did.
+    priv last_added: Option<bd.grabber.Added> = .None
+}
+
+/// Reads what was saved: the link grabber is as it was. `download_folder` is a full path. With no
+/// `watch_folder`, no folder is watched, and none is that is, holds or lies in `download_folder` or
+/// `unpack_folder`, by its path or through links.
+pub fn Intake.open(
+    state_folder: str,
+    download_folder: str,
+    watch_folder: Option<str>,
+    unpack_folder: Option<str>,
+) -> Intake
+    needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    let watch: Option<bd.grabber.FolderWatch> = match watch_folder {
+        .Some(folder) => .Some(bd.grabber.FolderWatch.new(folder, download_folder)),
+        .None => .None,
+    }
+    let i = Intake {
+        state_folder: state_folder.clone(),
+        download_folder: download_folder.clone(),
+        watch,
+        watch_folder: watch_folder.clone() ?? "",
+        written_to: if unpack_folder is .Some(path) { [download_folder.clone(), path.clone()] } else { [download_folder.clone()] },
+        own_files: Set.new(),
+        told_watch: false,
+        grabber: bd.grabber.Grabber.new(),
+        checks: bd.grabber.Checks.new(),
+        keys: Set.new(),
+        moving: [],
+        changed: false,
+        messages: [],
+    }
+    let (found, notices) = bd.store.load_file<Saved>(state_folder, SAVED)?
+    for notice in notices { i.messages.push("Link grabber: ${notice.words()}") }
+    if move found is .Some(saved) { i.take_back(saved) }
+    i
+}
+
+/// Puts what was saved back. What was on its way to the list and did not arrive is in the grabber again.
+fn Intake.take_back(mut i: Intake, saved: Saved) needs { bd.runner.Runner } {
+    let listed = downloads()
+    let addresses: Map<u64, str> = Map.new()
+    for d in listed { addresses.insert(d.id.n, d.link.url.clone()) }
+    for key in saved.keys { let _ = i.keys.insert(key.clone()) }
+    for name in saved.own_files { let _ = i.own_files.insert(name.clone()) }
+    i.grabber.restore(saved.grabber, listed.view_of(), Set.new())
+    for moving in saved.moving {
+        // An id alone could be another download by now, and an address alone one that the user added again.
+        let skip: Set<str> = Set.new()
+        for url in moving.gone { let _ = skip.insert(url.clone()) }
+        for n in 0..std.num.min(moving.ids.len(), moving.left.links.len()) {
+            let url = moving.left.links[n].link.url.clone()
+            if addresses.lookup(moving.ids[n].n) == .Some(url.clone()) { let _ = skip.insert(url) }
+        }
+        let before = i.grabber.len()
+        i.grabber.restore(moving.left, listed.view_of(), skip)
+        if i.grabber.len() != before { i.changed = true }
+    }
+}
+
+/// The links that wait.
+pub fn Intake.links(i: Intake) -> Vec<bd.grabber.Entry> { i.grabber.links() }
+
+pub fn Intake.packages(i: Intake) -> Vec<bd.model.Package> { i.grabber.packages() }
+
+/// For the window, which shows all of it: the grabber, what the checks found, and what the last
+/// [[Intake.add]] did.
+pub fn Intake.parts(i: Intake) -> (bd.grabber.Grabber, bd.grabber.Checks, Option<bd.grabber.Added>) {
+    (i.grabber.clone(), i.checks.clone(), i.last_added.clone())
+}
+
+/// Changes the grabber in a way that the intake has no function for, such as with an import.
+pub fn Intake.with_grabber(mut i: Intake, act: |mut bd.grabber.Grabber| -> ()) {
+    act(mut i.grabber)
+    i.changed = true
+}
+
+/// The links that were not checked yet, for who checks them in another task with [[bd.grabber.check_links]],
+/// and gives each result to [[Intake.record]]. [[Intake.check]] does both and waits for the servers.
+pub fn Intake.unchecked(i: Intake) -> Vec<bd.grabber.Entry> {
+    [entry.clone() for entry in i.grabber.links() if i.checks.state(entry.id) is .None]
+}
+
+pub fn Intake.record(mut i: Intake, found: bd.grabber.Checked) {
+    i.checks.record(mut i.grabber, found)
+    // A name that the server gave can have moved the link to another package.
+    i.changed = true
+}
+
+/// How the link is shown while it waits.
+pub fn Intake.shown(i: Intake, id: bd.model.DownloadId) -> Option<bd.grabber.Shown> { i.checks.shown(i.grabber, id) }
+
+/// The folder that the package waits for, see [[Intake.agree_folder]].
+pub fn Intake.asks_folder(i: Intake, package: bd.model.PackageId) -> Option<str> { i.grabber.asks_folder(package) }
+
+/// What the user has to be told since the last call. It never holds a password.
+pub fn Intake.take_messages(mut i: Intake) -> Vec<str> { std.mem.replace(mut i.messages, []) }
+
+/// Links with what is known of them, as from the add dialog.
+pub fn Intake.add(mut i: Intake, move batch: bd.grabber.Batch) needs { bd.runner.Runner } {
+    let added = i.grabber.add(move batch, downloads().view_of())
+    i.note(added.added.len() + added.own.len())
+    for id in added.own { i.checks.forget(id) }
+    i.messages.push(added.words())
+    i.last_added = .Some(added)
+}
+
+/// Takes a link out of the grabber. False if it is not there.
+pub fn Intake.remove(mut i: Intake, id: bd.model.DownloadId) -> bool {
+    i.grabber.remove(id) catch { NotFound {} => return false }
+    i.changed = true
+    true
+}
+
+/// Text that the user pasted.
+pub fn Intake.paste(mut i: Intake, text: str) needs { bd.runner.Runner } {
+    i.add(.{ text: text.clone(), source: .User })
+}
+
+/// What a page did through Click'n'Load. Its links never move without the user.
+pub fn Intake.page(mut i: Intake, move event: bd.grabber.CnlEvent) needs { bd.runner.Runner } {
+    match move event {
+        .Links { page, batch } => {
+            let added = i.grabber.add(batch.to_grabber(page), downloads().view_of())
+            i.note(added.added.len())
+            i.messages.push("$page: ${added.words()}")
+        }
+        .Refused { page, why } => i.messages.push("$page: ${why.reason()}"),
+    }
+}
+
+/// Takes the jobs of new files in the watch folder, and saves what has changed since the last call. Call it
+/// often: what was pasted or sent by a page is saved here. `now_ms` is from a clock that does not go back.
+pub fn Intake.look(mut i: Intake, now_ms: u64) needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    i.forget_moved(now_ms)
+    // A copy, which takes the intake's place when all went well.
+    i.note_own_files()?
+    if i.may_watch()? && i.watch.clone() is .Some(had) {
+        let folder = had.clone()
+        folder.leave_alone(i.own_files)
+        i.read_folder(mut folder, now_ms)?
+        i.watch = .Some(move folder)
+    }
+    if i.changed { i.save()? }
+}
+
+/// Whether the watch folder is apart from where servers name the files, looked at where its path leads
+/// now. Says once why not.
+fn Intake.may_watch(mut i: Intake) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if i.watch_folder.is_empty() { return false }
+    let watch = real_path(i.watch_folder)?
+    for folder in i.written_to {
+        if !bd.model.overlap(watch, real_path(folder)?) { continue }
+        if !i.told_watch {
+            i.messages.push("The watch folder is not watched: ${i.watch_folder} must be outside $folder, and not around it.")
+        }
+        i.told_watch = true
+        return false
+    }
+    i.told_watch = false
+    true
+}
+
+/// Remembers what the list has in the watch folder, also after it has left the list.
+fn Intake.note_own_files(mut i: Intake) needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError } {
+    if i.watch_folder.is_empty() { return }
+    let now = bd.runner.Runner.snapshot()
+    let watch = real_path(i.watch_folder)?
+    for package in now.packages {
+        if real_path(package.folder)? != watch { continue }
+        for row in now.rows {
+            if !package.downloads.contains(row.download.id) { continue }
+            if row.download.file_name is .Some(name) && i.own_files.insert(name.clone()) { i.changed = true }
+        }
+    }
+}
+
+/// Where the path leads through its links. One that is not there yet is taken as written.
+fn real_path(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.resolve(path) catch { e => if e.kind is .NotFound { path.clone() } else { fail e } }
+}
+
+/// Takes the jobs of the new files.
+fn Intake.read_folder(mut i: Intake, mut folder: bd.grabber.FolderWatch, now_ms: u64)
+    needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    let found = folder.look(now_ms, i.keys)?
+    for key in found.stale {
+        let _ = i.keys.remove(key)
+        i.changed = true
+    }
+    for problem in found.problems { i.messages.push(problem.words()) }
+    for file in found.files {
+        for problem in file.batch.problems { i.messages.push("${file.name}: $problem") }
+        for job in file.batch.jobs { let _ = i.grabber.add(job.batch(), downloads().view_of()) }
+        let _ = i.keys.insert(file.key.clone())
+        // Saved before the file moves, so that a kill loses no job.
+        i.save()?
+        folder.finish(file.name)?
+    }
+}
+
+/// Asks the servers about the links that were not checked yet, and returns when all have answered.
+pub fn Intake.check(
+    mut i: Intake,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+) needs { bd.engine.Transfer, std.tasks.Tasks } {
+    let unchecked = i.unchecked()
+    if unchecked.is_empty() { return }
+    let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
+    bd.grabber.check_links(gate, unchecked, .{}, results)
+    std.sync.Channel.close(results)
+    while true {
+        let found = results.recv() catch { std.sync.ChannelClosed {} => break }
+        i.record(found)
+    }
+    std.sync.Channel.release(move results)
+}
+
+/// Moves to the download list what may go without the user, see [[bd.grabber.Checks.start_automatically]].
+/// Call it after [[Intake.check]]. If the state cannot be saved, nothing moves.
+pub fn Intake.move_ready(mut i: Intake, settings: bd.model.SettingValues)
+    needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    let now = bd.runner.Runner.snapshot()
+    let queue = holding_queue()
+    let started = i.checks.start_automatically(mut i.grabber, settings, mut queue, now.next_download)
+    i.hand_over(queue, started, now.next_download, now.next_package)?
+}
+
+/// The user starts a package. False if there is none, or it waits for its folder.
+pub fn Intake.start(mut i: Intake, package: bd.model.PackageId) -> bool
+    needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    let now = bd.runner.Runner.snapshot()
+    let queue = holding_queue()
+    let started = i.grabber.start_package(package, mut queue, now.next_download) catch { NotFound {} => return false }
+    i.hand_over(queue, [started.clone()], now.next_download, now.next_package)?
+    true
+}
+
+/// The user agrees to the folder that a job asked for.
+pub fn Intake.agree_folder(mut i: Intake, package: bd.model.PackageId) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    if i.grabber.asks_folder(package) is .None { return }
+    i.grabber.agree_folder(package)
+    i.save()?
+}
+
+/// A queue that starts nothing, only to take downloads out of the grabber: [[bd.runner.Runner]] starts them.
+fn holding_queue() -> bd.engine.Queue { bd.engine.Queue.new(bd.engine.Limits.at_once(0)) }
+
+/// Gives the packages that left the grabber to the runner. Their downloads are in `queue`, numbered from
+/// `first` on in their order. First it is saved that they are on their way, so that a kill before the list is
+/// saved loses nothing, and one after it adds nothing twice.
+fn Intake.hand_over(mut i: Intake, queue: bd.engine.Queue, started: Vec<bd.grabber.Started>, first: u64, next_package: u64)
+    needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    if started.is_empty() { return }
+    for each in started { i.moving.push(Moving { ids: each.package.downloads.clone(), left: each.left.clone() }) }
+    i.save() catch {
+        error => {
+            // Nothing moves that the next start would not know of.
+            for each in started {
+                let _ = i.moving.pop() catch { NotFound {} => break }
+                i.grabber.restore(each.left, downloads().view_of(), Set.new())
+            }
+            fail error
+        }
+    }
+    let number = next_package
+    for each in started {
+        let moved: Vec<bd.model.Download> = []
+        for id in each.package.downloads {
+            let download = queue.downloads()[id.n - first].clone()
+            // A waiting download can always be paused.
+            if each.stop { download.apply(.Pause { reason: .Stopped }) catch { bd.model.Refused { .. } => { assert false } } }
+            moved.push(download)
+        }
+        let package = each.package.clone()
+        package.id = .{ n: number }
+        if package.folder.is_empty() { package.folder = i.download_folder.clone() }
+        bd.runner.Runner.add(package, moved)
+        number += 1
+    }
+}
+
+/// Forgets what the list has had for long enough, and notes what the user has removed from it since.
+fn Intake.forget_moved(mut i: Intake, now_ms: u64) needs { bd.runner.Runner } {
+    if i.moving.is_empty() { return }
+    let now = bd.runner.Runner.snapshot()
+    let there: Set<u64> = Set.new()
+    for row in now.rows { let _ = there.insert(row.download.id.n) }
+    let kept: Vec<Moving> = []
+    for moving in i.moving {
+        let next = moving.clone()
+        if next.since is .None { next.since = .Some(now_ms) }
+        for n in 0..std.num.min(next.ids.len(), next.left.links.len()) {
+            let url = next.left.links[n].link.url.clone()
+            if !there.contains(next.ids[n].n) && !next.gone.contains(url) {
+                next.gone.push(url)
+                i.changed = true
+            }
+        }
+        let since = next.since ?? now_ms
+        if now.problem is .None && now_ms >= since + FORGET_AFTER_MS {
+            i.changed = true
+        } else {
+            kept.push(next)
+        }
+    }
+    i.moving = kept
+}
+
+/// Notes that links were added.
+fn Intake.note(mut i: Intake, added: u64) {
+    if added > 0 { i.changed = true }
+}
+
+/// Saves what has not been saved. [[Intake.look]] does it as it goes; call it before the app ends.
+pub fn Intake.save(mut i: Intake) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let saved = Saved { keys: i.keys.items_view().to_vec(), own_files: i.own_files.items_view().to_vec(), grabber: i.grabber.saved(), moving: i.moving.clone() }
+    bd.store.save_file(i.state_folder, SAVED, move saved)?
+    i.changed = false
+}
+
+fn downloads() -> Vec<bd.model.Download> needs { bd.runner.Runner } {
+    [row.download.clone() for row in bd.runner.Runner.snapshot().rows]
+}

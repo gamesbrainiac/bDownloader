@@ -100,3 +100,26 @@ Clipboard watching SHALL be off until the user turns it on, and SHALL keep only 
 - **GIVEN** clipboard watching is on
 - **WHEN** the user copies a password
 - **THEN** it is not in the grabber, the log or the saved state
+
+#### Scenario: Local address from the clipboard
+- **GIVEN** clipboard watching is on
+- **WHEN** the user copies a link to a private address
+- **THEN** nothing is sent to that address, and the link says why it was not checked
+
+### Requirement: Links survive a restart
+The link grabber SHALL have the same packages and links after a restart as before it, whatever way they came in.
+
+#### Scenario: Links that wait
+- **GIVEN** a package of pasted links with a name, a folder and a password
+- **WHEN** the app is started again
+- **THEN** the link grabber has the package with the same links, name, folder and password
+
+#### Scenario: Links of a web page
+- **GIVEN** a link that a web page sent
+- **WHEN** the app is started again
+- **THEN** the link still counts as one of that page
+
+#### Scenario: Links that the user removed
+- **GIVEN** a link that the user removed from the link grabber
+- **WHEN** the app is started again
+- **THEN** the link grabber does not have it

@@ -41,6 +41,13 @@ pub fn Transfer.Head.size(head: Transfer.Head) -> Option<u64> {
     }
 }
 
+/// Whether the whole file is sent in chunks. They have an end of their own, and a transfer without it fails.
+pub fn Transfer.Head.ends_by_itself(head: Transfer.Head) -> bool {
+    let .Some(codings) = head.header("Transfer-Encoding") else { return false }
+    let all = codings.split(",")
+    head.status == 200 && std.text.eq_ignore_ascii_case(all[all.len() - 1].trim(), "chunked")
+}
+
 /// What tells this version of the file from another: a strong `ETag`, or else `Last-Modified`.
 /// A weak `ETag` is left out, because it can stay the same when bytes change.
 pub fn Transfer.Head.validator(head: Transfer.Head) -> Option<bd.model.Validator> {

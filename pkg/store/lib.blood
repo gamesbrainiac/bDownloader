@@ -11,6 +11,24 @@ pub const APP_VERSION: str = "0.1.0"
 pub struct List {
     pub packages: Vec<bd.model.Package>
     pub downloads: Vec<bd.model.Download>
+    /// What the user removed or started over, until its `.part` file is deleted.
+    pub leaving: Vec<Removed> = []
+    /// The archives whose files were being moved.
+    pub unpacking: Vec<bd.model.Unpacking> = []
+    /// The highest ids that were ever given, also to what was removed since. No id is used again.
+    pub last_download: u64 = 0
+    pub last_package: u64 = 0
+}
+
+/// What is left of a download that was removed or started over: what may have to be deleted.
+@derive(std.Json)
+pub struct Removed {
+    pub id: bd.model.DownloadId
+    pub folder: str
+    /// See [[bd.model.Download.file_name]]. `.None` also if it was finished, because that file stays.
+    pub file_name: Option<str>
+    /// See [[bd.model.Download.claimed]].
+    pub claimed: Option<str>
 }
 
 pub fn List.new() -> List {
@@ -22,6 +40,10 @@ pub fn List.new() -> List {
 struct SavedList {
     packages: Vec<SavedPackage>
     downloads: Vec<bd.model.Download>
+    leaving: Vec<Removed> = []
+    unpacking: Vec<bd.model.Unpacking> = []
+    last_download: u64 = 0
+    last_package: u64 = 0
 }
 
 @derive(std.Json)
@@ -42,7 +64,14 @@ fn SavedList.into_list(move saved: SavedList) -> List {
         }
         packages.push(move package)
     }
-    List { packages, downloads: saved.downloads.clone() }
+    List {
+        packages,
+        downloads: saved.downloads.clone(),
+        leaving: saved.leaving.clone(),
+        unpacking: saved.unpacking.clone(),
+        last_download: saved.last_download,
+        last_package: saved.last_package,
+    }
 }
 
 /// What [[load]] found, and what the user has to be told about it.
@@ -105,16 +134,34 @@ pub fn save_steps(folder: str, list: List, steps: u64) needs { std.sys.Fs } fail
     write_state(folder, "downloads", without_page_details(list), steps)?
 }
 
+/// Reads a state file of another name than the list's, as [[load]] reads the list, with what the user has to be
+/// told about it. Only the user can read the file.
+pub fn load_file<T: std.Json>(folder: str, name: str) -> (Option<T>, Vec<Notice>)
+    needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    let found = read_state<T>(folder, name)?
+    let notices = found.notices.clone()
+    let data: Option<T> = match move found.data {
+        .Some(data) => .Some(data),
+        .None => .None,
+    }
+    (move data, notices)
+}
+
+/// Writes such a file, and keeps what was saved before as the previous copy. `name` is not `downloads`.
+pub fn save_file<T: std.Json>(folder: str, name: str, move data: T) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    write_state(folder, name, data, SAVE_STEPS)?
+}
+
 /// A copy of the list that keeps only the site of a page that sent a link: the rest of the address
 /// says what the user was reading, and no download needs it.
 fn without_page_details(list: List) -> List {
-    let downloads = list.downloads.clone()
-    for d in mut downloads {
+    let kept = list.clone()
+    for d in mut kept.downloads {
         if d.link.source is .Page { address } {
             d.link.source = .Page { address: site(address) }
         }
     }
-    List { packages: list.packages.clone(), downloads }
+    kept
 }
 
 fn site(address: str) -> str {

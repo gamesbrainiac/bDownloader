@@ -243,7 +243,6 @@ test "every group fits into the smallest window, with all that it can show" {
     all.downloads_at_once = 5
     all.downloads_per_host = 1
     all.connections_per_file = 5
-    all.connections_per_host = 1
     all.retries = 1
     all.speed_limit = 1024
     all.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 8080 })

@@ -415,6 +415,7 @@ fn Fetch.begin_file(mut f: Fetch, c: u64, head: Transfer.Head, arriving: Arrivin
     f.download.link.size = size
     f.download.validator = head.validator()
     f.download.resumable = .Some(arriving is .InParts)
+    f.download.length_unconfirmed = size.is_none() && !head.ends_by_itself()
     f.segments = match arriving {
         .InParts => Segments.new([.{ start: 0, end: size ?? 0 }], f.connections, f.smallest_part),
         .Unknown | .Whole { .. } => Segments.new([.{ start: 0, end: std.u64.MAX }], 1, f.smallest_part),

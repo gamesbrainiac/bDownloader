@@ -1,0 +1,50 @@
+/// What happens to a download before its transfer: the app lets a plugin find the file behind the link.
+namespace bd.runner
+
+/// What [[Before.find]] came to.
+pub enum Go {
+    /// The transfer can start. What is known of the file is put on the download if it has none, and it gets
+    /// at most `connections`.
+    Start { name: Option<str>, size: Option<u64>, connections: Option<u64> }
+    /// There is no transfer now. `.None` if the download already has its new state, or if the user stopped it.
+    End { event: Option<bd.model.Event> }
+}
+
+/// Asked in the task of each download before each of its transfers. It can take long: it looks at
+/// [[goes_on]] now and then, and ends soon after that says no.
+pub shareable service Before {
+    fn find(download: bd.model.Download) -> Go
+}
+
+/// Every link is downloaded as it is.
+pub layer Before.Nothing: Before {
+    fn find(_download: bd.model.Download) -> Go { .Start { name: .None, size: .None, connections: .None } }
+}
+
+/// Whether the task of this download still has something to do. False after the user paused, stopped, started
+/// over or removed it, and when the app ends.
+pub fn goes_on(id: bd.model.DownloadId) -> bool needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    !must_stop(parts.desk, id)
+}
+
+/// The gate that every request of the app goes through. It knows the links of the list.
+pub fn gate() -> std.sync.Shared<std.sync.Mutex<bd.consent.Gate>> needs { Runner } {
+    let parts = Runner.parts()
+    let gate = parts.gate.share()
+    Parts.release(move parts)
+    gate
+}
+
+/// Changes the queue in a way that [[Runner]] has no function for, such as for a captcha, and starts what can
+/// start then. `act` must be short, and must not use the runner.
+pub fn with_queue(act: |mut bd.engine.Queue| -> ()) needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.desk) { mut d =>
+        act(mut d.queue)
+        let _ = d.queue.fill()
+    }
+    Runner.changed()
+}

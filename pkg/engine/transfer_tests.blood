@@ -295,6 +295,14 @@ test "validators are strong tags or dates" {
     assert date_of(both) == .Some(date)
 }
 
+test "only a whole file in chunks has an end of its own" {
+    assert head_with(200, "transfer-encoding", "gzip, Chunked").ends_by_itself()
+    assert !head_with(200, "Transfer-Encoding", "gzip").ends_by_itself()
+    assert !head_with(200, "Transfer-Encoding", "").ends_by_itself()
+    assert !head_with(200, "Other", "chunked").ends_by_itself()
+    assert !head_with(206, "Transfer-Encoding", "chunked").ends_by_itself()
+}
+
 test "only web addresses are redirects" {
     assert head_with(301, "Location", "//cdn.test/a").redirect(FILE) == .Some("https://cdn.test/a")
     assert head_with(301, "Location", "file:///etc/passwd").redirect(FILE) is .None
