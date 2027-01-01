@@ -110,7 +110,7 @@ Clipboard watching SHALL be off until the user turns it on, and SHALL keep only 
 The link grabber SHALL have the same packages and links after a restart as before it, whatever way they came in.
 
 #### Scenario: Links that wait
-- **GIVEN** a package of pasted links with a name, a folder and a password
+- **GIVEN** a package of two links in the link grabber, with a name, a folder and a password
 - **WHEN** the app is started again
 - **THEN** the link grabber has the package with the same links, name, folder and password
 

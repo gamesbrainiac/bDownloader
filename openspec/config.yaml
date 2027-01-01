@@ -51,6 +51,7 @@ context: |
   - pkg/update       bd.update       []              looks for a newer version, if the user agreed or asks
   - pkg/cli          bd.cli          []              the command line and the socket to the running app
   - pkg/window       bd.window       []              the views, and the snapshot that they draw
+  - pkg/control      bd.control      []              what the app does with each request of the window, and the snapshots
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
   - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
   - bench            benchmark against JDownloader, run by hand on a GitHub runner; never shipped

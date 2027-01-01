@@ -22,7 +22,7 @@ fn add_download(mut w: World, name: str, event: Option<bd.model.Event>) fails { 
 const FINISHED: Option<bd.model.Event> = .Some(.Finish { checked: false })
 
 /// Tells the unpacker that a download of the package ended.
-fn download_ended(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip } fails { std.sys.IoError } {
+fn download_ended(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
     let ids: Vec<bd.model.DownloadId> = []
     for d in w.downloads {
         ids.push(d.id)
@@ -57,7 +57,7 @@ fn write_rar_parts(count: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// @when `a.zip` is finished
-pub fn zip_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn zip_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, zip.Error, bd.model.Refused } {
     w.settings.unpack_folder = .Some(UNPACK_FOLDER.clone())
     std.sys.Fs.make_dir_all(FOLDER)?
@@ -76,7 +76,7 @@ pub fn files_in_chosen_folder(mut w: World) needs { std.sys.Fs } fails { std.sys
 /// The first two parts are there and finished; the third is still coming.
 ///
 /// @given `film.part1.rar` to `film.part3.rar`
-pub fn film_in_parts(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn film_in_parts(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, bd.model.Refused, haemo.Mismatch } {
     write_rar_parts(3)?
     add_download(mut w, FILM_PARTS[0], FINISHED)?
@@ -89,7 +89,7 @@ pub fn film_in_parts(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
 /// The app is told twice, as happens when two downloads end together.
 ///
 /// @when the last part is finished
-pub fn last_part_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn last_part_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, bd.model.Refused } {
     w.downloads[2].apply(.Run)?
     w.downloads[2].apply(.Finish { checked: false })?
@@ -117,7 +117,7 @@ pub fn part_failed(mut w: World) needs { std.sys.Fs }
 }
 
 /// @when the first and the third part are finished
-pub fn first_and_third_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn first_and_third_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, bd.model.Refused } {
     for i in [0u64, 2] {
         std.sys.Fs.write("$FOLDER/${FILM_PARTS[i]}", std.bytes.of_str("\nfilm.mkv=the film"))?
@@ -147,7 +147,7 @@ pub fn new_installation(mut w: World) fails { haemo.Mismatch } {
 /// delete archives.
 ///
 /// @when an archive was unpacked
-pub fn archive_was_unpacked(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn archive_was_unpacked(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, zip.Error, bd.model.Refused } {
     std.sys.Fs.make_dir_all(FOLDER)?
     std.sys.Fs.write("$FOLDER/kept.zip", zip_archive()?)?
@@ -171,7 +171,7 @@ pub fn kept_unless_chosen(mut w: World) needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 /// @when an archive is damaged
-pub fn archive_damaged(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn archive_damaged(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, bd.model.Refused } {
     w.settings.unpack_folder = .Some(UNPACK_FOLDER.clone())
     std.sys.Fs.make_dir_all(FOLDER)?
@@ -200,7 +200,7 @@ pub fn without_seven_zip(mut w: World) needs { bd.extract.SevenZip, Runs } fails
 }
 
 /// @when a RAR archive is finished
-pub fn rar_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip }
+pub fn rar_finished(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
     fails { std.sys.IoError, bd.model.Refused } {
     write_rar_parts(1)?
     add_download(mut w, FILM_PARTS[0], FINISHED)?

@@ -1,0 +1,139 @@
+/// Captchas: a download waits for the user without a place in the queue, and its plugin goes on with the answer.
+namespace bd.control
+
+/// The most that a captcha's picture may have. It comes from a server.
+const PICTURE_BYTES: u64 = 5_242_880
+const PICTURE_PIXELS: u64 = 4_000_000
+
+/// What the user did with a captcha.
+struct Answer {
+    id: bd.model.DownloadId
+    did: bd.pluginhost.Did
+}
+
+/// Has the download wait for the user. If it cannot, such as one that was just paused, its plugin is dropped.
+fn ask(id: bd.model.DownloadId, move picture: Vec<u8>, kind: bd.plugin.CaptchaKind, seconds: Option<u64>, looked: Looked)
+    needs { Ways, bd.runner.Runner, std.sys.Clock } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let now = now_ms().to_i64()
+    let shown = decode(picture)
+    bd.runner.with_queue { mut q =>
+        if shown.is_none() {
+            // The user could not answer what they cannot see.
+            change(mut q, id, .Fail { reason: .CaptchaNotSupported })
+            return
+        }
+        std.sync.Shared.with_mutex(held.board) { mut b =>
+            // The picture is kept decoded, next to the plugin.
+            let waits: Option<Vec<bd.model.DownloadId>> = try b.captchas.ask(mut q, id, [], kind, seconds, now)
+            if waits.is_some() {
+                b.asked.insert(id.n, Asked {
+                    session: looked.session.clone(),
+                    manifest: looked.manifest.clone(),
+                    account: looked.account.clone(),
+                    cookies: looked.cookies.clone(),
+                    picture: shown.clone(),
+                })
+            }
+        }
+    }
+    Ways.tell(.Changed { part: .Questions })
+}
+
+/// Gives the user's answers to the plugins until `answers` is closed. Several of these run at once.
+fn answer_captchas(answers: std.sync.Channel<Answer>)
+    needs { Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    while true {
+        let next = answers.recv() catch { std.sync.ChannelClosed {} => break }
+        give_answer(next, answers)
+    }
+}
+
+fn give_answer(answer: Answer, answers: std.sync.Channel<Answer>)
+    needs { Ways, bd.runner.Runner, bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let id = answer.id
+    let waiting: Option<Asked> = std.sync.Shared.with_mutex(held.board) { mut b => b.asked.remove(id.n) }
+    let .Some(asked) = waiting else { return }
+    let session = asked.session.clone()
+    let jar = std.sync.Shared.new_mutex<bd.plugin.Cookies>(asked.cookies.clone())
+    defer std.sync.Shared.release_mutex(move jar)
+    let halt = session.go(answer.did, gate, jar)
+    while true {
+        let .Wait { seconds, .. } = halt else { break }
+        for _ in 0..seconds {
+            if std.sync.Channel.is_closed(answers) { return }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
+        halt = session.go(.TimeOver, gate, jar)
+    }
+    let cookies: bd.plugin.Cookies = std.sync.Shared.with_mutex(jar) { mut c => c.clone() }
+    let looked = Looked { manifest: asked.manifest.clone(), account: asked.account.clone(), halt: halt.clone(), session, cookies }
+    match halt {
+        .Captcha { picture, kind, seconds } => ask(id, picture.clone(), kind, seconds, looked),
+        .Done { outcome } => captcha_over(id, outcome, looked),
+        .ShowCode { .. } => captcha_over(id, .Broken { fault: .WrongTurn }, looked),
+        .Wait { .. } | .Cancelled => {},
+    }
+    Ways.tell(.Changed { part: .Questions })
+}
+
+/// The plugin needs no more answers. With a file, the download goes back into the queue, and its next transfer uses it.
+fn captcha_over(id: bd.model.DownloadId, outcome: bd.plugin.Outcome, looked: Looked) needs { Ways, bd.runner.Runner, std.sys.Clock } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    if outcome is .Ready { download } {
+        let found = Found { file: download.clone(), session: looked.session.clone(), cookies: looked.cookies.clone(), found_ms: now_ms() }
+        std.sync.Shared.with_mutex(held.board) { mut b => b.ready.insert(id.n, found.clone()) }
+    }
+    let handled = false
+    bd.runner.with_queue { mut q =>
+        std.sync.Shared.with_mutex(held.board) { mut b =>
+            let _ = b.captchas.over(mut q, id, outcome) ?? []
+        }
+        let phase: Option<bd.model.Phase> = try { q.get(id)?.state.phase }
+        handled = phase != .Some(.WaitingFor { need: .Captcha })
+    }
+    Ways.tell(.Changed { part: .Downloads })
+    if handled { return }
+    let known: Option<bd.model.Download> = .None
+    bd.runner.see_queue { q => known = try { q.get(id)?.to_owned() } }
+    let .Some(download) = known else { return }
+    if after(download, looked.manifest, outcome) is .Some(event) {
+        bd.runner.with_queue { mut q => change(mut q, id, event) }
+    }
+}
+
+/// Downloads that waited for a captcha when the app ended have no plugin that waits with them. So their plugins
+/// start anew, and they wait for a new captcha.
+fn ask_again() needs { bd.runner.Runner } {
+    bd.runner.with_queue { mut q =>
+        for d in q.downloads().to_vec() {
+            if d.state.phase is .WaitingFor { need: .Captcha } { change(mut q, d.id, .Unblock) }
+        }
+    }
+}
+
+/// The captcha's picture as the window can show it, or `.None` if it is too large or no picture.
+fn decode(bytes: [u8]) -> Option<bd.window.Picture> {
+    if bytes.len() > PICTURE_BYTES { return .None }
+    let caps = image.Caps { max_pixels: PICTURE_PIXELS }
+    // The size is in the header, and is looked at before there is room for the pixels.
+    let .Some(header) = image.probe(bytes, caps) else { return .None }
+    if header.w.to_u64() * header.h.to_u64() > PICTURE_PIXELS { return .None }
+    let decoded: Option<image.Image> = try image.decode(bytes, caps)
+    let .Some(picture) = decoded else { return .None }
+    let (width, height) = (picture.w.to_u64(), picture.h.to_u64())
+    // Red, green, blue and alpha of each pixel.
+    if picture.pixels.len() != width * height * 4 { return .None }
+    .Some(bd.window.Picture { width, height, rgba: picture.pixels.clone() })
+}
+
+/// Refused if the user has paused, removed or started it over meanwhile. Then it stays as the user wants it.
+fn change(mut q: bd.engine.Queue, id: bd.model.DownloadId, event: bd.model.Event) {
+    let _ = q.apply(id, event) ?? []
+}

@@ -1,0 +1,35 @@
+/// The user's proxy, for every request that the app makes.
+namespace bd.control
+
+/// Gives every request the proxy that `proxy` holds when it starts. It belongs around `Transfer.Routed`.
+pub layer ThroughProxy(proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>): bd.engine.Transfer
+    needs { bd.engine.Transfer } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let sent = request.clone()
+        if sent.proxy is .None { sent.proxy = std.sync.Shared.with_mutex(proxy, |mut now: Option<bd.engine.Transfer.Proxy>| { now.clone() }) }
+        bd.engine.Transfer.open(sent)?
+    }
+    ..
+}
+
+/// The proxy of these settings, with its password if the vault has one.
+fn proxy_of(values: bd.model.SettingValues, password: Option<std.Redacted<str>>) -> Option<bd.engine.Transfer.Proxy> {
+    let .Some(p) = values.proxy else { return .None }
+    let kind: bd.engine.Transfer.ProxyKind = match p.kind {
+        .Http => .Http,
+        .Socks5 => .Socks5,
+    }
+    let login: Option<bd.engine.Transfer.Login> = if p.user is .Some(user) {
+        .Some(bd.engine.Transfer.Login { user: user.clone(), password: password.clone() ?? std.Redacted.new("") })
+    } else {
+        .None
+    }
+    .Some(bd.engine.Transfer.Proxy { kind, host: p.host.clone(), port: p.port.to_u16(), login })
+}
+
+/// Whom a password for the proxy is for. It is forgotten when this changes.
+fn proxy_login(values: bd.model.SettingValues) -> Option<(str, u64, str)> {
+    let .Some(p) = values.proxy else { return .None }
+    .Some((p.host.clone(), p.port, p.user.clone() ?? ""))
+}

@@ -43,6 +43,17 @@ The app SHALL try the package's password and the user's list before it asks.
 - **WHEN** no known password fits
 - **THEN** the user is asked, and other packages go on
 
+#### Scenario: Archive waits for its password
+- **GIVEN** an archive that no known password fits
+- **WHEN** the app is opened again
+- **THEN** 7-Zip does not unpack the archive again
+- **AND** the user still sees that it needs a password
+
+#### Scenario: Password is added later
+- **GIVEN** an archive that no known password fits
+- **WHEN** the user adds its password
+- **THEN** the archive is unpacked
+
 #### Scenario: Password is not visible to others
 - **WHEN** 7-Zip runs with a password
 - **THEN** 7-Zip gets the password on its standard input, and not in its command line

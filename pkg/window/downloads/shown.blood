@@ -9,6 +9,8 @@ pub struct Entry {
     pub bytes: u64
     /// Why a running download waits, and for how long.
     pub waiting: Option<bd.engine.Waiting> = .None
+    /// What it waits for before its transfer, in words, such as the time that a site makes free users wait.
+    pub note: Option<str> = .None
 }
 
 /// The download list as the engine has it now. The window takes it over, so nothing of it is copied there.
@@ -326,6 +328,10 @@ fn left_words(done: u64, size: u64, per_second: u64) -> str {
 
 fn file_cells(e: Entry, amount: Amount) -> Cells {
     let (mark, state) = state_of(amount.state, e.waiting)
+    if e.note is .Some(words) && amount.state.phase is .Running | .WaitingFor { .. } && !amount.state.disabled {
+        mark = .Waiting
+        state = words.clone()
+    }
     // Without a size, only a finished file says how far it is.
     let all: Option<u64> = if amount.state.phase is .Finished { .. } { .Some(100) } else { .None }
     let (size, percent, left) = match amount.size {

@@ -84,7 +84,7 @@ pub fn archive_that_grows(mut w: World) needs { std.sys.Fs }
 }
 
 /// @when it is unpacked
-pub fn unpacked(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip } fails { std.sys.IoError } {
+pub fn unpacked(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
     w.before = tree("/")?
     let job = bd.extract.Job {
         archive: w.archive.clone(),

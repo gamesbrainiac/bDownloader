@@ -31,20 +31,32 @@ pub fn Report.words(r: Report) -> Option<str> {
 /// Remembers which archives have been tried, so that each is unpacked once. The app keeps one.
 pub struct Unpacker {
     priv tried: Set<str>
+    /// Those that failed before, and that the user asked for again.
+    priv again: Set<str>
     /// The limits that the user chose for an archive.
     priv lifted: Map<str, Limits>
 }
 
 pub fn Unpacker.new() -> Unpacker {
-    Unpacker { tried: Set.new(), lifted: Map.new() }
+    Unpacker { tried: Set.new(), again: Set.new(), lifted: Map.new() }
 }
 
 /// The archive is tried again at the next [[Unpacker.finished]], for a password that was added or a
 /// part that was fetched again. `limits` are those that the user chose to go on with.
 pub fn Unpacker.try_again(mut u: Unpacker, archive: str, limits: Option<Limits> = .None) {
     let _ = u.tried.remove(archive)
+    u.again.insert(archive.clone())
     if limits is .Some(chosen) {
         u.lifted.insert(archive.clone(), chosen)
+    }
+}
+
+/// The user added a password to this package, or to their own list: then call it for every package. What only
+/// lacked a password is tried again at the next [[Unpacker.finished]].
+pub fn Unpacker.password_added(mut u: Unpacker, package: bd.model.Package, downloads: [bd.model.Download], download_folder: str) {
+    let folder = folder_of(package, download_folder)
+    for set in archives_of(package, downloads) {
+        if set.problem() == .Some(.Password) { u.try_again(std.path.join(folder, first_file(set))) }
     }
 }
 
@@ -76,6 +88,7 @@ struct Piece {
     finished: bool
     failed: bool
     unpacked: bool
+    problem: Option<bd.model.UnpackProblem>
 }
 
 /// The files of one archive.
@@ -121,6 +134,7 @@ fn archives_of(package: bd.model.Package, downloads: [bd.model.Download]) -> Vec
             sets[at].pieces.push(Piece {
                 id: d.id,
                 unpacked: d.unpacked,
+                problem: d.unpack_problem,
                 name: name.clone(),
                 part: PartName { archive: part.archive.clone(), naming: part.naming, index: part.index, width: part.width },
                 finished: d.state.phase is .Finished { .. },
@@ -129,6 +143,12 @@ fn archives_of(package: bd.model.Package, downloads: [bd.model.Download]) -> Vec
         }
     }
     sets
+}
+
+/// Why it failed before. A part that was downloaded again since has no problem, and then the archive has none.
+fn Archive.problem(set: Archive) -> Option<bd.model.UnpackProblem> {
+    for piece in set.pieces { if piece.problem != set.pieces[0].problem { return .None } }
+    set.pieces[0].problem
 }
 
 /// The most missing parts that are named. A server can send a file that claims to be part 999999.
@@ -223,7 +243,10 @@ fn free_staging(parent: str, id: u64) -> str needs { std.sys.Fs } fails { std.sy
 ///
 /// `record` is `bd.runner.record_unpacking`: it saves that the files move, and then that the archive is
 /// unpacked. So a kill at any moment neither unpacks it twice nor leaves only some of its files: [[recover]]
-/// goes on at the next start.
+/// goes on at the next start. The archive is only deleted once its files are surely on the disk, so a power cut
+/// never takes both. An archive that failed because it is damaged or lacks a password is not tried again, also
+/// after a restart: [[Unpacker.try_again]] and [[Unpacker.password_added]] are for that. The first call after a
+/// start reports it again.
 pub fn Unpacker.finished(
     mut u: Unpacker,
     package: bd.model.Package,
@@ -233,7 +256,7 @@ pub fn Unpacker.finished(
     download_folder: str,
     keep_going: |u64| -> bool,
     record: |bd.model.UnpackStep| -> bool,
-) -> Vec<Report> needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+) -> Vec<Report> needs { std.sys.Fs, SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
     let reports: Vec<Report> = []
     if !settings.unpack {
         return reports
@@ -260,6 +283,17 @@ pub fn Unpacker.finished(
         if u.tried.contains(archive) {
             continue
         }
+        let problem = if u.again.remove(archive) { Option<bd.model.UnpackProblem>.None } else { set.problem() }
+        if problem is .Some(known) {
+            // Said once more, for a user who has started the app again.
+            let _ = u.tried.insert(archive.clone())
+            let outcome: Outcome = match known {
+                .Password => .NeedsPassword,
+                .Damaged => .Damaged,
+            }
+            reports.push(Report { package: package.id, archive, happened: .Tried(outcome) })
+            continue
+        }
         std.sys.Fs.make_dir_all(into)?
         let limits = u.lifted.lookup(archive) ?? Limits {
             max_bytes: settings.max_unpacked_bytes,
@@ -282,6 +316,13 @@ pub fn Unpacker.finished(
         if !(outcome is .Cancelled) {
             let _ = u.tried.insert(archive.clone())
         }
+        let failed: Option<bd.model.UnpackProblem> = match outcome {
+            .NeedsPassword => .Some(.Password),
+            .Damaged => .Some(.Damaged),
+            _ => .None,
+        }
+        // If it cannot be saved, it is only tried once more after a restart.
+        if failed is .Some(problem) { let _ = record(.Failed { parts: plan.parts.clone(), problem }) }
         let unpacked = if outcome is .Unpacked { .. } { plan.parts.clone() } else { [] }
         reports.push(Report { package: package.id, archive, happened: .Tried(outcome), unpacked })
     }

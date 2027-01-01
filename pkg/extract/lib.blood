@@ -228,8 +228,11 @@ fn outcome_of(stop: Stop, s: Staging) -> Outcome {
 /// `false` cancels. The user's folder changes only if the result is `Unpacked`. The staging folder is
 /// removed in every case, unless an old file could not be moved back out of it. A move into the
 /// user's folder that fails midway is taken back.
+///
+/// Once it is `Unpacked`, the files last through a power cut, if the drive does what it is told: every file is
+/// flushed before the first one moves, and the folders after the last one. Only then may the archive go.
 pub fn unpack(job: Job, keep_going: |u64| -> bool) -> Outcome
-    needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+    needs { std.sys.Fs, SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
     unpack_recorded(job, .{ parts: [], staging: job.staging.clone(), into: job.into.clone() }, keep_going) { _ => true }?
 }
 
@@ -240,7 +243,7 @@ fn unpack_recorded(
     plan: bd.model.Unpacking,
     keep_going: |u64| -> bool,
     record: |bd.model.UnpackStep| -> bool,
-) -> Outcome needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+) -> Outcome needs { std.sys.Fs, SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
     // Fails if the folder is there, so two jobs never share it.
     std.sys.Fs.create_dir(job.staging)?
     let keep_staging = false
@@ -279,7 +282,7 @@ fn unpack_staged(
     mut keep_staging: bool,
     keep_going: |u64| -> bool,
     record: |bd.model.UnpackStep| -> bool,
-) -> Outcome needs { std.sys.Fs, SevenZip } fails { std.sys.IoError } {
+) -> Outcome needs { std.sys.Fs, SevenZip, std.tasks.Tasks } fails { std.sys.IoError } {
     mark(job.staging)?
     let tried = candidates(job)
     let root = "${job.staging}/new"
@@ -325,7 +328,7 @@ fn move_into_folder(
     root: str,
     mut keep_staging: bool,
     record: |bd.model.UnpackStep| -> bool,
-) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+) -> Outcome needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let found: Vec<Staged> = []
     staged(root, "", mut found)?
     let names = clashes(found, job.into, job.on_existing)?
@@ -333,13 +336,18 @@ fn move_into_folder(
     if !names.is_empty() && (job.on_existing == .Ask || has_mixed(found, job.into)?) {
         return .Exists { names }
     }
+    flush_staged(found, job.staging)?
     if !record(.Moving(plan.clone())) {
         // The list on disk does not say that the files move, so they stay. The caller says why.
         keep_staging = !record(.NotMoved(plan.clone()))
         return .Cancelled
     }
     let changes: Vec<Change> = []
-    let moved = try publish(found, job.staging, job.into, job.on_existing, mut changes)
+    let moved = try {
+        let files = publish(found, job.staging, job.into, job.on_existing, mut changes)?
+        flush_moved(found, job.staging, job.into)?
+        files
+    }
     if moved.is_err() {
         let all_back = take_back(changes)
         keep_staging = !record(.NotMoved(plan.clone())) || !all_back

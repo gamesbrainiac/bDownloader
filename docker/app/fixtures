@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Makes what ./run needs besides the app, in the folder OUT: archives and the folder www for a small web server, a folder
+# of JDownloader, a plugin file, and 7-Zip for the image of the desktop, which has none.
+#
+#   docker/app/fixtures OUT
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+out=$(mkdir -p "$1" && cd "$1" && pwd)
+base=$(sed -n 's/^FROM \(ubuntu:[^ ]*\) AS base$/\1/p' "$root/docker/Dockerfile")
+ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+args=(-q --build-arg "BASE=$base" -t bd-extract-check -f "$root/docker/extract/Dockerfile")
+if [ -n "${HTTPS_PROXY:-}" ]; then args+=(--network host --build-arg HTTPS_PROXY --build-arg "https_proxy=$HTTPS_PROXY" --build-arg APT_HTTPS=1); fi
+if [ -n "$ca" ]; then args+=(--secret "id=ca,src=$ca"); fi
+DOCKER_BUILDKIT=1 docker build "${args[@]}" "$root/docker/extract" >/dev/null
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$out:/out" bd-extract-check sh -eu -c '
+    mkdir -p /out/www /out/7zip /out/bin /out/jd/cfg /tmp/a/inner /tmp/l
+    cp -r /usr/lib/7zip/. /out/7zip
+    printf "#!/bin/sh\nexec /app/7zip/7z \"\$@\"\n" >/out/bin/7z
+    chmod +x /out/bin/7z
+    cd /tmp/a
+    echo "what was inside" >inner/open.txt
+    7z a /out/www/open.zip inner >/dev/null
+    mv inner/open.txt inner/secret.txt
+    7z a -pcorrect-horse /out/www/secret.7z inner >/dev/null
+    cd /tmp/l
+    printf "{\"name\":\"Holiday\",\"downloadFolder\":\"/tmp/home/Holiday\",\"properties\":{}}" >00
+    printf "{\"name\":\"dunes.mkv\",\"url\":\"http://files.test:8000/dunes.mkv\",\"size\":734003200,\"current\":0,\"enabled\":true,\"finalLinkState\":null,\"properties\":{}}" >00_00
+    7z a -tzip /out/jd/cfg/downloadList1.zip 00 00_00 >/dev/null
+    printf "{\"maxsimultanedownloads\":5}" >/out/jd/cfg/org.jdownloader.settings.GeneralSettings.json
+'
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$root/docker/pluginfiles/workspace" "$work"
+(cd "$work" && blood pkg fetch) >/dev/null
+docker run --rm --init --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e BLOOD_CPU=-mno-simd128 -e BLOOD_PKG_CACHE=/pkgs \
+    -v "$work:/work" -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -w /work "${IMAGE:-bdownloader-dev}" \
+    blood build sample_file --target wasm32-unknown-unknown --emit cdylib --opt s -o /work/sample.wasm
+cp "$work/sample.wasm" "$out/"

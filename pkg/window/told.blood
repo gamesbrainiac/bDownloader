@@ -1,0 +1,21 @@
+/// What the engine tells the user without being asked, such as that a damaged file was restored.
+namespace bd.window
+
+const TOLD_H: f32 = 56.0
+
+/// How much of the window's height it takes. It waits while a question is open, which needs the room.
+fn told_height(s: State) -> f32 {
+    if s.shown.told.is_empty() || bd.window.questions.height(s.shown.questions, s.questions) > 0.0 { 0.0 } else { TOLD_H }
+}
+
+/// The oldest one, until the user closes it.
+fn told(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let c = look.colours
+    let panel = v.style(ui.Style { bg: .Some(look.paint(c.surface)) })
+    v.row("told", ui.Box { h: .Fixed(TOLD_H), gap: 16.0, pad: ui.Insets.xy(12.0, 8.0), align: .Center, style: panel }) { mut v =>
+        v.col("words", ui.Box { w: .Fill }) { mut v => bd.window.parts.soft(mut v, "what", s.shown.told[0], look) }
+        let others = s.shown.told.len() - 1
+        if others > 0 { v.text("others", "$others more", v.style(ui.Style { color: .Some(look.paint(c.soft)) })) }
+        bd.window.parts.button(mut v, "close", "Close message", .Plain, look, .CloseTold)
+    }
+}

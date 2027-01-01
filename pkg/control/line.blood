@@ -1,0 +1,100 @@
+/// Commands of the command line. The task with their socket sends each to the task that holds the state, and waits for
+/// its reply.
+namespace bd.control
+
+/// How long a command waits for its reply, in nanoseconds. Less than the socket gives a connection.
+const REPLY_NS: u64 = 8_000_000_000
+
+/// The reply to the command with this number.
+pub struct LineReply {
+    priv number: u64
+    priv reply: Reply
+}
+
+enum Reply {
+    Count { n: u64 }
+    List { entries: Vec<bd.cli.Entry> }
+    Status { status: bd.cli.Status }
+}
+
+/// Answers commands through `inbox`, which is the one of [[run]], as `replies` is. One task at a time uses it.
+pub layer ByControl(inbox: std.sync.Channel<Event>, replies: std.sync.Channel<LineReply>): bd.cli.App {
+    let last: std.sync.Mutex<u64> = std.sync.Mutex.new<u64>(0)
+
+    fn add(links: Vec<str>) -> u64 fails { bd.cli.Refusal } { count_of(asked(.Add { links: links.clone() }, last, inbox, replies)?) }
+    fn list() -> Vec<bd.cli.Entry> fails { bd.cli.Refusal } {
+        match asked(.List, last, inbox, replies)? {
+            .List { entries } => entries.clone(),
+            _ => [],
+        }
+    }
+    fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { bd.cli.Refusal } { count_of(asked(.Start { ids: ids.clone() }, last, inbox, replies)?) }
+    fn pause(ids: Vec<bd.model.DownloadId>) -> u64 fails { bd.cli.Refusal } { count_of(asked(.Pause { ids: ids.clone() }, last, inbox, replies)?) }
+    fn status() -> bd.cli.Status fails { bd.cli.Refusal } {
+        match asked(.Status, last, inbox, replies)? {
+            .Status { status } => status,
+            _ => fail bd.cli.Refusal { words: "The app gave another answer." },
+        }
+    }
+}
+
+fn count_of(reply: Reply) -> u64 { if reply is .Count { n } { n } else { 0 } }
+
+fn asked(command: bd.cli.Command, last: std.sync.Mutex<u64>, inbox: std.sync.Channel<Event>, replies: std.sync.Channel<LineReply>) -> Reply
+    fails { bd.cli.Refusal } {
+    let number: u64 = std.sync.Mutex.with(last) { mut n =>
+        n += 1
+        n
+    }
+    let _ = inbox.send(.Line { number, command: command.clone() })
+    while replies.recv_timeout(REPLY_NS) is .Ok(answer) {
+        // One that came too late for an earlier command is not for this one.
+        if answer.number == number { return answer.reply.clone() }
+    }
+    fail bd.cli.Refusal { words: "The app is busy or has just ended." }
+}
+
+fn Control.serve_line(mut c: Control, command: bd.cli.Command) -> Reply needs { bd.runner.Runner } {
+    match command {
+        .Add { links } => {
+            let before = c.intake.len()
+            c.intake.paste(std.text.join(links, "\n"))
+            c.changed.grabber = true
+            .Count { n: c.intake.len() - before }
+        }
+        .List => .List { entries: [entry_of(row) for row in bd.runner.Runner.snapshot().rows] },
+        .Start { ids } => changed_by({ => if ids.is_empty() { bd.runner.Runner.start_all() } else { bd.runner.Runner.control(ids, .Start) } }),
+        .Pause { ids } => changed_by({ => if ids.is_empty() { bd.runner.Runner.pause_all() } else { bd.runner.Runner.control(ids, .Pause) } }),
+        .Status => .Status { status: c.status() },
+    }
+}
+
+/// How many downloads have another state after `act`.
+fn changed_by(act: || -> ()) -> Reply needs { bd.runner.Runner } {
+    let before: Map<u64, bd.model.State> = Map.new()
+    for row in bd.runner.Runner.snapshot().rows { before.insert(row.download.id.n, row.download.state) }
+    act()
+    let n: u64 = 0
+    for row in bd.runner.Runner.snapshot().rows { if before.lookup(row.download.id.n) != .Some(row.download.state) { n += 1 } }
+    .Count { n }
+}
+
+fn entry_of(row: bd.runner.Row) -> bd.cli.Entry {
+    let d = row.download.clone()
+    let name = if d.file_name is .Some(saved) { saved.clone() } else { d.link.name.clone() ?? short(d.link.url) }
+    bd.cli.Entry { id: d.id, name, state: d.state, done: row.bytes, size: d.link.size }
+}
+
+fn Control.status(c: Control) -> bd.cli.Status needs { bd.runner.Runner } {
+    let s = bd.cli.Status { running: 0, waiting: 0, paused: 0, finished: 0, failed: 0, speed: c.speeds.sum(), grabbed: c.intake.len() }
+    for row in bd.runner.Runner.snapshot().rows {
+        match row.download.state.phase {
+            .Running => s.running += 1,
+            .Waiting | .WaitingFor { .. } => s.waiting += 1,
+            .Paused { .. } => s.paused += 1,
+            .Finished { .. } => s.finished += 1,
+            .Failed { .. } => s.failed += 1,
+        }
+    }
+    s
+}

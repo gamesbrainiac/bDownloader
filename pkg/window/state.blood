@@ -13,6 +13,7 @@ pub struct Shown {
     pub privacy: bd.window.privacy.Shown = bd.window.privacy.Shown {}
     pub questions: bd.window.questions.Shown = bd.window.questions.Shown {}
     pub importing: bd.window.importing.Shown = bd.window.importing.Shown {}
+    pub told: Vec<str> = []
 }
 
 pub struct State {
@@ -58,6 +59,8 @@ pub enum Msg {
     /// The user wants to close the window, with our button or the desktop's.
     CloseAsked
     Bar { act: ui.WaylandFrameAct }
+    /// The user has read the message that is shown.
+    CloseTold
     /// There may be a new snapshot, which has gone to [[State.arrive]]. It only has the window drawn again.
     Woken
     /// The user chose this with the system's file window, after [[Desktop.Choose]].
@@ -84,7 +87,7 @@ pub fn State.theme(s: State) -> ui.tokens.Theme {
 
 /// Takes over what the engine sent. Draw the window again after it.
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
-    let Snapshot { status, downloads, grabber, accounts, plugins, settings, privacy, questions, importing } = move snapshot
+    let Snapshot { status, downloads, grabber, accounts, plugins, settings, privacy, questions, importing, told } = move snapshot
     if status is .Some(part) { s.shown.status = part }
     if move downloads is .Some(part) { s.shown.downloads.take(move part) }
     if move grabber is .Some(part) { s.shown.grabber = move part }
@@ -100,6 +103,7 @@ pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
         bd.window.questions.arrived(mut s.questions, s.shown.questions, mut s.desktop)
     }
     if move importing is .Some(part) { s.shown.importing = move part }
+    if move told is .Some(part) { s.shown.told = move part }
 }
 
 /// What the user asked of the engine since the last call, oldest first.
@@ -122,7 +126,7 @@ const MESSAGE_PAD: f32 = 12.0
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let bar_h: f32 = if s.frame.app_draws { BAR_H } else { 0.0 }
     let asked_h = bd.window.questions.height(s.shown.questions, s.questions)
-    let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - asked_h - STATUS_H, 0.0) }
+    let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - told_height(s) - asked_h - STATUS_H, 0.0) }
     let look = bd.window.parts.Look.new(s.theme(), room)
     look.dialogs = s.dialogs
     let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
@@ -139,6 +143,7 @@ fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Ms
         title_bar(mut v, TITLE, s.frame, look)
         tabs(s, look, mut v)
         v.col("view", ui.Box { h: .Fixed(room.h) }) { mut v => draw_tab(s, look, mut v) }
+        if told_height(s) > 0.0 { told(s, look, mut v) }
         v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
             bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
         }
@@ -271,6 +276,10 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseAsked => cmds.send(.Questions { msg: .CloseAsked }),
         // The desktop answers a close with a message of its own, so both ways to close are one.
         .Bar { act } => s.desktop.push(.Bar { act }),
+        .CloseTold => {
+            s.requests.push(.CloseTold)
+            cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title()))
+        },
         .Woken => {},
         .Chosen { into, path } => s.chosen(into, path, mut cmds),
         .NoDialogs => s.dialogs = false,

@@ -1,0 +1,426 @@
+/// The one task that holds the state.
+namespace bd.control
+
+const MS: u64 = 1_000_000
+
+/// How often the folders are looked at, and what waits for a time is released, in milliseconds.
+const LOOK_EVERY_MS: u64 = 1_000
+
+/// How long after an event something can still start or end because of it.
+const LIVELY_MS: u64 = 1_000
+
+/// The ids that the gate knows the links of the grabber by. Those of the list are far lower.
+const CHECK_IDS: u64 = 4_611_686_018_427_387_904
+
+/// Which parts of the window have to be drawn again.
+@derive(Copy)
+struct Changed {
+    downloads: bool = true
+    grabber: bool = true
+    accounts: bool = true
+    plugins: bool = true
+    settings: bool = true
+    privacy: bool = true
+    questions: bool = true
+    importing: bool = true
+    told: bool = true
+}
+
+/// An archive that waits for the user's password.
+struct Locked {
+    package: bd.model.PackageId
+    /// With its full path.
+    archive: str
+    question: bd.window.questions.PasswordAsked
+}
+
+struct Control {
+    places: Places
+    suggested: str
+    settings: bd.model.Settings
+    /// The folders that were refused, one for each setting at most.
+    refused: Vec<bd.window.settings.Unusable> = []
+    folders: InUse
+    intake: bd.intake.Intake
+    /// The links in the grabber that somebody is asking a server about, or has.
+    asked: Set<bd.model.DownloadId>
+    speeds: Speeds
+    /// What the window has of the grabber. Each new `intake` needs a new one, because its versions start again.
+    feed: bd.window.grabber.Feed = bd.window.grabber.Feed.new()
+    /// What the user was told and has not closed yet, oldest first.
+    notices: Vec<str>
+    changed: Changed = Changed {}
+    /// The gate's activity list was this long at the last look.
+    requests: u64 = 0
+    /// The next snapshot goes then at the earliest.
+    next_shown_ms: u64 = 0
+    /// What `bd.runner.version` said at the last look. The list is only copied when it has changed.
+    list_version: (u64, u64)
+    /// When the first download that waits for a time may go on, in milliseconds since 1970.
+    due_ms: Option<i64> = .None
+    /// Until then the list is looked at often, because something may start or end soon.
+    lively_until_ms: u64 = 0
+    /// A snapshot that the window had no room for yet.
+    unsent: Option<bd.window.Snapshot> = .None
+    looked_ms: u64 = 0
+    /// What the captcha queue said at the last look.
+    turn: bd.accounts.Captchas.Turn = .Nothing
+    passwords: Vec<Locked> = []
+    last_password: u64 = 0
+    /// The downloads that had ended at the last look.
+    finished: Set<u64>
+    import_reads: u64 = 0
+    import_stage: bd.window.importing.Stage = .Folder { wrong: "" }
+    import_preview: Option<bd.importer.Preview> = .None
+    last_update_ms: Option<i64> = .None
+    next_update_look_ms: u64 = 0
+    orders: Orders = Orders {}
+    deleting: bool = false
+    /// Every folder that downloads were saved to when the deletion began.
+    download_folders: Vec<str> = []
+    over: bool = false
+}
+
+/// What the other tasks and the system are to do, since the last look.
+@derive(std.Default)
+struct Orders {
+    checks: Vec<bd.grabber.Entry> = []
+    web_links: Option<bd.model.WebLinks> = .None
+    /// The proxy has to be worked out again. True if it is for the same host and user, so the password stays.
+    proxy: Option<bool> = .None
+    /// Folders for the desktop to show.
+    open: Vec<str> = []
+    jobs: Vec<Job> = []
+    answers: Vec<Answer> = []
+    unpack: Vec<UnpackJob> = []
+    replies: Vec<LineReply> = []
+}
+
+/// Runs the app until [[Event.End]]. Then every transfer has ended and all is saved. Folders that the user wants to
+/// see go to `outside`, as full paths.
+///
+/// `.Some` if the user has all data deleted: then every task has ended, and [[delete_all]] does it, outside the layers.
+pub fn run(
+    start: Start,
+    proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
+    inbox: std.sync.Channel<Event>,
+    outside: std.sync.Channel<str>,
+    snapshots: std.sync.Channel<bd.window.Snapshot>,
+    replies: std.sync.Channel<LineReply>,
+) -> Option<Leaving> needs {
+    Screen, Ways, bd.runner.Runner, bd.runner.Before, bd.engine.Transfer, bd.plugin.Steps, bd.worker.Describer,
+    bd.extract.SevenZip, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.tasks.Tasks,
+} fails { std.sys.IoError, bd.store.Newer } {
+    let Start { places, settings, suggested, last_update_ms, notices, .. } = start.clone()
+    read_proxy_password(settings.values(), proxy)
+    let folders = in_use(places, settings.values())
+    let intake = bd.intake.Intake.open(places.state, folders.downloads, folders.watch, folders.unpack)?
+    let c = Control {
+        places, suggested, settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices, finished: Set.new(),
+        list_version: (0, 0), last_update_ms,
+    }
+    for row in bd.runner.Runner.snapshot().rows { let _ = c.note_finished(row.download) }
+    ask_again()
+    run_tasks(mut c, proxy, inbox, outside, snapshots, replies)
+    if c.deleting { .Some(leaving(c)) } else { .None }
+}
+
+/// Before the first request goes out.
+fn read_proxy_password(values: bd.model.SettingValues, proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>)
+    needs { Ways, std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    // Without a proxy the vault is not opened, which may ask the user.
+    let password: Option<std.Redacted<str>> = if values.proxy is .Some(_) {
+        std.sync.Shared.with_mutex(held.people) { mut p => try p.vault.get(PROXY_SECRET) }
+    } else {
+        .None
+    }
+    std.sync.Shared.with_mutex(proxy) { mut now => now = proxy_of(values, password) }
+    std.sync.Shared.with_mutex(held.board) { mut b => b.proxy_password_stored = password.is_some() }
+}
+
+fn run_tasks(
+    mut c: Control,
+    proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
+    inbox: std.sync.Channel<Event>,
+    outside: std.sync.Channel<str>,
+    snapshots: std.sync.Channel<bd.window.Snapshot>,
+    replies: std.sync.Channel<LineReply>,
+) needs {
+    Screen, Ways, bd.runner.Runner, bd.runner.Before, bd.engine.Transfer, bd.plugin.Steps, bd.worker.Describer,
+    bd.extract.SevenZip, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.tasks.Tasks,
+} {
+    let checks: std.sync.Channel<Vec<bd.grabber.Entry>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move checks)
+    let web_links: std.sync.Channel<bd.model.WebLinks> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move web_links)
+    let quick: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move quick)
+    let slow: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move slow)
+    let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move answers)
+    let archives: std.sync.Channel<UnpackJob> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move archives)
+    c.orders.web_links = .Some(c.settings.values().click_n_load)
+    c.orders.unpack.push(.Begin)
+    scope {
+        let runner = fork { bd.runner.run_finding() }
+        let checker = fork { check(checks, inbox) }
+        let listener = fork { listen(web_links, inbox) }
+        let first = fork { work(quick, proxy) }
+        // Three wait for services and plugins for the user, such as to sign in, and two give answers to captchas.
+        let slow1 = fork { work(slow, proxy) }
+        let slow2 = fork { work(slow, proxy) }
+        let slow3 = fork { work(slow, proxy) }
+        let answerer1 = fork { answer_captchas(answers) }
+        let answerer2 = fork { answer_captchas(answers) }
+        let unpacker = fork { unpack(archives) }
+        while !c.over {
+            let next = inbox.recv_timeout(c.wait_ms() * MS)
+            if move next is .Ok(event) { c.take(move event) }
+            // All that is there, before anything is drawn.
+            while move inbox.try_recv() is .Ok(event) { c.take(move event) }
+            c.look()
+            let orders = move std.mem.take(mut c.orders)
+            if !orders.checks.is_empty() { let _ = checks.send(orders.checks.clone()) }
+            if orders.web_links is .Some(setting) { let _ = web_links.send(setting) }
+            if orders.proxy is .Some(same) { c.use_proxy(proxy, same) }
+            for path in orders.open {
+                let _ = outside.send(path.clone())
+                Screen.wake()
+            }
+            for job in orders.jobs { let _ = if job.is_slow() { slow.send(job.clone()) } else { quick.send(job.clone()) } }
+            for answer in orders.answers { let _ = answers.send(answer.clone()) }
+            for reply in orders.replies { let _ = replies.send(reply.clone()) }
+            for job in orders.unpack { let _ = archives.send(job.clone()) }
+            c.show(snapshots)
+        }
+        std.sync.Channel.close(checks)
+        std.sync.Channel.close(web_links)
+        // What is still in these is not begun.
+        std.sync.Channel.close(slow)
+        std.sync.Channel.close(answers)
+        std.sync.Channel.close(archives)
+        std.sync.Channel.close(quick)
+        if c.deleting {
+            c.download_folders = [c.folders.downloads.clone()]
+            if c.folders.unpack is .Some(folder) { c.download_folders.push(folder.clone()) }
+            for p in bd.runner.Runner.snapshot().packages { if !c.download_folders.contains(p.folder) { c.download_folders.push(p.folder.clone()) } }
+            bd.runner.Runner.remove([row.download.id for row in bd.runner.Runner.snapshot().rows])
+        } else {
+            c.intake.save() ?? ()
+        }
+        bd.runner.Runner.close()
+        runner.join_ok()
+        checker.join_ok()
+        listener.join_ok()
+        first.join_ok()
+        slow1.join_ok()
+        slow2.join_ok()
+        slow3.join_ok()
+        answerer1.join_ok()
+        answerer2.join_ok()
+        unpacker.join_ok()
+    }
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.people) { mut p => p.vault.lock() }
+}
+
+fn Control.use_proxy(c: Control, proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>, same: bool) {
+    std.sync.Shared.with_mutex(proxy) { mut now =>
+        let password: Option<std.Redacted<str>> = .None
+        if same && now is .Some(old) && old.login is .Some(login) { password = .Some(login.password.clone()) }
+        now = proxy_of(c.settings.values(), password)
+    }
+}
+
+/// How long nothing has to be done if nothing happens.
+fn Control.wait_ms(c: Control) -> u64 needs { std.sys.Clock } {
+    if c.unsent.is_some() || c.changed.any() || now_ms() < c.lively_until_ms { bd.window.SNAPSHOT_EVERY_MS.to_u64() } else { LOOK_EVERY_MS }
+}
+
+fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    c.lively_until_ms = now_ms() + LIVELY_MS
+    match move happened {
+        .Asked { request } => c.serve(move request),
+        .End => c.over = true,
+        .OpenFolder { path } => if c.knows_folder(path) { c.orders.open.push(path) },
+        .Handed { link } => {
+            c.intake.paste(link)
+            c.changed.grabber = true
+        }
+        .Line { number, command } => c.orders.replies.push(LineReply { number, reply: c.serve_line(command) }),
+        .Copied { text } => if c.settings.values().clipboard_watching {
+            c.intake.add(bd.grabber.Batch { text, source: .Clipboard })
+            c.changed.grabber = true
+        },
+        .Checked { found } => {
+            let own = found.clone()
+            own.id = .{ n: found.id.n - CHECK_IDS }
+            c.intake.record(own)
+            c.changed.grabber = true
+        }
+        .Page { event } => {
+            c.intake.page(event)
+            c.changed.grabber = true
+        }
+        .FoundLinks { from, links } => {
+            // A server sent them, so they are treated like those of a web page, and never reach the user's own network.
+            let urls = [link.url.clone() for link in links]
+            c.intake.add(bd.grabber.Batch { text: std.text.join(urls, "\n"), source: .Page { address: short(from) } })
+            c.changed.grabber = true
+        }
+        .Told { words } => c.tell(words),
+        .Changed { part } => match part {
+            .Downloads => c.changed.downloads = true,
+            .Accounts => c.changed.accounts = true,
+            .Plugins => c.changed.plugins = true,
+            .Settings => c.changed.settings = true,
+            .Questions => {
+                c.changed.questions = true
+                c.changed.downloads = true
+            }
+        },
+        .NeedsPassword { package, name, archive } => c.ask_password(package, name, archive),
+        .ReadJDownloader { folder, found, wrong } => c.preview_import(folder, move found, wrong),
+    }
+}
+
+/// The same words are shown once.
+fn Control.tell(mut c: Control, words: str) {
+    if c.notices.contains(words) { return }
+    c.notices.push(words.clone())
+    c.changed.told = true
+}
+
+/// Whether the app saves something in this folder, by the settings or by a package of the list.
+fn Control.knows_folder(c: Control, path: str) -> bool needs { bd.runner.Runner } {
+    if !path.starts_with("/") { return false }
+    if path == c.folders.downloads || c.folders.watch == .Some(path.clone()) || c.folders.unpack == .Some(path.clone()) { return true }
+    bd.runner.Runner.snapshot().packages.view_of().any({ p => p.folder == path })
+}
+
+fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / MS }
+
+/// What is done now and then, without anybody asking.
+fn Control.look(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    let now = now_ms()
+    c.ask_servers()
+    if now < c.looked_ms + LOOK_EVERY_MS && !c.changed.grabber { return }
+    c.looked_ms = now
+    let before = c.intake.len()
+    try {
+        c.intake.look(now)?
+        // Nothing can have become ready otherwise.
+        if c.changed.grabber || c.changed.settings || c.intake.len() != before { c.intake.move_ready(c.settings.values())? }
+    } catch {
+        std.sys.IoError { .. } => c.tell("The link grabber cannot be saved now. It is tried again."),
+        bd.store.Newer { file, needs_version } => c.tell((bd.store.Newer { file, needs_version }).words()),
+    }
+    // The link grabber says itself what the last adding did.
+    let (_, _, added) = c.intake.parts()
+    let adding = if added is .Some(last) { last.words() } else { "" }
+    for message in c.intake.take_messages() { if message != adding { c.tell(message) } }
+    if c.intake.len() != before {
+        c.changed.grabber = true
+        c.changed.downloads = true
+    }
+    c.look_for_update()
+    c.release_waiting()
+    c.look_at_captchas()
+    // The window reads the clipboard when it is woken.
+    if c.settings.values().clipboard_watching { c.changed.settings = true }
+}
+
+/// Puts the downloads back whose time has come. Without one, nothing is written.
+fn Control.release_waiting(mut c: Control) needs { bd.runner.Runner, std.sys.Clock } {
+    let now = wall_ms()
+    let .Some(due) = c.due_ms else { return }
+    if now < due { return }
+    c.due_ms = .None
+    bd.runner.with_queue { mut q => bd.pluginhost.release_due(mut q, now) }
+    c.changed.downloads = true
+}
+
+/// Finds what has ended or is gone since the last look.
+fn Control.follow_list(mut c: Control, list: bd.runner.Snapshot) needs { Ways } {
+    c.due_ms = .None
+    let ended: Vec<bd.model.DownloadId> = []
+    let still: Set<u64> = Set.new()
+    for row in list.rows {
+        let _ = still.insert(row.download.id.n)
+        if c.note_finished(row.download) { ended.push(row.download.id) }
+        if row.download.state.phase is .WaitingFor { need: .Time { until_ms } } { c.due_ms = .Some(std.num.min(c.due_ms ?? until_ms, until_ms)) }
+    }
+    if !ended.is_empty() { c.orders.unpack.push(.Ended { ids: ended }) }
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        drop_gone(mut b.asked, still)
+        drop_gone(mut b.notes, still)
+        drop_gone(mut b.files, still)
+        drop_gone(mut b.ready, still)
+    }
+    let count = c.passwords.len()
+    c.passwords = [asked.clone() for asked in c.passwords if list.packages.view_of().any({ p => p.id == asked.package })]
+    if c.passwords.len() != count { c.changed.questions = true }
+}
+
+/// Whether it has finished since the last look.
+fn Control.note_finished(mut c: Control, d: bd.model.Download) -> bool {
+    if d.state.phase is .Finished { .. } { return c.finished.insert(d.id.n) }
+    let _ = c.finished.remove(d.id.n)
+    false
+}
+
+fn drop_gone<T>(mut map: Map<u64, T>, still: Set<u64>) {
+    let gone: Vec<u64> = [key for key in map.keys_view() if !still.contains(key)]
+    for key in gone { let _ = map.remove(key) }
+}
+
+fn Control.look_at_captchas(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Clock } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let now = now_ms().to_i64()
+    let turn: bd.accounts.Captchas.Turn = .Nothing
+    bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b => turn = b.captchas.show(q, now) } }
+    if turn is .Renew { download, .. } { c.orders.answers.push(Answer { id: download, did: .CaptchaExpired }) }
+    if turn_key(turn) != turn_key(c.turn) { c.changed.questions = true }
+    c.turn = turn
+}
+
+/// What the window can see of it.
+fn turn_key(turn: bd.accounts.Captchas.Turn) -> (u64, u64, bool) {
+    match turn {
+        .Nothing => (0, 0, false),
+        .Ask { download, left, .. } => (download.n, left, true),
+        .Renew { download, left } | .Loading { download, left } => (download.n, left, false),
+    }
+}
+
+/// Has the links checked that are new in the grabber. A link that a plugin takes leads to a page of its site, and only
+/// the plugin knows what that says, so nobody is asked before the download starts.
+fn Control.ask_servers(mut c: Control) needs { Ways } {
+    if !c.changed.grabber { return }
+    let held = Ways.held()
+    defer Held.release(move held)
+    let built_in = Ways.built_in()
+    for entry in c.intake.unchecked() {
+        let taken: bool = std.sync.Shared.with_mutex(held.plugins) { mut p => p.handler(built_in, entry.link.url).is_some() }
+        if taken {
+            c.intake.record(bd.grabber.Checked { id: entry.id, state: .Unknown })
+            continue
+        }
+        if !c.asked.insert(entry.id) { continue }
+        let one = entry.clone()
+        one.id = .{ n: entry.id.n + CHECK_IDS }
+        c.orders.checks.push(one)
+    }
+}

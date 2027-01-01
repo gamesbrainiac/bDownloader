@@ -21,6 +21,9 @@ pub struct Download {
     /// The archive that this file is a part of has been unpacked, so it is not unpacked again,
     /// also when the user deleted or kept the archive.
     pub unpacked: bool = false
+    /// Why the archive that this file is a part of could not be unpacked, if the app does not try it again by
+    /// itself, also after a restart.
+    pub unpack_problem: Option<UnpackProblem> = .None
     /// Nothing said how long the file is, so a file that was cut off would look the same. A checksum that
     /// fits settles it, see [[Phase.Finished]].
     pub length_unconfirmed: bool = false
@@ -39,6 +42,7 @@ pub fn Download.new(id: DownloadId, move link: Link) -> Download {
         validator: .None,
         resumable: .None,
         unpacked: false,
+        unpack_problem: .None,
         length_unconfirmed: false,
     }
 }
@@ -64,6 +68,7 @@ pub fn Download.apply(mut d: Download, event: Event) fails { Refused } {
             d.validator = .None
             d.resumable = .None
             d.unpacked = false
+            d.unpack_problem = .None
             d.length_unconfirmed = false
         },
         .Start => {

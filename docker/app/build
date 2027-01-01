@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Builds the app for this machine's Linux in a workspace of its own, WORK/ws: WORK/ws/bdownloader, and the fake
+# host WORK/ws/fakehost. Used by ./run.
+#
+#   docker/app/build WORK [--test-plugins]
+#
+# --test-plugins   with the plugins of bd.testregistry, such as the one of the fake host. Never for a release.
+# FAKEHOST_BIN     a bd.fakehost binary to use instead of building one
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$1
+plugins=${2:-}
+case $(uname -m) in
+    x86_64 | amd64) awslc=linux-x64 ;;
+    aarch64 | arm64) awslc=linux-arm64 ;;
+    *) echo "app: no AWS-LC for $(uname -m)" >&2; exit 2 ;;
+esac
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/ws/apps" "$work/ws/blood-ui"
+cp -r "$root/pkg" "$root/plugins" "$work/ws/"
+cp -r "$root/apps/bdownloader" "$work/ws/apps/"
+cp -r "$root/third_party/blood-ui/src/ui" "$work/ws/blood-ui/"
+cp "$root/package.lock" "$work/ws/"
+if [ "$plugins" = --test-plugins ]; then
+    sed -i 's/bd\.registry"/bd.testregistry"/' "$work/ws/apps/bdownloader/package.blood"
+    sed -i 's/bd\.registry\.plugins/bd.testregistry.plugins/' "$work/ws/apps/bdownloader/"*.blood
+    # The fake host listens there, without TLS.
+    sed -i -e 's|hosts: \["fakehost.test"\]|hosts: ["fakehost.test:8080"]|' -e 's|https://fakehost.test|http://fakehost.test:8080|' "$work/ws/plugins/fakehost/lib.blood"
+fi
+"$root/packaging/wamr/add" "$work/ws/pkg/wasm" || exit 2
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
+# The members are the app's and not the tests' and examples' of the checkout.
+sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' -e 's|third_party/blood-ui/src/|blood-ui/|' "$root/workspace.blood" >"$work/ws/workspace.blood"
+
+image() {
+    local args=(-q --target "$1" -t "bd-window-$1" "$root/docker/window")
+    if [ -n "${HTTPS_PROXY:-}" ]; then args+=(--network host --build-arg HTTPS_PROXY --build-arg APT_HTTPS=1); fi
+    local ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+    if [ -n "$ca" ]; then args+=(--secret "id=ca,src=$ca"); fi
+    docker build "${args[@]}"
+}
+build() {
+    # Each step by name: `set -e` does not stop a function that an `if` asks about.
+    image build || return
+    "$root/docker/net/awslc" "$awslc" || return
+    (cd "$work/ws" && blood pkg lock && blood pkg fetch) || return
+    # The build has no network, so the packages come from here.
+    docker run --rm --init --user "$(id -u):$(id -g)" --network none -e HOME=/tmp -e BLOOD_PKG_CACHE=/pkgs \
+        -v "$work/ws:/work" -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -w /work bd-window-build \
+        blood build --dev bd.app.main -o /work/bdownloader || return
+    if [ -n "${FAKEHOST_BIN:-}" ]; then
+        cp "$FAKEHOST_BIN" "$work/ws/fakehost"
+    else
+        (cd "$root" && blood build -o "$work/ws/fakehost" apps/fakehost/loop.blood)
+    fi
+}
+if ! build >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi

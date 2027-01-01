@@ -1,0 +1,55 @@
+/// How fast each download is, worked out from the bytes of one snapshot and the next.
+namespace bd.control
+
+/// How long bytes are counted before the speed changes. Shorter makes the numbers jump.
+const COUNT_MS: u64 = 500
+
+@derive(Copy)
+struct Speed {
+    bytes: u64
+    at_ms: u64
+    per_second: u64
+}
+
+pub struct Speeds {
+    priv known: Map<bd.model.DownloadId, Speed>
+}
+
+pub fn Speeds.new() -> Speeds { Speeds { known: Map.new() } }
+
+/// Takes in a snapshot. Only running downloads have a speed, and it follows a change within a second or two.
+pub fn Speeds.note(mut s: Speeds, rows: [bd.runner.Row], now_ms: u64) {
+    let next: Map<bd.model.DownloadId, Speed> = Map.new()
+    for row in rows {
+        if row.download.state.phase != .Running { continue }
+        let .Some(last) = s.known.lookup(row.download.id) else {
+            next.insert(row.download.id, .{ bytes: row.bytes, at_ms: now_ms, per_second: 0 })
+            continue
+        }
+        let passed = now_ms - std.num.min(last.at_ms, now_ms)
+        // Fewer than before: it started again from an earlier place.
+        if row.bytes < last.bytes {
+            next.insert(row.download.id, .{ bytes: row.bytes, at_ms: now_ms, per_second: 0 })
+        } else if passed < COUNT_MS {
+            next.insert(row.download.id, last)
+        } else {
+            let now = (row.bytes - last.bytes) * 1_000 / passed
+            let per_second = if last.per_second == 0 { now } else { (last.per_second + now) / 2 }
+            next.insert(row.download.id, .{ bytes: row.bytes, at_ms: now_ms, per_second })
+        }
+    }
+    s.known = next
+}
+
+/// In bytes per second, without those that get nothing.
+pub fn Speeds.each(s: Speeds) -> Map<bd.model.DownloadId, u64> {
+    let all: Map<bd.model.DownloadId, u64> = Map.new()
+    for (id, speed) in s.known.entries() { if speed.per_second > 0 { all.insert(id, speed.per_second) } }
+    all
+}
+
+pub fn Speeds.sum(s: Speeds) -> u64 {
+    let sum: u64 = 0
+    for speed in s.known.values_view() { sum += speed.per_second }
+    sum
+}

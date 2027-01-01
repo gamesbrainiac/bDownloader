@@ -131,8 +131,8 @@ test "an unconfirmed length is remembered across a restart, until it is started 
 test "a saved package and download without the newer fields have nothing in them" {
     let p = std.json.decode<Package>("{\"id\":{\"n\":1},\"name\":\"p\",\"folder\":\"\",\"downloads\":[]}")?
     assert p.passwords.is_empty()
-    let text = std.json.encode(sample(.None)).replace(",\"unpacked\":false", "").replace(",\"length_unconfirmed\":false", "")
-    assert !text.contains("unpacked") && !text.contains("length_unconfirmed")
+    let text = std.json.encode(sample(.None)).replace(",\"unpacked\":false", "").replace(",\"length_unconfirmed\":false", "").replace(",\"unpack_problem\":null", "")
+    assert !text.contains("unpacked") && !text.contains("length_unconfirmed") && !text.contains("unpack_problem")
     let d = std.json.decode<Download>(text)?
     assert !d.unpacked && !d.length_unconfirmed
 }

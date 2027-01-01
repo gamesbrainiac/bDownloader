@@ -1,0 +1,355 @@
+/// What the user asks for.
+namespace bd.control
+
+fn Control.serve(mut c: Control, move request: bd.window.Request) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    match move request {
+        .Downloads { request: asked } => {
+            serve_downloads(move asked)
+            c.changed.downloads = true
+            c.changed.questions = true
+        }
+        .Grabber { request: asked } => {
+            c.serve_grabber(move asked)
+            c.changed.grabber = true
+            c.changed.downloads = true
+        }
+        .Accounts { request: asked } => {
+            c.serve_accounts(move asked)
+            c.changed.accounts = true
+        }
+        .Plugins { request: asked } => {
+            c.serve_plugins(move asked)
+            c.changed.plugins = true
+        }
+        .Settings { request: asked } => c.serve_settings(move asked),
+        .Privacy { request: asked } => c.serve_privacy(move asked),
+        .Questions { request: asked } => {
+            c.serve_questions(move asked)
+            c.changed.questions = true
+        }
+        .Importing { request: asked } => {
+            c.serve_importing(move asked)
+            c.changed.importing = true
+        }
+        .CloseTold => {
+            if !c.notices.is_empty() { c.notices = c.notices.slice(1, c.notices.len()) }
+            c.changed.told = true
+        }
+    }
+}
+
+fn serve_downloads(move request: bd.window.downloads.Request) needs { bd.runner.Runner } {
+    match move request {
+        .PauseAll => bd.runner.Runner.pause_all(),
+        .StartAll => bd.runner.Runner.start_all(),
+        .Control { ids, action } => bd.runner.Runner.control(ids, action),
+        .Reset { ids } => bd.runner.reset(ids),
+        .MoveToTop { id } => bd.runner.Runner.move_to_top(id),
+        .Remove { ids } => bd.runner.Runner.remove(ids),
+        .RemoveFinished => bd.runner.Runner.remove_finished(),
+    }
+}
+
+fn Control.serve_grabber(mut c: Control, move request: bd.window.grabber.Request) needs { bd.runner.Runner, std.sys.Fs } {
+    match move request {
+        .Add { text, package_name, passwords, folder } => {
+            let plain: Vec<str> = [p.expose().to_owned() for p in passwords]
+            c.intake.add(bd.grabber.Batch { text, source: .User, package_name, passwords: plain, folder })
+        }
+        .Start { package } => c.start_package(package),
+        .StartAll => for p in c.intake.packages() { c.start_package(p.id) },
+        .RemovePackage { package } => for p in c.intake.packages() {
+            if p.id != package { continue }
+            for link in p.downloads { let _ = c.intake.remove(link) }
+        },
+        .RemoveLink { link } => { let _ = c.intake.remove(link) }
+    }
+}
+
+fn Control.start_package(mut c: Control, id: bd.model.PackageId) needs { bd.runner.Runner, std.sys.Fs } {
+    try {
+        // The user starts the package, and with it agrees to the folder that the window shows with it.
+        c.intake.agree_folder(id)?
+        let _ = c.intake.start(id)?
+    } catch {
+        std.sys.IoError { .. } => c.tell("The links could not be moved to the download list: the app's data cannot be saved."),
+        bd.store.Newer { file, needs_version } => c.tell((bd.store.Newer { file, needs_version }).words()),
+    }
+}
+
+fn Control.serve_accounts(mut c: Control, move request: bd.window.accounts.Request) needs { Ways } {
+    match move request {
+        .Add { attempt, service, secrets } => {
+            let held = Ways.held()
+            defer Held.release(move held)
+            std.sync.Shared.with_mutex(held.board) { mut b => b.adding_account = .Some(AddingAccount { attempt, step: .Working }) }
+            c.orders.jobs.push(.AddAccount { attempt, service, secrets })
+        }
+        .Stop { attempt } => {
+            let held = Ways.held()
+            defer Held.release(move held)
+            std.sync.Shared.with_mutex(held.board) { mut b =>
+                if b.adding_account is .Some(now) && now.attempt == attempt {
+                    b.adding_account = .Some(AddingAccount { attempt, step: now.step.clone(), stopped: true })
+                }
+            }
+        }
+        .Check { id } => c.orders.jobs.push(.CheckAccount { id }),
+        .Enable { id, enabled } => c.orders.jobs.push(.EnableAccount { id, enabled }),
+        .Order { ids } => c.orders.jobs.push(.OrderAccounts { ids }),
+        .Remove { id } => c.orders.jobs.push(.RemoveAccount { id }),
+    }
+}
+
+fn Control.serve_plugins(mut c: Control, move request: bd.window.plugins.Request) needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    match move request {
+        .Add { attempt, path } => {
+            std.sync.Shared.with_mutex(held.board) { mut b => b.adding_plugin = .Some(AddingPlugin { attempt, step: .Reading }) }
+            c.orders.jobs.push(.ReadPlugin { attempt, path })
+        }
+        .Stop { attempt } => std.sync.Shared.with_mutex(held.board) { mut b =>
+            // Too late once the user has agreed: the plugin is being added then.
+            if b.adding_plugin is .Some(now) && now.attempt == attempt && !(now.step is .Installing { .. }) { b.adding_plugin = .None }
+        },
+        .Agree { attempt } => {
+            let agreed: bool = std.sync.Shared.with_mutex(held.board) { mut b =>
+                let .Some(now) = b.adding_plugin else { return false }
+                if now.attempt != attempt { return false }
+                // A second time changes nothing.
+                let .Chosen { chosen, .. } = now.step else { return false }
+                b.adding_plugin = .Some(AddingPlugin { attempt, step: .Installing { chosen: chosen.clone() } })
+                true
+            }
+            if agreed { c.orders.jobs.push(.InstallPlugin { attempt }) }
+        }
+        .Enable { id, enabled } => c.orders.jobs.push(.EnablePlugin { id, enabled }),
+        .Remove { id } => c.orders.jobs.push(.RemovePlugin { id }),
+        .Use { first, second, use } => c.orders.jobs.push(.UsePlugin { first, second, use }),
+        .Dismiss { about } => std.sync.Shared.with_mutex(held.board) { mut b =>
+            match about {
+                .Failure => b.plugin_failed = .None,
+                .Notice { notice } => b.plugin_notices = [n.clone() for n in b.plugin_notices if n != notice],
+            }
+        },
+    }
+}
+
+fn Control.serve_settings(mut c: Control, move request: bd.window.settings.Request)
+    needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    match move request {
+        .Change { values } => {
+            let old = c.settings.values()
+            check_folders(mut values, old, mut c.refused)
+            c.use_values(move values)
+        }
+        .ProxyPassword { password } => if proxy_login(c.settings.values()) is .Some(login) {
+            c.orders.jobs.push(.KeepProxyPassword { password, login })
+        },
+    }
+    // Also if nothing changed: the window waits for an answer.
+    c.changed.settings = true
+}
+
+/// Uses these values if all are allowed, and saves them.
+fn Control.use_values(mut c: Control, move values: bd.model.SettingValues)
+    needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    let old = c.settings.values()
+    // The window has said before what is not allowed, so nothing changes then.
+    c.settings.change(move values) catch { bd.model.NotAllowed { .. } => return }
+    let now = c.settings.values()
+    if now == old { return }
+    c.save_settings()
+    bd.runner.use_settings(c.settings)
+    let same = proxy_login(now) == proxy_login(old)
+    if now.proxy != old.proxy { c.orders.proxy = .Some(same) }
+    if !same { c.orders.jobs.push(.ForgetProxyPassword) }
+    if now.click_n_load != old.click_n_load { c.orders.web_links = .Some(now.click_n_load) }
+    if now.archive_passwords != old.archive_passwords { c.orders.unpack.push(.MorePasswords) }
+    let folders = in_use(c.places, now)
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        b.settings = now.clone()
+        b.folder = folders.downloads.clone()
+        if !same { b.proxy_password_stored = false }
+    }
+    if folders != c.folders {
+        c.folders = folders
+        c.reopen_intake()
+    }
+}
+
+fn Control.save_settings(mut c: Control) needs { std.sys.Fs } {
+    bd.store.save_settings(c.places.state, c.settings) catch {
+        std.sys.IoError { .. } => c.tell("The settings could not be saved. They are used until the app ends."),
+        bd.store.Newer { file, needs_version } => c.tell((bd.store.Newer { file, needs_version }).words()),
+    }
+}
+
+/// With other folders. What is in the grabber stays.
+fn Control.reopen_intake(mut c: Control) needs { bd.runner.Runner, std.sys.Fs } {
+    try {
+        c.intake.save()?
+        c.intake = bd.intake.Intake.open(c.places.state, c.folders.downloads, c.folders.watch, c.folders.unpack)?
+        // It numbers its links anew, so the answers about the old ones are not for these.
+        c.asked = Set.new()
+        c.feed = bd.window.grabber.Feed.new()
+    } catch {
+        std.sys.IoError { .. } => c.tell("The new folders are used after the next start: the app's data cannot be saved."),
+        bd.store.Newer { file, needs_version } => c.tell((bd.store.Newer { file, needs_version }).words()),
+    }
+    c.changed.grabber = true
+}
+
+fn Control.serve_privacy(mut c: Control, move request: bd.window.privacy.Request) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    if request is .DeleteAll {
+        c.deleting = true
+        c.over = true
+        return
+    }
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let at = wall_ms()
+    let saved = std.sync.Shared.with_mutex(gate) { mut g =>
+        match request {
+            .TurnOn { consent } => g.answer(consent, .Yes, at) ?? (),
+            .TurnOff { consent } => g.turn_off(consent, at) ?? (),
+            .DeleteAll => {},
+        }
+        g.saved()
+    }
+    bd.store.save_consents(c.places.state, saved) catch {
+        std.sys.IoError { .. } | bd.store.Newer { .. } => c.tell("Your choice could not be saved. It counts until the app ends."),
+    }
+    c.changed.privacy = true
+    c.changed.settings = true
+}
+
+fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Request)
+    needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    match move request {
+        .Typed { download, answer } => c.answer_captcha(download, .Typed { text: answer }),
+        .Clicked { download, x, y } => c.answer_captcha(download, .Clicked { x, y }),
+        .SkipCaptcha { download } => {
+            let held = Ways.held()
+            defer Held.release(move held)
+            bd.runner.with_queue { mut q =>
+                std.sync.Shared.with_mutex(held.board) { mut b =>
+                    let _ = b.captchas.skip(mut q, download)
+                    let _ = b.asked.remove(download.n)
+                }
+            }
+            c.look_at_captchas()
+        }
+        .Password { id, password } => for locked in c.passwords.clone() {
+            if locked.question.id != id { continue }
+            c.orders.unpack.push(.Password { package: locked.package, archive: locked.archive.clone(), password: password.clone() })
+            c.close_password(id)
+        },
+        .SkipArchive { id } => c.close_password(id),
+        .WebLinks { allow } => {
+            let values = c.settings.values()
+            values.click_n_load = if allow { .Allowed } else { .Refused }
+            c.use_values(move values)
+            c.changed.settings = true
+        }
+    }
+}
+
+fn Control.answer_captcha(mut c: Control, id: bd.model.DownloadId, did: bd.pluginhost.Did)
+    needs { Ways, bd.runner.Runner, std.sys.Clock } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let now = now_ms().to_i64()
+    let given = false
+    bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b => given = b.captchas.answer(q, id, now) } }
+    if given { c.orders.answers.push(Answer { id, did: did.clone() }) }
+    c.look_at_captchas()
+}
+
+fn Control.ask_password(mut c: Control, package: bd.model.PackageId, name: str, archive: str) {
+    if c.passwords.view_of().any({ p => p.archive == archive }) { return }
+    c.last_password += 1
+    let question = bd.window.questions.PasswordAsked { id: c.last_password, package: name.clone(), archive: std.path.file_name(archive) ?? archive.clone() }
+    c.passwords.push(Locked { package, archive: archive.clone(), question })
+    c.changed.questions = true
+}
+
+fn Control.close_password(mut c: Control, id: u64) {
+    c.passwords = [p.clone() for p in c.passwords if p.question.id != id]
+}
+
+fn Control.serve_importing(mut c: Control, move request: bd.window.importing.Request)
+    needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    match move request {
+        .Read { folder } => c.orders.jobs.push(.ReadJDownloader { folder }),
+        .Agree => c.import_agreed(),
+        .Cancel => {
+            if c.import_preview.take() is .Some(preview) { preview.cancel() }
+            c.import_stage = .Folder { wrong: "" }
+        }
+    }
+}
+
+fn Control.preview_import(mut c: Control, folder: str, move found: Option<bd.importer.Found>, wrong: str) needs { bd.runner.Runner } {
+    c.import_reads += 1
+    c.changed.importing = true
+    let .Some(all) = move found else {
+        c.import_stage = .Folder { wrong: wrong.clone() }
+        return
+    }
+    let listed = [row.download.clone() for row in bd.runner.Runner.snapshot().rows]
+    let (grabber, _, _) = c.intake.parts()
+    let preview = bd.importer.preview(move all, listed, c.settings, grabber)
+    c.import_stage = bd.window.importing.Stage.previewed(folder, preview)
+    c.import_preview = .Some(move preview)
+}
+
+/// Takes over what the preview showed. The importer works on copies, and what is new in them goes into the list.
+fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    let .Some(preview) = c.import_preview.take() else { return }
+    let (packages, settings) = (preview.packages, preview.settings.len())
+    let now = bd.runner.Runner.snapshot()
+    let listed = now.packages.clone()
+    let downloads = [row.download.clone() for row in now.rows]
+    let wanted = c.settings.clone()
+    let waited = c.intake.len()
+    let usual = c.places.downloads.clone()
+    let (grabber, _, _) = c.intake.parts()
+    preview.agree(mut listed, mut downloads, mut wanted, mut grabber, usual)
+    c.intake.with_grabber { mut g => g = grabber.clone() }
+    let links = downloads.len() - now.rows.len() + c.intake.len() - waited
+    // The importer counts on from what is in the list now, and the runner from what ever was.
+    let (next_download, next_package) = (now.next_download, now.next_package)
+    let added: Map<u64, bd.model.Download> = Map.new()
+    for d in downloads.slice(now.rows.len(), downloads.len()) { added.insert(d.id.n, d.clone()) }
+    for package in listed {
+        let mine: Vec<bd.model.Download> = []
+        for id in package.downloads {
+            if added.lookup(id.n) is .Some(d) {
+                let renamed = d.clone()
+                renamed.id = .{ n: next_download }
+                next_download += 1
+                mine.push(renamed)
+            }
+        }
+        if now.packages.view_of().any({ p => p.id == package.id }) {
+            if !mine.is_empty() { let _ = bd.runner.add_to(package.id, mine) }
+            continue
+        }
+        let new = package.clone()
+        new.id = .{ n: next_package }
+        next_package += 1
+        new.downloads = [d.id for d in mine]
+        bd.runner.Runner.add(new, mine)
+    }
+    let values = wanted.values()
+    check_folders(mut values, c.settings.values(), mut c.refused)
+    c.use_values(move values)
+    c.import_stage = .Imported { packages, links, settings }
+    c.changed.downloads = true
+    c.changed.grabber = true
+    c.changed.settings = true
+}

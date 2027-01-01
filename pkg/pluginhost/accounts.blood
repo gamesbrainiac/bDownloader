@@ -93,6 +93,39 @@ pub fn drive(
     }
 }
 
+/// Like [[drive]], but for a job that shows the user a code or has to wait. `shown` hears once a second what to
+/// show, `.Wait` or `.ShowCode`, with the seconds that are left, and says whether to go on. `.None` if it said no, or if the task scope was
+/// cancelled: then nothing came of the job.
+pub fn drive_shown(
+    mut run: bd.plugin.Run,
+    manifest: bd.plugin.Manifest,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+    shown: |Halt| -> bool,
+) -> Option<bd.plugin.Outcome> needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let next = run.start()
+    while true {
+        let halt = pump(mut run, manifest, move next, gate, cookies)
+        let seconds = match halt {
+            .Wait { seconds, .. } | .ShowCode { seconds, .. } => seconds,
+            .Done { outcome } => return .Some(outcome.clone()),
+            .Captcha { .. } => return .Some(.Unreachable),
+            .Cancelled => return .None,
+        }
+        for passed in 0..seconds {
+            let now: Halt = match halt {
+                .ShowCode { page, code, .. } => .ShowCode { page: page.clone(), code: code.clone(), seconds: seconds - passed },
+                .Wait { why, .. } => .Wait { seconds: seconds - passed, why },
+                _ => .Cancelled,
+            }
+            if std.tasks.scope_cancelled() || !shown(now) { return .None }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
+        next = run.waited()
+    }
+    .None
+}
+
 fn note_failure(mut list: bd.accounts.List, id: str, mut notices: Vec<str>) {
     if list.sign_in_failed(id) {
         notices.push("The account $id is paused: signing in failed twice, and the service could lock it.")

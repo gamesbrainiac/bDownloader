@@ -1,9 +1,9 @@
 Package {
     name: "bd.extracttest"
     entry: "bd.extracttest.main"
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "bd.extract", caps: [.Clock, .Process] }
+        Dep { name: "bd.extract", caps: [.Clock, .Process, .Scheduler] }
         Dep { name: "bd.consent", caps: [] }
         Dep { name: "bd.model", caps: [] }
         Dep { name: "bd.runner", caps: [] }

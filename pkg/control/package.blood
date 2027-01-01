@@ -1,0 +1,28 @@
+Package {
+    name: "bd.control"
+    // It decides and never acts by itself: apps/bdownloader provides every layer that reaches the host.
+    caps: []
+    deps: [
+        Dep { name: "bd.accounts", caps: [] }
+        Dep { name: "bd.cli", caps: [] }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "bd.erase", caps: [] }
+        Dep { name: "bd.extract", caps: [] }
+        Dep { name: "bd.grabber", caps: [] }
+        Dep { name: "bd.importer", caps: [] }
+        Dep { name: "bd.intake", caps: [] }
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.pluginhost", caps: [] }
+        Dep { name: "bd.pluginstore", caps: [] }
+        Dep { name: "bd.runner", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+        Dep { name: "bd.update", caps: [] }
+        Dep { name: "bd.window", caps: [] }
+        Dep { name: "bd.worker", caps: [] }
+        Dep { name: "crypto", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+}

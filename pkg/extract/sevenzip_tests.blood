@@ -16,7 +16,7 @@ layer Canned(listing: str, content: str, ran: Ran): SevenZip {
 const FINE: Ran = .Done { code: 0, errors: "" }
 
 fn canned(listing: str, content: str, ran: Ran = FINE, name: str = "x.7z") -> Outcome
-    needs { std.sys.Fs } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
     std.sys.Fs.write("$ARCHIVE_DIR/$name", Vec.filled(100, 1))?
     let job = Job { archive: "$ARCHIVE_DIR/$name", into: INTO.clone(), staging: "/staging", blood_max: 10 }
@@ -28,7 +28,7 @@ fn entries(lines: str) -> str {
 }
 
 test "the output is split by the listed sizes" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let listing = entries("Path = d\nAttributes = D drwxr-xr-x\n\nPath = d/a\nSize = 3\n\nPath = empty\nSize = 0\n\nPath = b\nSize = 2\n")
         assert canned(listing, "onetw")? == .Unpacked { files: ["b", "d/a", "empty"] }
         assert std.sys.Fs.read("$INTO/d/a")? == std.bytes.of_str("one")
@@ -38,7 +38,7 @@ test "the output is split by the listed sizes" {
 }
 
 test "more or less output than listed is damaged" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let listing = entries("Path = a\nSize = 3\n")
         assert canned(listing, "four")? == .Damaged
         assert canned(listing, "tw")? == .Damaged
@@ -47,7 +47,7 @@ test "more or less output than listed is damaged" {
 }
 
 test "names, links and devices in a listing are refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         for lines in [
             "Path = ../a\nSize = 1\n",
             "Path = /a\nSize = 1\n",
@@ -63,14 +63,14 @@ test "names, links and devices in a listing are refused" {
 }
 
 test "a file zipped from a pipe is a file" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let listing = entries("Path = a\nSize = 1\nAttributes =  prw-------\n")
         assert canned(listing, "x")? == .Unpacked { files: ["a"] }
     }
 }
 
 test "how 7-Zip ends decides the result" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let listing = entries("Path = a\nSize = 1\n")
         assert canned(listing, "x", .TimedOut)? is .OverLimit { limit: .Time, .. }
         assert canned(listing, "x", .Done { code: 2, errors: "ERROR: Wrong password?" })? == .NeedsPassword
@@ -100,7 +100,7 @@ layer Without(codecs: str): SevenZip {
     }
 }
 
-fn unsupported(name: str, codecs: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+fn unsupported(name: str, codecs: str) -> Outcome needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
     std.sys.Fs.write("$ARCHIVE_DIR/$name", Vec.filled(4, 1))?
     let job = Job { archive: "$ARCHIVE_DIR/$name", into: INTO.clone(), staging: "/staging" }
@@ -108,7 +108,7 @@ fn unsupported(name: str, codecs: str) -> Outcome needs { std.sys.Fs } fails { s
 }
 
 test "a 7-Zip without RAR is told apart from a missing one and from damage" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let without = unsupported("x.rar", "Codecs:\n 0  ED     40202 BZip2\n")?
         assert without == .NeedsSevenZip { need: .Rar }
         assert (without.words() ?? "").contains("cannot unpack RAR")
@@ -118,7 +118,7 @@ test "a 7-Zip without RAR is told apart from a missing one and from damage" {
 }
 
 test "a big zip or xz goes to 7-Zip when it is there" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         // The files are not real archives, so only 7-Zip can say what is in them.
         assert canned(entries("Path = a\nSize = 1\n"), "x", FINE, "big.zip")? == .Unpacked { files: ["a"] }
         assert canned("", "stream", FINE, "big.xz")? == .Unpacked { files: ["big"] }
@@ -126,7 +126,7 @@ test "a big zip or xz goes to 7-Zip when it is there" {
 }
 
 test "without 7-Zip the message says why" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let seven = run("x.7z", Vec.filled(4, 1))?
         assert seven == .NeedsSevenZip { need: .Format }
         assert (seven.words() ?? "").contains("7-Zip is needed")
@@ -136,7 +136,7 @@ test "without 7-Zip the message says why" {
 }
 
 test "the next start removes only staging folders that are surely ours" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let ours = staging_folder("/p", "1")
         let moved = staging_folder("/p", "2")
         let empty = staging_folder("/p", "3")

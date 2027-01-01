@@ -397,3 +397,11 @@ test "a newer list replaces what has moved, gone or failed" {
     assert shown.files(0) == 1 && shown.file(0, 0).cells.name == "c"
     assert line_of(shown, .File { id: .{ n: 2 } }).is_none()
 }
+
+test "a download that waits before its transfer says for what" {
+    let e = entry(1, "a.bin", 0, .None)
+    e.download.state.phase = .Running
+    e.note = .Some("Files: 20 s left")
+    let shown = Shown.of(List { entries: [move e], packages: [package([1])], speeds: Map.new() })
+    assert shown.file(0, 0).cells.state == "Files: 20 s left"
+}

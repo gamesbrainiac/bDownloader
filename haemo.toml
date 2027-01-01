@@ -30,7 +30,7 @@ layers = ["std.sys.MemFs", "bd.engine.Transfer.Fake", "std.tasks.PoolTasks", "st
 
 [suites.extraction]
 world = "acceptance.steps.extraction.World"
-layers = ["std.sys.MemFs", "acceptance.steps.extraction.Runs.Memory", "acceptance.steps.extraction.PretendSevenZip"]
+layers = ["std.sys.MemFs", "acceptance.steps.extraction.Runs.Memory", "acceptance.steps.extraction.PretendSevenZip", "std.tasks.PoolTasks"]
 
 [suites.jdownloader_import]
 world = "acceptance.steps.jdownloader_import.World"

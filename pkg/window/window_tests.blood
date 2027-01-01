@@ -82,3 +82,14 @@ test "the colours that the user picks are a setting" {
     w.press("Dark colours, button")?
     assert w.engine.settings.values().theme == .Dark
 }
+
+test "the user is told what happened, one message after the other, and closes each" {
+    let w = TestWindow.open(StandIn.new())
+    w.engine.told = ["Settings: the file was damaged.", "Downloads: the file was damaged."]
+    w.refresh()
+    assert w.says("Settings: the file was damaged.") && w.says("1 more")
+    w.press("Close message, button")?
+    assert w.says("Downloads: the file was damaged.") && !w.says("Settings: the file was damaged.")
+    w.press("Close message, button")?
+    assert !w.says("Close message, button")
+}

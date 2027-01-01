@@ -97,6 +97,7 @@ fn Saved.take(mut s: Saved, step: bd.model.UnpackStep) -> bool needs { Killer } 
             s.unpacked = true
         },
         .NotMoved(_) => s.unpacking = [],
+        .Failed { .. } => {},
     }
     true
 }
@@ -105,7 +106,7 @@ const FILES: [(str, str); 3] = [("a.txt", "first"), ("dir/b.txt", "second"), ("d
 
 /// One start of the app, which is killed or unpacks the archive. Returns what the user is told.
 fn start_app(mut s: Saved, settings: bd.model.SettingValues) -> Vec<Report>
-    needs { std.sys.Fs, Killer, std.test.Asserts } fails { bd.model.Refused } {
+    needs { std.sys.Fs, std.tasks.Tasks, Killer, std.test.Asserts } fails { bd.model.Refused } {
     let d = download(1, "a.tar", DONE)?
     let package = package_of(1)
     let plans = s.unpacking.clone()
@@ -132,50 +133,92 @@ fn check_folder(all: bool) needs { std.sys.Fs, std.test.Asserts } fails { std.sy
     assert std.sys.Fs.read("/p/dl/mine.txt")? == std.bytes.of_str("mine")
 }
 
+/// Kills the app after `at` changes, and starts it again. Returns whether it ended before that.
+fn kill_after(at: u64, delete_archives: bool) -> bool
+    needs { std.sys.Fs, std.tasks.Tasks, Killer, std.test.Asserts }
+    fails { std.sys.IoError, tar.Error, bd.model.Refused } {
+    let settings = bd.model.SettingValues { delete_archives }
+    Killer.arm(std.u64.MAX)
+    std.sys.Fs.make_dir_all("/p/dl")?
+    std.sys.Fs.write("/p/dl/a.tar", tar_of([file(name, content) for (name, content) in FILES])?)?
+    std.sys.write_text("/p/dl/mine.txt", "mine")?
+    let s = Saved { unpacking: [], unpacked: false }
+    Killer.arm(at)
+    let _ = start_app(mut s, settings)?
+    let finished = !Killer.is_dead()
+    // Nothing of the archive shows before all of it is there.
+    check_folder(s.unpacked)?
+    if s.unpacking.is_empty() && !s.unpacked { assert !std.sys.Fs.exists("/p/dl/a.txt")? }
+    // And again during the restart, each time a little later.
+    Killer.arm(at % 11)
+    let _ = start_app(mut s, settings)?
+    check_folder(s.unpacked)?
+    Killer.arm(std.u64.MAX)
+    for report in start_app(mut s, settings)? { assert report.happened is .Tried(.Unpacked { .. }) }
+    assert s.unpacked && s.unpacking.is_empty()
+    check_folder(true)?
+    assert std.sys.Fs.exists("/p/dl/a.tar")? == !delete_archives
+    assert [entry.name.clone() for entry in std.sys.Fs.list("/p")?] == ["dl"]
+    // What the user deletes does not come back.
+    std.sys.Fs.remove("/p/dl/a.txt")?
+    assert start_app(mut s, settings)?.is_empty() && !std.sys.Fs.exists("/p/dl/a.txt")?
+    finished
+}
+
 test "after a kill at any step of unpacking, the next start has every file once and whole" {
-    // With and without hard links, and with the archive kept or deleted.
-    for (links, delete_archives) in [(true, false), (false, false), (true, true), (false, true)] {
-        let settings = bd.model.SettingValues { delete_archives }
-        let at: u64 = 0
-        loop {
-            let finished = false
-            provide { std.sys.MemFs, Killer.Live } {
-                std.sys.Fs.make_dir_all("/p/dl")?
-                std.sys.Fs.write("/p/dl/a.tar", tar_of([file(name, content) for (name, content) in FILES])?)?
-                std.sys.write_text("/p/dl/mine.txt", "mine")?
-                let s = Saved { unpacking: [], unpacked: false }
-                provide { DiskUntilKill(links) } {
-                    Killer.arm(at)
-                    let _ = start_app(mut s, settings)?
-                    finished = !Killer.is_dead()
-                    // Nothing of the archive shows before all of it is there.
-                    check_folder(s.unpacked)?
-                    if s.unpacking.is_empty() && !s.unpacked { assert !std.sys.Fs.exists("/p/dl/a.txt")? }
-                    // And again during the restart, each time a little later.
-                    Killer.arm(at % 11)
-                    let _ = start_app(mut s, settings)?
-                    check_folder(s.unpacked)?
-                    Killer.arm(std.u64.MAX)
-                    for report in start_app(mut s, settings)? { assert report.happened is .Tried(.Unpacked { .. }) }
-                }
-                assert s.unpacked && s.unpacking.is_empty()
-                check_folder(true)?
-                assert std.sys.Fs.exists("/p/dl/a.tar")? == !delete_archives
-                assert [entry.name.clone() for entry in std.sys.Fs.list("/p")?] == ["dl"]
-                // What the user deletes does not come back.
-                std.sys.Fs.remove("/p/dl/a.txt")?
-                Killer.arm(std.u64.MAX)
-                assert start_app(mut s, settings)?.is_empty() && !std.sys.Fs.exists("/p/dl/a.txt")?
-            }
-            if finished { break }
-            at += 1
+    let at: u64 = 0
+    loop {
+        let finished = false
+        provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Killer.Live } {
+            provide { DiskUntilKill(true) } { finished = kill_after(at, false)? }
         }
-        assert at > 20
+        if finished { break }
+        at += 1
     }
+    assert at > 20
+}
+
+test "after a kill, also without hard links" {
+    let at: u64 = 0
+    loop {
+        let finished = false
+        provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Killer.Live } {
+            provide { DiskUntilKill(false) } { finished = kill_after(at, false)? }
+        }
+        if finished { break }
+        at += 1
+    }
+    assert at > 20
+}
+
+test "after a kill, also when the archive is deleted" {
+    let at: u64 = 0
+    loop {
+        let finished = false
+        provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Killer.Live } {
+            provide { DiskUntilKill(true) } { finished = kill_after(at, true)? }
+        }
+        if finished { break }
+        at += 1
+    }
+    assert at > 20
+}
+
+test "after a kill, also without hard links when the archive is deleted" {
+    let at: u64 = 0
+    loop {
+        let finished = false
+        provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Killer.Live } {
+            provide { DiskUntilKill(false) } { finished = kill_after(at, true)? }
+        }
+        if finished { break }
+        at += 1
+    }
+    assert at > 20
 }
 
 test "a file that took a name during the kill stays, and the user is told" {
-    provide { std.sys.MemFs, Killer.Live } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Killer.Live } {
         Killer.arm(std.u64.MAX)
         let staging = staging_folder("/p", "1-0")
         std.sys.Fs.make_dir_all("$staging/new/dir")?
@@ -192,7 +235,7 @@ test "a file that took a name during the kill stays, and the user is told" {
 }
 
 test "what cannot be saved does not move, and what is on a missing drive waits" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         std.sys.Fs.make_dir_all("/p/dl")?
         std.sys.Fs.write("/p/dl/a.tar", two_files()?)?
         let u = Unpacker.new()
