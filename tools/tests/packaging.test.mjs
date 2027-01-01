@@ -122,3 +122,25 @@ test('packaging: a release without the bundled licences is refused', (t) => {
     assert.match(result.stderr, /BD_LICENSES/);
   }
 });
+
+// The check of the processor that a released program asks for, on two tiny programs of our own.
+test('packaging: a release whose own code needs AVX is refused', { skip: process.arch !== 'x64' }, (t) => {
+  const dir = scratch(t);
+  const source = join(dir, 'a.c');
+  writeFileSync(source, 'float bd_sum[64];\n__attribute__((noinline)) void bd_add(const float *x) { for (int i = 0; i < 64; i++) bd_sum[i] += x[i]; }\n'
+    + 'int main(void) { bd_add(bd_sum); return 0; }\n');
+  const check = (march) => {
+    const named = join(dir, `${march}.symbols`);
+    const folder = join(dir, march);
+    mkdirSync(folder);
+    const built = spawnSync('clang', ['-O2', `-march=${march}`, '-o', named, source], { encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    assert.equal(spawnSync('strip', ['-o', join(folder, 'bdownloader'), named]).status, 0);
+    return sh('check.sh', [folder], { BD_SYMBOLS: named });
+  };
+  const old = check('x86-64-v2');
+  assert.equal(old.status, 0, old.stderr);
+  const newer = check('x86-64-v3');
+  assert.equal(newer.status, 1, newer.stdout);
+  assert.match(newer.stderr, /needs a newer processor than x86-64-v2: .*bd_add/);
+});

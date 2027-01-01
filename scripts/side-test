@@ -8,6 +8,7 @@
 #   docker/cli/run               the command line's socket: two users, slow and hostile clients, kills
 #   docker/guide/run             every command of the user guide
 #   docker/tutorial/run          the tutorial for authors of plugins, from its first command to a download in the app
+#   scripts/package-test         the release's packages in empty containers, if packaging, apps or the lock changed
 #
 #   scripts/side-test
 #
@@ -49,6 +50,8 @@ fifth=$!
 sixth=$!
 node --test "$root/docker/tutorial/tutorial.test.mjs" </dev/null >"$logs/7" 2>&1 &
 seventh=$!
+"$root/scripts/package-test" </dev/null >"$logs/8" 2>&1 &
+eighth=$!
 
 status=0
 report() { # NUMBER PID NAME
@@ -70,6 +73,7 @@ report 4 "$fourth" docker/erase/run
 report 5 "$fifth" docker/cli/run
 report 6 "$sixth" docker/guide/run
 report 7 "$seventh" docker/tutorial/run
+report 8 "$eighth" scripts/package-test
 case $status in
     0) echo "side-test: passed" ;;
     1) echo "side-test: FAILED" ;;

@@ -44,6 +44,8 @@ chmod -R u=rwX,go=rX "$root"
 settle() { find "$1" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +; }
 settle "$root"
 
+# 7-Zip unpacks 7z, RAR and archives in volumes. The app works without it, so both packages only recommend it:
+# 7zip on Debian and Ubuntu, p7zip-full where that is older; 7zip on Fedora, p7zip-plugins before.
 # .deb. No maintainer scripts: nothing of ours runs as root.
 deb=$work/deb
 cp -a "$root" "$deb"
@@ -55,6 +57,7 @@ Architecture: $deb_arch
 Maintainer: bDownloader contributors <noreply@bdownloader.invalid>
 Installed-Size: $(du -sk "$root" | cut -f1)
 Depends: libc6 (>= $glibc), ca-certificates, libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-dejavu-core | fonts-liberation | fonts-noto-core
+Recommends: 7zip | p7zip-full
 Section: net
 Priority: optional
 Description: download manager
@@ -79,6 +82,7 @@ Requires: glibc >= $glibc
 Requires: libgcc, libwayland-client, libxcb, libxkbcommon, freetype, harfbuzz, fontconfig
 Requires: vulkan-loader, mesa-vulkan-drivers, ca-certificates
 Requires: (dejavu-sans-fonts or liberation-sans-fonts or google-noto-sans-fonts)
+Recommends: (7zip or p7zip-plugins)
 
 %description
 bDownloader is a desktop download manager.
@@ -121,8 +125,8 @@ chmod 755 "$appimage"
 name=bdownloader-${version}-linux-${arch}${mark}
 cp -a "$root/usr" "$work/$name"
 cpu_need=
-# Blood builds for x86-64-v3 (packaging/app).
-[ "$arch" != x86_64 ] || cpu_need=", on an x86-64 processor with AVX2 (x86-64-v3)"
+# The release is built for x86-64-v2 (packaging/app).
+[ "$arch" != x86_64 ] || cpu_need=", on an x86-64 processor of about 2009 or later (x86-64-v2: SSE4.2 and POPCNT)"
 cat > "$work/$name/README.txt" <<README
 bDownloader $version for Linux $arch. Start it with bin/bdownloader. To remove it, delete this folder.
 It needs:

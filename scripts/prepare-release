@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Checks that a commit can be released, and then prints the commands that publish it. It publishes nothing:
+# it creates no tag, pushes nothing and uploads nothing. The owner runs the printed commands.
+#
+#   scripts/prepare-release <version>
+#
+# <version>  1.2.3 or 1.2.3-rc.1
+#
+# It refuses, and says why, unless
+#   - the checkout has no changes, and its commit is on the main branch of `origin`
+#   - the version is the app's own (APP_VERSION), and has no tag yet
+#   - the libcurl that we ship has no known serious security problem
+#   - TorBox's plugin is left out of the release, or TorBox's written permission is recorded
+#   - every check passes on this commit. They run here, and take a while.
+#
+# Needs Docker, Blood, Clang, Node, Git and curl, as the checks do, and the network.
+#
+# Exit: 0 the commands are printed, 1 refused, 2 wrong use.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+refuse() { echo "prepare-release: refused: $1" >&2; exit 1; }
+usage() { echo "usage: $0 <version>    such as 1.2.3 or 1.2.3-rc.1" >&2; exit 2; }
+[ $# = 1 ] || usage
+version=$1
+[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] || usage
+cd "$root"
+
+# The commit.
+commit=$(git rev-parse --verify 'HEAD^{commit}') || refuse "there is no commit"
+[ -z "$(git status --porcelain)" ] || refuse "the checkout has changes that are in no commit"
+main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1) || refuse "the main branch of origin cannot be read"
+git cat-file -e "$main^{commit}" 2>/dev/null || refuse "this checkout does not have origin's main. Run: git fetch origin main"
+git merge-base --is-ancestor "$commit" "$main" || refuse "the commit $commit is not on origin's main"
+
+# The versions.
+own=$(sed -n 's/^pub const APP_VERSION: str = "\([^"]*\)"$/\1/p' pkg/store/lib.blood)
+[ -n "$own" ] || refuse "pkg/store/lib.blood names no APP_VERSION"
+[ "${version%%-*}" = "$own" ] || refuse "the version is $version, and the app says $own (APP_VERSION in pkg/store/lib.blood)"
+[ -z "$(git tag --list "v$version")" ] || refuse "there is a tag v$version already"
+remote=$(git ls-remote --tags origin "refs/tags/v$version") || refuse "the tags of origin cannot be read"
+[ -z "$remote" ] || refuse "origin has a tag v$version already"
+
+# What must not be released.
+node tools/libcurl-check.mjs || refuse "libcurl did not pass the check above"
+node tools/registry.mjs --check || refuse "the plugin registry is not what tools/registry.mjs writes"
+if grep -q 'bd\.plugins\.torbox"' pkg/registry/package.blood; then
+    node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { hasTorboxPermission } from "./tools/registry.mjs";
+        process.exit(hasTorboxPermission(readFileSync("docs/protocols/torbox.md", "utf8")) ? 0 : 1);
+    ' || refuse "the TorBox plugin is in the release, and docs/protocols/torbox.md records no written permission"
+fi
+
+# The checks. package-test runs even though nothing differs from main.
+for check in "scripts/verify --docker" scripts/privacy-test scripts/website-test scripts/side-test \
+    "third_party/blood-ui/apply --check" "scripts/package-test --always"; do
+    echo "==> $check"
+    # shellcheck disable=SC2086 # the words of one command
+    ./$check </dev/null || refuse "the check \`$check\` has not passed"
+done
+[ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain)" ] ||
+    refuse "the checkout changed while the checks ran"
+
+cat <<COMMANDS
+
+All checks passed for $commit. Nothing has been published.
+To release bDownloader $version, run these yourself.
+
+1. Tag the commit. This starts installers.yml, which builds the installers and publishes nothing.
+   git tag -a v$version -m "bDownloader $version" $commit
+   git push origin v$version
+
+2. When that run is green, take its files and compare their checksums.
+   gh run list --workflow installers.yml --branch v$version
+   gh run download <the run's id> --dir release-$version
+   (cd release-$version && for f in */*.sha256; do (cd "\$(dirname "\$f")" && sha256sum -c "\$(basename "\$f")"); done)
+
+3. Make a draft release, read it over, and publish it on GitHub.
+   gh release create v$version release-$version/*/* --draft --verify-tag --title "bDownloader $version" --generate-notes
+COMMANDS
