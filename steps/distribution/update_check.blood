@@ -1,0 +1,75 @@
+namespace acceptance.steps.distribution
+
+/// The version of the app that runs in these scenarios.
+const RUNNING: str = "1.2.0"
+const ADDRESS: str = "https://api.github.com/repos/gamesbrainiac/bDownloader/releases/latest"
+
+/// GitHub's newest release from now on.
+fn release(version: str) needs { bd.engine.Transfer.FakeControl } {
+    let answer = "{\"tag_name\":\"v$version\",\"name\":\"bDownloader $version\"}"
+    bd.engine.Transfer.FakeControl.serve(ADDRESS, .{ bytes: std.bytes.of_str(answer) })
+}
+
+/// @given the consent for update checks is on
+pub fn consent_on(mut w: World) fails { haemo.Mismatch, bd.consent.UnknownConsent } {
+    w.gate.answer(bd.update.ID, .Yes, 0)?
+    haemo.is_true("the consent is on", w.gate.is_on(bd.update.ID))?
+}
+
+/// @given the consent for update checks is off
+pub fn consent_off(mut w: World) fails { haemo.Mismatch, bd.consent.UnknownConsent } {
+    w.gate.turn_off(bd.update.ID, 0)?
+    haemo.is_false("the consent is on", w.gate.is_on(bd.update.ID))?
+}
+
+/// The version comes out, and the time for the app's daily check comes.
+/// @when a newer version exists
+pub fn newer_version(mut w: World) needs { bd.engine.Transfer, bd.engine.Transfer.FakeControl } {
+    release("1.3.0")
+    if bd.update.daily(mut w.gate, .None, 0) is .Some(request) {
+        w.shown = .Some(bd.update.ask(request, RUNNING))
+    }
+}
+
+/// @then the app shows its number and a link
+pub fn shows_number_and_link(mut w: World) fails { haemo.Mismatch } {
+    let found = haemo.some("what the app shows", w.shown.clone())?
+    haemo.equal("the words", bd.update.found_words(found), "bDownloader 1.3.0 is out.")?
+    let link = if found is .Newer { link, .. } { link.clone() } else { "" }
+    haemo.equal("the link", link, "https://github.com/gamesbrainiac/bDownloader/releases/tag/v1.3.0")?
+}
+
+/// Does what the button "Check now" does.
+fn check_now(mut w: World) needs { bd.engine.Transfer } fails { bd.consent.UnknownConsent, bd.consent.Refused } {
+    let request = bd.update.by_hand(mut w.gate)?
+    w.shown = .Some(bd.update.ask(request, RUNNING))
+}
+
+/// @when the user presses the button to check now
+pub fn press_check_now(mut w: World) needs { bd.engine.Transfer } fails { bd.consent.UnknownConsent, bd.consent.Refused } {
+    check_now(mut w)?
+}
+
+/// @then one check is made, and the consent stays off
+pub fn one_check(mut w: World) needs { bd.engine.Transfer.FakeControl } fails { haemo.Mismatch } {
+    let addresses = [request.url.clone() for request in bd.engine.Transfer.FakeControl.seen()]
+    haemo.equal("the addresses asked", addresses, [ADDRESS])?
+    haemo.is_false("the consent is on", w.gate.is_on(bd.update.ID))?
+}
+
+/// @when the app checks for a new version
+pub fn app_checks(mut w: World) needs { bd.engine.Transfer } fails { bd.consent.UnknownConsent, bd.consent.Refused } {
+    check_now(mut w)?
+}
+
+/// Every part of the request is compared with one that is the same for every user, so nothing else can be in it.
+/// @then the request has no version, platform, ID or other detail about the user
+pub fn request_says_nothing(mut _w: World) needs { bd.engine.Transfer.FakeControl } fails { haemo.Mismatch } {
+    let requests = bd.engine.Transfer.FakeControl.seen()
+    haemo.equal("the number of requests", requests.len(), 1)?
+    let request = requests[0].clone()
+    haemo.equal("the address", request.url, ADDRESS)?
+    let headers = ["${header.name}: ${header.value}" for header in request.headers]
+    haemo.equal("the headers", headers, ["User-Agent: bDownloader", "Accept: */*", "Accept-Encoding: identity"])?
+    haemo.is_true("there is no body", request.post.is_none())?
+}

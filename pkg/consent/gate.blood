@@ -80,10 +80,12 @@ pub struct Gate {
     priv accounts: Vec<Service>
     priv plugins: Vec<Service>
     priv log: Vec<Activity>
+    /// The ids of the consents that the next request needs no agreement for.
+    priv once: Vec<str>
 }
 
 pub fn Gate.new() -> Gate {
-    Gate { consents: [], records: [], links: [], accounts: [], plugins: [], log: [] }
+    Gate { consents: [], records: [], links: [], accounts: [], plugins: [], log: [], once: [] }
 }
 
 /// Adds a consent that this version of the app can ask for. It is off until the user agrees.
@@ -137,6 +139,13 @@ pub fn Gate.answer(mut g: Gate, id: str, choice: Choice, at: i64) fails { Unknow
 /// Takes a consent back.
 pub fn Gate.turn_off(mut g: Gate, id: str, at: i64) fails { UnknownConsent } {
     g.answer(id, .No, at)?
+}
+
+/// Lets one request of this consent through while it is off: the user has just pressed a button that says what it does,
+/// such as "Check now". The consent stays as it is, and a redirect is not covered.
+pub fn Gate.allow_once(mut g: Gate, id: str) fails { UnknownConsent } {
+    let _ = g.question(id)?
+    if !g.once.contains(id) { g.once.push(id.clone()) }
 }
 
 /// Whether the user agreed to the consent's present text.
@@ -258,7 +267,7 @@ fn Gate.check(g: Gate, reason: Reason, target: std.url.Url) -> bool fails { Refu
             if !allowed { fail Refused.HostNotAllowed }
         }
         .Consented { consent } => {
-            if !g.is_on(consent) { fail Refused.ConsentOff }
+            if !g.is_on(consent) && !g.once.contains(consent) { fail Refused.ConsentOff }
             for known in g.consents {
                 if known.id == consent && service(consent, [known.recipient.clone()]).hosts != [to.clone()] {
                     fail Refused.WrongRecipient
@@ -285,8 +294,10 @@ fn Gate.allow(
 /// The only way to get a first `Permit`. Allowed requests go on the activity list.
 pub fn Gate.permit(mut g: Gate, move reason: Reason, url: str) -> Permit fails { Refused } {
     let target = parse_web_url(url)?
-    let allows_private = g.check(reason, target)?
-    g.allow(move reason, url, target, allows_private)?
+    let checked: Result<bool, Refused> = try g.check(reason, target)
+    // Used up, also if the request was refused.
+    if reason is .Consented { consent } { g.once = [id.clone() for id in g.once if id != consent] }
+    g.allow(move reason, url, target, checked?)?
 }
 
 /// The permit for the address a server redirected a permitted request to. It keeps the reason.
