@@ -19,10 +19,11 @@ To work without Docker, install the versions named in [openspec/config.yaml](ope
 | `scripts/verify --list` | Names the checks |
 | `scripts/privacy-test` | Runs programs in containers with no route out and records what they try to send. Runs on your machine, not in the image. |
 | `scripts/website-test` | The website's scenarios in a real browser, in a pinned image. Needs npm. |
+| `scripts/side-test` | Plugins made from the template, plugins that misbehave, and deleting all app data on a real disk. Runs on your machine, in containers. |
 
 The hooks run them for you. A commit checks secrets, formatting, lint (if `blood` is installed) and the
 message, which is a [Conventional Commit](https://www.conventionalcommits.org/). A push runs
-`scripts/verify --docker`, `scripts/privacy-test`, `scripts/website-test` and `third_party/blood-ui/apply --check`
+`scripts/verify --docker`, `scripts/privacy-test`, `scripts/website-test`, `scripts/side-test` and `third_party/blood-ui/apply --check`
 (nobody edited our copy of Blood's `ui` by hand) at the same time, and all must pass. They check your working
 tree, including changes you have not committed.
 

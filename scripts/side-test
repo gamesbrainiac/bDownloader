@@ -1,0 +1,66 @@
+#!/bin/sh
+# The checks that verify has no place for, because they make packages of their own or need a real disk. Each runs in
+# a container, and all at the same time:
+#   templates/check.sh           a plugin made from the template, as an author makes it
+#   pkg/plugin/file_check.sh     the plugin SDK as a package from Git, and a plugin file built with it
+#   pkg/worker/worker_check.sh   plugins that loop, crash and fill the memory, in real worker processes
+#   docker/erase/run             deleting all app data with real links, disks and kills
+#
+#   scripts/side-test
+#
+# Needs Docker, Blood, Clang and the image of scripts/docker-build. It takes about a minute. IMAGE names another image
+# (default bdownloader-dev).
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+IMAGE=${IMAGE:-bdownloader-dev}
+export IMAGE
+if ! docker info >/dev/null 2>&1; then
+    echo "side-test: Docker is not running (docker info failed)" >&2
+    exit 2
+fi
+docker image inspect "$IMAGE" >/dev/null 2>&1 || "$root/scripts/docker-build" >&2 || {
+    echo "side-test: could not build the image $IMAGE" >&2
+    exit 2
+}
+
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+# The checkout cannot be changed from there, and there is no network.
+inside() {
+    docker run --rm --init --network none --user "$(id -u):$(id -g)" -v "$root:/work:ro" -w /work \
+        --tmpfs /home/dev/.cache:mode=1777,exec -e BLOOD_WASM_LD=wasm-ld-18 "$IMAGE" "$1"
+}
+inside ./templates/check.sh </dev/null >"$logs/1" 2>&1 &
+first=$!
+inside ./pkg/plugin/file_check.sh </dev/null >"$logs/2" 2>&1 &
+second=$!
+inside ./pkg/worker/worker_check.sh </dev/null >"$logs/3" 2>&1 &
+third=$!
+"$root/docker/erase/run" </dev/null >"$logs/4" 2>&1 &
+fourth=$!
+
+status=0
+report() { # NUMBER PID NAME
+    code=0
+    wait "$2" || code=$?
+    echo "==> $3"
+    if [ "$code" = 0 ]; then
+        echo "passed"
+    else
+        cat "$logs/$1"
+        # A failed check says more than one that could not run.
+        if [ "$code" = 2 ]; then [ "$status" != 0 ] || status=2; else status=1; fi
+    fi
+}
+report 1 "$first" templates/check.sh
+report 2 "$second" pkg/plugin/file_check.sh
+report 3 "$third" pkg/worker/worker_check.sh
+report 4 "$fourth" docker/erase/run
+case $status in
+    0) echo "side-test: passed" ;;
+    1) echo "side-test: FAILED" ;;
+    *) echo "side-test: could not run" ;;
+esac
+exit "$status"
