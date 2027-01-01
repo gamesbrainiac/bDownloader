@@ -49,6 +49,9 @@ pub fn draw(shown: Shown, _s: State, look: bd.window.parts.Look, mut v: ui.View<
     }
 }
 
+/// The dialogs of this view, over the whole window.
+pub fn draw_over(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+
 pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match move msg {
         .Pasted { text } => out.requests.push(.Add { text }),

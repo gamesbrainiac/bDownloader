@@ -1,7 +1,7 @@
 namespace bd.window.parts
 
 @derive(Copy, Eq)
-enum Case { Form, Toggles, Bars, Marks, Words, Long, Asking }
+enum Case { Form, Toggles, Bars, Marks, Words, Long, Picks, Asking }
 
 enum Act {
     Typed { change: ui.FieldChange }
@@ -10,6 +10,8 @@ enum Act {
     Other
     Flip
     Pick { at: u64 }
+    Row { at: u64, offset: f32 }
+    Scrolled { offset: f32 }
     Closed
     Yes
     Under
@@ -25,6 +27,8 @@ struct Bench {
     password: ui.TextField = ui.TextField {}
     on: bool = false
     picked: u64 = 0
+    row: Option<u64> = .None
+    offset: f32 = 0.0
     open: bool = true
     sent: Vec<str> = []
 }
@@ -82,6 +86,13 @@ fn draw_body(b: Bench, look: Look, mut v: ui.View<Act>) {
         .Long => page(mut v, "page", look) { mut v =>
             for i in 0..40 { v.row_ix(i, ui.Box {}) { mut v => button(mut v, "b", "Button $i", .Plain, look, .Other) } }
         },
+        .Picks => {
+            let rows = Rows { count: 100, row_h: 20.0, h: 100.0, offset: b.offset }
+            pick_list(mut v, "list", "Files", rows, b.row, look, { offset => .Scrolled { offset } }, { at, offset => .Row { at, offset } }) { i, mut v =>
+                v.text("name", "file $i", ui.StyleId.none())
+            }
+            button(mut v, "open", "Open", .Plain, look, .Other)
+        },
         .Asking => button(mut v, "below", "Below", .Plain, look, .Under),
     }
 }
@@ -98,6 +109,11 @@ fn act(mut b: Bench, move sent: Act, move cmds: ui.Cmds<Act>) -> ui.Cmds<Act> {
         .Other => b.sent.push("other"),
         .Flip => b.on = !b.on,
         .Pick { at } => b.picked = at,
+        .Row { at, offset } => {
+            b.row = .Some(at)
+            b.offset = offset
+        },
+        .Scrolled { offset } => b.offset = offset,
         .Closed => {
             b.open = false
             b.sent.push("closed")
@@ -257,6 +273,27 @@ test "a heading is a heading, and a notice says what kind it is" {
     assert r.says("An account lets a hoster give you more., text")
     assert r.says("Note: Nothing leaves this computer.")
     assert r.says("Problem: The password is not right.")
+}
+
+test "the arrow keys pick a row, and the list follows" {
+    let r = Rig.show(.Picks)
+    r.key(.Down)
+    assert r.bench.row == .Some(0)
+    for _ in 0..6 { r.key(.Down) }
+    assert r.bench.row == .Some(6)
+    assert r.says("file 6, text") && !r.says("file 1, text")
+    for _ in 0..8 { r.key(.Up) }
+    assert r.bench.row == .Some(0)
+    assert r.says("file 0, text")
+}
+
+test "a press picks a row, and the list is one stop for Tab" {
+    let r = Rig.show(.Picks)
+    r.input([.Down { x: 50.0, y: 50.0 }, .Up { x: 50.0, y: 50.0 }])
+    assert r.bench.row == .Some(2)
+    assert r.says("selected")
+    let other = Rig.show(.Picks)
+    assert other.tab(3) == ["Files, list", "Open, button", "Files, list"]
 }
 
 // Tab does not scroll: `ui` leaves what is scrolled out of the Tab order.

@@ -49,8 +49,10 @@ parts.field(mut v, "name", "Name", s.name, .None, look, .Some(.Save)) { move cha
 ```
 `.Some(.Save)` is sent by Enter in that field; `.None` sends nothing. The text is `s.name.value`, and `s.name.set("")` replaces it.
 
-- `page` scrolls with the wheel. Tab does not scroll it: `ui` leaves what is scrolled out of the Tab order.
-- `dialog` covers the box that it is drawn in. To cover the window, draw it in a stack that fills the window.
+- The window is never smaller than `bd.window.SMALLEST`. **Every control of a view fits into that**, because `ui` leaves out of the Tab order what is scrolled out. Divide a long form into parts that the user opens, such as the groups of the settings.
+- `page` scrolls with the wheel when there is less room, such as while a question is open.
+- `pick_list` is a long list with one picked row. The arrow keys move it, and the controls for the picked row are beside the list and not in every row.
+- `dialog` covers the window if `draw_over` draws it. The link grabber, the accounts and the questions have that function. To add it to a view, call it in `dialogs` in `state.blood`.
 
 ## Rules
 - **Draw only what is seen.** Use `parts.long_list` for a list that can be long.

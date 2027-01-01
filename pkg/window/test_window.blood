@@ -29,14 +29,14 @@ pub struct NotShown {
     pub words: str
 }
 
-/// The window of 900 by 600 points, as it first looks.
+/// The window at its [[SMALLEST]], as it first looks.
 pub fn TestWindow.open(move engine: StandIn) -> TestWindow {
     TestWindow.open_framed(move engine, ui.WaylandFrame {})
 }
 
 /// The same on a desktop that says this about the title bar.
 pub fn TestWindow.open_framed(move engine: StandIn, frame: ui.WaylandFrame) -> TestWindow {
-    let w = TestWindow { engine, state: State { frame }, scene: ui.Scene.open<Msg>(1024, 900.0, 600.0) }
+    let w = TestWindow { engine, state: State { frame }, scene: ui.Scene.open<Msg>(1024, SMALLEST.w, SMALLEST.h) }
     w.refresh()
     w
 }

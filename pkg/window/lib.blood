@@ -22,6 +22,9 @@ pub enum Tab {
 
 pub const TABS: [Tab; 6] = [.Downloads, .Grabber, .Accounts, .Privacy, .Settings, .Importing]
 
+/// The smallest size that the window may have, and its first. Every view fits into it.
+pub const SMALLEST: ui.Size = ui.Size { w: 900.0, h: 600.0 }
+
 /// The words on the tab.
 pub fn Tab.title(tab: Tab) -> str {
     match tab {

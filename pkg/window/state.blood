@@ -16,7 +16,6 @@ pub struct Shown {
 
 pub struct State {
     pub tab: Tab = .Downloads
-    pub theme: ui.tokens.Theme = .Dark
     /// Who draws the title bar, as the desktop says.
     pub frame: ui.WaylandFrame = ui.WaylandFrame {}
     pub shown: Shown = Shown {}
@@ -57,6 +56,14 @@ pub enum Msg {
 /// The window as it is when the app starts.
 pub fn State.new() -> State { State {} }
 
+/// The colours that the user has set.
+pub fn State.theme(s: State) -> ui.tokens.Theme {
+    match s.shown.settings.values.theme {
+        .Dark => .Dark,
+        .Light => .Light,
+    }
+}
+
 /// Takes over what the engine sent. Draw the window again after it.
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
     let Snapshot { status, downloads, grabber, accounts, settings, privacy, questions, importing } = move snapshot
@@ -91,9 +98,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let bar_h: f32 = if s.frame.app_draws { BAR_H } else { 0.0 }
     let asked_h = bd.window.questions.height(s.shown.questions, s.questions)
     let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - asked_h - STATUS_H, 0.0) }
-    let look = bd.window.parts.Look.new(s.theme, room)
+    let look = bd.window.parts.Look.new(s.theme(), room)
     let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
-    v.col("window", ui.Box { h: .Fill, style: root }) { mut v =>
+    v.stack("layers", ui.Box { h: .Fill, style: root }) { mut v =>
+        window(s, room, look, mut v)
+        dialogs(s, look, mut v)
+    }
+    v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .PasteAsked)
+}
+
+fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    v.col("window", ui.Box { h: .Fill }) { mut v =>
         title_bar(mut v, TITLE, s.frame, look)
         tabs(s, look, mut v)
         v.col("view", ui.Box { h: .Fixed(room.h) }) { mut v => draw_tab(s, look, mut v) }
@@ -102,7 +117,23 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         status_line(s.shown.status, look, mut v)
     }
-    v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .PasteAsked)
+}
+
+/// What the views draw over the whole window: the open one's dialogs, and the questions' above them.
+fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if s.tab == .Grabber {
+        v.scope("grabber-over", |move msg: bd.window.grabber.Msg| -> Msg { .Grabber { msg } }) { mut v =>
+            bd.window.grabber.draw_over(s.shown.grabber, s.grabber, look, mut v)
+        }
+    }
+    if s.tab == .Accounts {
+        v.scope("accounts-over", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
+            bd.window.accounts.draw_over(s.shown.accounts, s.accounts, look, mut v)
+        }
+    }
+    v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
+        bd.window.questions.draw_over(s.shown.questions, s.questions, look, mut v)
+    }
 }
 
 fn draw_tab(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -136,7 +167,7 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.parts.tab(mut v, tab.title(), tab == s.tab, look, .Open { tab })
         }
         v.space()
-        let other = if s.theme is .Dark { "Light colours" } else { "Dark colours" }
+        let other = if s.theme() is .Dark { "Light colours" } else { "Dark colours" }
         bd.window.parts.button(mut v, "theme", other, .Quiet, look, .ChangeTheme)
     }
 }
@@ -154,7 +185,11 @@ fn status_line(status: Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) 
 pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
     match move sent {
         .Open { tab } => s.tab = tab,
-        .ChangeTheme => s.theme = if s.theme is .Dark { .Light } else { .Dark },
+        .ChangeTheme => {
+            let values = s.shown.settings.values.clone()
+            values.theme = if values.theme == .Dark { .Light } else { .Dark }
+            s.requests.push(.Settings { request: .Change { values } })
+        },
         .PasteAsked => s.desktop.push(.ReadClipboard),
         .Pasted { text } => {
             s.tab = .Grabber

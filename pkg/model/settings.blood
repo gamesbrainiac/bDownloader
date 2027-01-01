@@ -25,6 +25,13 @@ pub enum ProxyKind {
     Socks5
 }
 
+/// The colours of the window.
+@derive(Copy, Eq, std.Json)
+pub enum Theme {
+    Dark
+    Light
+}
+
 /// A proxy for all connections. Its password is stored with the credentials, never here.
 @derive(Eq, std.Json)
 pub struct Proxy {
@@ -72,6 +79,7 @@ pub struct SettingValues {
     pub clipboard_watching: bool = false
     /// Service names, the first to be tried first. Those not listed follow in the app's own order.
     pub service_order: Vec<str> = []
+    pub theme: Theme = .Dark
 }
 
 /// A value that is not accepted, with what is allowed instead.

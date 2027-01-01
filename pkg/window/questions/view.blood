@@ -28,6 +28,9 @@ pub fn height(_shown: Shown, _s: State) -> f32 { 0.0 }
 
 pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
 
+/// The dialogs of this view, over the whole window.
+pub fn draw_over(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+
 pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match msg {
         .CloseAsked => out.cmds.quit(),

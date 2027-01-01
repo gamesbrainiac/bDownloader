@@ -44,7 +44,8 @@ pub fn notice<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, text: str, look: L
 }
 
 /// A column that scrolls when it is longer than the room, for forms. It is at most 640 points wide and in
-/// the middle. Only the wheel scrolls it: Tab does not reach what is scrolled out.
+/// the middle. Only the wheel scrolls it, and Tab does not reach what is scrolled out. So a view divides what
+/// would not fit into parts that the user opens.
 pub fn page<Msg>(mut v: ui.View<Msg>, key: str, look: Look, body: |mut ui.View<Msg>| -> ()) {
     let clip = v.style(ui.Style { color: .Some(look.paint(look.colours.text)) })
     v.scroll(key, ui.Box { h: .Fill, style: clip }) { mut v =>

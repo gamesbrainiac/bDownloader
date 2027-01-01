@@ -84,3 +84,9 @@ test "a saved value that is not allowed gets its first value, and the others sta
     let kept = SettingValues { clipboard_watching: true }
     assert restored.settings.values() == kept
 }
+
+test "a file that was saved before there was a theme loads, and is dark" {
+    let saved = std.json.decode<SettingValues>("{\"downloads_at_once\":5}")?
+    assert saved.theme == .Dark
+    assert saved.downloads_at_once == 5
+}

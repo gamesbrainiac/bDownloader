@@ -40,7 +40,7 @@ pub fn Rows.visible(r: Rows) -> ui.ListAt {
 }
 
 /// Draws the visible rows, each with `row`. The wheel, Page Up, Page Down, Home and End send `scrolled`
-/// with the new offset.
+/// with the new offset. See [[pick_list]] for rows to choose.
 pub fn long_list<Msg>(
     mut v: ui.View<Msg>,
     key: str,
@@ -51,21 +51,78 @@ pub fn long_list<Msg>(
     row: |u64, mut ui.View<Msg>| -> (),
 ) {
     let at = rows.visible()
-    let now = rows.clamp(rows.offset)
     let list = v.style(ui.Style { clip_children: true })
-    let odd = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(12.0, 0.0) })
-    let even = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), pad: ui.Insets.xy(12.0, 0.0) })
     v.list(key, ui.Box { h: .Fixed(rows.h), style: list }, at) { mut v =>
         for i in at.first..at.end {
-            v.row_ix(i, ui.Box { h: .Fixed(rows.row_h), gap: 12.0, align: .Center, style: if i % 2 == 0 { even } else { odd } }) { mut v =>
-                row(i, mut v)
-            }
+            let box = row_box(mut v, rows, i, false, look)
+            v.row_ix(i, box) { mut v => row(i, mut v) }
         }
     }
     v.describe_label(label)
+    let now = rows.clamp(rows.offset)
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
         if e.kind is .Wheel { dy, .. } { .Send(scrolled(rows.clamp(now + dy))) } else { .Pass }
     }
+    scroll_keys(mut v, rows, scrolled)
+}
+
+/// A [[long_list]] of which one row is `picked`. A press on a row sends `pick` of its place, and so do Up and
+/// Down from the picked one, with the offset at which the whole row can be seen. The view keeps both, and has
+/// the controls for the picked row beside the list: for Tab, the whole list is one stop.
+pub fn pick_list<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    rows: Rows,
+    picked: Option<u64>,
+    look: Look,
+    scrolled: |f32| -> Msg,
+    pick: |u64, f32| -> Msg,
+    row: |u64, mut ui.View<Msg>| -> (),
+) {
+    let at = rows.visible()
+    let list = v.style(ui.Style { clip_children: true, focus_for: v.scope_id().child(key) })
+    v.list(key, ui.Box { h: .Fixed(rows.h), style: list }, at) { mut v =>
+        for i in at.first..at.end {
+            let chosen = picked == .Some(i)
+            let box = row_box(mut v, rows, i, chosen, look)
+            v.row_ix(i, box) { mut v => row(i, mut v) }
+            if chosen { v.describe(ui.SELECTED, "") }
+        }
+    }
+    v.describe_label(label)
+    let now = rows.clamp(rows.offset)
+    v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down)) { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(scrolled(rows.clamp(now + dy))),
+            .Down { button: .Left, .. } => {
+                let i = ((now + e.y) / rows.row_h).to_u64()
+                if i < rows.count { .Send(pick(i, rows.reveal(i))) } else { .Pass }
+            },
+            _ => .Pass,
+        }
+    }
+    scroll_keys(mut v, rows, scrolled)
+    if rows.count == 0 { return }
+    let up: u64 = 0
+    let down: u64 = 0
+    if picked is .Some(i) {
+        up = i.saturating_sub(1)
+        down = std.num.min(i + 1, rows.count - 1)
+    }
+    v.key(.Up, ui.Mods {}, pick(up, rows.reveal(up)))
+    v.key(.Down, ui.Mods {}, pick(down, rows.reveal(down)))
+}
+
+fn row_box<Msg>(mut v: ui.View<Msg>, rows: Rows, i: u64, chosen: bool, look: Look) -> ui.Box {
+    let c = look.colours
+    let back = if chosen { c.chosen } else if i % 2 == 0 { c.back } else { c.surface }
+    let style = v.style(ui.Style { bg: .Some(look.paint(back)), pad: ui.Insets.xy(12.0, 0.0) })
+    ui.Box { h: .Fixed(rows.row_h), gap: 12.0, align: .Center, style }
+}
+
+fn scroll_keys<Msg>(mut v: ui.View<Msg>, rows: Rows, scrolled: |f32| -> Msg) {
+    let now = rows.clamp(rows.offset)
     v.key(.PageDown, ui.Mods {}, scrolled(rows.clamp(now + rows.h)))
     v.key(.PageUp, ui.Mods {}, scrolled(rows.clamp(now - rows.h)))
     v.key(.Home, ui.Mods {}, scrolled(0.0))
