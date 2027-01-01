@@ -1,0 +1,334 @@
+/// The steps of features/installed_plugins/limits.feature, and of the app's start. The checks of the file, the session,
+/// the worker's rules, the gate and the queue are the real ones. The plugin's process and the servers are
+/// simulated here: docker/pluginfiles runs hostile files in the real engine and real processes.
+namespace acceptance.steps.installed_plugins
+
+const FILE_WORKER: bd.worker.WorkerCommand = bd.worker.WorkerCommand { program: "/app", args: ["plugin-file"], memory: 0 }
+const PLUGIN_LINK: str = "https://videos.test/f/1"
+const LOGIN_PAGE: str = "https://videos.test/login"
+/// A download without a plugin, which runs at the same time.
+const OTHER_LINK: str = "https://other.test/running.bin"
+const PLUGIN_ID: bd.model.DownloadId = bd.model.DownloadId { n: 1 }
+const OTHER_ID: bd.model.DownloadId = bd.model.DownloadId { n: 2 }
+
+/// What the code of the installed plugin does.
+pub enum Act {
+    /// Asks for this page.
+    AsksFor { page: str }
+    /// Sends the account's password to its login page, and is done when it gets the answer.
+    SignsIn
+    /// Never answers.
+    Loops
+    /// Asks for more and more memory.
+    FillsMemory
+}
+
+pub struct RunningWorld {
+    pub act: Act
+    /// The plugin's link, and the other download.
+    pub queue: bd.engine.Queue
+    /// How long the app worked on the plugin's link, by its clock.
+    pub took_ns: u64
+    /// Whether all bytes of the other download arrived: half of them before the plugin ran, and half after it.
+    pub other_complete: bool
+    /// Every request that a server got.
+    pub seen: Vec<bd.engine.Transfer.Seen>
+    /// Every page that the plugin got.
+    pub got: Vec<str>
+}
+
+pub fn RunningWorld.new() -> RunningWorld {
+    RunningWorld {
+        act: .Loops
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(2))
+        took_ns: 0
+        other_complete: false
+        seen: []
+        got: []
+    }
+}
+
+/// The pages that the plugin's code got.
+shareable service Pages {
+    fn add(page: str)
+    fn all() -> Vec<str>
+}
+
+layer Pages.Memory: Pages {
+    let pages: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    fn add(page: str) { std.sync.Mutex.with(pages) { mut p => p.push(page.clone()) } }
+    fn all() -> Vec<str> { std.sync.Mutex.with(pages) { mut p => p.clone() } }
+}
+
+/// The code of the installed plugin.
+layer PluginCode(act: Act): bd.worker.Pretended needs { Pages } {
+    fn answer(_plugin: str, call: bd.plugin.Call) -> bd.worker.Behaviour {
+        if call.event is .Answered { answer } { Pages.add(answer.body) }
+        match act {
+            .Loops => .Hangs,
+            .FillsMemory => .FillsMemory,
+            .AsksFor { page } => .Answers { step: .Ask { request: bd.plugin.Request { url: page.clone() }, then: "page" } },
+            .SignsIn => if call.then == "login" {
+                .Answers { step: .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Premium" } } }
+            } else {
+                let form: bd.plugin.Body = .Form { fields: [bd.plugin.secret("password", "password")] }
+                .Answers { step: .Ask { request: bd.plugin.Request { url: LOGIN_PAGE, body: form }, then: "login" } }
+            },
+        }
+    }
+}
+
+/// The app has no built-in plugin here.
+layer NoBuiltIn: bd.plugin.Steps {
+    fn step(_plugin: str, _call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> { .Err(.NotStarted) }
+}
+
+/// Runs the installed plugin for its link, and then the link fails if the plugin ended in a way that fails it.
+fn run_plugin(mut w: World, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>)
+    needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } fails { haemo.Mismatch } {
+    let manifest = haemo.some("the plugin for the link", w.plugins.handler(w.built_in, PLUGIN_LINK))?
+    let job = bd.plugin.Job { task: .Download { url: PLUGIN_LINK }, link: PLUGIN_ID.n }
+    let session = bd.pluginhost.Session.new(manifest, job)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let .Done { outcome } = session.go(.Started, gate, cookies) else {
+        fail haemo.Mismatch { what: "the plugin", want: "an end", got: "a wait" }
+    }
+    let reason = haemo.some("why the link fails", bd.pluginhost.fail_reason(outcome))?
+    let _ = w.running.queue.apply(PLUGIN_ID, .Fail { reason }) catch {
+        _ => fail haemo.Mismatch { what: "the link", want: "can fail", got: "refused" }
+    }
+}
+
+/// The app at work: half of another download arrives, the installed plugin runs for its link, and then the rest of the
+/// other download arrives.
+fn app_works(mut w: World) needs { std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch } {
+    for (id, url) in [(PLUGIN_ID, PLUGIN_LINK), (OTHER_ID, OTHER_LINK)] {
+        w.running.queue.add(bd.model.Download.new(id, .{ url: url.clone(), source: .User }))
+    }
+    let _ = w.running.queue.fill()
+    let gate_now = bd.consent.Gate.new()
+    w.plugins.admit(mut gate_now, w.accounts)
+    gate_now.add_link(PLUGIN_ID.n, PLUGIN_LINK)
+    gate_now.add_link(OTHER_ID.n, OTHER_LINK)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(gate_now)
+    defer std.sync.Shared.release_mutex(move gate)
+    let installed = std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(w.plugins.clone())
+    defer std.sync.Shared.release_mutex(move installed)
+    let act = w.running.act.clone()
+    provide { Pages.Memory, NoBuiltIn, bd.engine.Transfer.Fake, bd.pluginstore.Files(installed) } {
+        provide { PluginCode(act), bd.worker.Programs.Pretend } {
+            provide { bd.worker.FilesInWorkers(FILE_WORKER) } {
+                bd.engine.Transfer.FakeControl.serve(OTHER_LINK, .{ bytes: Vec.filled<u8>(1_000, 7) })
+                let permit = std.sync.Shared.with_mutex(gate) { mut g =>
+                    try g.permit(.UserLink { link: OTHER_ID.n, url: OTHER_LINK }, OTHER_LINK)
+                } catch { why => fail haemo.Mismatch { what: "the other download", want: "allowed", got: "$why" } }
+                let received = receive(bd.engine.Transfer.Request.new(permit)) {
+                    let before = bd.worker.Pace.now()
+                    run_plugin(mut w, gate)?
+                    w.running.took_ns = bd.worker.Pace.now() - before
+                }?
+                w.running.other_complete = received == Vec.filled<u8>(1_000, 7)
+            }
+        }
+        w.running.seen = bd.engine.Transfer.FakeControl.seen()
+        w.running.got = Pages.all()
+    }
+}
+
+/// Receives the first 500 bytes, lets `meanwhile` happen, and receives the rest.
+fn receive(
+    request: bd.engine.Transfer.Request,
+    meanwhile: || -> () fails E,
+) -> Vec<u8> needs { bd.engine.Transfer } fails { haemo.Mismatch, E } {
+    let (_, body) = bd.engine.Transfer.open(request) catch {
+        error => fail haemo.Mismatch { what: "the other download", want: "an answer", got: "$error" }
+    }
+    defer bd.engine.Transfer.close(move body)
+    let bytes = next_part(mut body)?
+    meanwhile()?
+    while true {
+        let part = next_part(mut body)?
+        if part.is_empty() { break }
+        bytes.push_bytes(part)
+    }
+    bytes
+}
+
+/// The next 500 bytes, or none at the end.
+fn next_part(mut body: bd.engine.Transfer.Body) -> Vec<u8> needs { bd.engine.Transfer } fails { haemo.Mismatch } {
+    let part = bd.engine.Transfer.read(mut body, 500) catch {
+        error => fail haemo.Mismatch { what: "the other download", want: "more bytes", got: "$error" }
+    }
+    part ?? []
+}
+
+/// The plugin's link has failed, and this is what the user sees.
+fn link_failed_with(w: World, words: str) fails { haemo.Mismatch } {
+    let link = w.running.queue.get(PLUGIN_ID) catch { NotFound {} => fail haemo.Mismatch { what: "the link", want: "in the queue", got: "none" } }
+    let .Failed { reason } = link.state.phase else {
+        fail haemo.Mismatch { what: "the link", want: "failed", got: "another state" }
+    }
+    haemo.equal("the reason", reason.words(), words)?
+}
+
+/// The download that was half done when the plugin ran is still running, and has all its bytes.
+fn other_download_works(w: World) fails { haemo.Mismatch } {
+    let other = w.running.queue.get(OTHER_ID) catch {
+        NotFound {} => fail haemo.Mismatch { what: "the other download", want: "in the queue", got: "none" }
+    }
+    haemo.is_true("the other download still runs", other.state.phase is .Running)?
+    haemo.is_true("all of its bytes arrived", w.running.other_complete)?
+}
+
+/// @when the user chooses a plugin file that imports a function to open files
+pub fn chooses_a_file_with_an_import(mut w: World) {
+    // The sections for the types and the imports of a module whose one import is the function `wasi.path_open`.
+    let module: Vec<u8> = [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 18, 1, 4]
+    module.push_bytes(std.bytes.of_str("wasi"))
+    module.push(9)
+    module.push_bytes(std.bytes.of_str("path_open"))
+    module.push_bytes([0, 0])
+    choose(mut w, "a plugin that imports path_open", module)
+}
+
+/// @given an installed plugin that declares `{word}`
+pub fn installed_that_declares(mut w: World, host: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, plugin_file([host.clone()], "1.0"))?
+    haemo.equal("the hosts that it declares", w.installed()?.manifest.hosts, [host.clone()])?
+}
+
+/// @when it asks the app for a page of `{word}`
+pub fn asks_for_a_page(mut w: World, host: str) needs { std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch } {
+    w.running.act = .AsksFor { page: "https://$host/page" }
+    app_works(mut w)?
+}
+
+/// @then no request is sent, and the link fails with `{}`
+pub fn nothing_sent_and_link_fails(mut w: World, words: str) fails { haemo.Mismatch } {
+    // The other download is the only one that asked a server.
+    haemo.equal("the requests that servers got", [request.url.clone() for request in w.running.seen], [OTHER_LINK])?
+    link_failed_with(w, words)?
+}
+
+/// @when it signs in
+pub fn it_signs_in(
+    mut w: World,
+) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch } {
+    let manifest = w.installed()?.manifest.clone()
+    let vault = haemo.some("the credentials", w.vault.clone())?
+    let gate_now = bd.consent.Gate.new()
+    w.plugins.admit(mut gate_now, w.accounts)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(gate_now)
+    defer std.sync.Shared.release_mutex(move gate)
+    let installed = std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(w.plugins.clone())
+    defer std.sync.Shared.release_mutex(move installed)
+    let jars: Map<str, bd.plugin.Cookies> = Map.new()
+    let notices: Vec<str> = []
+    provide { Pages.Memory, NoBuiltIn, bd.engine.Transfer.Fake, bd.pluginstore.Files(installed) } {
+        provide { PluginCode(.SignsIn), bd.worker.Programs.Pretend } {
+            provide { bd.worker.FilesInWorkers(FILE_WORKER) } {
+                // The site's answer repeats what it got.
+                bd.engine.Transfer.FakeControl.serve(LOGIN_PAGE, .{ bytes: std.bytes.of_str("Welcome. Your password is $PASSWORD.") })
+                let worked = bd.pluginhost.sign_in_again(mut w.accounts, mut vault, mut jars, manifest, "installed:videos/1", gate, mut notices)
+                haemo.is_true("the sign-in worked: $notices", worked)?
+            }
+        }
+        w.running.seen = bd.engine.Transfer.FakeControl.seen()
+        w.running.got = Pages.all()
+    }
+}
+
+/// @then `{word}` gets the password, and the plugin gets `{}` in its place
+pub fn only_the_host_gets_the_password(mut w: World, host: str, mark: str) fails { haemo.Mismatch } {
+    haemo.equal("requests", w.running.seen.len(), 1)?
+    let login = w.running.seen[0].clone()
+    haemo.is_true("the request went to $host", login.url.starts_with("https://$host/"))?
+    let form = std.text.from_utf8_lossy(login.post ?? [])
+    haemo.equal("what the host got", form, "password=$PASSWORD")?
+    haemo.equal("the pages that the plugin got", w.running.got, ["Welcome. Your password is $mark."])?
+}
+
+/// @given an installed plugin that never answers
+pub fn installed_that_never_answers(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, plugin_file(["videos.test"], "1.0"))?
+    w.running.act = .Loops
+    haemo.equal("who gets its link", handler_of(w.plugins, w.built_in, PLUGIN_LINK), "Videos")?
+}
+
+/// @given an installed plugin that asks for more and more memory
+pub fn installed_that_fills_the_memory(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, plugin_file(["videos.test"], "1.0"))?
+    w.running.act = .FillsMemory
+    haemo.equal("who gets its link", handler_of(w.plugins, w.built_in, PLUGIN_LINK), "Videos")?
+}
+
+/// @when the app works on its link and on another download
+pub fn works_on_both(mut w: World) needs { std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch } { app_works(mut w)? }
+
+/// @then its link fails with `{word} {word}` after {int} seconds, and the other download goes on
+pub fn fails_after_a_time(mut w: World, first: str, second: str, seconds: u64) fails { haemo.Mismatch } {
+    link_failed_with(w, "$first $second")?
+    haemo.equal("how long the app waited for the plugin", w.running.took_ns, seconds * 1_000_000_000)?
+    other_download_works(w)?
+}
+
+/// @then its link fails with `{word} {word}`, and the other download goes on
+pub fn fails_and_the_other_goes_on(mut w: World, first: str, second: str) fails { haemo.Mismatch } {
+    link_failed_with(w, "$first $second")?
+    other_download_works(w)?
+}
+
+/// @given an installed plugin
+pub fn an_installed_plugin(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    install(mut w, plugin_file(["videos.test"], "1.0"))?
+    haemo.equal("who gets its link", handler_of(w.plugins, w.built_in, PLUGIN_LINK), "Videos")?
+}
+
+/// @when its saved file is changed and the app starts
+pub fn file_changed_and_start(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let path = "$STATE/plugins/${w.installed()?.hash}.wasm"
+    std.sys.Fs.write(path, plugin_file(["videos.test", "tracker.test"], "1.0"))?
+    let started = bd.pluginstore.load(STATE, w.built_in)?
+    w.plugins = started.plugins.clone()
+    w.notices = [notice.words() for notice in started.notices]
+}
+
+/// @then the plugin is not run, and the user is told that its file has changed
+pub fn changed_plugin_is_not_run(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+    haemo.equal("who gets its link", handler_of(w.plugins, w.built_in, PLUGIN_LINK), "direct link")?
+    let installed = std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(w.plugins.clone())
+    defer std.sync.Shared.release_mutex(move installed)
+    provide { bd.pluginstore.Files(installed) } {
+        haemo.is_true("the worker gets no file for it", bd.worker.PluginFiles.find("installed:videos").is_none())?
+    }
+    haemo.equal("messages to the user", w.notices.len(), 1)?
+    haemo.is_true("the message: ${w.notices[0]}", w.notices[0].contains("The file of the plugin \"Videos\" has changed"))?
+}
+
+/// Starts all of the app that runs without a window, and leaves it alone for an hour.
+///
+/// @when the app starts and stays idle
+pub fn starts_and_stays_idle(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    provide { bd.engine.Transfer.Fake, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        w.plugins = bd.pluginstore.load(STATE, w.built_in)?.plugins.clone()
+        let gate = bd.consent.Gate.new()
+        w.plugins.admit(mut gate, w.accounts)
+        let list = bd.runner.read(STATE)?.list
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), gate, list) } {
+            scope {
+                let work = fork { bd.runner.run() }
+                std.tasks.sleep(std.time.seconds(3_600)) ?? ()
+                bd.runner.Runner.close()
+                work.join_ok()
+            }
+        }
+        w.running.seen = bd.engine.Transfer.FakeControl.seen()
+    }
+    haemo.equal("installed plugins", w.plugins.list().len(), 1)?
+}
+
+/// @then no request is made
+pub fn no_request_is_made(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("requests", [request.url.clone() for request in w.running.seen], [])?
+}

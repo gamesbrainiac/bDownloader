@@ -1,0 +1,74 @@
+namespace acceptance.steps.installed_plugins
+
+/// The app's data folder.
+const STATE: str = "/state"
+
+/// The state shared by the steps of the installed_plugins suite.
+/// @world
+pub struct World {
+    /// The plugins that this version of the app has built in.
+    pub built_in: Vec<bd.plugin.Manifest>
+    /// The plugins that the user added, as the running app has them.
+    pub plugins: bd.pluginstore.Plugins
+    /// What the app told the user when it started.
+    pub notices: Vec<str>
+    /// The file that the user has at hand.
+    pub file: Vec<u8>
+    /// What the app said to each file that the user chose: what the file was, and the answer.
+    pub answers: Vec<(str, Result<bd.pluginstore.Chosen, bd.pluginstore.Refused>)>
+    pub accounts: bd.accounts.List
+    pub vault: Option<bd.secrets.Vault>
+    pub running: RunningWorld
+}
+
+pub fn World.new() -> World {
+    World {
+        built_in: []
+        plugins: bd.pluginstore.Plugins.new(STATE)
+        notices: []
+        file: []
+        answers: []
+        accounts: bd.accounts.List.new()
+        vault: .None
+        running: RunningWorld.new()
+    }
+}
+
+/// The details of the one file that the user chose, which the app shows.
+fn World.shown(w: World) -> bd.pluginstore.Chosen fails { haemo.Mismatch } {
+    haemo.equal("chosen files", w.answers.len(), 1)?
+    match w.answers[0].1 {
+        .Ok(chosen) => chosen.clone(),
+        .Err(refused) => fail haemo.Mismatch { what: "the chosen file", want: "its details", got: refused.words() },
+    }
+}
+
+/// The one plugin that is installed.
+fn World.installed(w: World) -> bd.pluginstore.Installed fails { haemo.Mismatch } {
+    haemo.equal("installed plugins", w.plugins.list().len(), 1)?
+    w.plugins.list()[0].clone()
+}
+
+/// The name of the plugin that gets this link, or `direct link`.
+fn handler_of(plugins: bd.pluginstore.Plugins, built_in: Vec<bd.plugin.Manifest>, url: str) -> str {
+    plugins.handler(built_in, url).map { move manifest => manifest.name } ?? "direct link"
+}
+
+/// The paths of all files in the app's data folder and in the folders below it.
+fn saved_files() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(STATE)? { return [] }
+    files_below(STATE)?
+}
+
+fn files_below(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, entry.name)
+        if entry.kind is .Dir {
+            for inner in files_below(path)? { found.push(inner.clone()) }
+        } else {
+            found.push(path)
+        }
+    }
+    found
+}

@@ -2,7 +2,7 @@ namespace bd.pluginstore
 
 const STATE: str = "/state"
 
-fn nothing() -> Plugins { Plugins { folder: STATE, list: [], choices: [], changed: [] } }
+fn nothing() -> Plugins { Plugins.new(STATE) }
 
 fn add(mut plugins: Plugins, id: str, host: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer, Refused } {
     let one = chosen(file(manifest(id, [host.clone()]), version))?
