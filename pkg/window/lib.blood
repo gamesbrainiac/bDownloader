@@ -52,6 +52,21 @@ pub enum Desktop {
     OpenFolder { path: str }
     /// Give the window this picture in place of the last one, and send it back as [[Msg.PictureLoaded]].
     LoadPicture { picture: Picture }
+    /// Ask with the system's file window for what [[into]] needs, starting at `start` if it is a full path,
+    /// and send the answer back as [[Msg.Chosen]]. Nothing if the user cancels.
+    Choose { into: Chooser, start: str }
+}
+
+/// A field that the system's file window can fill.
+@derive(Copy, Eq, Show)
+pub enum Chooser {
+    /// The folder of the dialog for adding links.
+    NewPackageFolder
+    DownloadFolder
+    UnpackFolder
+    WatchFolder
+    JDownloaderFolder
+    PluginFile
 }
 
 /// A picture that the window can show. Each pixel has 4 bytes: red, green, blue and alpha.

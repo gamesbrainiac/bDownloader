@@ -1,0 +1,160 @@
+/// The message in the window and the buttons that open a file window.
+namespace bd.window
+
+fn with_dialogs() -> TestWindow {
+    let w = TestWindow.open(StandIn.sample(""))
+    w.state.dialogs = true
+    w.refresh()
+    w
+}
+
+fn press_all(mut w: TestWindow, steps: [str]) {
+    for step in steps {
+        if (try w.press(step)) is .Err(e) { let _ = dbg("nothing says ${e.words}") }
+    }
+}
+
+/// Where each folder field is, and the button beside it.
+struct Beside {
+    steps: Vec<str>
+    button: str
+    into: Chooser
+}
+
+fn every_field() -> Vec<Beside> {
+    [
+        Beside { steps: ["Link grabber, button", "Add links, button"], button: "Choose folder, button", into: .NewPackageFolder },
+        Beside { steps: ["Settings, button", "Folders, button"], button: "Choose download folder, button", into: .DownloadFolder },
+        Beside { steps: ["Settings, button", "Unpacking, button"], button: "Choose unpack folder, button", into: .UnpackFolder },
+        Beside { steps: ["Settings, button", "Links, button"], button: "Choose watch folder, button", into: .WatchFolder },
+        Beside { steps: ["Import, button"], button: "Choose JDownloader folder, button", into: .JDownloaderFolder },
+        Beside { steps: ["Plugins, button", "Add a plugin, button"], button: "Choose plugin file, button", into: .PluginFile },
+    ]
+}
+
+test "every folder field has a button that asks for a file window, where there are any" {
+    for f in every_field() {
+        let w = with_dialogs()
+        press_all(mut w, f.steps.view_of())
+        w.press(f.button)?
+        assert !w.desktop.is_empty()
+        let .Choose { into, .. } = w.desktop[w.desktop.len() - 1].clone() else {
+            assert false
+            continue
+        }
+        assert into == f.into
+    }
+}
+
+test "without file windows there is no such button" {
+    for f in every_field() {
+        let w = TestWindow.open(StandIn.sample(""))
+        press_all(mut w, f.steps.view_of())
+        assert !w.says(f.button)
+    }
+}
+
+/// The text of the field with this label.
+fn field_says(w: TestWindow, label: str) -> str {
+    for words in w.words() {
+        if words.starts_with("$label, ") { return words.clone() }
+    }
+    ""
+}
+
+
+test "a chosen folder is taken like a typed one, also after the tab has changed" {
+    let w = with_dialogs()
+    press_all(mut w, ["Settings, button", "Folders, button", "Downloads, button"])
+    w.send(.Chosen { into: .DownloadFolder, path: "/films" })
+    press_all(mut w, ["Settings, button"])
+    assert w.says("/films")
+    assert w.engine.settings.values().download_folder == .Some("/films")
+}
+
+test "a chosen folder is checked like a typed one" {
+    let w = with_dialogs()
+    press_all(mut w, ["Settings, button", "Folders, button"])
+    w.send(.Chosen { into: .DownloadFolder, path: "not/full" })
+    assert w.says("Problem:")
+    assert w.engine.settings.values().download_folder == .None
+}
+
+test "the chosen folder goes into the dialog for adding links" {
+    let w = with_dialogs()
+    press_all(mut w, ["Link grabber, button", "Add links, button"])
+    w.fill("Links", "https://files.test/new.bin")?
+    w.send(.Chosen { into: .NewPackageFolder, path: "/films" })
+    w.press("Add, button")?
+    assert w.desktop.is_empty()
+    assert w.engine.grabber.packages().len() > 0
+}
+
+test "the chosen folder goes into the import, which reads it when asked" {
+    let w = with_dialogs()
+    press_all(mut w, ["Import, button"])
+    w.send(.Chosen { into: .JDownloaderFolder, path: "/home/you/jd2" })
+    assert w.says("/home/you/jd2")
+}
+
+test "the chosen plugin file goes into the dialog" {
+    let w = with_dialogs()
+    press_all(mut w, ["Plugins, button", "Add a plugin, button"])
+    w.send(.Chosen { into: .PluginFile, path: "/home/you/videos-2.wasm" })
+    assert w.says("/home/you/videos-2.wasm")
+}
+
+test "an answer for a dialog that is gone changes nothing" {
+    let w = with_dialogs()
+    w.send(.Chosen { into: .PluginFile, path: "/home/you/videos-2.wasm" })
+    w.send(.Chosen { into: .NewPackageFolder, path: "/films" })
+    assert !w.says("dialog")
+}
+
+fn say(mut w: TestWindow, text: str) {
+    w.send(.Say { text: text.clone() })
+}
+
+test "a message is said, goes with Escape and does not take the focus" {
+    let w = TestWindow.open(StandIn.new())
+    assert w.tab_to("Settings, button")
+    say(mut w, "A download is finished.")
+    assert w.says("A download is finished.")
+    assert w.focused() == "Settings, button"
+    w.key(.Escape)
+    assert !w.says("A download is finished.")
+}
+
+test "a message goes away by itself" {
+    let w = TestWindow.open(StandIn.new())
+    say(mut w, "A download is finished.")
+    w.pass(MESSAGE_MS - 1000)
+    assert w.says("A download is finished.")
+    w.pass(1000)
+    assert !w.says("A download is finished.")
+}
+
+test "a later message stays its own time" {
+    let w = TestWindow.open(StandIn.new())
+    say(mut w, "first")
+    w.pass(MESSAGE_MS - 1000)
+    say(mut w, "second")
+    w.pass(2000)
+    assert w.says("second")
+}
+
+test "the message is over the status line alone, also with a dialog open" {
+    let w = with_dialogs()
+    press_all(mut w, ["Link grabber, button", "Add links, button"])
+    say(mut w, "A download is finished. ".repeat(20))
+    assert w.says("A download is finished.")
+    let place = w.place("A download is finished.") ?? ui.Rect.zero()
+    assert place.h > 0.0 && place.y >= SMALLEST.h - STATUS_H && place.x >= 0.0 && place.x + place.w <= SMALLEST.w
+    for c in w.controls() {
+        let at = w.place(c.words) ?? ui.Rect.zero()
+        assert at.y + at.h <= SMALLEST.h - STATUS_H
+    }
+    // Escape closes the dialog first.
+    w.key(.Escape)
+    assert !w.says("Paste one or more links")
+}

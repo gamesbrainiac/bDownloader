@@ -1,0 +1,198 @@
+namespace bd.window.desktop
+
+/// A window whose engine the test changes, and what has happened between two of its snapshots.
+struct Watched {
+    e: bd.window.StandIn
+    watch: Watch = Watch {}
+}
+
+fn Watched.see(mut w: Watched) -> Vec<Event> {
+    w.watch.see(w.e.everything())
+}
+
+fn Watched.new() -> Watched {
+    let w = Watched { e: bd.window.StandIn.new() }
+    assert w.see().is_empty()
+    w
+}
+
+fn finish(mut w: Watched, id: bd.model.DownloadId) {
+    w.e.write(id, std.u64.MAX)
+}
+
+fn put(mut w: Watched, package: str, names: [str]) -> Vec<bd.model.DownloadId> {
+    let urls: Vec<str> = ["https://files.test/$n" for n in names]
+    let ids = w.e.put(package, urls.view_of())
+    assert w.see().is_empty()
+    ids
+}
+
+test "the first snapshot after a start says nothing, whatever it has" {
+    let w = Watched { e: bd.window.StandIn.sample("") }
+    bd.window.questions.need_password(mut w.e, "Manuals", "camera.rar")
+    assert w.see().is_empty()
+    assert w.see().is_empty()
+}
+
+test "a download that finishes is worth a notification" {
+    let w = Watched.new()
+    let ids = put(mut w, "Films", ["a.mkv", "b.mkv"])
+    finish(mut w, ids[0])
+    assert w.see() == [Event.Finished { name: "a.mkv" }]
+    assert w.see().is_empty()
+}
+
+test "a package that finishes is one notification, not one for each file" {
+    let w = Watched.new()
+    let films = put(mut w, "Films", ["a.mkv", "b.mkv"])
+    let _ = put(mut w, "Books", ["c.pdf"])
+    finish(mut w, films[0])
+    finish(mut w, films[1])
+    assert w.see() == [Event.PackageFinished { name: "Films" }]
+}
+
+test "the last download to finish says that everything is finished" {
+    let w = Watched.new()
+    let films = put(mut w, "Films", ["a.mkv", "b.mkv"])
+    finish(mut w, films[0])
+    let _ = w.see()
+    finish(mut w, films[1])
+    assert w.see() == [Event.AllFinished]
+}
+
+test "a disabled download does not keep the others from being all" {
+    let w = Watched.new()
+    let films = put(mut w, "Films", ["a.mkv", "b.mkv"])
+    w.e.apply(films[1], .Disable)
+    assert w.see().is_empty()
+    finish(mut w, films[0])
+    assert w.see() == [Event.AllFinished]
+}
+
+test "a download that failed for good is worth a notification, once" {
+    let w = Watched.new()
+    let ids = put(mut w, "Films", ["a.mkv", "b.mkv"])
+    w.e.apply(ids[0], .Fail { reason: .NotFound })
+    assert w.see() == [Event.Failed { name: "a.mkv" }]
+    w.e.apply(ids[0], .Disable)
+    assert w.see().is_empty()
+    w.e.apply(ids[0], .Enable)
+    assert w.see().is_empty()
+}
+
+test "a question that waits is worth a notification" {
+    let w = Watched.new()
+    bd.window.questions.need_password(mut w.e, "Manuals", "camera.rar")
+    assert w.see() == [Event.Password { archive: "camera.rar" }]
+    assert w.see().is_empty()
+    let ids = put(mut w, "Concert", ["concert.mkv"])
+    bd.window.questions.need_captcha(mut w.e, ids[0], "4821", .Text)
+    assert w.see() == [Event.Captcha { host: "files.test" }]
+    assert w.see().is_empty()
+}
+
+test "names lose control characters and are shortened" {
+    let w = Watched.new()
+    let ids = w.e.put("Pa\nck\u{0}age\u{202E}", ["https://files.test/a", "https://files.test/b"])
+    let _ = w.see()
+    let more = w.e.put("x".repeat(200), ["https://files.test/c", "https://files.test/d"])
+    let _ = w.see()
+    for id in ids { finish(mut w, id) }
+    assert w.see() == [Event.PackageFinished { name: "Package" }]
+    for id in more { finish(mut w, id) }
+    let .PackageFinished { name } = w.see()[0] else {
+        // The last two are also everything.
+        return
+    }
+    assert name.len() < 60
+}
+
+fn private_note(events: [Event]) -> ui.desktop.Notification needs { ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } {
+    assert notify(events, false).is_empty()
+    let all = ui.desktop.MemoryDesktopCtrl.notifications()
+    all[all.len() - 1].clone()
+}
+
+test "a notification holds no names unless they are asked for" {
+    provide { ui.desktop.Host.Memory } {
+        let events: [Event; 6] = [
+            .Finished { name: "secret.mkv" },
+            .PackageFinished { name: "Secret" },
+            .AllFinished,
+            .Failed { name: "secret.zip" },
+            .Captcha { host: "secret.test" },
+            .Password { archive: "secret.rar" },
+        ]
+        let bodies: Vec<str> = []
+        for e in events { bodies.push(private_note([e.clone()]).body.clone()) }
+        let want: Vec<str> = [
+            "A download is finished.",
+            "A package is finished.",
+            "All downloads are finished.",
+            "A download failed.",
+            "A captcha waits for your answer.",
+            "An archive needs a password.",
+        ]
+        assert bodies == want
+        assert private_note([events[0].clone()]).title == "bDownloader"
+    }
+}
+
+test "with names, a notification says which" {
+    provide { ui.desktop.Host.Memory } {
+        assert notify([.Finished { name: "film.mkv" }], true).is_empty()
+        assert notify([.PackageFinished { name: "Films" }], true).is_empty()
+        let all = ui.desktop.MemoryDesktopCtrl.notifications()
+        assert all[0].body == "film.mkv is finished."
+        assert all[1].body == "The package Films is finished."
+    }
+}
+
+test "many at once are one notification" {
+    provide { ui.desktop.Host.Memory } {
+        let note = private_note([
+            .Finished { name: "a" }, .Finished { name: "b" }, .Finished { name: "c" },
+            .Failed { name: "d" }, .Captcha { host: "e" }, .Password { archive: "f" }, .Password { archive: "g" },
+        ])
+        assert note.body == "3 downloads are finished. A download failed. A captcha waits for your answer. 2 archives need a password."
+        assert ui.desktop.MemoryDesktopCtrl.notifications().len() == 1
+        assert notify([], false).is_empty()
+        assert ui.desktop.MemoryDesktopCtrl.notifications().len() == 1
+    }
+}
+
+test "without notifications the window says the same, with names" {
+    provide { None, FakeSystem } {
+        let msgs = notify([.Finished { name: "film.mkv" }], false)
+        let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+        for m in move msgs { w.send(move m) }
+        assert w.says("film.mkv is finished.")
+    }
+}
+
+test "a notification that fails is shown in the window" {
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "not bundled" }))
+        assert notify([.AllFinished], false).len() == 1
+    }
+}
+
+test "a click on a notification of ours opens the downloads" {
+    provide { ui.desktop.Host.Memory } {
+        assert notify([.Finished { name: "a" }], false).is_empty()
+        ui.desktop.MemoryDesktopCtrl.push_notification_click("bd-finished")
+        let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+        w.press("Settings, button")?
+        for m in move clicked() { w.send(move m) }
+        assert w.state.tab == .Downloads
+        assert clicked().is_empty()
+    }
+}
+
+test "a click on an unknown notification does nothing, and so do no notifications" {
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.push_notification_click("someone-else")
+        assert clicked().is_empty()
+    }
+    provide { None } { assert clicked().is_empty() }
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "bd.clitest"
+    entry: "bd.clitest.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bd.cli", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+    ]
+}

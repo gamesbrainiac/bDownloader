@@ -1,0 +1,28 @@
+/// A field for a folder or a file, which the system's file window can fill where there is one.
+namespace bd.window.parts
+
+const CHOOSE_W: f32 = 104.0
+/// From the top of a field with a label to the top of its input.
+const INPUT_TOP: f32 = 21.0
+
+/// The field that `body` draws, and beside it a button `Choose…` that a screen reader calls `name`, if the
+/// look says that there are file windows. While `usable`, it sends `choose`.
+///
+/// The field has the same keys with and without the button: `choosable` and `what` come before its own.
+pub fn choosable<Msg>(
+    mut v: ui.View<Msg>,
+    name: str,
+    usable: bool,
+    look: Look,
+    move choose: Msg,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    v.row("choosable", ui.Box { gap: 8.0 }) { mut v =>
+        v.col("what", ui.Box {}) { mut v => body(mut v) }
+        if !look.dialogs { return }
+        v.col("choose", ui.Box { w: .Fixed(CHOOSE_W), pad: ui.Insets { left: 0.0, top: INPUT_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
+            button_if(mut v, "choose", "Choose…", .Plain, usable, look, move choose)
+            v.describe_label(name)
+        }
+    }
+}

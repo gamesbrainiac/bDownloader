@@ -14,6 +14,9 @@ pub struct State {
 
 pub enum Msg {
     Typed { change: ui.FieldChange }
+    /// The user wants the system's file window, and what they chose with it.
+    ChooseFolder
+    Chosen { path: str }
     Read
     Scrolled { offset: f32 }
     Import
@@ -68,8 +71,10 @@ fn folder_step(wrong: str, shown: Shown, s: State, look: bd.window.parts.Look, m
         } else {
             .Wrong { text: wrong.clone() }
         }
-        let enter: Option<Msg> = if busy { .None } else { .Some(.Read) }
-        bd.window.parts.field(mut v, "folder", "JDownloader folder", field, note, look, move enter) { move change => .Typed { change } }
+        bd.window.parts.choosable(mut v, "Choose JDownloader folder", !busy, look, .ChooseFolder) { mut v =>
+            let enter: Option<Msg> = if busy { .None } else { .Some(.Read) }
+            bd.window.parts.field(mut v, "folder", "JDownloader folder", field, note, look, move enter) { move change => .Typed { change } }
+        }
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
             let usable = !busy && !field.value.trim().is_empty()
             bd.window.parts.button_if(mut v, "read", "Read folder", .Main, usable, look, .Read)
@@ -148,6 +153,14 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             let _ = field.apply_change(change)
             if field.value != before { s.typed = true }
             s.folder = move field
+        },
+        .ChooseFolder => out.desktop.push(.Choose { into: .JDownloaderFolder, start: field_now(shown, s).value.clone() }),
+        .Chosen { path } => {
+            if reading(shown, s) { return }
+            let field = field_now(shown, s)
+            field.set(path)
+            s.folder = move field
+            s.typed = true
         },
         .Read => {
             let folder = field_now(shown, s).value.trim().clone()

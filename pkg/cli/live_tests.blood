@@ -1,0 +1,21 @@
+namespace bd.cli
+
+test "the socket is in the hand-over folder of the data folder" {
+    assert std.os.target() is .Linux | .MacOs
+    assert (socket_path("/home/u/data") ?? "") == "/home/u/data/handover/commands"
+}
+
+test "a data folder whose path is too long for a socket is refused with words" {
+    let folder = "/tmp/"
+    while folder.len() < std.os.UNIX_PATH_MAX { folder.push("x") }
+    let found = try socket_path(folder)
+    assert found is .Err(.Refused { why }) && why.contains("too long for a socket")
+}
+
+test "a message carries its length, the highest byte first" {
+    let sent = framed(std.bytes.of_str("ab"))
+    assert sent.view_of() == [0, 0, 0, 2, 'a', 'b']
+    assert framed_length(sent.view_of()) == .Some(2)
+    assert framed_length([255, 255, 255, 255]) == .Some(4_294_967_295)
+    assert framed_length([0, 0, 0]) == .None
+}

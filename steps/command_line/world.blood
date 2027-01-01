@@ -1,12 +1,25 @@
 namespace acceptance.steps.command_line
 
-/// The state shared by the steps of the command-line suite.
+/// The state shared by the steps of the command-line suite. The app and the device are the layers
+/// `bd.cli.App.Made` and `bd.cli.Line.Memory`.
 /// @world
 pub struct World {
-    /// The app's window, with a stand-in for the engine behind it.
-    pub window: bd.window.TestWindow
+    /// What the last command gave back.
+    pub outcome: bd.cli.Outcome
 }
 
 pub fn World.new() -> World {
-    World { window: bd.window.TestWindow.open(bd.window.StandIn.new()) }
+    World { outcome: bd.cli.Outcome { code: 255 } }
+}
+
+/// Runs the command line with these arguments, as the program does.
+pub fn World.command(mut w: World, args: [str]) needs { bd.cli.Line, bd.cli.Launch, std.sys.Clock } {
+    w.outcome = bd.cli.run(bd.cli.read(args))
+}
+
+/// Nothing starts the app in these scenarios.
+pub layer NoLaunch: bd.cli.Launch {
+    fn start() fails { bd.cli.Refusal } {
+        fail bd.cli.Refusal { words: "bDownloader cannot be started here." }
+    }
 }

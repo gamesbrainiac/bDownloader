@@ -1,0 +1,86 @@
+/// The command line of bDownloader: what the user asks for, how it reaches the running app through
+/// a socket that only the user can open, and what is printed.
+///
+/// The app calls [[read]] with its arguments. Unless the answer is [[Asked.Window]], it calls [[run]],
+/// prints the [[Outcome]] and exits with its code. The running app calls [[listen]] once, and then
+/// [[Listener.serve_one]] again and again in a task of its own.
+namespace bd.cli
+
+/// A command for the running app.
+@derive(Eq, std.Json)
+pub enum Command {
+    Add { links: Vec<str> }
+    List
+    /// No ids: all downloads.
+    Start { ids: Vec<bd.model.DownloadId> }
+    /// No ids: all downloads.
+    Pause { ids: Vec<bd.model.DownloadId> }
+    Status
+}
+
+/// One download, as `list` shows it.
+@derive(std.Json)
+pub struct Entry {
+    pub id: bd.model.DownloadId
+    pub name: str
+    pub state: bd.model.State
+    /// The bytes that are there.
+    pub done: u64
+    /// The length of the file, if it is known.
+    pub size: Option<u64>
+}
+
+/// What `status` shows.
+@derive(Copy, std.Json)
+pub struct Status {
+    pub running: u64
+    pub waiting: u64
+    pub paused: u64
+    pub finished: u64
+    pub failed: u64
+    /// Bytes each second.
+    pub speed: u64
+    /// Links that wait in the link grabber.
+    pub grabbed: u64
+}
+
+/// The app does not do what was asked. `words` is for the user.
+@derive(std.Show)
+pub struct Refusal {
+    pub words: str
+}
+
+/// What the running app does for the command line. The app writes the real layer.
+pub service App {
+    /// Puts the links into the link grabber, and gives how many it took.
+    fn add(links: Vec<str>) -> u64 fails { Refusal }
+    /// The download list, in its order.
+    fn list() -> Vec<Entry> fails { Refusal }
+    /// Starts these downloads, or all if none is named, and gives how many changed.
+    fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal }
+    /// The same for pausing.
+    fn pause(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal }
+    fn status() -> Status fails { Refusal }
+}
+
+/// Starts the app for `add`, when it is not running. The app package writes the layer. It returns at
+/// once: [[run]] waits for the new app.
+pub service Launch {
+    fn start() fails { Refusal }
+}
+
+/// Why a command did not reach the app, or its answer did not come back.
+pub enum LineError {
+    NotRunning
+    /// Another user, or a folder or socket that is not safe to use. `why` is for the user.
+    Refused { why: str }
+    TookTooLong
+    /// The connection or the system failed. `why` is for the user.
+    Broken { why: str }
+}
+
+/// How a command reaches the running app: one request, one answer.
+pub service Line {
+    /// [[LineError.NotRunning]] means that nothing was sent.
+    fn ask(request: [u8]) -> Vec<u8> fails { LineError }
+}

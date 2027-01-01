@@ -1,0 +1,106 @@
+/// Names and words come from servers and plugins, so they are made harmless before they are printed.
+namespace bd.cli
+
+/// The text on one line, without escape sequences, control characters, direction marks, or the user
+/// and password of a link.
+fn printable(text: str) -> str {
+    hide_logins(seen(text))
+}
+
+/// The text without escape sequences and what [[bd.engine.is_unseen]] names.
+fn seen(text: str) -> str {
+    let out = ""
+    let escape: Escape = .None
+    for c in text.chars() {
+        let u: u32 = c
+        match escape {
+            .None => {
+                if u == 27 {
+                    escape = .Begun
+                } else if !bd.engine.is_unseen(u) {
+                    std.text.push_char(mut out, c)
+                }
+            },
+            .Begun => {
+                // `[` begins a control sequence, and `]P X ^ _` a string.
+                escape = if u == '[' {
+                    .Control
+                } else if u == ']' || u == 'P' || u == 'X' || u == '^' || u == '_' {
+                    .Text
+                } else {
+                    .None
+                }
+            },
+            .Control => {
+                if u >= 0x40 && u <= 0x7E { escape = .None }
+            },
+            // A string ends with BEL, or with ESC and `\`.
+            .Text => {
+                if u == 7 {
+                    escape = .None
+                } else if u == 27 {
+                    escape = .Begun
+                }
+            },
+        }
+    }
+    out
+}
+
+@derive(Copy)
+enum Escape { None, Begun, Control, Text }
+
+/// `https://user:password@host` becomes `https://…@host`.
+fn hide_logins(text: str) -> str {
+    let out = ""
+    let done: u64 = 0
+    let from: u64 = 0
+    while true {
+        let mark = text.find_from("://", from) catch { NotFound {} => break }
+        let begin = mark + 3
+        let end = begin
+        let at: Option<u64> = .None
+        while end < text.len() && !ends_authority(text.byte(end)) {
+            if text.byte(end) == '@' { at = .Some(end) }
+            end += 1
+        }
+        if at is .Some(found) {
+            out.push(text[done..begin])
+            out.push("…")
+            done = found
+        }
+        from = end
+    }
+    out.push(text[done..text.len()])
+    out
+}
+
+fn ends_authority(b: u8) -> bool {
+    b == '/' || b == '?' || b == '#' || b <= ' ' || b == '"' || b == '\'' || b == '<' || b == '>'
+}
+
+/// The text as it is, unless it holds a login.
+fn without_login(text: str) -> str {
+    let plain = seen(text)
+    let hidden = hide_logins(plain)
+    if hidden == plain { text.clone() } else { hidden }
+}
+
+/// Writes as `\uXXXX` what JSON allows as it is, but a terminal would act on. Such characters are
+/// only inside strings, so the document means the same.
+fn json_for_terminal(json: str) -> str {
+    let out = ""
+    for c in json.chars() {
+        let u: u32 = c
+        if u >= 127 && bd.engine.is_unseen(u) {
+            out.push("\\u")
+            for shift in [12u32, 8, 4, 0] {
+                let digit = (u >> shift) & 15
+                out.push("0123456789abcdef"[digit.to_u64()..digit.to_u64() + 1])
+            }
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}

@@ -1,0 +1,179 @@
+/// Uses `bd.cli` as the app and its command line do: real sockets, real processes and a stand-in
+/// for the downloads. `docker/cli/run` runs it in a container.
+///
+///     clitest serve <folder>              the app
+///     clitest run <folder> <argument>..   one command, which starts the app for `add`
+///     clitest raw <socket>                connects, asks for the list without any check, and counts the answer
+///     clitest silent <socket>             connects, says nothing, and measures how long it is let in
+///     clitest huge <socket>               says that a message of 4 GiB follows
+///     clitest impostor <socket>           listens in the app's place, never answers, and counts what it got
+namespace bd.clitest
+
+/// Where `docker/cli/run` puts this program.
+const PROGRAM: str = "/run/test/clitest"
+
+/// Starts this program as the app, on its own.
+layer Starts(move folder: str): bd.cli.Launch needs { std.sys.Process } {
+    fn start() fails { bd.cli.Refusal } {
+        let shell = std.sys.command("sh")
+        shell.args = ["-c", "\"$0\" serve \"$1\" >/tmp/app-$(id -u).log 2>&1 &", PROGRAM.clone(), folder.clone()]
+        let _ = std.sys.Process.run(shell) catch {
+            std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail bd.cli.Refusal { words: "the shell failed" },
+        }
+    }
+}
+
+/// Runs the app until it is killed.
+fn serve(folder: str) -> u8
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    try {
+        let claim: Option<str> = .None
+        let running = bd.store.start(folder, claim)?
+        let .Some(held) = move running else {
+            std.sys.Stdio.eprintln("clitest: the app is running already")
+            return 1
+        }
+        provide { bd.cli.App.Made } {
+            let listener = try bd.cli.listen(held, folder)
+            match move listener {
+                .Ok(open) => {
+                    std.sys.Stdio.eprintln("clitest: listening")
+                    while true {
+                        let _ = bd.cli.Listener.serve_one(mut open, std.time.seconds(1)) catch {
+                            why => {
+                                std.sys.Stdio.eprintln("clitest: ${words(why)}")
+                                false
+                            },
+                        }
+                    }
+                    bd.cli.Listener.close(move open)
+                },
+                .Err(why) => std.sys.Stdio.eprintln("clitest: ${words(why)}"),
+            }
+        }
+        held.close()
+        1
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("clitest: $e")
+            1
+        },
+    }
+}
+
+fn words(why: bd.cli.LineError) -> str {
+    match why {
+        .NotRunning => "not running",
+        .Refused { why: words } => words.clone(),
+        .TookTooLong => "took too long",
+        .Broken { why: words } => words.clone(),
+    }
+}
+
+fn command(args: [str]) -> u8 needs { bd.cli.Line, bd.cli.Launch, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let done = bd.cli.run(bd.cli.read(args))
+    std.sys.Stdio.write_out(std.bytes.of_str(done.out))?
+    std.sys.Stdio.eprintln(done.err)
+    done.code
+}
+
+/// Sends `bytes` and reads until the other side closes. Gives how many bytes came.
+fn send_and_count(path: str, bytes: [u8]) -> u64 needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move fd)
+    // The other side may close before it has all of them.
+    let got = std.bytes.Bytes.new()
+    std.sys.Net.send(fd, bytes) catch { std.sys.IoError { .. } => return 0 }
+    while true {
+        let n = std.sys.Net.recv_upto(fd, mut got, 65536) catch { std.sys.IoError { .. } => break }
+        if n == 0 { break }
+    }
+    got.len()
+}
+
+/// A request as the command writes it, with its length before it.
+fn list_request() -> Vec<u8> {
+    let body = "{\"v\":1,\"ask\":\"List\"}"
+    let out: Vec<u8> = [0, 0, 0, body.len().to_u8()]
+    for b in std.bytes.of_str(body) { out.push(b) }
+    out
+}
+
+/// Listens where the app would, takes one connection and counts what it is sent until it ends.
+fn impostor(path: str) -> u64 needs { std.sys.Unix, std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
+    let listener = std.sys.Unix.listen_with_mode(path, 4, 511)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Stdio.eprintln("clitest: listening")
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let got = std.bytes.Bytes.new()
+    while std.sys.Net.recv_upto(fd, mut got, 65536)? != 0 {}
+    got.len()
+}
+
+fn run(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("clitest: <mode> <folder or socket> [<argument>..]")
+        return 2
+    }
+    let target = args[1].clone()
+    match args[0] {
+        "serve" => serve(target),
+        "raw" => {
+            say("got ${send_and_count(target, list_request().view_of())?} bytes")?
+            0
+        },
+        // Asks, and is gone before the answer comes.
+        "leave" => {
+            let fd = std.sys.Unix.connect(target)?
+            defer std.sys.Net.close_quiet(move fd)
+            std.sys.Net.send(fd, list_request().view_of())?
+            0
+        },
+        "silent" => {
+            let t = std.time.Timer.start()
+            let got = send_and_count(target, [])?
+            say("got $got bytes, closed after ${t.elapsed_ms()} ms")?
+            0
+        },
+        "huge" => {
+            let header: Vec<u8> = [255, 255, 255, 255, 0, 0, 0, 0]
+            let t = std.time.Timer.start()
+            let got = send_and_count(target, header.view_of())?
+            say("got $got bytes, closed after ${t.elapsed_ms()} ms")?
+            0
+        },
+        "impostor" => {
+            say("got ${impostor(target)?} bytes")?
+            0
+        },
+        _ => 2,
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let args = std.os.args()
+    provide { std.tasks.PoolTasks } {
+        try {
+            if args.len() >= 2 && args[0] == "run" {
+                let folder = args[1].clone()
+                provide { bd.cli.Line.Live(folder.clone()), Starts(folder.clone()) } {
+                    command(args.slice(2, args.len()).view_of())?
+                }
+            } else {
+                run(args)?
+            }
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("clitest: $e")
+                1
+            },
+        }
+    }
+}

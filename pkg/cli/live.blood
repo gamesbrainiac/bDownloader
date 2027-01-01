@@ -1,0 +1,382 @@
+/// [[Line]] over a Unix socket, for both sides.
+///
+/// The socket is `commands` in the folder [[bd.store.HANDOVER]] of the data folder, which only the
+/// user can open, and has mode 0600. Each side asks the system who the other one is, and goes on
+/// only with the same user: the app before it reads a byte, the command before it sends one, since
+/// a link may hold a password. A message is its length in 4 bytes, the highest first, and then
+/// [[VERSION]]ed JSON. There is one request and one answer for each connection.
+///
+/// macOS and Linux. Elsewhere it says that it is not there yet.
+namespace bd.cli
+
+/// The socket's name in the hand-over folder.
+const SOCKET: str = "commands"
+
+/// How long the app gives one connection, from accepting it to the last byte of the answer.
+pub const SERVE_NS: u64 = 10_000_000_000
+
+/// How long a command waits for the whole exchange. Longer than the app's limit, so that it can be
+/// kept waiting by a busy app.
+pub const ASK_NS: u64 = 20_000_000_000
+
+/// The most open connections. One more ends the oldest, so that connections which say nothing cannot
+/// shut others out.
+const MAX_OPEN: u64 = 16
+
+/// The most bytes of requests and answers in memory. More ends the oldest connection.
+const MAX_HELD: u64 = 2 * MAX_ANSWER
+
+/// New connections for each round, so that a newer one cannot end them before they are read.
+const MAX_ACCEPTS: u64 = 8
+
+const CHUNK: u64 = 65536
+
+/// The permission bits for everyone but the owner: 0o077.
+const OTHERS: u16 = 63
+
+/// The bits of a mode that say what an entry is, and their value for a socket.
+const TYPE_BITS: u16 = 0xF000
+const SOCKET_TYPE: u16 = 0xC000
+
+/// Read and write for the user only: 0o600.
+const SOCKET_MODE: u32 = 384
+
+/// What one connection has sent, and what it still has to get.
+struct Conn {
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+    answering: bool = false
+    /// Tells which connection is older.
+    number: u64 = 0
+    deadline: u64 = 0
+}
+
+/// The app's end of the socket. Call [[Listener.serve_one]] again and again, and
+/// [[Listener.close]] it at the end.
+pub linear struct Listener {
+    priv fd: std.os.Fd
+    priv path: str
+    /// The socket of `conns` at the same index. There are always [[MAX_OPEN]].
+    priv fds: Vec<Option<std.os.Fd>>
+    priv conns: Vec<Conn>
+    priv poller: std.sys.Poller
+    priv accepted: u64
+}
+
+/// Opens the socket for commands. `running` is the claim on `data_folder` that [[bd.store.start]]
+/// gave: pass the same folder. Only the holder of the claim may call this, because it removes a
+/// socket that an earlier run left behind.
+pub fn listen(
+    running: bd.store.Running,
+    data_folder: str,
+) -> Listener needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { LineError } {
+    let path = socket_path(data_folder)?
+    require_ours(std.path.join(data_folder, bd.store.HANDOVER))?
+    remove_stale(path)?
+    let fd = std.sys.Unix.listen_with_mode(path, MAX_OPEN.to_i32(), SOCKET_MODE) catch { e => fail broken(e) }
+    let poller: std.sys.Poller = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        let poller = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        poller
+    } catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail broken(e)
+        },
+    }
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    let conns: Vec<Conn> = []
+    for _ in 0..MAX_OPEN {
+        fds.push_linear(.None)
+        conns.push(Conn {})
+    }
+    Listener { fd: move fd, path, fds: move fds, conns, poller, accepted: 0 }
+}
+
+/// Serves the connections until one command has its whole answer, which gives `true`, or until
+/// `wait` is over. No connection waits for another one, and what another user sends is never read.
+pub fn Listener.serve_one(mut l: Listener, wait: std.time.Duration) -> bool
+    needs { App, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { LineError } {
+    let until = std.sys.Clock.now() + std.num.max(wait.ns, 0).to_u64()
+    while true {
+        if l.round()? { return true }
+        let now = std.sys.Clock.now()
+        if now >= until { break }
+        let wake = until
+        for i in 0..MAX_OPEN {
+            if l.fds[i] is .Some { wake = std.num.min(wake, l.conns[i].deadline) }
+        }
+        let ready: Vec<std.sys.PollEvent> = []
+        let _ = std.sys.Poll.wait(mut l.poller, mut ready, .Some(wake.saturating_sub(now))) catch { e => fail broken(e) }
+    }
+    false
+}
+
+/// Ends every connection and removes the socket.
+pub fn Listener.close(move l: Listener) needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    for i in 0..MAX_OPEN { l.end(i) }
+    let Listener { fd, path, fds, poller, .. } = move l
+    // If this fails, the next start removes it.
+    std.sys.Fs.remove(path) ?? ()
+    std.sys.Net.close_quiet(move fd)
+    std.Vec.drain_with(move fds, { move slot => if move slot is .Some(open) { std.sys.Net.close_quiet(move open) } })
+    let queue = poller
+    std.sys.Poll.close(mut queue) ?? ()
+}
+
+/// Takes new connections and gives each connection one turn. Whether an answer went out.
+priv fn Listener.round(mut l: Listener) -> bool
+    needs { App, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { LineError } {
+    let now = std.sys.Clock.now()
+    for _ in 0..MAX_ACCEPTS {
+        let fd = std.sys.Net.accept_nonblocking(l.fd) catch {
+            e => {
+                // The device has no room for another connection, and this one stays ready.
+                if e.kind != .WouldBlock { std.time.sleep(std.time.millis(10)) }
+                break
+            },
+        }
+        if same_user(fd) { l.take(move fd, now)? } else { std.sys.Net.close_quiet(move fd) }
+    }
+    let answered = false
+    for i in 0..MAX_OPEN {
+        match l.step(i, now) {
+            .Idle => {},
+            .Answered => {
+                l.end(i)
+                answered = true
+            },
+            .Closed => l.end(i),
+        }
+    }
+    while l.held() > MAX_HELD { l.end(l.oldest()) }
+    answered
+}
+
+priv fn Listener.held(l: Listener) -> u64 {
+    let n: u64 = 0
+    for c in l.conns { n += c.rx.len() + c.tx.len() }
+    n
+}
+
+/// The index of the connection that is open the longest.
+priv fn Listener.oldest(l: Listener) -> u64 {
+    let found: u64 = 0
+    let number = std.u64.MAX
+    for i in 0..MAX_OPEN {
+        if l.fds[i] is .Some && l.conns[i].number < number {
+            found = i
+            number = l.conns[i].number
+        }
+    }
+    found
+}
+
+priv fn Listener.take(mut l: Listener, move fd: std.os.Fd, now: u64) needs { std.sys.Net, std.sys.Poll } fails { LineError } {
+    let slot: u64 = 0
+    while slot < MAX_OPEN && l.fds[slot] is .Some { slot += 1 }
+    if slot == MAX_OPEN {
+        slot = l.oldest()
+        l.end(slot)
+    }
+    l.accepted += 1
+    l.conns[slot] = Conn { number: l.accepted, deadline: now + SERVE_NS }
+    std.sys.Poll.register_fd(mut l.poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail broken(e)
+        },
+    }
+    let empty = std.mem.replace<Option<std.os.Fd>>(mut l.fds[slot], .Some(move fd))
+    if move empty is .Some(old) { std.sys.Net.close_quiet(move old) }
+}
+
+@derive(Copy)
+enum Turn { Idle, Answered, Closed }
+
+/// Moves the connection at `i`, if there is one, on by one read or one write.
+priv fn Listener.step(mut l: Listener, i: u64, now: u64) -> Turn needs { App, std.sys.Net, std.sys.Poll } {
+    let turn: Turn = .Idle
+    if l.fds[i] is .Some(fd) {
+        if now >= l.conns[i].deadline { return .Closed }
+        let reading = !l.conns[i].answering
+        turn = l.conns[i].advance(fd)
+        if reading && l.conns[i].answering {
+            std.sys.Poll.modify_fd(mut l.poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable)) catch {
+                std.sys.IoError { .. } => return .Closed
+            }
+        }
+    }
+    turn
+}
+
+priv fn Conn.advance(mut c: Conn, fd: std.os.Fd) -> Turn needs { App, std.sys.Net } {
+    if c.answering {
+        let wrote = std.sys.Net.send_from(fd, c.tx, c.sent) catch {
+            e => return if e.kind == .WouldBlock { .Idle } else { .Closed }
+        }
+        c.sent += wrote
+        return if c.sent == c.tx.len() { .Answered } else { .Idle }
+    }
+    let got = std.sys.Net.recv_upto(fd, mut c.rx, CHUNK) catch {
+        e => return if e.kind == .WouldBlock { .Idle } else { .Closed }
+    }
+    if got == 0 { return .Closed }
+    let length = framed_length(c.rx.view_of()) ?? return .Idle
+    // Refused before the rest is read.
+    if length > MAX_REQUEST { return .Closed }
+    if c.rx.len() - 4 >= length {
+        c.tx = framed(answer(c.rx.view_of()[4..4 + length]))
+        c.rx = std.bytes.Bytes.new()
+        c.answering = true
+    }
+    .Idle
+}
+
+/// Ends the connection at `i`, if there is one.
+priv fn Listener.end(mut l: Listener, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    let slot = std.mem.replace<Option<std.os.Fd>>(mut l.fds[i], .None)
+    l.conns[i] = Conn {}
+    if move slot is .Some(fd) {
+        // If this fails, there is nothing left to undo.
+        std.sys.Poll.deregister_fd(mut l.poller, fd.borrow()) ?? ()
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+/// The way of a command to the app that runs on `data_folder`.
+pub layer Line.Live(move data_folder: str): Line needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
+    fn ask(request: [u8]) -> Vec<u8> fails { LineError } {
+        exchange(data_folder, request)?
+    }
+}
+
+/// The whole exchange, which may take [[ASK_NS]]. The time limit ends whatever call is waiting.
+fn exchange(
+    data_folder: str,
+    request: [u8],
+) -> Vec<u8> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.tasks.Tasks } fails { LineError } {
+    let path = socket_path(data_folder)?
+    require_ours(std.path.join(data_folder, bd.store.HANDOVER))?
+    let sent = request.to_vec()
+    try {
+        with_timeout(std.time.nanos(ASK_NS)) { converse(path, sent)? }
+    } catch {
+        std.tasks.Timeout { .. } => fail .TookTooLong,
+        e => fail e,
+    }
+}
+
+/// Connects, makes sure of who listens, sends the request and reads the answer.
+fn converse(path: str, request: Vec<u8>) -> Vec<u8> needs { std.sys.Unix, std.sys.Net } fails { LineError } {
+    let fd = std.sys.Unix.connect(path) catch { e => fail unreachable(e) }
+    defer std.sys.Net.close_quiet(move fd)
+    if !same_user(fd) { fail .Refused { why: "Another user runs the program at $path, so nothing was sent to it." } }
+    std.sys.Net.send(fd, framed(request).view_of()) catch { e => fail broken(e) }
+    let rx = std.bytes.Bytes.new()
+    let want: u64 = 4
+    while rx.len() < want {
+        let got = std.sys.Net.recv_upto(fd, mut rx, std.num.min(want - rx.len(), CHUNK)) catch { e => fail broken(e) }
+        if got == 0 { fail .Broken { why: "The app closed the connection." } }
+        if want == 4 && framed_length(rx.view_of()) is .Some(length) {
+            if length > MAX_ANSWER { fail .Broken { why: "The app's answer is too large." } }
+            want = 4 + length
+        }
+    }
+    rx.view_of()[4..rx.len()].to_vec()
+}
+
+/// Why there is no connection.
+fn unreachable(e: std.sys.IoError) -> LineError {
+    match e.kind {
+        .NotFound => .NotRunning,
+        .Denied => .Refused { why: "The app belongs to another user." },
+        // Nothing listens: the socket is left over from an app that was killed.
+        .Other { code } => if code == std.os.ECONNREFUSED { .NotRunning } else { broken(e) },
+        _ => broken(e),
+    }
+}
+
+/// Whether the system says that the other end is a process of this user. If it cannot say, it is not.
+fn same_user(fd: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net } {
+    try {
+        std.sys.Unix.peer(fd)?.uid() == own_user()?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// The user id of this program: what the system says about the other end of a socket that it makes to
+/// itself. `std.os.current_euid` would make whoever provides [[Line.Live]] declare native code.
+fn own_user() -> u32 needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let (a, b) = std.sys.Unix.pair()?
+    defer std.sys.Net.close_quiet(move a)
+    defer std.sys.Net.close_quiet(move b)
+    std.sys.Unix.peer(a)?.uid()
+}
+
+/// The message with its length before it.
+fn framed(message: Vec<u8>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(message.len() + 4)
+    let n = message.len()
+    for shift in [24u64, 16, 8, 0] { out.push_byte(((n >> shift) & 255).to_u8()) }
+    out.push_bytes(message)
+    out
+}
+
+/// The length that the first 4 bytes say, once they are there.
+fn framed_length(bytes: [u8]) -> Option<u64> {
+    if bytes.len() < 4 { return .None }
+    let n: u64 = 0
+    for i in 0..4 { n = (n << 8) | bytes[i].to_u64() }
+    .Some(n)
+}
+
+/// Where the socket is. Listening first makes it in a folder beside it, whose path is longer, so that
+/// is what has to fit: both sides then refuse the same data folders.
+fn socket_path(data_folder: str) -> str fails { LineError } {
+    if !(std.os.target() is .Linux | .MacOs) {
+        fail .Broken { why: "Commands to the running app are not there yet on this system." }
+    }
+    let inbox = std.path.join(data_folder, bd.store.HANDOVER)
+    // `/.bsXXXXXXXX/s`.
+    if inbox.len() + 14 > std.os.UNIX_PATH_MAX {
+        fail .Refused {
+            why: "The path of the data folder is too long for a socket: $data_folder. It may have at most ${std.os.UNIX_PATH_MAX - 14 - bd.store.HANDOVER.len() - 1} bytes.",
+        }
+    }
+    std.path.join(inbox, SOCKET)
+}
+
+/// The folder of the socket has to be a folder that only this user can open. A folder that is this
+/// closed and can still be listed is the user's own: Blood does not tell an entry's owner, and the
+/// check of the other end of the socket holds without it.
+fn require_ours(inbox: str) needs { std.sys.Fs } fails { LineError } {
+    let found = std.sys.Fs.lstat(inbox) catch { e => fail unusable(e, inbox) }
+    if !(found.kind is .Dir) || (found.mode & OTHERS) != 0 {
+        fail .Refused { why: "$inbox is not a folder that only you can open." }
+    }
+    let _ = std.sys.Fs.list(inbox) catch { e => fail unusable(e, inbox) }
+}
+
+/// Why the folder of the socket cannot be read.
+fn unusable(e: std.sys.IoError, inbox: str) -> LineError {
+    match e.kind {
+        .NotFound => .NotRunning,
+        .Denied => .Refused { why: "$inbox belongs to another user." },
+        _ => broken(e),
+    }
+}
+
+/// Removes the socket that an app which was killed left. Anything else there is left alone.
+fn remove_stale(path: str) needs { std.sys.Fs } fails { LineError } {
+    let found = std.sys.Fs.lstat(path) catch { e => if e.kind is .NotFound { return } else { fail broken(e) } }
+    if (found.mode & TYPE_BITS) != SOCKET_TYPE { fail .Refused { why: "$path is not a socket. Remove it." } }
+    std.sys.Fs.remove(path) catch { e => fail broken(e) }
+}
+
+fn broken(e: std.sys.IoError) -> LineError {
+    .Broken { why: "The socket failed: ${e.path}: ${e.kind.message()}." }
+}

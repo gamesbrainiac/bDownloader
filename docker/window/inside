@@ -57,6 +57,26 @@ xdotool mousemove --window "$win" 450 300 key ctrl+v
 says "a link that is pasted anywhere is in the link grabber" "Link grabber: 1 in the grabber, 0 running"
 shut
 
+# Linux has no file manager call, so a folder goes to xdg-open. Without one, the window says to open it.
+BY_HAND="message: Open this folder yourself: /downloads"
+open dark folder "Downloads, button" Down "Open folder, button"
+says "without xdg-open, the window says which folder to open" "$BY_HAND"
+shut
+# One that notes what it was given, and fails if /tmp/fails is there.
+mkdir /tmp/bin
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/opened\n[ ! -e /tmp/fails ]\n' >/tmp/bin/xdg-open
+chmod +x /tmp/bin/xdg-open
+PATH=/tmp/bin:$PATH
+open dark folder "Downloads, button" Down "Open folder, button"
+for _ in $(seq 100); do [ -e /tmp/opened ] && break; sleep 0.1; done
+if [ "$(cat /tmp/opened)" = /downloads ] && ! grep -q '^message:' /tmp/app.log; then echo "ok    xdg-open gets the folder"
+else echo "FAIL  xdg-open gets the folder" >&2; cat /tmp/app.log >&2; exit 1; fi
+shut
+touch /tmp/fails
+open dark folder "Downloads, button" Down "Open folder, button"
+says "if xdg-open fails, the window says which folder to open" "$BY_HAND"
+shut
+
 weston --backend=x11 --renderer=pixman --width=1000 --height=700 --socket=wl-window >/tmp/weston.log 2>&1 &
 sleep 3
 WAYLAND_DISPLAY=wl-window /window dark live 2>/tmp/app.log &

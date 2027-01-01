@@ -1,0 +1,89 @@
+namespace acceptance.steps.command_line
+
+/// @given a running app
+pub fn running_app(mut w: World) needs { bd.cli.Desk } fails { haemo.Mismatch } {
+    bd.cli.Desk.run_app(true)
+    haemo.is_true("the app runs", bd.cli.Desk.running())?
+}
+
+/// @given the app is not running
+pub fn app_not_running(mut w: World) needs { bd.cli.Desk } fails { haemo.Mismatch } {
+    bd.cli.Desk.run_app(false)
+    haemo.is_false("the app runs", bd.cli.Desk.running())?
+}
+
+/// @when the user runs `bdownloader add https:\/\/files.test\/a.zip`
+pub fn runs_add(mut w: World) needs { bd.cli.Line, bd.cli.Launch, std.sys.Clock } {
+    w.command(["add", "https://files.test/a.zip"])
+}
+
+/// @when the user runs `bdownloader list --json`
+pub fn runs_list_json(mut w: World) needs { bd.cli.Line, bd.cli.Launch, std.sys.Clock } {
+    w.command(["list", "--json"])
+}
+
+/// @when the user runs `bdownloader fly`
+pub fn runs_fly(mut w: World) needs { bd.cli.Line, bd.cli.Launch, std.sys.Clock } {
+    w.command(["fly"])
+}
+
+/// @when the user runs `bdownloader pause`
+pub fn runs_pause(mut w: World) needs { bd.cli.Line, bd.cli.Launch, std.sys.Clock } {
+    w.command(["pause"])
+}
+
+/// @then the link is in the grabber, and the command exits 0
+pub fn link_in_grabber(mut w: World) needs { bd.cli.Made } fails { haemo.Mismatch } {
+    let sent: Vec<str> = ["https://files.test/a.zip"]
+    haemo.equal("the links in the grabber", bd.cli.Made.grabbed(), sent)?
+    haemo.equal("the exit code", w.outcome.code, 0)?
+}
+
+/// @then the output is one JSON document with each download's ID, name, state and progress
+pub fn json_list(mut w: World) needs { bd.cli.App } fails { haemo.Mismatch, std.json.Bad, bd.cli.Refusal } {
+    // Parsing fails if anything follows the one document.
+    let doc = std.json.Doc.parse(w.outcome.out)?
+    let shown = haemo.some("a list of downloads", doc.root().get("downloads"))?
+    let downloads = bd.cli.App.list()?
+    haemo.is_true("the app has downloads", !downloads.is_empty())?
+    haemo.equal("the number of downloads", shown.len(), downloads.len())?
+    for i in 0..downloads.len() {
+        let d = downloads[i].clone()
+        let item = haemo.some("download ${d.id.n}", shown.at(i))?
+        let id = haemo.some("an ID", item.get("id"))?
+        let name = haemo.some("a name", item.get("name"))?
+        let state = haemo.some("a state", item.get("state"))?
+        let progress = haemo.some("a progress", item.get("progress"))?
+        let done = haemo.some("the bytes done", progress.get("done"))?
+        let size = haemo.some("the size", progress.get("size"))?
+        haemo.equal("the ID", id.as_u64(), Option.Some(d.id.n))?
+        haemo.equal("the name", name.as_str(), Option.Some(d.name.clone()))?
+        haemo.equal("the state", state.as_str(), Option.Some(state_word(d.state.phase)))?
+        haemo.equal("the bytes done", done.as_u64(), Option.Some(d.done))?
+        // A size that is not known is `null`, which is no number.
+        haemo.equal("the size", size.as_u64(), d.size)?
+    }
+}
+
+/// The word of the two states that the app's downloads are in.
+fn state_word(phase: bd.model.Phase) -> str {
+    match phase {
+        .Running => "running",
+        .Paused { .. } => "paused",
+        _ => "another state",
+    }
+}
+
+/// @then it exits 2 and shows the commands
+pub fn shows_commands(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the exit code", w.outcome.code, 2)?
+    for command in ["add <link>", "list", "start [ID...]", "pause [ID...]", "status"] {
+        haemo.is_true("the error shows `$command`", w.outcome.err.contains(command))?
+    }
+}
+
+/// @then it exits 3 and says that the app is not running
+pub fn says_not_running(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the exit code", w.outcome.code, 3)?
+    haemo.is_true("the error says that the app is not running", w.outcome.err.contains("bDownloader is not running"))?
+}

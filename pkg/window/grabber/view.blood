@@ -43,6 +43,9 @@ pub enum Msg {
     /// The user wants the dialog for adding links.
     AddAsked
     Typed { into: Box, change: ui.FieldChange }
+    /// The user wants the system's file window for the folder, and what they chose with it.
+    ChooseFolder
+    Chosen { path: str }
     /// The user is done with the dialog.
     AddDone
     Cancel
@@ -208,7 +211,9 @@ fn add_dialog(d: Dialog, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
                 .Wrong { text: d.wrong.clone() }
             }
             bd.window.parts.field(mut v, "links", "Links", d.links, links, look, .Some(.AddDone)) { move change => .Typed { into: .Links, change } }
-            bd.window.parts.field(mut v, "folder", "Folder", d.folder, .Hint { text: "Empty: the usual folder" }, look, .Some(.AddDone)) { move change => .Typed { into: .Folder, change } }
+            bd.window.parts.choosable(mut v, "Choose folder", true, look, .ChooseFolder) { mut v =>
+                bd.window.parts.field(mut v, "folder", "Folder", d.folder, .Hint { text: "Empty: the usual folder" }, look, .Some(.AddDone)) { move change => .Typed { into: .Folder, change } }
+            }
             bd.window.parts.field(mut v, "name", "Package name", d.name, .Hint { text: "Empty: named after the files" }, look, .Some(.AddDone)) { move change => .Typed { into: .Name, change } }
             bd.window.parts.password_field(mut v, "password", "Password for unpacking", d.password, .None, look, .Some(.AddDone)) { move change => .Typed { into: .Password, change } }
         },
@@ -318,6 +323,15 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 .Name => d.name.apply_change(change),
                 .Password => d.password.apply_change(change),
             }
+            s.dialog = .Some(move d)
+        },
+        .ChooseFolder => {
+            let .Some(d) = s.dialog.clone() else { return }
+            out.desktop.push(.Choose { into: .NewPackageFolder, start: d.folder.value.clone() })
+        },
+        .Chosen { path } => {
+            let .Some(d) = std.mem.take(mut s.dialog) else { return }
+            d.folder.set(path)
             s.dialog = .Some(move d)
         },
         .AddDone => add(mut s, mut out),

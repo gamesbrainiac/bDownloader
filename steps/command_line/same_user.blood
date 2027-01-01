@@ -1,0 +1,28 @@
+namespace acceptance.steps.command_line
+
+// Two users of one device.
+const OWNER: u32 = 1000
+const OTHER: u32 = 1001
+
+/// @given an app that one user runs
+pub fn one_users_app(mut w: World) needs { bd.cli.Desk } fails { haemo.Mismatch } {
+    bd.cli.Desk.run_app(true)
+    bd.cli.Desk.users(OWNER, OWNER)
+    haemo.is_true("the app runs", bd.cli.Desk.running())?
+}
+
+/// @when another user of the device runs `bdownloader list`
+pub fn other_user_lists(mut w: World) needs { bd.cli.Desk, bd.cli.Line, bd.cli.Launch, std.sys.Clock } {
+    bd.cli.Desk.users(OWNER, OTHER)
+    w.command(["list"])
+}
+
+/// @then it gets nothing from that app
+pub fn gets_nothing(mut w: World) needs { bd.cli.Desk, bd.cli.App } fails { haemo.Mismatch, bd.cli.Refusal } {
+    haemo.equal("requests that reached the app", bd.cli.Desk.reached(), 0)?
+    haemo.equal("the output", w.outcome.out, "")?
+    haemo.is_true("the command failed", w.outcome.code != 0)?
+    for d in bd.cli.App.list()? {
+        haemo.is_false("the error names ${d.name}", w.outcome.err.contains(d.name))?
+    }
+}

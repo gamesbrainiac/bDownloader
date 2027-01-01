@@ -1,0 +1,85 @@
+namespace bd.cli
+
+fn bytes(text: str) -> Vec<u8> {
+    std.bytes.of_str(text)
+}
+
+fn refused(text: str) -> bool {
+    decode_request(bytes(text)) is .Err(_)
+}
+
+test "a request comes back as it was sent" {
+    for command in [Command.List, .Status, .Add { links: ["https://a.test/\"ü\u{1}"] }, .Start { ids: [] }, .Pause { ids: [bd.model.DownloadId { n: std.u64.MAX }] }] {
+        assert decode_request(encode_request(command)) is .Ok(found) && found == command
+    }
+}
+
+test "only exactly what the app writes is accepted" {
+    assert !refused("{\"v\":1,\"ask\":\"List\"}")
+    for text in [
+        "",
+        "{",
+        "null",
+        "[]",
+        "{\"v\":1}",
+        "{\"v\":1,\"ask\":\"Fly\"}",
+        "{\"v\":2,\"ask\":\"List\"}",
+        "{\"v\":1,\"ask\":\"List\",\"also\":1}",
+        "{\"v\":1,\"v\":1,\"ask\":\"List\"}",
+        "{\"v\":1,\"ask\":\"List\"}{}",
+        "{\"v\":1,\"ask\":\"List\"} ",
+        "{\"v\":-1,\"ask\":\"List\"}",
+        "{\"v\":1,\"ask\":{\"Start\":{\"ids\":[1.5]}}}",
+    ] {
+        assert refused(text)
+    }
+}
+
+test "deep nesting is refused without a crash" {
+    let deep = "{\"v\":1,\"ask\":"
+    for _ in 0..100_000 { deep.push("[") }
+    assert refused(deep)
+}
+
+test "a request over the limit is refused, whatever it holds" {
+    let link = "a"
+    while link.len() < MAX_REQUEST { link.push(link.clone()) }
+    assert decode_request(encode_request(.Add { links: [link] })) == .Err(.TooLarge)
+}
+
+test "bytes that are not text, and every cut and flip of a request, are refused or read" (seed: u64, mut t: std.Tape) {
+    let sent = encode_request(.Add { links: ["https://a.test/ü"] })
+    let raw = sent.slice(0, t.pick(sent.len()))
+    assert decode_request(raw) is .Err(_)
+    let flipped = sent.clone()
+    let at = t.pick(flipped.len())
+    flipped[at] = t.pick(256).to_u8()
+    let _ = decode_request(flipped)
+    let noise: Vec<u8> = []
+    for _ in 0..t.pick(64) { noise.push(t.pick(256).to_u8()) }
+    assert decode_request(noise) is .Err(_)
+    assert decode_answer(noise) is .Err(_)
+}
+
+test "an answer holds the longest list that it must" {
+    // 100,000 downloads is the most that the link grabber and the import take in.
+    let name = ""
+    for _ in 0..MAX_NAME { name.push("\u{1}") }
+    let one = Entry {
+        id: bd.model.DownloadId { n: std.u64.MAX },
+        name,
+        state: bd.model.State { phase: .WaitingFor { need: .Time { until_ms: std.i64.MIN } }, disabled: false },
+        done: std.u64.MAX,
+        size: .Some(std.u64.MAX),
+    }
+    let size = encode_answer(.List { downloads: [one] }).len()
+    assert size * 100_000 < MAX_ANSWER
+}
+
+test "names are cut, so that no server can make an answer too long" {
+    let name = ""
+    while name.len() < 5000 { name.push("ü") }
+    let one = Entry { id: bd.model.DownloadId { n: 1 }, name, state: bd.model.State { phase: .Running, disabled: false }, done: 0, size: .None }
+    let read = decode_answer(encode_answer(.List { downloads: [one] }))
+    assert read is .Ok(.List { downloads }) && downloads[0].name.len() == MAX_NAME
+}
