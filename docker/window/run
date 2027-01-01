@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Opens the app's window in a container, with a stand-in for the engine, uses it, and takes pictures.
+#
+#   docker/window/run [--pictures DIR] [NAME]...
+#
+# Without an option it checks that the window opens and works: under X11, and on a Wayland desktop that
+# draws no title bar. With --pictures it writes each picture that a view has in pkg/window/*/pictures to
+# DIR, in light and dark, or only those with these names.
+#
+# Needs Docker and Blood on PATH. The first run builds two images. Proxy: HTTPS_PROXY, and a CA bundle in
+# BUILD_CA_FILE or SSL_CERT_FILE.
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+pictures=
+if [ "${1:-}" = --pictures ]; then pictures=$(mkdir -p "$2" && cd "$2" && pwd); shift 2; fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+image() {
+    local args=(-q --target "$1" -t "bd-window-$1" "$here")
+    if [ -n "${HTTPS_PROXY:-}" ]; then args+=(--network host --build-arg HTTPS_PROXY --build-arg APT_HTTPS=1); fi
+    local ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+    if [ -n "$ca" ]; then args+=(--secret "id=ca,src=$ca"); fi
+    docker build "${args[@]}"
+}
+
+# A workspace of its own, because only the app may open a window.
+mkdir -p "$work/ws/pkg"
+cp -r "$root"/pkg/{model,consent,engine,grabber,plugin,secrets,accounts,window} "$work/ws/pkg/"
+mkdir "$work/ws/blood-ui"
+cp -r "$root/third_party/blood-ui/src/ui" "$work/ws/blood-ui/"
+cp -r "$here/preview" "$here/package.lock" "$work/ws/"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"preview\", \"pkg/*\", \"blood-ui/**\"] }" >"$work/ws/workspace.blood"
+
+# The build has no network, so the packages come from here.
+cache=${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}
+build() {
+    image build && image desktop && (cd "$work/ws" && blood pkg fetch) || return
+    docker run --rm --init --user "$(id -u):$(id -g)" --network none -e HOME=/tmp -e BLOOD_PKG_CACHE=/pkgs \
+        -v "$work/ws:/work" -v "$cache:/pkgs" -w /work bd-window-build \
+        blood build --dev bd.preview.main -o /work/window
+}
+build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 2; }
+
+chmod -R a+rX "$work"
+desktop() {
+    docker run --rm --init --user "$(id -u):$(id -g)" --network none -e HOME=/tmp \
+        -v "$work/ws/window:/window:ro" -v "$here/inside:/inside:ro" "$@"
+}
+if [ -z "$pictures" ]; then
+    desktop bd-window-desktop sh /inside check
+    exit
+fi
+# Lines such as `add-links: Link grabber, button | Add links, button`.
+cat "$root"/pkg/window/*/pictures >"$work/all"
+if [ $# -gt 0 ]; then
+    for name in "$@"; do grep "^$name: " "$work/all" || { echo "window: no picture $name" >&2; exit 2; }; done >"$work/list"
+else
+    cp "$work/all" "$work/list"
+fi
+desktop -v "$work/list:/list:ro" -v "$pictures:/out" bd-window-desktop sh /inside pictures

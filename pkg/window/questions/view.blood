@@ -1,0 +1,26 @@
+/// What the app asks the user, over whatever tab is open.
+namespace bd.window.questions
+
+/// What the engine shows here.
+@derive(Copy)
+pub struct Shown {}
+
+@derive(Copy)
+pub struct State {}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// The user wants to close the window.
+    CloseAsked
+}
+
+@derive(Copy, Eq)
+pub enum Request { None }
+
+pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+
+pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match msg {
+        .CloseAsked => out.cmds.quit(),
+    }
+}

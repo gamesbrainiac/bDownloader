@@ -1,0 +1,64 @@
+/// The app's window: what it shows, and what the user does in it. README.md says how to add a view.
+///
+/// The app has a [[State]]. [[draw]] shows it and never waits, and [[on]] changes it. Neither reaches the
+/// engine or the computer:
+/// - The engine sends a [[Snapshot]], at most 10 times a second ([[Pace]]), to [[State.arrive]].
+/// - What the user wants from the engine waits in [[State.take_requests]].
+/// - What the window wants from the desktop waits in [[State.take_desktop]].
+///
+/// [[StandIn]] is an engine without a network or files, and [[TestWindow]] a window without a screen.
+namespace bd.window
+
+/// The views that have a tab, in the order of the tabs.
+@derive(Copy, Eq, Show)
+pub enum Tab {
+    Downloads
+    Grabber
+    Accounts
+    Privacy
+    Settings
+    Importing
+}
+
+pub const TABS: [Tab; 6] = [.Downloads, .Grabber, .Accounts, .Privacy, .Settings, .Importing]
+
+/// The words on the tab.
+pub fn Tab.title(tab: Tab) -> str {
+    match tab {
+        .Downloads => "Downloads",
+        .Grabber => "Link grabber",
+        .Accounts => "Accounts",
+        .Privacy => "Privacy",
+        .Settings => "Settings",
+        .Importing => "Import",
+    }
+}
+
+/// What only the program around the window can do.
+@derive(Eq, Show)
+pub enum Desktop {
+    /// Read the clipboard, and send its text back as [[Msg.Pasted]].
+    ReadClipboard
+    /// A button of the title bar was used, or the bar was dragged.
+    Bar { act: ui.WaylandFrameAct }
+    /// Open a web page that the user asked for, in the browser.
+    OpenPage { url: str }
+}
+
+/// Where a view can send the user.
+@derive(Copy, Eq, Show)
+pub enum Go {
+    Tab { tab: Tab }
+    /// The dialog for adding links.
+    AddLinks
+}
+
+/// What a view's `on` asks for. `Msg` and `Request` are the view's own.
+pub struct Out<Msg, Request> {
+    /// Commands for the window, such as the focus or a message after some time.
+    pub cmds: ui.Cmds<Msg>
+    /// For the engine, in this order.
+    pub requests: Vec<Request> = []
+    pub desktop: Vec<Desktop> = []
+    pub go: Option<Go> = .None
+}

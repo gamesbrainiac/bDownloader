@@ -1,0 +1,20 @@
+namespace acceptance.steps.desktop_app
+
+/// The state shared by the steps of the desktop-app suite.
+/// @world
+pub struct World {
+    /// The app's window, with a stand-in for the engine behind it.
+    pub window: bd.window.TestWindow
+    /// What the desktop says about title bars.
+    pub frame: ui.WaylandFrame
+    /// The download that the scenario is about.
+    pub subject: Option<bd.model.DownloadId>
+}
+
+pub fn World.new() -> World {
+    World {
+        window: bd.window.TestWindow.open(bd.window.StandIn.new()),
+        frame: ui.WaylandFrame {},
+        subject: .None,
+    }
+}

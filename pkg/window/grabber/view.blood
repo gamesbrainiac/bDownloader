@@ -1,0 +1,58 @@
+/// The links that wait for the user, in packages.
+namespace bd.window.grabber
+
+/// What the engine shows here.
+pub struct Shown {
+    pub packages: Vec<PackageRow> = []
+}
+
+pub struct PackageRow {
+    pub id: bd.model.PackageId
+    pub name: str
+    pub links: u64
+}
+
+/// The packages of the grabber.
+pub fn Shown.of(grabber: bd.grabber.Grabber) -> Shown {
+    let packages: Vec<PackageRow> = []
+    for p in grabber.packages() {
+        packages.push(PackageRow { id: p.id, name: p.name.clone(), links: p.downloads.len() })
+    }
+    Shown { packages }
+}
+
+@derive(Copy)
+pub struct State {}
+
+pub enum Msg {
+    /// Text from the clipboard, which may have links.
+    Pasted { text: str }
+    /// The user wants the dialog for adding links.
+    AddAsked
+    Start { package: bd.model.PackageId }
+}
+
+pub enum Request {
+    Add { text: str }
+    Start { package: bd.model.PackageId }
+}
+
+pub fn draw(shown: Shown, _s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0) })
+    for i in 0..shown.packages.len() {
+        let p = shown.packages[i].clone()
+        v.row_ix(i, ui.Box { gap: 12.0, align: .Center, style: row }) { mut v =>
+            v.text("name", "${p.name}, ${p.links} links", ui.StyleId.none())
+            v.space()
+            bd.window.parts.button(mut v, "start", "Start ${p.name}", .Plain, look, .Start { package: p.id })
+        }
+    }
+}
+
+pub fn on(mut _s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .Pasted { text } => out.requests.push(.Add { text }),
+        .AddAsked => {},
+        .Start { package } => out.requests.push(.Start { package }),
+    }
+}

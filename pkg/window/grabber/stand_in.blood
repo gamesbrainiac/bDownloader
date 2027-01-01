@@ -1,0 +1,16 @@
+namespace bd.window.grabber
+
+pub fn show(engine: bd.window.StandIn) -> Shown { Shown.of(engine.grabber) }
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .Add { text } => {
+            let _ = engine.grabber.add(bd.grabber.Batch { text, source: .User }, engine.queue.downloads())
+        },
+        .Start { package } => engine.start_package(package),
+    }
+}
+
+pub fn sample(mut engine: bd.window.StandIn, _picture: str) {
+    serve(mut engine, .Add { text: "https://files.test/photos.part1.rar https://files.test/photos.part2.rar https://files.test/readme.txt" })
+}

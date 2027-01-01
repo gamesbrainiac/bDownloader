@@ -1,0 +1,73 @@
+/// A list that may be long. All rows have one height, so the visible ones are found with a division.
+namespace bd.window.parts
+
+/// What a [[long_list]] is made of.
+@derive(Copy)
+pub struct Rows {
+    pub count: u64
+    pub row_h: f32
+    /// The height of the list on the screen.
+    pub h: f32
+    /// How far it is scrolled, in points. The view keeps it. One that is too large counts as the end.
+    pub offset: f32
+}
+
+/// The offset at which the last row is at the bottom.
+pub fn Rows.end(r: Rows) -> f32 {
+    std.num.max<f32>(r.count.to_f32() * r.row_h - r.h, 0.0)
+}
+
+/// An offset within the list.
+pub fn Rows.clamp(r: Rows, offset: f32) -> f32 {
+    std.num.clamp<f32>(offset, 0.0, r.end())
+}
+
+/// The nearest offset at which the whole of row `at` can be seen.
+pub fn Rows.reveal(r: Rows, at: u64) -> f32 {
+    let top = at.to_f32() * r.row_h
+    let offset = r.clamp(r.offset)
+    if top < offset { return r.clamp(top) }
+    if top + r.row_h > offset + r.h { return r.clamp(top + r.row_h - r.h) }
+    offset
+}
+
+/// The rows of which a part can be seen.
+pub fn Rows.visible(r: Rows) -> ui.ListAt {
+    let offset = r.clamp(r.offset)
+    let first = (offset / r.row_h).to_u64()
+    let end = std.num.min(std.f32.ceil((offset + r.h) / r.row_h).to_u64(), r.count)
+    ui.ListAt { first, end, anchor: first, top: first.to_f32() * r.row_h - offset, sticky: .None, count: r.count }
+}
+
+/// Draws the visible rows, each with `row`. The wheel, Page Up, Page Down, Home and End send `scrolled`
+/// with the new offset.
+pub fn long_list<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    rows: Rows,
+    look: Look,
+    scrolled: |f32| -> Msg,
+    row: |u64, mut ui.View<Msg>| -> (),
+) {
+    let at = rows.visible()
+    let now = rows.clamp(rows.offset)
+    let list = v.style(ui.Style { clip_children: true })
+    let odd = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(12.0, 0.0) })
+    let even = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), pad: ui.Insets.xy(12.0, 0.0) })
+    v.list(key, ui.Box { h: .Fixed(rows.h), style: list }, at) { mut v =>
+        for i in at.first..at.end {
+            v.row_ix(i, ui.Box { h: .Fixed(rows.row_h), gap: 12.0, align: .Center, style: if i % 2 == 0 { even } else { odd } }) { mut v =>
+                row(i, mut v)
+            }
+        }
+    }
+    v.describe_label(label)
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel { dy, .. } { .Send(scrolled(rows.clamp(now + dy))) } else { .Pass }
+    }
+    v.key(.PageDown, ui.Mods {}, scrolled(rows.clamp(now + rows.h)))
+    v.key(.PageUp, ui.Mods {}, scrolled(rows.clamp(now - rows.h)))
+    v.key(.Home, ui.Mods {}, scrolled(0.0))
+    v.key(.End, ui.Mods {}, scrolled(rows.end()))
+}

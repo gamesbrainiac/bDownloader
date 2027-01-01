@@ -1,0 +1,24 @@
+namespace bd.window.downloads
+
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    Shown.of(engine.downloads().view_of(), engine.packages.view_of(), engine.speeds(), engine.queue.held_as())
+}
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .PauseAll => {
+            let _ = engine.queue.pause_all()
+        },
+        .StartAll => {
+            let _ = engine.queue.start_all()
+        },
+    }
+}
+
+pub fn sample(mut engine: bd.window.StandIn, _picture: str) {
+    let first = engine.put("Holiday films", ["https://files.test/beach.mkv", "https://files.test/mountains.mkv"])
+    let second = engine.put("Manuals", ["https://other.test/camera.pdf", "https://other.test/drone.pdf", "https://other.test/tent.pdf"])
+    engine.write(first[0], 104857600)
+    engine.write(first[1], 52428800)
+    engine.apply(second[0], .Fail { reason: .NotFound })
+}

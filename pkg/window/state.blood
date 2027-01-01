@@ -1,0 +1,220 @@
+/// The state of the whole window, and how it is drawn and changed. It knows of each view only that it has
+/// `Shown`, `State`, `Msg`, `Request`, `draw` and `on`.
+namespace bd.window
+
+/// What the engine sent last, for each view.
+pub struct Shown {
+    pub status: Status = Status {}
+    pub downloads: bd.window.downloads.Shown = bd.window.downloads.Shown {}
+    pub grabber: bd.window.grabber.Shown = bd.window.grabber.Shown {}
+    pub accounts: bd.window.accounts.Shown = bd.window.accounts.Shown {}
+    pub settings: bd.window.settings.Shown = bd.window.settings.Shown {}
+    pub privacy: bd.window.privacy.Shown = bd.window.privacy.Shown {}
+    pub questions: bd.window.questions.Shown = bd.window.questions.Shown {}
+    pub importing: bd.window.importing.Shown = bd.window.importing.Shown {}
+}
+
+pub struct State {
+    pub tab: Tab = .Downloads
+    pub theme: ui.tokens.Theme = .Dark
+    /// Who draws the title bar, as the desktop says.
+    pub frame: ui.WaylandFrame = ui.WaylandFrame {}
+    pub shown: Shown = Shown {}
+    pub downloads: bd.window.downloads.State = bd.window.downloads.State {}
+    pub grabber: bd.window.grabber.State = bd.window.grabber.State {}
+    pub accounts: bd.window.accounts.State = bd.window.accounts.State {}
+    pub settings: bd.window.settings.State = bd.window.settings.State {}
+    pub privacy: bd.window.privacy.State = bd.window.privacy.State {}
+    pub questions: bd.window.questions.State = bd.window.questions.State {}
+    pub importing: bd.window.importing.State = bd.window.importing.State {}
+    priv requests: Vec<Request> = []
+    priv desktop: Vec<Desktop> = []
+}
+
+pub enum Msg {
+    Open { tab: Tab }
+    ChangeTheme
+    Downloads { msg: bd.window.downloads.Msg }
+    Grabber { msg: bd.window.grabber.Msg }
+    Accounts { msg: bd.window.accounts.Msg }
+    Settings { msg: bd.window.settings.Msg }
+    Privacy { msg: bd.window.privacy.Msg }
+    Questions { msg: bd.window.questions.Msg }
+    Importing { msg: bd.window.importing.Msg }
+    /// The user pressed the keys for pasting, and no text field took them.
+    PasteAsked
+    /// The text of the clipboard, after [[Desktop.ReadClipboard]].
+    Pasted { text: str }
+    /// The user wants to close the window, with our button or the desktop's.
+    CloseAsked
+    Bar { act: ui.WaylandFrameAct }
+    /// There may be a new snapshot, which has gone to [[State.arrive]]. It only has the window drawn again.
+    Woken
+}
+
+/// The window as it is when the app starts.
+pub fn State.new() -> State { State {} }
+
+/// Takes over what the engine sent. Draw the window again after it.
+pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
+    let Snapshot { status, downloads, grabber, accounts, settings, privacy, questions, importing } = move snapshot
+    if status is .Some(part) { s.shown.status = part }
+    if move downloads is .Some(part) { s.shown.downloads = move part }
+    if move grabber is .Some(part) { s.shown.grabber = move part }
+    if move accounts is .Some(part) { s.shown.accounts = move part }
+    if move settings is .Some(part) { s.shown.settings = move part }
+    if move privacy is .Some(part) { s.shown.privacy = move part }
+    if move questions is .Some(part) { s.shown.questions = move part }
+    if move importing is .Some(part) { s.shown.importing = move part }
+}
+
+/// What the user asked of the engine since the last call, oldest first.
+pub fn State.take_requests(mut s: State) -> Vec<Request> {
+    std.mem.take(mut s.requests)
+}
+
+/// What the window asks of the desktop since the last call, oldest first.
+pub fn State.take_desktop(mut s: State) -> Vec<Desktop> {
+    std.mem.take(mut s.desktop)
+}
+
+const TITLE: str = "bDownloader"
+const TABS_H: f32 = 44.0
+const STATUS_H: f32 = 30.0
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let bar_h: f32 = if s.frame.app_draws { BAR_H } else { 0.0 }
+    let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - STATUS_H, 0.0) }
+    let look = bd.window.parts.Look.new(s.theme, room)
+    let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
+    v.col("window", ui.Box { h: .Fill, style: root }) { mut v =>
+        title_bar(mut v, TITLE, s.frame, look)
+        tabs(s, look, mut v)
+        v.col("view", ui.Box { h: .Fixed(room.h) }) { mut v => draw_tab(s, look, mut v) }
+        status_line(s.shown.status, look, mut v)
+        // Over everything else, whatever tab is open.
+        v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
+            bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
+        }
+    }
+    v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .PasteAsked)
+}
+
+fn draw_tab(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    match s.tab {
+        .Downloads => v.scope("downloads", |move msg: bd.window.downloads.Msg| -> Msg { .Downloads { msg } }) { mut v =>
+            bd.window.downloads.draw(s.shown.downloads, s.downloads, look, mut v)
+        },
+        .Grabber => v.scope("grabber", |move msg: bd.window.grabber.Msg| -> Msg { .Grabber { msg } }) { mut v =>
+            bd.window.grabber.draw(s.shown.grabber, s.grabber, look, mut v)
+        },
+        .Accounts => v.scope("accounts", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
+            bd.window.accounts.draw(s.shown.accounts, s.accounts, look, mut v)
+        },
+        .Privacy => v.scope("privacy", |move msg: bd.window.privacy.Msg| -> Msg { .Privacy { msg } }) { mut v =>
+            bd.window.privacy.draw(s.shown.privacy, s.privacy, look, mut v)
+        },
+        .Settings => v.scope("settings", |move msg: bd.window.settings.Msg| -> Msg { .Settings { msg } }) { mut v =>
+            bd.window.settings.draw(s.shown.settings, s.settings, look, mut v)
+        },
+        .Importing => v.scope("importing", |move msg: bd.window.importing.Msg| -> Msg { .Importing { msg } }) { mut v =>
+            bd.window.importing.draw(s.shown.importing, s.importing, look, mut v)
+        },
+    }
+}
+
+fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let strip = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(8.0, 0.0) })
+    v.row("tabs", ui.Box { h: .Fixed(TABS_H), gap: 4.0, align: .Center, style: strip }) { mut v =>
+        for i in 0..TABS.len() {
+            let tab = TABS[i]
+            bd.window.parts.tab(mut v, tab.title(), tab == s.tab, look, .Open { tab })
+        }
+        v.space()
+        let other = if s.theme is .Dark { "Light colours" } else { "Dark colours" }
+        bd.window.parts.button(mut v, "theme", other, .Quiet, look, .ChangeTheme)
+    }
+}
+
+fn status_line(status: Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let strip = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(12.0, 0.0) })
+    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, style: strip }) { mut v =>
+        v.text("counts", "${status.running} running, ${status.waiting} waiting", soft)
+        v.space()
+        v.text("speed", bd.window.parts.speed(status.speed), ui.StyleId.none())
+    }
+}
+
+pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move sent {
+        .Open { tab } => s.tab = tab,
+        .ChangeTheme => s.theme = if s.theme is .Dark { .Light } else { .Dark },
+        .PasteAsked => s.desktop.push(.ReadClipboard),
+        .Pasted { text } => {
+            s.tab = .Grabber
+            cmds.send(.Grabber { msg: .Pasted { text } })
+        },
+        .CloseAsked => cmds.send(.Questions { msg: .CloseAsked }),
+        // The desktop answers a close with a message of its own, so both ways to close are one.
+        .Bar { act } => s.desktop.push(.Bar { act }),
+        .Woken => {},
+        .Downloads { msg } => {
+            let out = Out<bd.window.downloads.Msg, bd.window.downloads.Request> { cmds: ui.Cmds.new() }
+            bd.window.downloads.on(mut s.downloads, move msg, s.shown.downloads, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Downloads { msg } }, { move request => Request.Downloads { request } })
+        },
+        .Grabber { msg } => {
+            let out = Out<bd.window.grabber.Msg, bd.window.grabber.Request> { cmds: ui.Cmds.new() }
+            bd.window.grabber.on(mut s.grabber, move msg, s.shown.grabber, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Grabber { msg } }, { move request => Request.Grabber { request } })
+        },
+        .Accounts { msg } => {
+            let out = Out<bd.window.accounts.Msg, bd.window.accounts.Request> { cmds: ui.Cmds.new() }
+            bd.window.accounts.on(mut s.accounts, move msg, s.shown.accounts, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Accounts { msg } }, { move request => Request.Accounts { request } })
+        },
+        .Settings { msg } => {
+            let out = Out<bd.window.settings.Msg, bd.window.settings.Request> { cmds: ui.Cmds.new() }
+            bd.window.settings.on(mut s.settings, move msg, s.shown.settings, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Settings { msg } }, { move request => Request.Settings { request } })
+        },
+        .Privacy { msg } => {
+            let out = Out<bd.window.privacy.Msg, bd.window.privacy.Request> { cmds: ui.Cmds.new() }
+            bd.window.privacy.on(mut s.privacy, move msg, s.shown.privacy, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Privacy { msg } }, { move request => Request.Privacy { request } })
+        },
+        .Questions { msg } => {
+            let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
+            bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })
+        },
+        .Importing { msg } => {
+            let out = Out<bd.window.importing.Msg, bd.window.importing.Request> { cmds: ui.Cmds.new() }
+            bd.window.importing.on(mut s.importing, move msg, s.shown.importing, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Importing { msg } }, { move request => Request.Importing { request } })
+        },
+    }
+}
+
+/// Gives what a view's `on` asked for to where it belongs.
+fn State.pass_on<M, R>(
+    mut s: State,
+    mut cmds: ui.Cmds<Msg>,
+    move out: Out<M, R>,
+    msg: |move M| -> Msg,
+    request: |move R| -> Request,
+) {
+    let Out { cmds: asked, requests, desktop, go } = move out
+    asked.drain { move effect => cmds.push(ui.Effect.map(move effect, msg)) }
+    for r in move requests { s.requests.push(request(move r)) }
+    for d in move desktop { s.desktop.push(move d) }
+    match go {
+        .Some(.Tab { tab }) => s.tab = tab,
+        .Some(.AddLinks) => {
+            s.tab = .Grabber
+            cmds.send(.Grabber { msg: .AddAsked })
+        },
+        .None => {},
+    }
+}

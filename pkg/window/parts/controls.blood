@@ -1,0 +1,54 @@
+/// Buttons and tabs in the app's colours.
+namespace bd.window.parts
+
+@derive(Copy, Eq)
+pub enum Kind {
+    /// The one thing that the user most likely wants here.
+    Main
+    Plain
+    /// Without an edge, for what is seldom needed.
+    Quiet
+}
+
+const BUTTON_H: f32 = 30.0
+
+/// A button that says `label` and sends `msg`.
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Kind, look: Look, move msg: Msg) {
+    let c = look.colours
+    let (back, front, edge) = match kind {
+        .Main => (c.text, c.back, c.text),
+        .Plain => (c.surface, c.text, c.soft),
+        .Quiet => (c.surface, c.soft, c.surface),
+    }
+    let fill = look.paint(back)
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center),
+        bg: .Some(fill),
+        hover_bg: .Some(ui.Color.over_srgb(fill, look.paint(front), 0.08)),
+        pressed_bg: .Some(ui.Color.over_srgb(fill, look.paint(front), 0.14)),
+        color: .Some(look.paint(front)),
+        border: .Some(look.paint(edge)),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(12.0, 5.0),
+        focus_for: v.scope_id().child(key),
+    })
+    v.button_box(key, label, .Hug, .Fixed(BUTTON_H), style, move msg)
+}
+
+/// One tab of the window. The open one has an edge in the accent colour, and is said to be selected.
+pub fn tab<Msg>(mut v: ui.View<Msg>, title: str, open: bool, look: Look, move msg: Msg) {
+    let c = look.colours
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center),
+        bg: .Some(look.paint(if open { c.chosen } else { c.surface })),
+        color: .Some(look.paint(if open { c.text } else { c.soft })),
+        border: .Some(look.paint(if open { c.accent } else { c.surface })),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(12.0, 5.0),
+        focus_for: v.scope_id().child(title),
+    })
+    v.button_box(title, title, .Hug, .Fixed(BUTTON_H), style, move msg)
+    if open { v.describe(ui.SELECTED, "") }
+}

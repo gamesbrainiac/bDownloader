@@ -1,0 +1,52 @@
+/// What goes between the engine and the window: snapshots one way, requests the other.
+namespace bd.window
+
+/// What the engine sends: the views' parts that have changed. The others stay as they are.
+pub struct Snapshot {
+    pub status: Option<Status> = .None
+    pub downloads: Option<bd.window.downloads.Shown> = .None
+    pub grabber: Option<bd.window.grabber.Shown> = .None
+    pub accounts: Option<bd.window.accounts.Shown> = .None
+    pub settings: Option<bd.window.settings.Shown> = .None
+    pub privacy: Option<bd.window.privacy.Shown> = .None
+    pub questions: Option<bd.window.questions.Shown> = .None
+    pub importing: Option<bd.window.importing.Shown> = .None
+}
+
+/// The line at the bottom of the window.
+@derive(Copy, Eq, Show)
+pub struct Status {
+    pub running: u64 = 0
+    pub waiting: u64 = 0
+    /// Of all downloads together, in bytes per second.
+    pub speed: u64 = 0
+}
+
+/// What the user wants from the engine, by the view in which they asked.
+pub enum Request {
+    Downloads { request: bd.window.downloads.Request }
+    Grabber { request: bd.window.grabber.Request }
+    Accounts { request: bd.window.accounts.Request }
+    Settings { request: bd.window.settings.Request }
+    Privacy { request: bd.window.privacy.Request }
+    Questions { request: bd.window.questions.Request }
+    Importing { request: bd.window.importing.Request }
+}
+
+/// The shortest time between two snapshots.
+pub const SNAPSHOT_EVERY_MS: i64 = 100
+
+/// Says when the engine may send the next snapshot. It has no clock: `now_ms` is any clock in milliseconds.
+@derive(Copy)
+pub struct Pace {
+    priv last_ms: Option<i64> = .None
+}
+
+/// Whether a snapshot may go now. If so, the next may not go before [[SNAPSHOT_EVERY_MS]] have passed.
+pub fn Pace.take(mut p: Pace, now_ms: i64) -> bool {
+    if p.last_ms is .Some(last) {
+        if now_ms - last < SNAPSHOT_EVERY_MS { return false }
+    }
+    p.last_ms = .Some(now_ms)
+    true
+}

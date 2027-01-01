@@ -1,0 +1,52 @@
+/// What the engine shows of the download list.
+namespace bd.window.downloads
+
+pub struct Shown {
+    pub packages: Vec<PackageRow> = []
+    /// Whether the queue is held, and how.
+    pub hold: bd.engine.Queue.Hold = .Open
+}
+
+pub struct PackageRow {
+    pub id: bd.model.PackageId
+    pub name: str
+    /// In the order of the list.
+    pub files: Vec<FileRow>
+}
+
+pub struct FileRow {
+    pub id: bd.model.DownloadId
+    pub name: str
+    /// How many bytes are written.
+    pub done: u64
+    pub size: Option<u64>
+    /// In bytes per second.
+    pub speed: u64
+    pub state: bd.model.State
+}
+
+/// The packages with their downloads. `list` has the downloads as their transfers know them, and `speeds`
+/// those that run, in bytes per second. An id of a package that is not in `list` is left out.
+pub fn Shown.of(
+    list: [bd.model.Download],
+    packages: [bd.model.Package],
+    speeds: Map<bd.model.DownloadId, u64>,
+    hold: bd.engine.Queue.Hold,
+) -> Shown {
+    let at: Map<bd.model.DownloadId, u64> = Map.new()
+    for i in 0..list.len() { at.insert(list[i].id, i) }
+    let rows: Vec<PackageRow> = []
+    for p in packages {
+        let files: Vec<FileRow> = []
+        for id in p.downloads {
+            if at.lookup(id) is .Some(i) { files.push(FileRow.of(list[i], speeds.lookup(id) ?? 0)) }
+        }
+        rows.push(PackageRow { id: p.id, name: p.name.clone(), files })
+    }
+    Shown { packages: rows, hold }
+}
+
+fn FileRow.of(d: bd.model.Download, speed: u64) -> FileRow {
+    let name = d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url)
+    FileRow { id: d.id, name, done: d.progress.total(), size: d.link.size, speed, state: d.state }
+}

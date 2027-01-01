@@ -1,0 +1,75 @@
+namespace bd.window
+
+const LINK: str = "https://files.test/big.bin"
+
+test "a pasted link goes through the grabber and the download list, and finishes" {
+    let w = TestWindow.open(StandIn.new())
+    w.paste("have a look: $LINK")
+    assert w.state.tab == .Grabber
+    assert w.says("big, 1 links")
+    w.press("Start big, button")?
+    w.press("Downloads, button")?
+    assert w.around("big.bin").contains("downloading, text")
+    assert w.says("1 running, 0 waiting")
+
+    // 100 MiB at 10 MiB/s.
+    w.pass(5_000)
+    assert w.around("big.bin").contains("50%, text")
+    w.pass(5_000)
+    assert w.around("big.bin").contains("finished, text")
+    assert w.around("big.bin").contains("100%, text")
+    assert w.says("0 running, 0 waiting")
+}
+
+test "what the user asks reaches the engine, and its answer is shown" {
+    let w = TestWindow.open(StandIn.new())
+    let _ = w.engine.put("big", [LINK])
+    w.refresh()
+    w.press("Pause all, button")?
+    assert w.engine.queue.held_as() == .Paused
+    assert w.around("big.bin").contains("paused, text")
+    w.press("Start all, button")?
+    assert w.around("big.bin").contains("downloading, text")
+}
+
+test "every tab opens, and says that it is open" {
+    let w = TestWindow.open(StandIn.new())
+    for tab in TABS {
+        w.press("${tab.title()}, button")?
+        assert w.state.tab == tab
+        assert w.says("${tab.title()}, button, selected")
+    }
+}
+
+test "only what has changed is taken over" {
+    let s = State {}
+    s.arrive(Snapshot { status: .Some(Status { running: 2 }) })
+    s.arrive(Snapshot { downloads: .Some(bd.window.downloads.Shown { hold: .Paused }) })
+    assert s.shown.status.running == 2
+    assert s.shown.downloads.hold == .Paused
+}
+
+test "a snapshot goes at most 10 times a second" {
+    let pace = Pace {}
+    let sent: u64 = 0
+    for ms in 0..1000 {
+        if pace.take(5_000 + ms.to_i64()) { sent += 1 }
+    }
+    assert sent == 10
+}
+
+test "the stand-in keeps to the pace" {
+    let engine = StandIn.new()
+    assert engine.snapshot().is_some()
+    engine.pass(99)
+    assert engine.snapshot().is_none()
+    engine.pass(1)
+    assert engine.snapshot().is_some()
+}
+
+test "the sample for pictures has something in the download list and the grabber" {
+    let w = TestWindow.open(StandIn.sample(""))
+    assert w.says("Holiday films, text") && w.says("not found, text")
+    w.press("Link grabber, button")?
+    assert w.says("Start photos, button")
+}

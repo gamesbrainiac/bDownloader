@@ -1,0 +1,97 @@
+/// The download list: packages with their files.
+namespace bd.window.downloads
+
+@derive(Copy)
+pub struct State {
+    /// How far the list is scrolled.
+    pub offset: f32 = 0.0
+}
+
+@derive(Copy)
+pub enum Msg {
+    Scrolled { offset: f32 }
+    /// The user wants to add links.
+    Add
+    Pause
+    Start
+}
+
+@derive(Copy)
+pub enum Request {
+    PauseAll
+    StartAll
+}
+
+const TOOLS_H: f32 = 46.0
+const ROW_H: f32 = 32.0
+
+/// A line of the list: a package, or a file with its place in the package.
+@derive(Copy, Eq)
+enum Line {
+    Package { at: u64 }
+    File { package: u64, at: u64 }
+}
+
+fn lines(shown: Shown) -> Vec<Line> {
+    let all: Vec<Line> = []
+    for p in 0..shown.packages.len() {
+        all.push(.Package { at: p })
+        for f in 0..shown.packages[p].files.len() { all.push(.File { package: p, at: f }) }
+    }
+    all
+}
+
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let tools = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("tools", ui.Box { h: .Fixed(TOOLS_H), gap: 8.0, align: .Center, style: tools }) { mut v =>
+        bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add)
+        if shown.hold is .Open {
+            bd.window.parts.button(mut v, "hold", "Pause all", .Plain, look, .Pause)
+        } else {
+            bd.window.parts.button(mut v, "hold", "Start all", .Plain, look, .Start)
+        }
+    }
+    let all = lines(shown)
+    let rows = bd.window.parts.Rows { count: all.len(), row_h: ROW_H, h: look.room.h - TOOLS_H, offset: s.offset }
+    bd.window.parts.long_list(mut v, "list", "Downloads", rows, look, { offset => .Scrolled { offset } }) { i, mut v =>
+        match all[i] {
+            .Package { at } => package_row(shown.packages[at], mut v),
+            .File { package, at } => file_row(shown.packages[package].files[at], look, mut v),
+        }
+    }
+}
+
+fn package_row(p: PackageRow, mut v: ui.View<Msg>) {
+    let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    v.text("name", p.name, bold)
+}
+
+fn file_row(f: FileRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    v.spacer("indent", .Fixed(16.0), .Hug)
+    v.text("name", f.name, ui.StyleId.none())
+    v.space()
+    v.text("state", state_words(f.state), soft)
+    if f.size is .Some(size) { v.text("percent", "${bd.window.parts.percent(f.done, size)}%", soft) }
+}
+
+fn state_words(state: bd.model.State) -> str {
+    if state.disabled { return "disabled" }
+    match state.phase {
+        .Waiting => "waiting",
+        .Running => "downloading",
+        .Paused { reason } => reason.words(),
+        .WaitingFor { .. } => "waiting for you",
+        .Finished { .. } => "finished",
+        .Failed { reason } => reason.words(),
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, _shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .Scrolled { offset } => s.offset = offset,
+        .Add => out.go = .Some(.AddLinks),
+        .Pause => out.requests.push(.PauseAll),
+        .Start => out.requests.push(.StartAll),
+    }
+}
