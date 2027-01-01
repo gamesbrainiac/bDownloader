@@ -49,7 +49,7 @@ fn add_for(
         bd.plugin.Secret { name: "username", value: std.Redacted.new(user.clone()), hidden: false },
         bd.plugin.Secret { name: "password", value: std.Redacted.new("$user-pass") },
     ]
-    let pending = w.using.list.begin_add(mut w.using.gate, bd.plugins.fakehost.MANIFEST.clone(), move typed)
+    let pending = bd.accounts.start_adding(bd.plugins.fakehost.MANIFEST.clone()).agree(mut w.using.list, mut w.using.gate, move typed)
     let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(w.using.gate.clone())
     defer std.sync.Shared.release_mutex(move gate)
     let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
@@ -84,11 +84,19 @@ fn download_file(
     download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "the download", want: "started", got: "refused" } }
     let waits: Vec<u64> = []
     provide { ServiceRuns(w.using.host), FakehostCode } {
-        let wanted = bd.pluginhost.Wanted { manifest: bd.plugins.fakehost.MANIFEST.clone(), link: 1, url: FILE_PAGE }
-        let found = bd.pluginhost.find_with_accounts(mut w.using.list, mut vault, mut w.using.jars, wanted, gate) { left, _ =>
+        let services = bd.pluginhost.Services.new()
+        let request = bd.pluginhost.Request {
+            own: .Some(bd.plugins.fakehost.MANIFEST.clone()),
+            services: [],
+            link: 1,
+            url: FILE_PAGE,
+            now_ms: 0,
+        }
+        let outcome = bd.pluginhost.find_file(mut w.using.list, mut vault, mut w.using.jars, mut services, request, gate) { left, _ =>
             waits.push(left)
             true
         }
+        let .Through { resolved: found } = move outcome else { fail haemo.Mismatch { what: "the link", want: "through a plugin", got: "not" } }
         w.using.account = found.account.clone()
         w.using.notices = found.notices.clone()
         w.using.captcha = found.halt is .Captcha { .. }

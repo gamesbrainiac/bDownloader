@@ -1,0 +1,279 @@
+/// Which account or service gets a link, and how their limits are kept to.
+namespace bd.pluginhost
+
+/// The first wait after "too many requests" that names none. It doubles with each repeat, up to the longest.
+const FIRST_WAIT_SECONDS: u64 = 60
+const LONGEST_WAIT_SECONDS: u64 = 900
+/// How long to wait before asking a service again which hosts it supports, after it did not say.
+const HOSTS_RETRY_SECONDS: u64 = 60
+
+/// Why nothing is sent for a while.
+struct Quiet {
+    until_ms: i64
+    /// How many answers in a row named no wait.
+    repeats: u64
+    why: str
+}
+
+/// What the app remembers of its services while it runs.
+pub struct Services {
+    /// The hosts that each service account listed.
+    priv hosts: Map<str, Vec<str>>
+    /// By the service's id for too many requests, and by the account's for its traffic.
+    priv quiet: Map<str, Quiet>
+}
+
+pub fn Services.new() -> Services { Services { hosts: Map.new(), quiet: Map.new() } }
+
+/// The hosts that a service account's service supports, if the app knows them already. Otherwise it asks.
+pub fn Services.remember(mut services: Services, account: str, hosts: Vec<str>) {
+    services.hosts.insert(account.clone(), hosts.clone())
+}
+
+/// A link that needs a file, and who could give it.
+pub struct Request {
+    /// The plugin of the link's own host, if there is one.
+    pub own: Option<bd.plugin.Manifest>
+    /// The plugins of the services that there are.
+    pub services: Vec<bd.plugin.Manifest>
+    /// The link's number at the gate.
+    pub link: u64
+    pub url: str
+    /// The wall-clock time when the search starts. The time that it takes is added from `std.sys.Clock`.
+    pub now_ms: i64
+}
+
+pub enum Found {
+    /// The plugin ran: see `resolved.halt`.
+    Through { resolved: Resolved }
+    /// Everyone who could give the file has to be left alone for now. Hold the download with [[Holds.hold]].
+    Waits { until_ms: i64, why: str, notices: Vec<str> }
+    /// No plugin and no service takes this link: download it as it is.
+    Direct { notices: Vec<str> }
+}
+
+/// The earliest time at which someone can be asked again.
+struct Soonest {
+    at: Option<(i64, str)>
+}
+
+fn Soonest.note(mut soonest: Soonest, until_ms: i64, why: str) {
+    let earlier = if soonest.at is .Some((known, _)) { until_ms < known } else { true }
+    if earlier { soonest.at = .Some((until_ms, why.clone())) }
+}
+
+/// Finds the file of a link with the accounts and services in the user's order, see
+/// [[bd.accounts.List.candidates]], and without an account at the link's own host if none of them can. A
+/// service only gets a link to a host that it supports. An account without traffic is passed over, an expired
+/// one is named once, and one whose session has ended signs in again once. Whoever answers that there were too
+/// many requests is sent nothing for as long as it says, or else for 60 seconds and twice as long after each
+/// repeat, up to 15 minutes.
+///
+/// `jars` has the cookies of each account from one download to the next, and `shown` is as for [[Session.find]].
+pub fn find_file(
+    mut list: bd.accounts.List,
+    mut vault: bd.secrets.Vault,
+    mut jars: Map<str, bd.plugin.Cookies>,
+    mut services: Services,
+    request: Request,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    shown: |u64, bd.plugin.Why| -> bool,
+) -> Found
+    needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let own_id = if request.own is .Some(own) { own.id.clone() } else { "" }
+    // A site can make the search wait for many minutes, so each limit counts from its own answer.
+    let started_ns = std.sys.Clock.now()
+    let soonest = Soonest { at: .None }
+    let notices: Vec<str> = []
+    // What the last one that failed said, if nothing better comes.
+    let failed: Option<Resolved> = .None
+    for id in list.candidates(own_id, [service.id.clone() for service in request.services]) {
+        let .Some(manifest) = manifest_of(list, request, id) else { continue }
+        let now_ms = time_ms(request, started_ns)
+        if services.is_quiet(manifest.id, now_ms, mut soonest) || services.is_quiet(id, now_ms, mut soonest) {
+            continue
+        }
+        // Only a service is asked which hosts it takes.
+        if manifest.links.is_empty() {
+            let takes = supports(mut list, mut vault, mut jars, mut services, manifest, id, request, started_ns, gate, mut soonest)
+            if !takes { continue }
+        }
+        let signed_in_again = false
+        while true {
+            let secrets = list.secrets(vault, id, manifest.clone()) catch {
+                error => {
+                    notices.push(error.words())
+                    break
+                }
+            }
+            let wanted = Wanted { manifest: manifest.clone(), link: request.link, url: request.url.clone() }
+            let (halt, session) = attempt(mut jars, wanted, id, move secrets, gate, shown)
+            let .Done { outcome: .Failed { reason } } = halt else {
+                services.answered(manifest.id)
+                return .Through { resolved: Resolved { halt: move halt, session: move session, account: id.clone(), notices } }
+            }
+            match reason {
+                .TrafficUsedUp { seconds } => {
+                    services.traffic_used_up(manifest, id, seconds, time_ms(request, started_ns), mut soonest)
+                    break
+                }
+                .TooManyRequests { seconds } => {
+                    services.too_many_requests(manifest, seconds, time_ms(request, started_ns), mut soonest)
+                    break
+                }
+                .AccountExpired => {
+                    if list.expire(id) { notices.push("The premium account $id has expired.") }
+                    break
+                }
+                .SessionEnded if !signed_in_again => {
+                    signed_in_again = true
+                    if !sign_in_again(mut list, mut vault, mut jars, manifest, id, gate, mut notices) { break }
+                }
+                // Signing in did not help, so it did not work.
+                .SessionEnded | .WrongLogin { .. } => {
+                    note_failure(mut list, id, mut notices)
+                    break
+                }
+                // The next one may be able to.
+                .NotSupported { .. } | .TryLater { .. } | .Limit { .. } => {
+                    failed = .Some(Resolved {
+                        halt: .Done { outcome: .Failed { reason: reason.clone() } },
+                        session: move session,
+                        account: id.clone(),
+                        // All of them are put in when this one is returned.
+                        notices: [],
+                    })
+                    break
+                }
+                _ => {
+                    let end: Halt = .Done { outcome: .Failed { reason: reason.clone() } }
+                    return .Through { resolved: Resolved { halt: move end, session: move session, account: id.clone(), notices } }
+                }
+            }
+        }
+    }
+    if request.own is .Some(own) && !services.is_quiet(own.id, time_ms(request, started_ns), mut soonest) {
+        let wanted = Wanted { manifest: own.clone(), link: request.link, url: request.url.clone() }
+        let (halt, session) = attempt(mut jars, wanted, "", [], gate, shown)
+        if halt is .Done { outcome: .Failed { reason: .TooManyRequests { seconds } } } {
+            services.too_many_requests(own, seconds, time_ms(request, started_ns), mut soonest)
+        } else {
+            return .Through { resolved: Resolved { halt: move halt, session: move session, account: "", notices } }
+        }
+    }
+    if soonest.at is .Some((until_ms, why)) { return .Waits { until_ms, why: why.clone(), notices } }
+    if move failed is .Some(resolved) {
+        resolved.notices = notices
+        return .Through { resolved: move resolved }
+    }
+    .Direct { notices }
+}
+
+/// The wall-clock time now, in a search that started at `started_ns` of `std.sys.Clock`.
+fn time_ms(request: Request, started_ns: u64) -> i64 needs { std.sys.Clock } {
+    request.now_ms + ((std.sys.Clock.now() - started_ns) / 1_000_000).to_i64()
+}
+
+/// The plugin of this account, among those that could take the link.
+fn manifest_of(list: bd.accounts.List, request: Request, id: str) -> Option<bd.plugin.Manifest> {
+    let .Some(account) = list.get(id) else { return .None }
+    if request.own is .Some(own) && own.id == account.service { return .Some(own.clone()) }
+    for service in request.services {
+        if service.id == account.service { return .Some(service.clone()) }
+    }
+    .None
+}
+
+/// Whether the service of this account takes the link's host. The first time, it is asked for its hosts,
+/// which tells it nothing about the link.
+fn supports(
+    mut list: bd.accounts.List,
+    mut vault: bd.secrets.Vault,
+    mut jars: Map<str, bd.plugin.Cookies>,
+    mut services: Services,
+    manifest: bd.plugin.Manifest,
+    id: str,
+    request: Request,
+    started_ns: u64,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    mut soonest: Soonest,
+) -> bool needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } {
+    if !services.hosts.contains(id) {
+        let secrets = list.secrets(vault, id, manifest.clone()) catch {
+            error => {
+                soonest.note(time_ms(request, started_ns) + HOSTS_RETRY_SECONDS.to_i64() * 1_000, error.words())
+                return false
+            }
+        }
+        let job = bd.plugin.Job { task: .ListHosts, account: id.clone(), secrets }
+        let run = bd.plugin.Run.new(manifest.clone(), move job)
+        let cookies = jar(jars, id)
+        defer std.sync.Shared.release_mutex(move cookies)
+        let outcome = drive(mut run, manifest, gate, cookies)
+        keep_jar(mut jars, id, cookies)
+        match outcome {
+            .Hosts { hosts } => {
+                services.remember(id, hosts)
+                services.answered(manifest.id)
+            }
+            .Failed { reason: .TooManyRequests { seconds } } => {
+                services.too_many_requests(manifest, seconds, time_ms(request, started_ns), mut soonest)
+                return false
+            }
+            _ => {
+                // Without its hosts the link must not be taken for a direct one.
+                soonest.note(time_ms(request, started_ns) + HOSTS_RETRY_SECONDS.to_i64() * 1_000, "${manifest.name}: did not say which hosts it supports")
+                return false
+            }
+        }
+    }
+    let url: Option<std.url.Url> = try std.url.parse(request.url)
+    let .Some(link) = url else { return false }
+    for host in services.hosts.lookup(id) ?? [] {
+        if link.host == host || link.host.ends_with(".$host") { return true }
+    }
+    false
+}
+
+fn Services.is_quiet(services: Services, who: str, now_ms: i64, mut soonest: Soonest) -> bool {
+    let .Some(quiet) = services.quiet.lookup(who) else { return false }
+    if now_ms >= quiet.until_ms { return false }
+    soonest.note(quiet.until_ms, quiet.why)
+    true
+}
+
+fn Services.too_many_requests(
+    mut services: Services,
+    manifest: bd.plugin.Manifest,
+    seconds: Option<u64>,
+    now_ms: i64,
+    mut soonest: Soonest,
+) {
+    let repeats = if services.quiet.lookup(manifest.id) is .Some(before) { before.repeats } else { 0 }
+    // Five doublings are past the longest wait.
+    let wait = seconds ?? std.num.min(FIRST_WAIT_SECONDS << std.num.min(repeats, 5), LONGEST_WAIT_SECONDS)
+    let until_ms = now_ms + wait.to_i64() * 1_000
+    let why = "${manifest.name}: too many requests"
+    soonest.note(until_ms, why)
+    let counted = if seconds is .None { repeats + 1 } else { repeats }
+    services.quiet.insert(manifest.id.clone(), Quiet { until_ms, repeats: counted, why })
+}
+
+fn Services.traffic_used_up(
+    mut services: Services,
+    manifest: bd.plugin.Manifest,
+    account: str,
+    seconds: Option<u64>,
+    now_ms: i64,
+    mut soonest: Soonest,
+) {
+    let until_ms = now_ms + (seconds ?? LIMIT_SECONDS).to_i64() * 1_000
+    let why = "${manifest.name}: the account's traffic is used up"
+    soonest.note(until_ms, why)
+    services.quiet.insert(account.clone(), Quiet { until_ms, repeats: 0, why })
+}
+
+/// An answer that was not "too many requests" ends the row of repeats.
+fn Services.answered(mut services: Services, service: str) {
+    let _ = services.quiet.remove(service)
+}

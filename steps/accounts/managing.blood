@@ -98,7 +98,7 @@ fn add(
 ) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error, bd.secrets.Error } {
     if w.protected.vault.is_none() { open_credentials(mut w, .Linux)? }
     let vault = w.vault()?
-    let pending = w.managing.list.begin_add(mut w.managing.gate, manifest(), typed(password))
+    let pending = bd.accounts.start_adding(manifest()).agree(mut w.managing.list, mut w.managing.gate, typed(password))
     let outcome = drive(mut pending.run, mut w.managing.gate, replies)?
     let verdict = w.managing.list.finish_add(mut vault, mut w.managing.gate, move pending, outcome)?
     w.protected.vault = .Some(vault.clone())

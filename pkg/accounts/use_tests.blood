@@ -29,3 +29,38 @@ test "the second failed sign-in in a row pauses an account until the user enable
     assert again.usable("fakehost") == ["fakehost/1", "fakehost/2"]
     assert !again.sign_in_failed("fakehost/1")
 }
+
+/// Checks `fakehost/1` and gets this answer, which names no end date.
+fn check_says(
+    mut list: List,
+    mut vault: bd.secrets.Vault,
+    premium: bool,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let manifest = bd.plugin.Manifest { id: "fakehost", name: "Fake host", hosts: ["fakehost.test"] }
+    let pending = list.begin_check(vault, "fakehost/1", manifest)?
+    let info: bd.plugin.Outcome = .Account { account: bd.plugin.AccountInfo { premium, kind: "Any" } }
+    let _ = list.finish_check(mut vault, move pending, info)?
+}
+
+layer Kept = {
+    std.sys.MemFs,
+    bd.secrets.FakeRandom,
+    crypto.Unaudited,
+    bd.secrets.SystemStore.Fake,
+}
+
+test "an expired account is used again once the service says premium, or the user enables it" {
+    provide { Kept } {
+        let bd.secrets.Opened { vault, .. } = bd.secrets.open(.System { name: "the store" }, "/state")?
+        vault.set("fakehost/1", std.Redacted.new("[]"))?
+        let list = two()
+        assert list.expire("fakehost/1")
+        check_says(mut list, mut vault, false)?
+        assert list.usable("fakehost") == ["fakehost/2"] && !list.expire("fakehost/1")
+        check_says(mut list, mut vault, true)?
+        assert list.usable("fakehost") == ["fakehost/1", "fakehost/2"]
+        assert list.expire("fakehost/1")
+        list.set_enabled("fakehost/1", true)?
+        assert list.usable("fakehost") == ["fakehost/1", "fakehost/2"]
+    }
+}

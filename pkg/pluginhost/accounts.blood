@@ -1,7 +1,7 @@
 /// Downloads through the user's accounts.
 namespace bd.pluginhost
 
-/// What finding a file through the accounts came to.
+/// What a plugin came to in [[find_file]].
 pub struct Resolved {
     /// `Done`, or `Captcha` or `ShowCode` for the user, who then goes on with `session`. Never `Wait`.
     pub halt: Halt
@@ -13,62 +13,12 @@ pub struct Resolved {
     pub notices: Vec<str>
 }
 
-/// The link to find the file of, and the plugin that takes it.
+/// The link to find the file of, and the plugin that gets it.
 pub struct Wanted {
     pub manifest: bd.plugin.Manifest
     /// The link's number at the gate.
     pub link: u64
     pub url: str
-}
-
-/// Finds the file with the first account that can give it, and without one if none can. An account without
-/// traffic is passed over, an expired one is named once, and one whose session has ended signs in again once.
-/// `jars` has the cookies of each account from one download to the next, and `shown` is as for
-/// [[Session.find]].
-pub fn find_with_accounts(
-    mut list: bd.accounts.List,
-    mut vault: bd.secrets.Vault,
-    mut jars: Map<str, bd.plugin.Cookies>,
-    wanted: Wanted,
-    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
-    shown: |u64, bd.plugin.Why| -> bool,
-) -> Resolved
-    needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
-    let notices: Vec<str> = []
-    for id in list.usable(wanted.manifest.id) {
-        let signed_in_again = false
-        while true {
-            let secrets = list.secrets(vault, id, wanted.manifest.clone()) catch {
-                error => {
-                    notices.push(error.words())
-                    break
-                }
-            }
-            let (halt, session) = attempt(mut jars, wanted, id, move secrets, gate, shown)
-            let .Done { outcome: .Failed { reason } } = halt else {
-                return Resolved { halt: move halt, session: move session, account: id.clone(), notices }
-            }
-            match reason {
-                .TrafficUsedUp { .. } => break,
-                .AccountExpired => {
-                    if list.expire(id) { notices.push("The premium account $id has expired.") }
-                    break
-                }
-                .SessionEnded if !signed_in_again => {
-                    signed_in_again = true
-                    if !sign_in_again(mut list, mut vault, mut jars, wanted.manifest, id, gate, mut notices) { break }
-                }
-                // Signing in did not help, so it did not work.
-                .SessionEnded | .WrongLogin { .. } => {
-                    note_failure(mut list, id, mut notices)
-                    break
-                }
-                _ => return Resolved { halt: .Done { outcome: .Failed { reason: reason.clone() } }, session: move session, account: id.clone(), notices },
-            }
-        }
-    }
-    let (halt, session) = attempt(mut jars, wanted, "", [], gate, shown)
-    Resolved { halt: move halt, session: move session, account: "", notices }
 }
 
 /// One way through the plugin, with this account's secrets and cookies, or with none.
@@ -128,7 +78,7 @@ pub fn sign_in_again(
     }
 }
 
-/// Takes a job that the app started, such as [[bd.accounts.List.begin_add]]'s, to its end. A job that
+/// Takes a job that the app started, such as [[bd.accounts.Adding.agree]]'s, to its end. A job that
 /// needs the user, as with a captcha or a code, is not one for this, and ends as `Unreachable`.
 pub fn drive(
     mut run: bd.plugin.Run,
