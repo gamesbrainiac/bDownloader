@@ -132,6 +132,16 @@ test "switches apply at once, and can be reset" {
     assert values(w).click_n_load == .Allowed
 }
 
+test "file names in notifications are off until the user turns them on" {
+    let w = opened("Notifications")?
+    assert !values(w).notification_names
+    assert w.says("can be seen on a locked screen")
+    w.press("Show file names in notifications, switch")?
+    assert values(w).notification_names
+    w.press("Reset names in notifications, button")?
+    assert !values(w).notification_names
+}
+
 test "a proxy is used only when it is complete, and its password is sent once" {
     let w = opened("Connection")?
     w.press("SOCKS5, radio button")?
@@ -240,6 +250,7 @@ test "every group fits into the smallest window, with all that it can show" {
     all.watch_folder_on = true
     all.clipboard_watching = true
     all.start_automatically = true
+    all.notification_names = true
     all.downloads_at_once = 5
     all.downloads_per_host = 1
     all.connections_per_file = 5

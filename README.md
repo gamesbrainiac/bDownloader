@@ -11,4 +11,6 @@ JDownloader's settings, plus premium accounts for Real-Debrid, TorBox and Premiu
 It is built from JDownloader's observable behaviour. Its source code is not used. bDownloader
 collects no user information unless you explicitly agree to it.
 
+The [user guide](docs/guide/README.md) describes the version in development.
+
 Licensed under the MIT License. See `LICENSE`.

@@ -27,6 +27,9 @@ pub enum Msg {
     Page { from: u64 }
     /// The switch of the consent at this place was used.
     Switch { at: u64 }
+    CheckNow
+    /// Show the page of the newer version in the browser.
+    OpenRelease
     Scrolled { offset: f32 }
     AskDelete
     Keep
@@ -37,6 +40,8 @@ pub enum Request {
     /// The user agrees to the consent as it is shown.
     TurnOn { consent: str }
     TurnOff { consent: str }
+    /// One check for a newer version, as `bd.update.by_hand`. The consent stays as it is.
+    CheckNow
     /// Stop all downloads, delete all that the app has saved, and go on as a new installation. Finished files stay, and parts of unfinished ones go.
     DeleteAll
 }
@@ -51,6 +56,8 @@ const AROUND_CARDS: f32 = 115.0
 const CARD_H: f32 = 74.0
 const NOTICE_H: f32 = 52.0
 const LINE_H: f32 = 18.0
+/// The line with what a check for a newer version found.
+const FOUND_H: f32 = 36.0
 /// Fewer characters than a line of a card takes, so that no card is taken for lower than it is.
 const LINE_CHARS: u64 = 68
 const CARD_GAP: f32 = 12.0
@@ -84,7 +91,7 @@ fn pages(shown: Shown, h: f32) -> Vec<u64> {
     for i in 0..shown.consents.len() {
         let c = shown.consents[i]
         let lines = c.purpose.len() / LINE_CHARS + 1
-        let card = CARD_H + lines.to_f32() * LINE_H + if c.changed { NOTICE_H } else { 0.0 }
+        let card = CARD_H + lines.to_f32() * LINE_H + if c.changed { NOTICE_H } else { 0.0 } + if c.id == bd.update.ID && shown.check != .None { FOUND_H } else { 0.0 }
         if used > 0.0 && used + card > room {
             starts.push(i)
             used = 0.0
@@ -115,12 +122,12 @@ fn consents(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: u
             }
         }
         for i in first..end {
-            consent(shown.consents[i], i, look, mut v)
+            consent(shown.consents[i], i, shown.check, look, mut v)
         }
     }
 }
 
-fn consent(c: ConsentRow, at: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn consent(c: ConsentRow, at: u64, check: Check, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let frame = v.style(ui.Style {
         bg: .Some(look.paint(look.colours.surface)),
         border: .Some(look.paint(look.colours.line)),
@@ -129,12 +136,34 @@ fn consent(c: ConsentRow, at: u64, look: bd.window.parts.Look, mut v: ui.View<Ms
         pad: ui.Insets.xy(12.0, 8.0),
     })
     v.col_ix(at, ui.Box { gap: 6.0, style: frame }) { mut v =>
-        bd.window.parts.switch(mut v, "switch", c.name, c.on, look, .Switch { at })
+        if c.id == bd.update.ID {
+            v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.col("what", ui.Box {}) { mut v => bd.window.parts.switch(mut v, "switch", c.name, c.on, look, .Switch { at }) }
+                bd.window.parts.button_if(mut v, "check", "Check now", .Plain, check != .Asking, look, .CheckNow)
+            }
+            found(check, look, mut v)
+        } else {
+            bd.window.parts.switch(mut v, "switch", c.name, c.on, look, .Switch { at })
+        }
         v.text("purpose", c.purpose, ui.StyleId.none())
         bd.window.parts.soft(mut v, "to", "Sent to: ${c.recipient}", look)
         if c.changed {
             bd.window.parts.notice(mut v, "changed", .Info, "The text of ${c.name} has changed since you agreed, so it is off.", look)
         }
+    }
+}
+
+/// What the last check for a newer version found.
+fn found(check: Check, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let (words, newer) = match check {
+        .None => return,
+        .Asking => ("Asking GitHub for the newest version…", false),
+        .Done { found } => (bd.update.found_words(found), found is .Newer { .. }),
+    }
+    v.row("found", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.text("words", words, ui.StyleId.none())
+        v.describe_live_polite()
+        if newer { bd.window.parts.button(mut v, "page", "Open its page", .Plain, look, .OpenRelease) }
     }
 }
 
@@ -211,6 +240,10 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             if at >= shown.consents.len() { return }
             let c = shown.consents[at]
             out.requests.push(if c.on { .TurnOff { consent: c.id.clone() } } else { .TurnOn { consent: c.id.clone() } })
+        },
+        .CheckNow => out.requests.push(.CheckNow),
+        .OpenRelease => {
+            if shown.check is .Done { found: .Newer { link, .. } } { out.desktop.push(.OpenPage { url: link.clone() }) }
         },
         .Scrolled { offset } => s.offset = offset,
         .AskDelete => {
