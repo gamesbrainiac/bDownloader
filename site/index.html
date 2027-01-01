@@ -114,7 +114,7 @@
       <p>Pause a download, lose the network, or have the app crash. It continues from the last saved part, and the finished file is the same as the one on the server.</p>
       <ul>
         <li>An unfinished file ends in <code>.part</code>, so you never open half a file by mistake.</li>
-        <li>If the file on the server has changed, the app stops, keeps what you have, and leaves it to you to start again.</li>
+        <li>If the file on the server has changed, the app keeps what you have, and asks whether to start over.</li>
         <li>If a server cannot resume, the app says before you pause how much you would lose.</li>
       </ul>
     </div>
@@ -161,17 +161,17 @@
       <p class="tag">Built, not released yet</p>
       <p>Pages made for JDownloader’s Click’n’Load work without changes. Scripts can put <code>.crawljob</code> files into a folder that the app watches.</p>
       <ul>
-        <li>The app asks at first start whether web pages may send links, and does not listen before you answer.</li>
+        <li>Links from web pages are off until you turn them on and allow them. The app does not listen before that.</li>
         <li>Only your own device can reach it. Links from a page wait until you start them.</li>
         <li>The watch folder is off until you turn it on.</li>
       </ul>
     </div>
     <figure>
-      <div class="plate ke" role="img" aria-label="A question from the app: May web pages send links? With the buttons Allow, Do not allow and Ask me later. Below it is a crawljob file with a link and the package name Work.">
+      <div class="plate ke" role="img" aria-label="A question from the app: May web pages send links? With the buttons Cancel and Allow. Below it is a crawljob file with a link and the package name Work.">
         <div class="card ask">
           <p><strong>May web pages send links?</strong></p>
-          <p>Pages open in your browser could then hand links to this app on this computer. The app does not listen for them before you answer.</p>
-          <p class="btns even"><span>Allow</span><span>Do not allow</span><span>Ask me later</span></p>
+          <p>Pages open in your browser can then hand links to this app on this computer. They wait in the link grabber until you start them.</p>
+          <p class="btns even"><span>Cancel</span><span>Allow</span></p>
         </div>
         <div class="card code">
           <p class="name">work.crawljob</p>
@@ -180,7 +180,7 @@ packageName=Work
 autoStart=TRUE</pre>
         </div>
       </div>
-      <figcaption><b>Design preview</b> The question at first start, and a job for the watch folder.</figcaption>
+      <figcaption><b>Design preview</b> The question when you turn it on, and a job for the watch folder.</figcaption>
     </figure>
   </section>
 

@@ -13,8 +13,6 @@ pub struct Shown {
     pub limits: Vec<LimitAsked> = []
     /// Downloads that stopped because the file on the server has changed.
     pub changed: Vec<ChangedAsked> = []
-    /// Whether the user has still to say if web pages may send links.
-    pub click_n_load: bool = false
     /// How many downloads run.
     pub running: u64 = 0
     /// The names of the running downloads that cannot resume, shortened if they are long.
@@ -73,7 +71,6 @@ pub fn Shown.of(
     move picture: Option<bd.window.Picture>,
     passwords: [PasswordAsked],
     limits: [LimitAsked],
-    web_links: bd.model.WebLinks,
     list: [bd.model.Download],
 ) -> Shown {
     let captcha: Option<CaptchaAsked> = match turn {
@@ -95,7 +92,7 @@ pub fn Shown.of(
         running += 1
         if d.resumable == .Some(false) { restarting.push(short_name(d)) }
     }
-    Shown { captcha, passwords: asked, limits: stopped, changed, click_n_load: web_links == .NotAsked, running, restarting }
+    Shown { captcha, passwords: asked, limits: stopped, changed, running, restarting }
 }
 
 fn short_name(d: bd.model.Download) -> str { bd.window.parts.shorten(bd.window.downloads.name_of(d), LONGEST) }
@@ -110,7 +107,6 @@ fn host_of(list: [bd.model.Download], id: bd.model.DownloadId) -> str {
 /// The kinds of question, and which one of its kind.
 @derive(Copy, Eq)
 pub enum Question {
-    ClickNLoad
     /// All captchas are one question, so another one comes before a password that was asked for earlier: a
     /// captcha runs out of time, and a password does not.
     Captcha
@@ -124,8 +120,6 @@ pub struct State {
     order: Vec<Question> = []
     /// The one that the fields belong to.
     front: Option<Question> = .None
-    /// The user will be asked about web pages at the next start.
-    later: bool = false
     /// The questions that the user answers later: they stay out of the way until [[bring_back]].
     put_off: Vec<Question> = []
     /// The downloads that the user leaves as they are, although their file has changed. One that is tried again and has
@@ -162,9 +156,6 @@ pub enum Msg {
     LeaveArchive
     StartOver
     LeaveChanged
-    Allow
-    DoNotAllow
-    Later
     /// Puts the captcha or password question out of the way, so that the whole view can be used.
     AnswerLater
     Keep
@@ -186,8 +177,6 @@ pub enum Request {
     LeaveArchive { id: u64 }
     /// Throw away what this download has, and start it from the beginning: `bd.runner.reset`.
     StartOver { download: bd.model.DownloadId }
-    /// Whether web pages may send links from now on.
-    WebLinks { allow: bool }
 }
 
 /// The largest size at which a captcha's picture is shown.
@@ -202,13 +191,11 @@ const CAPTCHA_PANEL_H: f32 = 168.0
 const PASSWORD_PANEL_H: f32 = 148.0
 const LIMIT_PANEL_H: f32 = 136.0
 const CHANGED_PANEL_H: f32 = 112.0
-const CLICK_N_LOAD_PANEL_H: f32 = 118.0
 const NAMES_SHOWN: u64 = 5
 
 /// The engine has sent a new [[Shown]]. Asks the desktop for what it takes to draw it.
 pub fn arrived(mut s: State, shown: Shown, mut desktop: Vec<bd.window.Desktop>) {
     let waiting: Vec<Question> = []
-    if shown.click_n_load { waiting.push(.ClickNLoad) }
     if shown.captcha is .Some(_) { waiting.push(.Captcha) }
     for p in shown.passwords { waiting.push(.Password { id: p.id }) }
     for a in shown.limits { waiting.push(.Limit { id: a.id }) }
@@ -246,7 +233,7 @@ fn Shown.has_changed(shown: Shown, id: bd.model.DownloadId) -> bool {
 /// The question that is shown.
 fn State.first(s: State) -> Option<Question> {
     for q in s.order {
-        if !(q == .ClickNLoad && s.later) && !s.put_off.contains(q) { return .Some(q) }
+        if !s.put_off.contains(q) { return .Some(q) }
     }
     .None
 }
@@ -276,14 +263,12 @@ fn State.follow_front(mut s: State) {
 fn State.count(s: State, shown: Shown) -> u64 {
     let n = shown.passwords.len() + shown.limits.len() + shown.changed.len() - s.left.len()
     if shown.captcha is .Some(c) { n += c.left }
-    if shown.click_n_load && !s.later { n += 1 }
     n
 }
 
 /// How much of the window's height the question takes. 0 if there is none.
 pub fn height(_shown: Shown, s: State) -> f32 {
     match s.first() {
-        .Some(.ClickNLoad) => CLICK_N_LOAD_PANEL_H,
         .Some(.Captcha) => CAPTCHA_PANEL_H,
         .Some(.Password { .. }) => PASSWORD_PANEL_H,
         .Some(.Limit { .. }) => LIMIT_PANEL_H,
@@ -301,7 +286,6 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         v.rect("edge", ui.Box { h: .Fixed(2.0), style: edge })
         v.col("question", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             match first {
-                .ClickNLoad => click_n_load(shown, s, look, mut v),
                 .Captcha => if shown.captcha is .Some(asked) { captcha(asked, shown, s, look, mut v) },
                 .Password { id } => {
                     for p in shown.passwords {
@@ -333,16 +317,6 @@ fn title_line(title: str, beside: str, own: u64, shown: Shown, s: State, look: b
         if !beside.is_empty() { v.text("beside", beside, soft) }
         if others == 1 { v.text("others", "1 more question waits", soft) }
         if others > 1 { v.text("others", "$others more questions wait", soft) }
-    }
-}
-
-fn click_n_load(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    title_line("May web pages send links?", "", 1, shown, s, look, mut v)
-    bd.window.parts.soft(mut v, "what", "Pages open in your browser could then hand links to this app on this computer (Click'n'Load). The app does not listen for them before you answer.", look)
-    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-        bd.window.parts.button(mut v, "allow", "Allow", .Plain, look, .Allow)
-        bd.window.parts.button(mut v, "refuse", "Do not allow", .Plain, look, .DoNotAllow)
-        bd.window.parts.button(mut v, "later", "Ask me later", .Quiet, look, .Later)
     }
 }
 
@@ -588,12 +562,6 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 s.order = [q for q in s.order if q != .Changed { download }]
                 s.follow_front()
             }
-        },
-        .Allow => out.requests.push(.WebLinks { allow: true }),
-        .DoNotAllow => out.requests.push(.WebLinks { allow: false }),
-        .Later => {
-            s.later = true
-            s.follow_front()
         },
         .AnswerLater => {
             if s.front is .Some(front) { s.put_off.push(front) }

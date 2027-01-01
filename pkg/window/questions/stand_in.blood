@@ -47,8 +47,7 @@ pub fn show(mut engine: bd.window.StandIn) -> Shown {
         .Ask { download, kind, .. } => .Some(made_picture(engine.for_questions.codes.lookup(download) ?? "", kind)),
         _ => .None,
     }
-    let settings = engine.settings.values()
-    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), engine.for_questions.limits.view_of(), settings.click_n_load, engine.downloads().view_of())
+    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), engine.for_questions.limits.view_of(), engine.downloads().view_of())
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
@@ -88,12 +87,6 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
         },
         .LeaveArchive { id } => close_archive(mut engine, id),
         .StartOver { download } => bd.window.downloads.queue_afresh(mut engine, [download]),
-        .WebLinks { allow } => {
-            let values = engine.settings.values()
-            values.click_n_load = if allow { .Allowed } else { .Refused }
-            // Only the values that are already in use go back with it, so they are allowed.
-            engine.settings.change(move values) ?? ()
-        },
     }
 }
 
@@ -199,11 +192,6 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
                     return
                 }
             }
-        },
-        "question-click-n-load" => {
-            let values = engine.settings.values()
-            values.click_n_load = .NotAsked
-            engine.settings.change(move values) ?? ()
         },
         "question-closing" => {
             // Two of those that the download list has running.

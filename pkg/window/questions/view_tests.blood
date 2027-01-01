@@ -121,16 +121,6 @@ test "a question that arrives leaves the focus and the typing where they are" {
     assert w.state.questions.password.value == "halfway"
 }
 
-test "web pages are allowed or refused, and asking later leaves the setting open" {
-    for (words, setting) in [("Allow, button", bd.model.WebLinks.Allowed), ("Do not allow, button", .Refused), ("Ask me later, button", .NotAsked)] {
-        let w = bd.window.TestWindow.open(bd.window.StandIn.first_start())
-        w.press(words)?
-        w.refresh()
-        assert !w.says("May web pages send links?")
-        assert w.engine.settings.values().click_n_load == setting
-    }
-}
-
 test "without running downloads the window closes at once" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     w.send(.CloseAsked)

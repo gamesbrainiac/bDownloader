@@ -134,7 +134,6 @@ test "Tab reaches every control of every view once, in reading order, and each h
 }
 
 test "the same holds after all app data is deleted" {
-    // A new installation, which asks about web pages.
     let deleted = "Privacy, button;Your data, button;Delete all app data, button;Delete the data, button"
     let w = go(full(), deleted.split(";").view_of())?
     assert w.says("All app data was deleted")
@@ -192,11 +191,6 @@ test "the same holds with our own title bar" {
 /// Puts a question of this kind into the engine.
 fn ask(mut e: bd.window.StandIn, kind: str) {
     match kind {
-        "web pages" => {
-            let values = e.settings.values()
-            values.click_n_load = .NotAsked
-            e.settings.change(move values) ?? ()
-        },
         "captcha to type" | "captcha to click" => {
             let ids = e.put("Concert", ["https://files.test/concert.mkv"])
             bd.window.questions.need_captcha(mut e, ids[0], "4821", if kind == "captcha to type" { .Text } else { .Click })
@@ -248,14 +242,6 @@ fn with_question(asked: Asked) -> Vec<str> {
         }
     }
     found
-}
-
-test "with the question about web pages open, everything is in reach, or it can be put off" {
-    none(with_question(Asked {
-        kind: "web pages",
-        controls: ["Allow, button", "Do not allow, button", "Ask me later, button"],
-        later: "Ask me later, button",
-    }))
 }
 
 test "with a captcha to type open, everything is in reach, or it can be put off" {
@@ -324,6 +310,7 @@ fn read(file: str) -> str {
 }
 
 fn every_dialog() -> Vec<Opened> {
+    let pages = "Take links from web pages (Click'n'Load), switch"
     let plug = "Plugins, button;Add a plugin, button"
     let add = "Accounts, button;Add account, button"
     let cloud = "$add;Example Cloud, button;Agree and continue, button"
@@ -353,6 +340,7 @@ fn every_dialog() -> Vec<Opened> {
         Opened { steps: "$add;Example Box, button;Agree and continue, button", after: "Add account, button" },
         Opened { steps: "$add;Example Box, button;Agree and continue, button;wait", after: "Add account, button" },
         Opened { steps: "Accounts, button;Remove, button", after: "Remove, button" },
+        Opened { steps: "Settings, button;$pages", after: pages.clone() },
     ]
 }
 
@@ -418,8 +406,6 @@ test "a list that is as tall as its rows shows the last one whole" {
 
 test "after a question is answered or skipped for good, the focus is on the open tab" {
     for (kind, answer) in [
-        ("web pages", "Allow, button"),
-        ("web pages", "Do not allow, button"),
         ("captcha to type", "Skip captcha, button"),
         ("password", "Skip archive, button"),
         ("changed file", "Start over mountains.mkv, button"),

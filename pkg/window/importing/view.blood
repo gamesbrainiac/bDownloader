@@ -138,6 +138,8 @@ fn imported_step(packages: u64, links: u64, settings: u64, look: bd.window.parts
         }
         v.text("settings", changed, ui.StyleId.none())
         bd.window.parts.soft(mut v, "starts", "Nothing that was imported starts by itself.", look)
+        // People who come from JDownloader rely on it, and there it is on.
+        if !look.web_links { bd.window.parts.soft(mut v, "pages", "Click'n'Load is off here. You turn it on in the settings, under Links.", look) }
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
             bd.window.parts.button(mut v, "downloads", "Go to downloads", .Main, look, .ToDownloads)
             bd.window.parts.button(mut v, "again", "Import another folder", .Plain, look, .Again)

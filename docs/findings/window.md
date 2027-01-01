@@ -61,6 +61,7 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 | Links | ![Links, light](ui/views/settings-links-light.png) | ![Links, dark](ui/views/settings-links-dark.png) |
 | Folders | ![Folders, light](ui/views/settings-folders-light.png) | ![Folders, dark](ui/views/settings-folders-dark.png) |
 | Limits | ![Limits, light](ui/views/settings-limits-light.png) | ![Limits, dark](ui/views/settings-limits-dark.png) |
+| Before web pages may send links | ![Before web pages may send links, light](ui/views/settings-click-n-load-light.png) | ![Before web pages may send links, dark](ui/views/settings-click-n-load-dark.png) |
 | Connection | ![Connection, light](ui/views/settings-connection-light.png) | ![Connection, dark](ui/views/settings-connection-dark.png) |
 | Archive passwords | ![Archive passwords, light](ui/views/settings-passwords-light.png) | ![Archive passwords, dark](ui/views/settings-passwords-dark.png) |
 
@@ -76,7 +77,6 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 
 | | Light | Dark |
 |---|---|---|
-| The question at the first start | ![The question at the first start, light](ui/views/question-click-n-load-light.png) | ![The question at the first start, dark](ui/views/question-click-n-load-dark.png) |
 | A captcha | ![A captcha, light](ui/views/question-captcha-light.png) | ![A captcha, dark](ui/views/question-captcha-dark.png) |
 | An archive that stopped at a limit | ![An archive that stopped at a limit, light](ui/views/question-limit-light.png) | ![An archive that stopped at a limit, dark](ui/views/question-limit-dark.png) |
 | A file that changed on the server | ![A file that changed on the server, light](ui/views/question-changed-light.png) | ![A file that changed on the server, dark](ui/views/question-changed-dark.png) |

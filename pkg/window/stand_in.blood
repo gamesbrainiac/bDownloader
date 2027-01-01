@@ -44,7 +44,7 @@ struct Known {
     resumable: bool = true
 }
 
-/// An engine with nothing in it. The user has started the app before, and does not want links from web pages.
+/// An engine with nothing in it. The user has started the app before, and has turned links from web pages off.
 pub fn StandIn.new() -> StandIn {
     let saved = bd.model.SettingValues { click_n_load: .Refused }
     let restored = bd.model.Settings.restore(move saved)

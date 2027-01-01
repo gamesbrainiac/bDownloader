@@ -1,14 +1,5 @@
 # Your first download
 
-## The question at the first start
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/question-click-n-load-dark.png">
-  <img alt="The question: may web pages send links? With the buttons Allow, Do not allow and Ask me later" src="../findings/ui/views/question-click-n-load-light.png" width="720">
-</picture>
-
-Some web pages have a button that hands their links to a download manager. This is called Click'n'Load. If you do not know it, choose **Do not allow**. You can change it later in **Settings**, under **Links**.
-
 ## Download a file
 
 1. Copy a link in your browser.
@@ -40,6 +31,10 @@ Click a file or a package to pick it. The buttons above the list are for what yo
 | **Try again** | For a download that failed. |
 | **Remove** | Takes it off the list. A finished file stays on your disk. An unfinished one is deleted, and the app asks first. |
 | **Open folder** | Shows the folder with the files. |
+
+If a download has failed, pick it: the line under the list says what happened and what you can do.
+
+If the file on the server has changed since you started, the download cannot go on. The app then asks: **Start over** throws away what is there and gets the new file, and **Leave it** keeps the download as it is.
 
 **Clear finished** takes all finished downloads off the list. Their files stay.
 

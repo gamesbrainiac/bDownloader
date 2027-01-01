@@ -41,6 +41,8 @@ pub struct Look {
     pub dialogs: bool = false
     /// Whether the system shows notifications.
     pub notifications: bool = true
+    /// Whether web pages may send links.
+    pub web_links: bool = false
 }
 
 pub fn Look.new(theme: ui.tokens.Theme, room: ui.Size) -> Look {

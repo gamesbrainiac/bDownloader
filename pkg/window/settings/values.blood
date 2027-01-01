@@ -85,6 +85,8 @@ pub fn Setting.reset(s: Setting, mut v: bd.model.SettingValues) {
 }
 
 pub fn Setting.differs(s: Setting, v: bd.model.SettingValues) -> bool {
+    // Not asked and not allowed are both off, and look alike.
+    if s == .ClickNLoad { return v.click_n_load == .Allowed }
     let first = v.clone()
     s.reset(mut first)
     first != v

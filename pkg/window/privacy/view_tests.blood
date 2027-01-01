@@ -176,7 +176,6 @@ test "after the data is deleted the app is as new, and nothing typed is left" {
     w.press("Delete the data, button")?
     assert w.engine.settings.values() == bd.model.SettingValues {}
     assert !w.engine.gate.is_on("update-check") && w.engine.gate.recorded("update-check").is_none()
-    assert w.says("May web pages send links?")
     w.press("Import, button")?
     assert !w.says("secret")
 }

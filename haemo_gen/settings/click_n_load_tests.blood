@@ -16,16 +16,42 @@ priv fn case_4() needs { acceptance.steps.click_n_load.Device } fails { haemo.St
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/settings/click_n_load.feature:6", 1, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/settings/click_n_load.feature:6", 1, "$e")
     }
-    // 7: Then it asks whether web pages may send links, and does not listen before the answer
-    try { acceptance.steps.settings.asks_and_does_not_listen(mut w)? } catch {
+    // 7: Then it does not ask about web pages, and does not listen for them
+    try { acceptance.steps.settings.does_not_ask_or_listen(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/settings/click_n_load.feature:7", 2, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/settings/click_n_load.feature:7", 2, "$e")
     }
 }
 
 @tag("settings")
-test "Click'n'Load at first start > Click'n'Load at first start" {
+test "Click'n'Load only after a question > Click'n'Load is off until it is turned on" {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/settings/click_n_load.feature:4")) }
+    }
+}
+
+// acceptance.steps.settings.new_installation_with_settings needs acceptance.steps.click_n_load.Device.
+priv fn case_9() needs { acceptance.steps.click_n_load.Device } fails { haemo.StepFailure } {
+    let w = acceptance.steps.settings.World.new()
+    // 10: Given a new installation whose settings are shown
+    try { acceptance.steps.settings.new_installation_with_settings(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/settings/click_n_load.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/settings/click_n_load.feature:10", 0, "failed with bd.grabber.CnlOff or bd.window.NotShown")
+    }
+    // 11: When the user turns on taking links from web pages
+    try { acceptance.steps.settings.turns_on_links_from_pages(mut w)? } catch {
+        _ => fail haemo.step_failure("features/settings/click_n_load.feature:11", 1, "failed with bd.grabber.CnlOff or bd.window.NotShown")
+    }
+    // 12: Then the window asks whether web pages may send links, and the app does not listen before the answer
+    try { acceptance.steps.settings.asks_and_does_not_listen(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/settings/click_n_load.feature:12", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/settings/click_n_load.feature:12", 2, "$e")
+    }
+}
+
+@tag("settings")
+test "Click'n'Load only after a question > Turning Click'n'Load on asks first" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/settings/click_n_load.feature:9")) }
     }
 }

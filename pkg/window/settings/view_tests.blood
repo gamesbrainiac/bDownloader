@@ -128,8 +128,24 @@ test "switches apply at once, and can be reset" {
     assert w.says("Watch the clipboard, switch, checked")
     w.press("Reset clipboard watching, button")?
     assert !values(w).clipboard_watching
-    w.press("Take links from web pages (Click'n'Load), switch")?
-    assert values(w).click_n_load == .Allowed
+}
+
+test "web pages may send links only after the question, and not any more at once" {
+    let w = opened("Links")?
+    let off = "Take links from web pages (Click'n'Load), switch"
+    w.press(off)?
+    assert w.says("May web pages send links?, dialog") && w.focused() == "Cancel, button"
+    assert values(w).click_n_load == .Refused
+    w.press("Cancel, button")?
+    assert values(w).click_n_load == .Refused && !w.says(", dialog") && w.focused() == off
+    // Off is how it is at first, whether the user was asked or not.
+    assert !w.says("Reset links from web pages")
+    w.press(off)?
+    w.press("Allow, button")?
+    assert values(w).click_n_load == .Allowed && !w.says(", dialog")
+    assert w.focused() == "$off, checked"
+    w.press("$off, checked")?
+    assert values(w).click_n_load == .Refused && !w.says(", dialog")
 }
 
 test "file names in notifications are off until the user turns them on" {
