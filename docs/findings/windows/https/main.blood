@@ -1,0 +1,15 @@
+/// Blood's own client with AWS-LC and the certificates that Windows trusts.
+///
+///     trialhttps <address>...
+namespace trialhttps
+
+pub fn main() {
+    provide { tls.awslc.Sys, tls.awslc.Live, http.Client.Host } {
+        for address in std.os.args() {
+            match move (try http.Client.execute(http.ClientRequest.get(address))) {
+                .Ok(response) => std.sys.Stdio.eprintln("RESULT yes HTTPS with TLS 1.3: $address answered ${response.status}"),
+                .Err(e) => std.sys.Stdio.eprintln("RESULT no HTTPS with TLS 1.3: $address failed with $e"),
+            }
+        }
+    }
+}

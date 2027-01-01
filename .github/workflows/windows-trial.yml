@@ -1,0 +1,73 @@
+name: windows trial
+
+# What of bDownloader works on Windows? Only by hand. Each part goes on after a failure, and the
+# last steps write one report. docs/findings/windows.md says what it asks.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: Windows x86-64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      OUT: ${{ github.workspace }}\windows-trial
+    steps:
+      - name: Keep line endings as they are in the repository
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        continue-on-error: true
+        timeout-minutes: 6
+        run: docs/findings/windows/trial.ps1 -Part install -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Try the small programs
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: docs/findings/windows/trial.ps1 -Part programs -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Open a window
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 9
+        run: docs/findings/windows/trial.ps1 -Part window -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Build libcurl
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 11
+        run: docs/findings/windows/trial.ps1 -Part curl -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Check and test each package
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: docs/findings/windows/trial.ps1 -Part packages -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: docs/findings/windows/trial.ps1 -Part report -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Keep the report, the pictures and the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-trial
+          path: windows-trial/
+          if-no-files-found: error
+          retention-days: 5

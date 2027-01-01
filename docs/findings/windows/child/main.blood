@@ -1,0 +1,140 @@
+/// Can the app start, feed, limit and kill a worker process? Phase 4 runs plugins in one.
+/// Each answer is a line `RESULT yes|no|note <question>: <detail>`, which trial.ps1 collects.
+namespace trialchild
+
+fn say(outcome: str, question: str, detail: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("RESULT $outcome $question: $detail\n")
+}
+
+fn answer(good: bool, question: str, detail: str) needs { std.sys.Stdio } {
+    say(if good { "yes" } else { "no" }, question, detail)
+}
+
+fn worker(mode: str) -> std.sys.Command needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    std.sys.arg(mut cmd, mode)
+    cmd
+}
+
+fn start(mode: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    // Without its own group, Linux stops only the worker itself. Windows uses a job object.
+    std.sys.spawn_io(worker(mode)?, std.sys.SpawnOptions { own_group: true, ..std.sys.SpawnOptions.piped() })?
+}
+
+fn alive(pid: u32) -> bool needs { std.sys.Process } {
+    (try std.sys.Process.kill(pid.to_u64(), 0)).is_ok()
+}
+
+/// A process can take a moment to disappear after it was killed.
+fn gone_soon(pid: u32) -> bool needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..50 {
+        if !alive(pid) { return true }
+        std.time.sleep(std.time.millis(100))
+    }
+    false
+}
+
+/// What the child wrote first, within ten seconds.
+fn first_output(mut child: std.sys.IoChild) -> str fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    let _ = child.read_stdout_within(mut out, 10_000_000_000)?
+    (out.to_str() ?? "not text").trim()
+}
+
+fn echo() needs { std.sys.Host } fails { std.sys.IoError } {
+    let child = start("echo")?
+    try {
+        child.write_all("hello ünï\n")?
+        let text = first_output(mut child)?
+        child.close_stdin()
+        answer(text == "got hello ünï", "text through a worker's pipes", text)
+    } catch {
+        e => say("no", "text through a worker's pipes", "$e"),
+    }
+    child.abort()
+}
+
+fn abort() needs { std.sys.Host } fails { std.sys.IoError } {
+    let child = start("spin")?
+    let pid = child.pid()
+    let text = first_output(mut child) catch { e => "$e" }
+    let was_alive = alive(pid)
+    child.abort()
+    answer(was_alive && gone_soon(pid), "stop a worker in an endless loop", "it said '$text', and ran before: $was_alive")
+}
+
+fn kill() needs { std.sys.Host } fails { std.sys.IoError } {
+    let child = start("spin")?
+    let _ = first_output(mut child) ?? ""
+    let sent = (try std.sys.Process.kill(child.pid().to_u64(), std.sys.SIGKILL)).is_ok()
+    // If the kill did not work, waiting would never end.
+    if !sent { child.abort(); say("no", "kill a worker by its number", "refused"); return }
+    let end = child.wait()?
+    answer(end is .Signal { .. }, "kill a worker by its number", "it ended with $end")
+}
+
+fn limit() needs { std.sys.Host } fails { std.sys.IoError } {
+    let cmd = worker("spin")?
+    std.sys.timeout(mut cmd, 500_000_000)
+    let t = std.time.Timer.start()
+    let ended = try std.sys.Process.run_status(cmd)
+    let stopped = match ended { .Err(e) => e.kind is .TimedOut, .Ok(out) => out.timed_out }
+    answer(stopped, "a time limit for a worker", "back after ${t.elapsed_ms()} ms")
+}
+
+fn crash() needs { std.sys.Host } fails { std.sys.IoError } {
+    let out = std.sys.Process.run_status(worker("crash")?)?
+    answer(!(out.status is .Code { code: 0 }), "the app outlives a worker that crashes", "it ended with ${out.status}")
+}
+
+fn grandchild() needs { std.sys.Host } fails { std.sys.IoError } {
+    let child = start("parent")?
+    let text = first_output(mut child) catch { e => "$e" }
+    child.abort()
+    let pid = std.num.parse_u64(text) ?? 0
+    answer(pid > 0 && gone_soon(pid.to_u32()), "stopping a worker stops what it started", "process $text")
+}
+
+fn spin() needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("spinning\n")
+    let i: u64 = 0
+    while i < std.u64.MAX { i = (i + 1) % 1000 }
+}
+
+/// Starts a worker, says its number and waits. trial.ps1 kills this process and looks for the worker.
+fn parent() needs { std.sys.Host } fails { std.sys.IoError } {
+    let child = start("spin")?
+    let _ = try std.sys.Stdio.write_out("${child.pid()}\n")
+    std.time.sleep(std.time.seconds(120))
+    child.abort()
+}
+
+fn all() needs { std.sys.Host } {
+    try { echo()? } catch { e => say("no", "text through a worker's pipes", "$e") }
+    try { abort()? } catch { e => say("no", "stop a worker in an endless loop", "$e") }
+    try { kill()? } catch { e => say("no", "kill a worker by its number", "$e") }
+    try { limit()? } catch { e => say("no", "a time limit for a worker", "$e") }
+    try { crash()? } catch { e => say("no", "the app outlives a worker that crashes", "$e") }
+    try { grandchild()? } catch { e => say("no", "stopping a worker stops what it started", "$e") }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let mode = if args.len() > 0 { args[0].clone() } else { "" }
+        match mode {
+            "echo" => {
+                let text = std.bytes.Bytes.new()
+                let _ = std.sys.Stdio.read_in(mut text)?
+                std.sys.Stdio.write_out("got ${text.to_str() ?? "not text"}")?
+            }
+            "spin" => spin()
+            "parent" => parent()?
+            "crash" => {
+                let none: Vec<u64> = []
+                std.sys.Stdio.write_out("${none[args.len()]}")?
+            }
+            _ => all()
+        }
+    }
+}

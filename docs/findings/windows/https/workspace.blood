@@ -1,0 +1,10 @@
+Workspace {
+    toolchain: "0.0.30"
+    members: ["."]
+    // What `http` passes on to its own packages, as in the repository's workspace.
+    grants: [
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

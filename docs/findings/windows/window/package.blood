@@ -1,0 +1,12 @@
+Package {
+    name: "trialwindow"
+    entry: "trialwindow.main"
+    ffi: Ffi {
+        // A desktop app: Windows opens no console for it.
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+}

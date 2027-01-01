@@ -33,5 +33,9 @@ macOS and Linux arm64 were not tried. Each page says how to run it again and wha
   check runs before anything that builds or runs Blood code.
 - Nothing inside one process stops an endless loop or survives a trap. Plugins run in a worker process.
 
+## Windows ([full](findings/windows.md))
+- From the sources only, until the trial has run: Blood has no credential storage, Unix sockets or named
+  pipe server there, and its programs need `VCRUNTIME140.dll`. Our libcurl shim does not compile.
+
 ## Blood itself
 - `blood fmt` is not implemented, so the format check covers whitespace only.

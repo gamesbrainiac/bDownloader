@@ -1,0 +1,72 @@
+/// A small window: text, a field, a button, a progress bar and a list. A timer moves the progress,
+/// which also shows that the window is redrawn. It closes itself after the given number of seconds.
+///
+///     trialwindow [seconds]
+namespace trialwindow
+
+@derive(Copy, Eq) pub enum Win { Main }
+
+pub enum Msg {
+    Tick
+    Add
+    SetLink { text: str }
+}
+
+pub struct State {
+    link: str = ""
+    added: u64 = 0
+    ticks: u64 = 0
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let field = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0, pad: ui.Insets.xy(10.0, 8.0) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("title", "bDownloader on Windows: ünï 日本 ✓", ui.StyleId.none())
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.field("link", "Link", s.link, ui.FieldSpec { style: field }) { move text => .SetLink { text } }
+            ui.kit.button(mut v, "add", "Add", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Add)
+        }
+        v.text("status", "Added ${s.added}, ticks ${s.ticks}", muted)
+        ui.kit.progress_bar(mut v, "progress", (s.ticks % 50).to_f32() / 50.0, 0.0, .Dark)
+        for i in 0..8 {
+            v.row_ix(i, ui.Box {}) { mut v =>
+                v.text("name", "file-$i.bin", ui.StyleId.none())
+                v.space()
+                v.text("size", "${i * 100 + 100} MB", muted)
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let seconds = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 60 } else { 60 }
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let s = State {}
+        while r.next(
+            mut s,
+            { _s, mut sh =>
+                sh.window(.Main, "bDownloader trial", 560.0, 480.0)
+                sh.every("tick", std.time.millis(200), .Tick)
+            },
+            { _w, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut cmds => match move msg {
+                .Tick => { s.ticks += 1; if s.ticks >= seconds * 5 { cmds.quit() } },
+                .Add => s.added += 1,
+                .SetLink { text } => s.link = text,
+            } },
+        ) {
+            if r.open_error_count() > 0 {
+                std.sys.Stdio.eprintln("RESULT no open a window: the window system refused")
+                return 2
+            }
+        }
+        std.sys.Stdio.eprintln("closed after ${s.ticks} ticks, button pressed ${s.added} times")
+        0
+    }
+}

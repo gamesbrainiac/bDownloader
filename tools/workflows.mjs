@@ -350,8 +350,69 @@ export function checkPages(file, text) {
   return failures;
 }
 
+// windows-trial.yml: a trial that a person starts. It reads the repository, publishes nothing, has
+// no secrets, and ends within the hour.
+const TRIAL_FILE = 'windows-trial.yml';
+const TRIAL_MINUTES = 60;
+const TRIAL_DAYS = 5;
+
+export function checkWindowsTrial(file, text) {
+  const sections = topLevel(text);
+  const failures = [...checkTriggers(file, sections, ['workflow_dispatch']), ...checkJobs(file, sections)];
+  if (!permissionsAre(sections, { contents: 'read' })) {
+    failures.push(`${file}: permissions must be exactly contents: read`);
+  }
+  const jobs = jobsOf(sections);
+  if (jobs.length !== 1) {
+    failures.push(`${file}: expected one job, found ${jobs.length}`);
+  }
+  for (const [name, job] of jobs) {
+    const minutes = job['timeout-minutes']?.inline ?? '';
+    if (!/^[1-9]\d*$/.test(minutes) || Number(minutes) > TRIAL_MINUTES) {
+      failures.push(`${file}: job ${name} needs a time limit of at most ${TRIAL_MINUTES} minutes`);
+    }
+    if (job['runs-on']?.inline !== 'windows-2025') {
+      failures.push(`${file}: job ${name} must run on windows-2025`);
+    }
+    if ('strategy' in job) {
+      failures.push(`${file}: job ${name} has a matrix, so it could start more than one run`);
+    }
+  }
+  const lines = text.split('\n').map(stripComment);
+  const body = lines.join('\n');
+  if (/\bsecrets\b|\bGITHUB_TOKEN\b|\bgithub\s*(\.\s*token\b|\[)|\btoJSON\s*\(/i.test(body)) {
+    failures.push(`${file}: uses a secret, which the trial must not have`);
+  }
+  if (/\bgh\s+(release|api)\b|\bgit\s+push\b|uses:\s*\S*(release|deploy|publish)/i.test(body)) {
+    failures.push(`${file}: a step would publish, which only the owner does`);
+  }
+  const uses = usesLines(text).map((u) => u.value);
+  const uploads = uses.filter((u) => u.startsWith('actions/upload-artifact@')).length;
+  const days = lines.map((l) => /^\s*retention-days:\s*(\d+)\s*$/.exec(l)?.[1]).filter((d) => d >= 1 && d <= TRIAL_DAYS);
+  if (uploads === 0 || days.length !== uploads) {
+    failures.push(`${file}: every artifact upload needs retention-days of at most ${TRIAL_DAYS}`);
+  }
+  const checkouts = uses.filter((u) => u.startsWith('actions/checkout@')).length;
+  if (lines.filter((l) => /^\s*persist-credentials:\s*false\s*$/.test(l)).length !== checkouts) {
+    failures.push(`${file}: checkout must set persist-credentials: false`);
+  }
+  return failures;
+}
+
+// The trial brings no action, and no version of one, that the other workflows do not already use.
+export function checkKnownActions(file, text, others) {
+  const known = new Set(others.flatMap((other) => usesLines(other).map((u) => u.value)));
+  return usesLines(text)
+    .filter((u) => !known.has(u.value))
+    .map((u) => `${file}:${u.line}: ${u.value} is not used in another workflow`);
+}
+
+const REQUIRED = ['verify.yml', 'macos.yml', 'installers.yml', WEBSITE_FILE];
+const ALLOWED = [...REQUIRED, TRIAL_FILE];
+
 export function checkWorkflowFile(name, text) {
   const failures = [
+    ...(ALLOWED.includes(name) ? [] : [`${name}: not in the list of workflows in tools/workflows.mjs`]),
     ...checkBranchPush(name, text),
     ...checkPinned(name, text),
   ];
@@ -367,6 +428,9 @@ export function checkWorkflowFile(name, text) {
   if (name === WEBSITE_FILE) {
     failures.push(...checkPages(name, text));
   }
+  if (name === TRIAL_FILE) {
+    failures.push(...checkWindowsTrial(name, text));
+  }
   return failures;
 }
 
@@ -378,11 +442,16 @@ export function checkWorkflows(root) {
   const files = readdirSync(dir)
     .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
     .sort();
+  const texts = new Map(files.map((file) => [file, readFileSync(join(dir, file), 'utf8')]));
   const failures = [];
-  for (const file of files) {
-    failures.push(...checkWorkflowFile(file, readFileSync(join(dir, file), 'utf8')));
+  for (const [file, text] of texts) {
+    failures.push(...checkWorkflowFile(file, text));
   }
-  for (const required of ['verify.yml', 'macos.yml', 'installers.yml', 'pages.yml']) {
+  if (texts.has(TRIAL_FILE)) {
+    const others = files.filter((file) => file !== TRIAL_FILE).map((file) => texts.get(file));
+    failures.push(...checkKnownActions(TRIAL_FILE, texts.get(TRIAL_FILE), others));
+  }
+  for (const required of REQUIRED) {
     if (!files.includes(required)) {
       failures.push(`${required} is missing`);
     }

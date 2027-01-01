@@ -1,0 +1,12 @@
+Package {
+    name: "trialpipe"
+    entry: "trialpipe.main"
+    ffi: Ffi {
+        symbols: ["bd_pipe_serve", "bd_pipe_ask"]
+        windows: Link {
+            c_sources: ["pipe.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["advapi32"]
+        }
+    }
+}
