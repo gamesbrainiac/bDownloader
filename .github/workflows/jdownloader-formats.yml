@@ -1,0 +1,30 @@
+name: jdownloader formats
+
+# What does JDownloader write? Only by hand. The unmodified program is installed, given made-up
+# links and settings without a network, and the log tells the format of its files, never the files:
+# the log is public. Nothing is uploaded. docs/findings/jdownloader/ holds the scripts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  formats:
+    name: JDownloader's formats
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install JDownloader
+        timeout-minutes: 9
+        run: JD_INSTALL_SECONDS=480 docker/jdownloader/install.sh "$RUNNER_TEMP/jd"
+
+      - name: Ask what it writes
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: node docs/findings/jdownloader/formats.mjs "$RUNNER_TEMP/jd" "$RUNNER_TEMP/jd-work"

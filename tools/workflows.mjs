@@ -399,6 +399,48 @@ export function checkWindowsTrial(file, text) {
   return failures;
 }
 
+// jdownloader-formats.yml: a person starts it. Its log is public and is all that it gives out: it
+// reads the repository, uploads and publishes nothing, has no secrets, and ends within 20 minutes.
+const FORMATS_FILE = 'jdownloader-formats.yml';
+const FORMATS_MINUTES = 20;
+
+export function checkJdownloaderFormats(file, text) {
+  const sections = topLevel(text);
+  const failures = [...checkTriggers(file, sections, ['workflow_dispatch']), ...checkJobs(file, sections)];
+  if (!permissionsAre(sections, { contents: 'read' })) {
+    failures.push(`${file}: permissions must be exactly contents: read`);
+  }
+  const jobs = jobsOf(sections);
+  if (jobs.length !== 1) {
+    failures.push(`${file}: expected one job, found ${jobs.length}`);
+  }
+  for (const [name, job] of jobs) {
+    const minutes = job['timeout-minutes']?.inline ?? '';
+    if (!/^[1-9]\d*$/.test(minutes) || Number(minutes) > FORMATS_MINUTES) {
+      failures.push(`${file}: job ${name} needs a time limit of at most ${FORMATS_MINUTES} minutes`);
+    }
+    if (!/^ubuntu-\d/.test(job['runs-on']?.inline ?? '')) {
+      failures.push(`${file}: job ${name} must run on ubuntu`);
+    }
+    if ('strategy' in job) {
+      failures.push(`${file}: job ${name} has a matrix, so it could start more than one run`);
+    }
+  }
+  const lines = text.split('\n').map(stripComment);
+  const body = lines.join('\n');
+  if (/\bsecrets\b|\bGITHUB_TOKEN\b|\bgithub\s*(\.\s*token\b|\[)|\btoJSON\s*\(/i.test(body)) {
+    failures.push(`${file}: uses a secret, which this run must not have`);
+  }
+  if (/\bgh\s+(release|api)\b|\bgit\s+push\b|uses:\s*\S*(release|deploy|publish|upload)/i.test(body)) {
+    failures.push(`${file}: a step would publish or upload, and only the log may leave`);
+  }
+  const checkouts = usesLines(text).filter((u) => u.value.startsWith('actions/checkout@')).length;
+  if (lines.filter((l) => /^\s*persist-credentials:\s*false\s*$/.test(l)).length !== checkouts) {
+    failures.push(`${file}: checkout must set persist-credentials: false`);
+  }
+  return failures;
+}
+
 // The trial brings no action, and no version of one, that the other workflows do not already use.
 export function checkKnownActions(file, text, others) {
   const known = new Set(others.flatMap((other) => usesLines(other).map((u) => u.value)));
@@ -408,7 +450,7 @@ export function checkKnownActions(file, text, others) {
 }
 
 const REQUIRED = ['verify.yml', 'macos.yml', 'installers.yml', WEBSITE_FILE];
-const ALLOWED = [...REQUIRED, TRIAL_FILE];
+const ALLOWED = [...REQUIRED, TRIAL_FILE, FORMATS_FILE];
 
 export function checkWorkflowFile(name, text) {
   const failures = [
@@ -430,6 +472,9 @@ export function checkWorkflowFile(name, text) {
   }
   if (name === TRIAL_FILE) {
     failures.push(...checkWindowsTrial(name, text));
+  }
+  if (name === FORMATS_FILE) {
+    failures.push(...checkJdownloaderFormats(name, text));
   }
   return failures;
 }

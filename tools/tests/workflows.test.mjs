@@ -188,3 +188,17 @@ test('a workflow file that is not in the list is refused', () => {
   failing('windows-trial-2.yml', read('windows-trial.yml'), /not in the list of workflows/);
   failing('windows-trial.yaml', read('windows-trial.yml'), /not in the list of workflows/);
 });
+
+test('jdownloader-formats.yml runs only by hand, reads only, and gives out nothing but its log', () => {
+  const name = 'jdownloader-formats.yml';
+  const yml = read(name);
+  assert.deepEqual(checkWorkflowFile(name, yml), []);
+  failing(name, edit(yml, 'on:\n', 'on:\n  pull_request:\n'), /unexpected trigger pull_request/);
+  failing(name, edit(yml, 'on:\n', 'on:\n  schedule:\n'), /unexpected trigger schedule/);
+  failing(name, edit(yml, 'contents: read', 'contents: write'), /contents: read/);
+  failing(name, edit(yml, 'timeout-minutes: 20', 'timeout-minutes: 21'), /time limit/);
+  failing(name, edit(yml, 'runs-on: ubuntu-24.04', 'runs-on: self-hosted'), /ubuntu/);
+  failing(name, `${yml}        env:\n          K: \${{ secrets.KEY }}\n`, /secret/);
+  failing(name, edit(yml, 'persist-credentials: false', 'persist-credentials: true'), /persist-credentials/);
+  failing(name, `${yml}      - uses: actions/upload-artifact@${SHA}\n`, /only the log/);
+});
