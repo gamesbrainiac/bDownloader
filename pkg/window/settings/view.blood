@@ -75,13 +75,11 @@ fn groups(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
     v.col("groups", ui.Box { w: .Fixed(NAV_W), h: .Fill, gap: 4.0, style: side }) { mut v =>
         for g in GROUPS { bd.window.parts.tab(mut v, g.title(), g == s.group, look, .Open { group: g }) }
         v.space()
-        bd.window.parts.soft(mut v, "consents", consent_words(shown), look)
+        if shown.consents > 0 {
+            let words = "Consents: ${shown.consents_on} of ${shown.consents} on. See the Privacy view."
+            bd.window.parts.soft(mut v, "consents", words, look)
+        }
     }
-}
-
-fn consent_words(shown: Shown) -> str {
-    if shown.consents == 0 { return "The app has no optional use of data to ask for." }
-    "Optional uses of data: ${shown.consents_on} of ${shown.consents} on. See the Privacy view."
 }
 
 /// A thing with its `Reset` button beside it, while its setting differs from the first value.

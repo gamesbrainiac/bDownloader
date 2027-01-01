@@ -691,10 +691,10 @@ Log:
 - 2027-01-01T16:08:50Z opus-9: done
 
 ### P2E-602 Close the phase
-status: ready
+status: done
 depends: P2E-502, P2E-601, P1F-501
 group: phase-2-engine
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T19:59:52Z
 x-model: sonnet
 x-openspec: phase-2-engine#6.2
 
@@ -704,6 +704,7 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T19:59:52Z board-sync: moved to done: ticked in tasks.md
 
 ### P3LG-101 Scaffold `pkg/grabber` and the suites `link-grabber`, `click-n-load` and…
 status: done
@@ -902,10 +903,10 @@ Log:
 - 2027-01-01T15:01:12Z sonnet-6: done
 
 ### P3LG-501 Connect all three to the engine in the headless test program
-status: ready
+status: done
 depends: P3LG-204, P3LG-205, P3LG-302, P3LG-402, P2E-602
 group: phase-3-link-grabber
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T19:59:52Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#5.1
 
@@ -915,6 +916,7 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T19:59:52Z board-sync: moved to done: ticked in tasks.md
 
 ### P4AP-101 Scaffold `pkg/accounts`, `pkg/secrets` and…
 status: done
@@ -1204,10 +1206,10 @@ Log:
 - 2027-01-01T15:57:53Z sonnet-22: done
 
 ### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
-status: ready
+status: done
 depends: P4AP-401, P4AP-502, P4AP-503, P4AP-504, P4AP-505, P3LG-501
 group: phase-4-accounts-plugins
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T19:59:52Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#6.1
 
@@ -1218,6 +1220,7 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T19:59:52Z board-sync: moved to done: ticked in tasks.md
 
 ### P5EI-101 Scaffold `pkg/extract`, `pkg/importer` and the suites `extraction` and…
 status: done
@@ -1378,10 +1381,10 @@ Log:
 - 2027-01-01T15:59:08Z sonnet-23: done
 
 ### P5EI-401 Close the phase
-status: ready
+status: done
 depends: P5EI-203, P5EI-303, P3LG-501
 group: phase-5-extraction-import
-updated: 2027-01-01T14:23:36Z
+updated: 2027-01-01T19:59:52Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#4.1
 
@@ -1391,6 +1394,7 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
+- 2027-01-01T19:59:52Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
 status: done
@@ -2117,4 +2121,15 @@ x-openspec: phase-6-desktop-app#2.9
 Add "delete all app data" to the privacy view, with a question first
 
 verify: its scenarios pass, and downloaded files stay
+
+### P2E-404 Remove downloads, packages and finished ones, through the queue, the runner…
+status: done
+depends: P2E-402, P2E-601
+group: phase-2-engine
+x-model: opus
+x-openspec: phase-2-engine#4.4
+
+Remove downloads, packages and finished ones, through the queue, the runner and the saved state. Cover "Removal"
+
+verify: those scenarios pass, and the headless container test removes a running download and finds no `.part` file after a restart
 

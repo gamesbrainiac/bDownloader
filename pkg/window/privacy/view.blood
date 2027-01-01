@@ -37,7 +37,7 @@ pub enum Request {
     /// The user agrees to the consent as it is shown.
     TurnOn { consent: str }
     TurnOff { consent: str }
-    /// Stop all downloads, delete all that the app has saved, and go on as a new installation. Downloaded files stay.
+    /// Stop all downloads, delete all that the app has saved, and go on as a new installation. Finished files stay, and parts of unfinished ones go.
     DeleteAll
 }
 
@@ -105,7 +105,7 @@ fn consents(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: u
     bd.window.parts.page(mut v, "page", look) { mut v =>
         v.text("promise", "Apart from what your links and accounts need, nothing is sent unless its consent is on.", ui.StyleId.none())
         if shown.consents.is_empty() {
-            bd.window.parts.soft(mut v, "none", "bDownloader has nothing to ask you.", look)
+            bd.window.parts.soft(mut v, "none", "No part of bDownloader needs a consent, so there is nothing to turn on here.", look)
         }
         if starts.len() > 1 {
             let next = if page + 1 < starts.len() { starts[page + 1] } else { 0 }
@@ -162,7 +162,7 @@ fn your_data(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         }
         match shown.deletion {
             .Some(.Done) => bd.window.parts.notice(
-                mut v, "done", .Info, "All app data was deleted. The files that you downloaded are still there.", look,
+                mut v, "done", .Info, "All app data was deleted. Finished files are still there.", look,
             ),
             .Some(.Failed { why }) => bd.window.parts.notice(
                 mut v, "failed", .Problem, "Not all of it could be deleted: $why", look,
@@ -178,8 +178,8 @@ pub fn draw_over(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     bd.window.parts.dialog(
         mut v, "ask", "Delete all app data?", look, .Keep,
         { mut v =>
-            v.text("what", "This deletes your settings, the download list, your accounts, the plugins that you added, your consents and the log. Running downloads stop.", ui.StyleId.none())
-            v.text("stays", "The files that you downloaded stay where they are.", ui.StyleId.none())
+            v.text("what", "This deletes your settings, the download list, your accounts, the plugins that you added, your consents and the log.", ui.StyleId.none())
+            v.text("stays", "Downloads that are not finished are deleted. Finished files stay where they are.", ui.StyleId.none())
         },
         { mut v =>
             bd.window.parts.button(mut v, "keep", "Keep my data", .Plain, look, .Keep)

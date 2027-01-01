@@ -36,6 +36,8 @@ pub struct LinkRow {
     pub size: str
     /// `.None` before the online check.
     pub state: Option<bd.grabber.LinkState>
+    /// The state in the words of `Checks.shown`. Without a state, why the link is not checked yet, or empty.
+    pub words: str
     pub already_downloaded: bool
 }
 
@@ -60,6 +62,7 @@ pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: O
                 host: bd.window.parts.shorten(entry.link.host() ?? "", HOST_CHARS),
                 size: seen.size.clone(),
                 state: checks.state(member),
+                words: seen.state.clone(),
                 already_downloaded: entry.already_downloaded,
             })
         }

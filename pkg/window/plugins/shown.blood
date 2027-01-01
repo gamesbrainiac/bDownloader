@@ -17,6 +17,8 @@ pub struct Row {
     pub version: str
     pub author: str
     pub state: Standing
+    /// Whether the user has it turned on. One whose file has changed is not run all the same.
+    pub enabled: bool
     /// Every host that it may contact or whose links it takes.
     pub hosts: Vec<str>
 }
@@ -127,7 +129,7 @@ pub fn Shown.of(
 
 fn row(plugins: bd.pluginstore.Plugins, installed: bd.pluginstore.Installed) -> Row {
     let manifest = installed.manifest.clone()
-    let state: Standing = if !installed.enabled { .Off } else if plugins.is_used(manifest.id) { .On } else { .Changed }
+    let state: Standing = if plugins.file_has_changed(manifest.id) { .Changed } else if installed.enabled { .On } else { .Off }
     let hosts = manifest.hosts.clone()
     for host in manifest.links { if !hosts.contains(host) { hosts.push(host.clone()) } }
     Row {
@@ -136,13 +138,14 @@ fn row(plugins: bd.pluginstore.Plugins, installed: bd.pluginstore.Installed) -> 
         version: installed.version.clone(),
         author: installed.author.clone(),
         state,
+        enabled: installed.enabled,
         hosts,
     }
 }
 
-/// Whether a plugin with this name is installed and not run.
+/// Whether a plugin with this name is installed and its file has changed.
 fn still_changed(rows: [Row], name: str) -> bool {
-    for row in rows { if row.name == name && row.state != .On { return true } }
+    for row in rows { if row.name == name && row.state == .Changed { return true } }
     false
 }
 
@@ -187,14 +190,4 @@ pub fn unreadable(path: str) -> str {
 /// What the user is told when a change to the plugins could not be saved.
 pub fn not_saved() -> str {
     "The change was not saved, because the app's data folder could not be written."
-}
-
-/// What the user is told when a plugin was not removed.
-pub fn not_removed_words(error: bd.pluginstore.NotRemoved) -> str {
-    let why = match error {
-        .Account { error: account } => account.words(),
-        .Storage { .. } => "The app's data folder could not be written.",
-        .Newer { newer } => newer.words(),
-    }
-    "The plugin was not removed. $why"
 }

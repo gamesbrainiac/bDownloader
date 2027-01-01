@@ -14,7 +14,7 @@ Feature: Privacy view
     When the user presses `Delete all app data`
     Then the app asks whether to delete it, with the focus on `Keep my data`
     And the question names the settings, the download list, the accounts, the plugins and the log
-    And the question says that downloaded files stay
+    And the question says that unfinished downloads are deleted, and that finished files stay
 
   Scenario: User keeps the app data
     Given an app with a download, which asks whether to delete all app data
@@ -25,4 +25,4 @@ Feature: Privacy view
     Given an app with a download, which asks whether to delete all app data
     When the user presses `Delete the data`
     Then the download list is empty
-    And the app says that downloaded files are still there
+    And the app says that finished files are still there
