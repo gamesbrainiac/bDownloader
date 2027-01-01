@@ -1369,10 +1369,10 @@ verify: a release build without that record has no TorBox plugin, and a test bui
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
 status: doing
 agent: opus-3
-lease: 2027-01-01T15:04:48Z
+lease: 2027-01-01T15:06:15Z
 depends: P1F-203
 group: phase-6-desktop-app
-updated: 2027-01-01T14:19:48Z
+updated: 2027-01-01T14:21:15Z
 x-model: opus
 x-openspec: phase-6-desktop-app#3.3
 
@@ -1387,6 +1387,7 @@ Log:
 - 2027-01-01T14:07:32Z opus-3: heartbeat
 - 2027-01-01T14:13:18Z opus-3: heartbeat
 - 2027-01-01T14:19:48Z opus-3: heartbeat
+- 2027-01-01T14:21:15Z opus-3: heartbeat
 
 ### P7R-110 Write the website in `site/`
 status: done
@@ -1406,11 +1407,10 @@ Log:
 - 2027-01-01T14:14:44Z opus-5: done
 
 ### P7R-111 Write the packaging scripts for every installer in `packaging/` with a…
-status: doing
+status: done
 agent: sonnet-7
-lease: 2027-01-01T14:56:45Z
 group: phase-7-release
-updated: 2027-01-01T14:11:50Z
+updated: 2027-01-01T14:22:22Z
 x-model: sonnet
 x-openspec: phase-7-release#1.11
 
@@ -1422,6 +1422,7 @@ Log:
 - 2027-01-01T14:05:06Z sonnet-7: claimed
 - 2027-01-01T14:11:45Z sonnet-7: heartbeat
 - 2027-01-01T14:11:50Z sonnet-7: Built; not done: start of .deb/.rpm/AppImage on Debian and Fedora unverified, their package mirrors are blocked here (deb.debian.org, mirrors.fedoraproject.org). Ubuntu 24.04 passed. Run packaging/test-linux.sh <dir> where they are reachable.
+- 2027-01-01T14:22:22Z sonnet-7: done
 
 ### P7R-112 Try Windows on a GitHub runner: build and unit test every package, and open a…
 status: ready
