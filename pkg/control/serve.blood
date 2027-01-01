@@ -281,7 +281,7 @@ fn Control.answer_captcha(mut c: Control, id: bd.model.DownloadId, did: bd.plugi
 fn Control.ask_password(mut c: Control, package: bd.model.PackageId, name: str, archive: str) {
     if c.passwords.view_of().any({ p => p.archive == archive }) { return }
     c.last_password += 1
-    let question = bd.window.questions.PasswordAsked { id: c.last_password, package: name.clone(), archive: std.path.file_name(archive) ?? archive.clone() }
+    let question = bd.window.questions.PasswordAsked { id: c.last_password, package: name.clone(), archive: std.path.file_name_in(std.path.host_flavor(), archive) ?? archive.clone() }
     c.passwords.push(Locked { package, archive: archive.clone(), question })
     c.changed.questions = true
 }

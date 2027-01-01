@@ -31,6 +31,28 @@ fn run_engine(
     snapshots: std.sync.Channel<bd.window.Snapshot>,
     replies: std.sync.Channel<bd.control.LineReply>,
 ) needs {
+    bd.control.Screen, bd.engine.Transfer, bd.windows.Seal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
+    std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.desktop.CredentialHost,
+} fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
+    if !on_windows() {
+        provide { bd.control.Keychain } { return run_on(start, program, proxy, inbox, outside, snapshots, replies)? }
+    }
+    provide { bd.windows.PatientDisk } {
+        provide { bd.windows.SealedStore(start.credentials()) } {
+            run_on(start, program, proxy, inbox, outside, snapshots, replies)?
+        }
+    }
+}
+
+fn run_on(
+    start: bd.control.Start,
+    program: str,
+    proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
+    inbox: std.sync.Channel<bd.control.Event>,
+    outside: std.sync.Channel<bd.control.Outside>,
+    snapshots: std.sync.Channel<bd.window.Snapshot>,
+    replies: std.sync.Channel<bd.control.LineReply>,
+) needs {
     bd.control.Screen, bd.engine.Transfer, bd.secrets.SystemStore, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
     std.sys.Process, std.sys.Random, std.tasks.Tasks,
 } fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {

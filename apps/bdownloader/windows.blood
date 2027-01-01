@@ -1,0 +1,51 @@
+/// What is different on Windows: the layers of bd.windows in the place of the Keychain and of the Unix socket, and no
+/// pair of sockets to wake the window. docs/findings/windows.md says why.
+namespace bd.app
+
+fn on_windows() -> bool { std.os.target() is .Windows }
+
+/// How often the window looks for something new, where it cannot be woken.
+const LOOK_EVERY_MS: i64 = 200
+
+/// [[bd.control.load]], with the system's store for credentials.
+fn load(places: bd.control.Places, system: bd.control.System) -> bd.control.Start
+    needs { bd.windows.Seal, std.sys.Clock, std.sys.Fs, ui.desktop.CredentialHost }
+    fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
+    if !on_windows() { provide { bd.control.Keychain } { return bd.control.load(places, system)? } }
+    provide { bd.windows.PatientDisk } {
+        provide { bd.windows.SealedStore(bd.control.credentials(places)) } { bd.control.load(places, system)? }
+    }
+}
+
+/// The way of a command to the running app: a named pipe on Windows, which is the `Line` around this layer, and a socket
+/// everywhere else.
+layer ToApp(move folder: str): bd.cli.Line needs { bd.cli.Line, std.sys.Fs, std.sys.Net, std.sys.Unix, std.tasks.Tasks } {
+    fn ask(request: [u8]) -> Vec<u8> fails { bd.cli.LineError } {
+        if on_windows() { return bd.cli.Line.ask(request)? }
+        provide { bd.cli.Line.Live(folder.clone()) } { bd.cli.Line.ask(request)? }
+    }
+}
+
+/// As [[serve_others]] does with a socket.
+fn serve_pipe(running: bd.store.Running, folder: str, stop: std.sync.Channel<()>, inbox: std.sync.Channel<bd.control.Event>)
+    needs { bd.cli.App, bd.windows.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    match move (try bd.windows.listen(running, folder)) {
+        .Ok(listener) => {
+            while !std.sync.Channel.is_closed(stop) {
+                // A connection that fails does not end the others.
+                let served = try listener.serve_one(std.time.seconds(1)) { request => bd.cli.answer(request) }
+                if served is .Err(_) { std.time.sleep(std.time.seconds(1)) }
+                take_handed(running, inbox)
+            }
+            listener.close()
+        }
+        .Err(_) => only_links(running, stop, inbox),
+    }
+}
+
+/// When nothing can be heard from a terminal.
+fn only_links(running: bd.store.Running, stop: std.sync.Channel<()>, inbox: std.sync.Channel<bd.control.Event>)
+    needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bdownloader: commands from a terminal do not work now, because there is no way for them to the app.")
+    while stop.recv_timeout(1_000_000_000) is .Err(.Timeout) { take_handed(running, inbox) }
+}

@@ -1,0 +1,15 @@
+namespace bd.control
+
+test "on Windows the data goes into the folder for programs on this computer" {
+    let .Ok(places) = Places.on_windows("C:\\Users\\Ann", "C:\\Users\\Ann\\AppData\\Local") else { assert false; return }
+    assert places.state == "C:\\Users\\Ann\\AppData\\Local\\bdownloader"
+    assert places.watch == "C:\\Users\\Ann\\AppData\\Local\\bdownloader\\watch"
+    assert places.downloads == "C:\\Users\\Ann\\Downloads" && places.home == "C:\\Users\\Ann"
+}
+
+test "on Windows a folder that is not a full path is refused by its name" {
+    for path in ["", "Ann", "\\Users\\Ann", "/home/ann", "C:Ann", "C:\\"] {
+        assert Places.on_windows(path, "C:\\Local") is .Err(why) && why.contains("USERPROFILE")
+        assert Places.on_windows("C:\\Users", path) is .Err(why) && why.contains("LOCALAPPDATA")
+    }
+}

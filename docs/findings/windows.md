@@ -52,8 +52,13 @@ Written after that run. **No Windows has run them yet.** They were tried in Wine
 | Names in archives | Reserved names, `a:b`, the characters `<>"?*` and a pipe, and a dot or space at the end are refused, as what Windows cannot keep | Wine |
 | The data folder | The claim, a second start, and its name in other letter case | Wine |
 | Deleting all app data | **Open:** the app keeps its own claim open until the end. Blood asks Windows to remove an open file's name at once, which Windows 10 1809 and later can do on NTFS. Wine cannot, and there the last folder stays. | The trial asks it |
+| The app | `apps/bdownloader/windows.blood` puts these parts together: credentials, the pipe, files in use, `%LOCALAPPDATA%\bdownloader` for the data. Nothing can wake the window there, so it looks for news every 200 ms. | Wine, see below |
 
-Still missing: the program `bdownloader-cli.exe`, the app's layers that put these parts together, and "experimental" in the window's title.
+**The whole app links for Windows** with MinGW's libraries, and was used in Wine 9: the commands, a second start, a download from a local server that came out identical, and the end. Two things were different from the real program, because Wine 9 and MinGW cannot do them: **nothing was shown**, as Wine has no Direct3D 12 for the window, so the test build waited in its place; and Blood's own TLS was left out. Without the change, the app says that no window could be opened, and ends with 2.
+
+Two mistakes were found in this way and are fixed: the app could not make its data folder, and `plugin check` could not open a file by its full path.
+
+Still missing: the program `bdownloader-cli.exe` and "experimental" in the window's title. `bdownloader.exe` is a console program until then: it can print, but Windows opens a console for it when it is started with a double click.
 
 ## libcurl
 | | |
@@ -77,6 +82,7 @@ Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at t
 | `programs` | File locks, renames, long and odd file names, who can open a private file. Starting, limiting and killing a worker, also when the app itself is killed. The pipe and the encrypted credentials, each also tried by a second user. HTTPS with Blood's client. |
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
 | `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
+| `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, and end when its window is closed? It needs the libcurl of `curl`. |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? |
 
 Each program's size and the DLLs it needs are in the report too. A question that fails does not stop the others. "Unknown" in the report means that the test itself failed.
