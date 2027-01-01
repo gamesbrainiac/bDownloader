@@ -1,0 +1,32 @@
+#!/usr/bin/perl
+# Asks a window to close, as the button of its title bar does: with the message WM_DELETE_WINDOW. No window manager runs
+# in the container, and xdotool cannot send it.
+#
+#   close-window WINDOW     on the display :7
+use strict;
+use warnings;
+use IO::Socket::UNIX;
+
+my $window = shift or die "close-window: no window given\n";
+my $x = IO::Socket::UNIX->new(Peer => '/tmp/.X11-unix/X7') or die "close-window: no display: $!\n";
+
+sub get {
+    my ($n) = @_;
+    my $got = '';
+    while (length $got < $n) { sysread($x, $got, $n - length $got, length $got) or die "close-window: the display has gone\n" }
+    return $got;
+}
+
+sub atom {
+    my ($name) = @_;
+    syswrite($x, pack('CCSSSa*x![4]', 16, 0, 2 + int((length($name) + 3) / 4), length $name, 0, $name));
+    return unpack('x8L', get(32));
+}
+
+syswrite($x, pack('CxSSSSx2', ord 'l', 11, 0, 0, 0));
+get(unpack('x6S', get(8)) * 4);
+my ($protocols, $delete) = (atom('WM_PROTOCOLS'), atom('WM_DELETE_WINDOW'));
+my $event = pack('CCSLLLLLLL', 33, 32, 0, $window, $protocols, $delete, 0, 0, 0, 0);
+syswrite($x, pack('CCSLL', 25, 0, 11, $window, 0) . substr($event, 0, 32));
+# The answer to this question comes after the message was sent.
+atom('WM_PROTOCOLS');

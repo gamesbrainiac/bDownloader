@@ -21,6 +21,8 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -v "$out:/out" bd-extr
     cd /tmp/a
     echo "what was inside" >inner/open.txt
     7z a /out/www/open.zip inner >/dev/null
+    cp /out/www/open.zip /out/www/left.zip
+    cp /out/www/open.zip /out/www/anyway.zip
     mv inner/open.txt inner/secret.txt
     7z a -pcorrect-horse /out/www/secret.7z inner >/dev/null
     cd /tmp/l

@@ -10,7 +10,7 @@ pub fn run(task: bd.cli.PluginTask, here: str, sdk: str, json: bool) -> bd.cli.O
             .None => bd.cli.done(made_words(name), std.json.encode(MadeOut { made: name.clone() }), json),
             .Some(why) => bd.cli.not_done(why, json),
         },
-        .Check { file } => check(std.path.join(here, file), json),
+        .Check { file } => check(std.path.join_in(std.path.host_flavor(), here, file), json),
     }
 }
 

@@ -20,8 +20,8 @@ pub fn watch_for_crash(state: str, version: str) needs { std.sys.Fs, std.sys.Std
         // It cannot be read any more, as after its end.
         let n = std.sys.Stdio.read_in_max(mut some, 4096) catch { std.sys.IoError { .. } => 0 }
         if n == 0 { break }
-        // Nobody may be there to read it.
-        let _ = try std.sys.Stdio.write_err_bytes_no_sigpipe(some)
+        // If nobody is there to read it, nobody misses it.
+        std.sys.Stdio.write_err_bytes_no_sigpipe(some) ?? ()
         said.append_move(some.into_vec())
         // The runtime speaks last.
         if said.len() > 4 * CRASH_FILE_BYTES { said = said[said.len() - 2 * CRASH_FILE_BYTES..].to_vec() }

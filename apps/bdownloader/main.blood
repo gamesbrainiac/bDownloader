@@ -11,7 +11,7 @@
 namespace bd.app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Ends, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.control.Keychain, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ends, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.windows.Sys, bd.windows.Seal.Dpapi, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
         let args = std.os.args()
         // First, so that a plugin's process never opens anything of the user's.
         let mode = if args.is_empty() { "" } else { args[0].clone() }
@@ -31,11 +31,13 @@ pub fn main() -> u8 {
         if asked is .Window { open } {
             link = open.clone()
         } else {
-            provide { bd.cli.Line.Live(places.state.clone()), StartApp(program) } {
-                let outcome = if asked is .Plugin { task, json } { author(program, task, json) } else { bd.cli.run(asked) }
-                std.sys.Stdio.write_out(outcome.out) ?? ()
-                std.sys.Stdio.write_err_bytes(outcome.err) ?? ()
-                return outcome.code
+            provide { bd.windows.Pipe(places.state.clone()), StartApp(program) } {
+                provide { ToApp(places.state.clone()) } {
+                    let outcome = if asked is .Plugin { task, json } { author(program, task, json) } else { bd.cli.run(asked) }
+                    std.sys.Stdio.write_out(outcome.out) ?? ()
+                    std.sys.Stdio.write_err_bytes(outcome.err) ?? ()
+                    return outcome.code
+                }
             }
         }
         let system = match system(program) {
@@ -50,7 +52,7 @@ pub fn main() -> u8 {
         let first = bd.store.start(places.state, link) catch { e => return stop("${places.state} cannot be used: ${e.kind}") }
         let .Some(running) = first else { return 0 }
         start_crash_watch(program, places.state)
-        let start = bd.control.load(places, system) catch {
+        let start = load(places, system) catch {
             bd.store.Newer { file, needs_version } => {
                 running.close()
                 return stop((bd.store.Newer { file, needs_version }).words())
@@ -98,17 +100,16 @@ fn open_app(
     move running: bd.store.Running,
     link: Option<str>,
 ) -> u8 needs {
-    bd.engine.Transfer, bd.secrets.SystemStore, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
-    std.sys.Signals, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, ui.WindowHost, ui.WaylandHost,
-    ui.desktop.Host, bd.window.desktop.System,
+    bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+    std.sys.Signals, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, bd.windows.Sys, bd.windows.Seal, ui.WindowHost, ui.WaylandHost,
+    ui.desktop.CredentialHost, ui.desktop.Host, bd.window.desktop.System,
 } {
     // The lock on the data goes to the task that looks for links, and comes back at the end.
     let lock: std.sync.Channel<bd.store.Running> = std.sync.Channel.new(1)
     defer std.sync.Channel.close_drain(move lock) { move running => running.close() }
     give(lock, move running)
-    let (ring, woken) = std.sys.Unix.pair_nonblocking() catch { e => return stop("no sockets: ${e.kind}") }
-    defer std.sys.Net.close_quiet(move ring)
-    defer std.sys.Net.close_quiet(move woken)
+    let (ring, woken) = bell() catch { e => return stop("no sockets: ${e.kind}") }
+    defer hang_up(move ring, move woken)
     let inbox: std.sync.Channel<bd.control.Event> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move inbox)
     // Two, so that a window that is busy gets the last state soon, and no pile of old ones.
@@ -152,9 +153,13 @@ fn serve_others(
     stop: std.sync.Channel<()>,
     inbox: std.sync.Channel<bd.control.Event>,
     replies: std.sync.Channel<bd.control.LineReply>,
-) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } {
+) needs { bd.windows.Sys, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } {
     let running = lock.recv() catch { std.sync.ChannelClosed {} => return }
     provide { bd.control.ByControl(inbox, replies) } {
+        if on_windows() {
+            serve_pipe(running, folder, stop, inbox)
+            return give(lock, move running)
+        }
         match move (try bd.cli.listen(running, folder)) {
             .Ok(listener) => {
                 while !std.sync.Channel.is_closed(stop) {
@@ -165,10 +170,7 @@ fn serve_others(
                 }
                 listener.close()
             }
-            .Err(_) => {
-                std.sys.Stdio.eprintln("bdownloader: commands from a terminal do not work now, because their socket cannot be made.")
-                while stop.recv_timeout(1_000_000_000) is .Err(.Timeout) { take_handed(running, inbox) }
-            }
+            .Err(_) => only_links(running, stop, inbox),
         }
     }
     give(lock, move running)

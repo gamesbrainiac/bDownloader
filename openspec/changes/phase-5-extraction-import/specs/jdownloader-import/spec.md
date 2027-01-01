@@ -75,3 +75,15 @@ Nothing SHALL be imported before the user has seen what would change and agreed.
 - **GIVEN** a list that was imported before
 - **WHEN** it is imported again
 - **THEN** links that are already there are not added again
+
+#### Scenario: Folder outside the download folder
+- **GIVEN** a package that JDownloader saves in `/media/films/Made Up Film`, outside the download folder
+- **WHEN** the import is shown
+- **THEN** the preview lists the folder `/media/films/Made Up Film`
+
+#### Scenario: Setting changed after the preview
+- **GIVEN** a preview that would change the speed limit
+- **AND** the user has changed the speed limit since
+- **WHEN** the user agrees to the preview
+- **THEN** the user's speed limit stays
+- **AND** the result names the speed limit

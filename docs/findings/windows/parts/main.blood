@@ -194,7 +194,7 @@ fn names(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
 
 // Archives.
 
-fn unpack(dir: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+fn unpack(dir: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let job = bd.extract.Job {
         archive: std.path.join(dir, file),
         into: std.path.join(dir, "into-$file"),

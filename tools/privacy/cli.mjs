@@ -46,10 +46,13 @@ const SUITE = [
   ['proof: crash report sent', 'crash-send', ['DNS query probe-crash-report.test'], crashed],
 ];
 
-// name, session of docker/app/session, the links that it adds
+// Where the app keeps what it knows of a crash, until its next start has told the user.
+const APP_CRASH = { crash: true, crashFile: '/tmp/home/.local/share/bdownloader/crash-new.txt' };
+// name, session of docker/app/session, the links that it adds, other options of runProgram
 const APP_SUITE = [
   ['First start', 'first-start', []],
   ['No silent update check', 'old-check', []],
+  ['Crash', 'crash', [], APP_CRASH],
   ['A whole session without consent, only to the host of the added link', 'whole', [{ name: 'added.test', port: 8080 }]],
 ];
 
@@ -68,12 +71,12 @@ async function appSuite() {
     run('docker', ['build', '-q', '--target', 'desktop', '-t', APP_IMAGE, 'docker/window']);
     run('chmod', ['-R', 'a+rX', work]);
     return await report(
-      APP_SUITE.map(([name, session, links]) => [
+      APP_SUITE.map(([name, session, links, options = {}]) => [
         name, [], {
           program: ['bash', '/app/session', session],
           image: APP_IMAGE,
           mounts: [`${app}:/app:ro`, `${app}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro`],
-          links, done: 'session: done', seconds: 180,
+          links, done: 'session: done', seconds: 180, ...options,
         },
       ]),
     );

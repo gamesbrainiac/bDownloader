@@ -4,6 +4,8 @@
 #
 #   session first-start   opens the app and leaves it alone
 #   session old-check     the same, a day and more after the last check for a newer version
+#   session crash         the app crashes at its first start, with which the session ends with 1. Once more, and the app
+#                         starts again and is left alone
 #   session whole         adds one link, http://added.test:8080/file.bin, and uses every view. Other addresses are only
 #                         copied, previewed or in a plugin: nobody may ask for them
 #
@@ -15,6 +17,7 @@ trap 'kill "$app" 2>/dev/null; wait; exit 0' TERM
 # A step that did not work must not pass for an app that sends nothing.
 must() { "$@" || { echo "session: did not work: $*" >&2; /app/bdownloader list >&2; exit 1; }; }
 
+rm -f /tmp/.X7-lock /tmp/.X11-unix/X7 # of the screen of an earlier run
 screen
 case $1 in
     first-start) open ;;
@@ -22,6 +25,18 @@ case $1 in
         mkdir -p -m 700 "$data"
         printf '{"version":1,"app":"0.1.0","data":{"at_ms":1000,"named":null}}' >"$data/updates.json"
         open
+        ;;
+    crash)
+        if [ ! -e "$data/crash-new.txt" ]; then
+            open
+            kill -SEGV "$app"
+            wait "$app" || :
+            for _ in $(seq 50); do [ ! -e "$data/crash-new.txt" ] || exit 1; sleep 0.1; done
+            echo "session: the crash left no file" >&2
+            exit 1
+        fi
+        open
+        must test -f "$data/crash.txt" -a ! -e "$data/crash-new.txt"
         ;;
     whole)
         open

@@ -119,6 +119,7 @@ const CHECKS = [
   command('plugin registry', 'node', 'tools/registry.mjs', '--check'),
   bloodCommand('blood check', 'blood', 'check'),
   bloodCommand('blood lint', 'sh', '.githooks/lint'),
+  command('windows trial', 'node', 'tools/windows-trial.mjs'),
   command('plugin reference', 'node', 'tools/sdk-reference.mjs', '--check'),
   command('plugin template', 'node', 'tools/plugin-template.mjs', '--check'),
   command('plugin pages', 'node', 'tools/site-pages.mjs', '--check'),

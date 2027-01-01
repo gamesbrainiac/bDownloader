@@ -95,3 +95,62 @@ test "The user decides > Imported twice" {
         try { case_17()? } catch { e => std.test.fail_msg(e.report("features/jdownloader_import/decides.feature:17")) }
     }
 }
+
+// acceptance.steps.jdownloader_import.a_package_saved_elsewhere needs std.sys.Fs.
+priv fn case_22() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.jdownloader_import.World.new()
+    // 23: Given a package that JDownloader saves in `/media/films/Made Up Film`, outside the download folder
+    try { acceptance.steps.jdownloader_import.a_package_saved_elsewhere(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/jdownloader_import/decides.feature:23", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/jdownloader_import/decides.feature:23", 0, "failed with std.sys.IoError or zip.Error")
+    }
+    // 24: When the import is shown
+    try { acceptance.steps.jdownloader_import.the_import_is_shown(mut w)? } catch {
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:24", 1, "$e")
+    }
+    // 25: Then the preview lists the folder `/media/films/Made Up Film`
+    try { acceptance.steps.jdownloader_import.the_preview_lists_the_folder(mut w)? } catch {
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:25", 2, "$e")
+    }
+}
+
+@tag("jdownloader-import")
+test "The user decides > Folder outside the download folder" {
+    provide { std.sys.MemFs, acceptance.steps.jdownloader_import.Opened.Memory, acceptance.steps.jdownloader_import.Pretend.Memory, acceptance.steps.jdownloader_import.Recording } {
+        try { case_22()? } catch { e => std.test.fail_msg(e.report("features/jdownloader_import/decides.feature:22")) }
+    }
+}
+
+// acceptance.steps.jdownloader_import.a_preview_that_changes_the_speed_limit needs std.sys.Fs.
+priv fn case_27() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.jdownloader_import.World.new()
+    // 28: Given a preview that would change the speed limit
+    try { acceptance.steps.jdownloader_import.a_preview_that_changes_the_speed_limit(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/jdownloader_import/decides.feature:28", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:28", 0, "$e")
+    }
+    // 29: And the user has changed the speed limit since
+    try { acceptance.steps.jdownloader_import.the_user_has_changed_the_speed_limit(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/jdownloader_import/decides.feature:29", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:29", 1, "$e")
+    }
+    // 30: When the user agrees to the preview
+    try { acceptance.steps.jdownloader_import.the_user_agrees_to_the_preview(mut w)? } catch {
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:30", 2, "$e")
+    }
+    // 31: Then the user's speed limit stays
+    try { acceptance.steps.jdownloader_import.the_users_speed_limit_stays(mut w)? } catch {
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:31", 3, "$e")
+    }
+    // 32: And the result names the speed limit
+    try { acceptance.steps.jdownloader_import.the_result_names_the_speed_limit(mut w)? } catch {
+        e => fail haemo.step_failure("features/jdownloader_import/decides.feature:32", 4, "$e")
+    }
+}
+
+@tag("jdownloader-import")
+test "The user decides > Setting changed after the preview" {
+    provide { std.sys.MemFs, acceptance.steps.jdownloader_import.Opened.Memory, acceptance.steps.jdownloader_import.Pretend.Memory, acceptance.steps.jdownloader_import.Recording } {
+        try { case_27()? } catch { e => std.test.fail_msg(e.report("features/jdownloader_import/decides.feature:27")) }
+    }
+}

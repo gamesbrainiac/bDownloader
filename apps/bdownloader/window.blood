@@ -5,16 +5,28 @@ namespace bd.app
 enum Win { Main }
 
 /// Wakes the window through a pair of sockets, so that it sleeps until there is something to show.
-layer Bell(ring: std.os.Fd): bd.control.Screen needs { std.sys.Net } {
+layer Bell(ring: Option<std.os.Fd>): bd.control.Screen needs { std.sys.Net } {
     fn wake() {
         // If it is full, the window wakes anyway.
-        std.sys.Net.send(ring, [1]) ?? ()
+        if ring is .Some(fd) { std.sys.Net.send(fd, [1]) ?? () }
     }
+}
+
+/// The pair, or none on Windows, where the window looks by itself: see [[LOOK_EVERY_MS]].
+fn bell() -> (Option<std.os.Fd>, Option<std.os.Fd>) needs { std.sys.Unix } fails { std.sys.IoError } {
+    if on_windows() { return (.None, .None) }
+    let (ring, woken) = std.sys.Unix.pair_nonblocking()?
+    (.Some(ring), .Some(woken))
+}
+
+fn hang_up(move ring: Option<std.os.Fd>, move woken: Option<std.os.Fd>) needs { std.sys.Net } {
+    if move ring is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    if move woken is .Some(fd) { std.sys.Net.close_quiet(move fd) }
 }
 
 /// Shows the window until the user closes it or the system asks the app to end. False if no window could be opened.
 fn show_window(
-    woken: std.os.Fd,
+    woken: Option<std.os.Fd>,
     signals: std.sys.SignalWatcher,
     inbox: std.sync.Channel<bd.control.Event>,
     outside: std.sync.Channel<bd.control.Outside>,
@@ -27,7 +39,7 @@ fn show_window(
     state.dialogs = bd.window.desktop.has_dialogs()
     state.notifications = bd.window.desktop.has_notifications()
     let watch = bd.window.desktop.Watch.new()
-    let wake_fd = woken.borrow().raw_fd()
+    let wake_fd: Option<i32> = if woken is .Some(fd) { .Some(fd.borrow().raw_fd()) } else { .None }
     let signal_fd: Option<i32> = if std.sys.Signals.poll_fd(signals) is .Some(fd) { .Some(fd.raw_fd()) } else { .None }
     let window: u64 = 0
     let image = ui.ImageId.none()
@@ -43,13 +55,13 @@ fn show_window(
             let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
             sh.window_with(.Main, s.title, ui.app.WindowSpec { kind, theme: s.theme() })
             sh.on_close(.CloseAsked)
-            sh.fd(wake_fd, .Woken)
+            if wake_fd is .Some(fd) { sh.fd(fd, .Woken) } else { sh.every("look", std.time.millis(LOOK_EVERY_MS), .Woken) }
             if signal_fd is .Some(fd) { sh.fd(fd, .Woken) }
         },
         { _w, s, mut v => bd.window.draw(s, mut v) },
         { mut s, move msg, mut cmds =>
             if msg is .Woken {
-                quiet(woken)
+                if woken is .Some(fd) { quiet(fd) }
                 while snapshots.try_recv() is .Ok(snapshot) {
                     if snapshot.settings is .Some(now) {
                         watching = now.values.clipboard_watching

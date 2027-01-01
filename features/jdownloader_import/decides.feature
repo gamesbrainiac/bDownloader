@@ -18,3 +18,15 @@ Feature: The user decides
     Given a list that was imported before
     When it is imported again
     Then links that are already there are not added again
+
+  Scenario: Folder outside the download folder
+    Given a package that JDownloader saves in `/media/films/Made Up Film`, outside the download folder
+    When the import is shown
+    Then the preview lists the folder `/media/films/Made Up Film`
+
+  Scenario: Setting changed after the preview
+    Given a preview that would change the speed limit
+    And the user has changed the speed limit since
+    When the user agrees to the preview
+    Then the user's speed limit stays
+    And the result names the speed limit

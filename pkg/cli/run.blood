@@ -228,7 +228,8 @@ fn list_json(downloads: Vec<Entry>) -> str {
 }
 
 /// The app's side: answers one request. What it cannot read is refused with words, and does nothing.
-fn answer(request: [u8]) -> Vec<u8> needs { App } {
+/// For an app that hears requests in its own way. Others use [[listen]].
+pub fn answer(request: [u8]) -> Vec<u8> needs { App } {
     let reply: Reply = match decode_request(request) {
         .Ok(command) => act(command),
         .Err(.TooLarge) => .Refused { why: "The request is too large." },

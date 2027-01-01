@@ -104,7 +104,7 @@ fn Unpacking.unpack_package(
             continue
         }
         let .Some(words) = report.words() else { continue }
-        let name = std.path.file_name(report.archive) ?? report.archive.clone()
+        let name = std.path.file_name_in(std.path.host_flavor(), report.archive) ?? report.archive.clone()
         // A part that is missing is reported after each other download of the package.
         if u.told.insert("${report.archive} $words") { Ways.tell(.Told { words: "$name: $words" }) }
     }

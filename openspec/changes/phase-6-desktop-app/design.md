@@ -28,6 +28,8 @@ On macOS, credentials go to the Keychain through `ui.desktop.CredentialHost`. Se
 
 The daily check for a newer version, which needs the user's consent, names each version once. The app's data keeps the version that was named, so a restart does not name it again. "Check now" always shows its answer.
 
+When the app crashes, Blood's runtime writes the place to standard error, which goes nowhere on a desktop, and it has no hook for anything else. So the app starts itself once more as the crash watch, with `--crash-watch`, which reads the app's standard error and passes it on. If that ends with a crash, the watch writes `crash-new.txt` in the app's data folder (mode 600, at most 64 KiB): the version, the system, the kind of crash, the place in the program and the functions on the way there. It copies only what it knows, so nothing that a library prints gets in, such as a link or a path. The next start renames it to `crash.txt` and tells the user. After a kill there is none. The watch costs one process of about 2 MB. For it, `bd.app` calls `dup2`. Windows gets its own way with its other parts.
+
 "Delete all app data" ends every task first, then deletes, and then only waits for the window to close. So nothing can be saved again.
 
 ## Limits of the platform

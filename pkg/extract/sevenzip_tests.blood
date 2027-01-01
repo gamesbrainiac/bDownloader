@@ -37,6 +37,23 @@ test "the output is split by the listed sizes" {
     }
 }
 
+/// What 7-Zip 26.02 for Windows printed, without the fields that we do not read.
+const ON_WINDOWS_LISTED: str = "Path = s.7z\r\nType = 7z\r\n\r\n----------\r\nPath = d\\sub\r\nSize = 0\r\nAttributes = D\r\nEncrypted = -\r\n\r\nPath = d\\sub\\a.txt\r\nSize = 3\r\nAttributes = A\r\nEncrypted = -\r\n"
+
+test "a listing of 7-Zip for Windows is read" {
+    let found = parse_listing(.Windows, ON_WINDOWS_LISTED)
+    assert found.len() == 2
+    assert found[0].path == "d/sub" && found[0].folder
+    assert found[1].path == "d/sub/a.txt" && found[1].size == .Some(3) && !found[1].folder && !found[1].encrypted
+}
+
+test "elsewhere a backslash or a carriage return stays in the name, which is then refused" {
+    for name in ["a\\b", "a\r"] {
+        let found = parse_listing(.Linux, entries("Path = $name\nSize = 1\n"))
+        assert found.len() == 1 && found[0].path == name && safe_path(found[0].path).is_none()
+    }
+}
+
 test "more or less output than listed is damaged" {
     provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let listing = entries("Path = a\nSize = 3\n")

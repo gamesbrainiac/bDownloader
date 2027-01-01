@@ -305,7 +305,7 @@ fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Ru
         .OverLimit { package, name, archive, limit, limits, written, go_on } => {
             c.last_archive += 1
             let question = bd.window.questions.LimitAsked {
-                id: c.last_archive, package: name, archive: std.path.file_name(archive) ?? archive.clone(), limit, limits, written,
+                id: c.last_archive, package: name, archive: std.path.file_name_in(std.path.host_flavor(), archive) ?? archive.clone(), limit, limits, written,
             }
             c.stopped = [s.clone() for s in c.stopped if s.archive != archive]
             c.stopped.push(Stopped { package, archive, go_on, question })

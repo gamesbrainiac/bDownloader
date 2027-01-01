@@ -1,0 +1,11 @@
+namespace bd.control
+
+/// The folders on Windows, from `USERPROFILE` and `LOCALAPPDATA`, or why there are none. The data goes where programs
+/// keep what belongs to one computer, because credentials can only be opened on this one.
+pub fn Places.on_windows(home: str, local: str) -> Result<Places, str> {
+    for (name, path) in [("USERPROFILE", home.clone()), ("LOCALAPPDATA", local.clone())] {
+        if path.len() < 4 || path.byte(1) != ':' || path.byte(2) != '\\' { return .Err("$name is not set to a full path") }
+    }
+    let state = "$local\\bdownloader"
+    .Ok(Places { state, downloads: "$home\\Downloads", watch: "$state\\watch", home: home.clone() })
+}

@@ -169,6 +169,9 @@ pub fn load(places: Places, system: System) -> Start needs { std.sys.Fs, bd.secr
 /// The app's data folder.
 pub fn Start.folder(start: Start) -> str { start.places.state.clone() }
 
+/// See [[credentials]].
+pub fn Start.credentials(start: Start) -> str { credentials(start.places) }
+
 /// For the layer of `bd.runner.Runner`: what was saved.
 pub fn Start.saved(start: Start) -> (str, bd.model.Settings, bd.consent.Gate, bd.store.List) {
     (start.places.state.clone(), start.settings.clone(), start.gate.clone(), start.list.clone())
@@ -183,4 +186,5 @@ fn erase_folders(places: Places) -> bd.erase.Folders {
     bd.erase.Folders { data: places.state.clone(), credentials: credentials(places), home: places.home.clone() }
 }
 
-fn credentials(places: Places) -> str { std.path.join(places.state, "credentials") }
+/// The folder for credentials, where the system has no store of its own.
+pub fn credentials(places: Places) -> str { std.path.join(places.state, "credentials") }
