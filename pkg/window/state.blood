@@ -325,7 +325,7 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Questions { msg } => {
             // The question goes away with its button, so the focus goes to the open tab.
-            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
+            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive | .StartOver | .LeaveChanged { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
             let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
             bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })

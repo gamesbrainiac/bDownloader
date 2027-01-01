@@ -203,6 +203,12 @@ fn ask(mut e: bd.window.StandIn, kind: str) {
         },
         "limit" => bd.window.questions.need_limit(mut e, "Manuals", "camera.zip", .Entries, bd.extract.Limits {}, 5000),
         "password" => bd.window.questions.need_password(mut e, "Manuals", "camera.rar"),
+        "changed file" => {
+            // The list is full of running downloads, so that one of them has to be it.
+            for d in e.downloads() {
+                if d.state.phase == .Running && d.link.url.ends_with("mountains.mkv") { e.apply(d.id, .Pause { reason: .FileChanged }) }
+            }
+        },
         _ => {},
     }
 }
@@ -280,6 +286,14 @@ test "with a question about a limit open, everything is in reach, or it can be p
     none(with_question(Asked {
         kind: "limit",
         controls: ["Unpack anyway, button", "Leave it, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
+test "with a question about a changed file open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "changed file",
+        controls: ["Start over mountains.mkv, button", "Leave it, button", "Answer later, button"],
         later: "Answer later, button",
     }))
 }
@@ -408,6 +422,8 @@ test "after a question is answered or skipped for good, the focus is on the open
         ("web pages", "Do not allow, button"),
         ("captcha to type", "Skip captcha, button"),
         ("password", "Skip archive, button"),
+        ("changed file", "Start over mountains.mkv, button"),
+        ("changed file", "Leave it, button"),
     ] {
         let e = full()
         ask(mut e, kind)

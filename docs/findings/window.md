@@ -73,4 +73,5 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 | The question at the first start | ![The question at the first start, light](ui/views/question-click-n-load-light.png) | ![The question at the first start, dark](ui/views/question-click-n-load-dark.png) |
 | A captcha | ![A captcha, light](ui/views/question-captcha-light.png) | ![A captcha, dark](ui/views/question-captcha-dark.png) |
 | An archive that stopped at a limit | ![An archive that stopped at a limit, light](ui/views/question-limit-light.png) | ![An archive that stopped at a limit, dark](ui/views/question-limit-dark.png) |
+| A file that changed on the server | ![A file that changed on the server, light](ui/views/question-changed-light.png) | ![A file that changed on the server, dark](ui/views/question-changed-dark.png) |
 | Closing while downloads run | ![Closing while downloads run, light](ui/views/question-closing-light.png) | ![Closing while downloads run, dark](ui/views/question-closing-dark.png) |
