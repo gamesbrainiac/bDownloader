@@ -57,6 +57,12 @@ xdotool mousemove --window "$win" 450 300 key ctrl+v
 says "a link that is pasted anywhere is in the link grabber" "Link grabber: 1 in the grabber, 0 running"
 shut
 
+# A processor of before about 2012 has no F16C, and Mesa's software driver then no 16-bit floats in a shader. Mesa is
+# told here to use no more than SSE4.1.
+GALLIUM_OVERRIDE_CPU_CAPS=sse4.1 open dark downloads
+echo "ok    the window is drawn on a processor without F16C"
+shut
+
 # With downloads running, closing asks first. The focus is on keeping them, so that Enter goes on and Tab with Enter closes.
 ends() { # ends KEY...: whether the app ends after these keys
     xdotool mousemove --window "$win" 450 10
