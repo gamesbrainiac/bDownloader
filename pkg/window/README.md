@@ -80,7 +80,7 @@ test "the user pauses everything" {
 Run `blood test pkg/window`, and `haemo test --suite desktop_app` or `settings` for the scenarios. In `steps/`, each view has its own file, and the shared `World` has the window.
 
 ## See it
-`docker/window/run` checks that the real window opens and works. `docker/window/run --pictures DIR [NAME]...` takes pictures in light and dark. Each line of a view's `pictures` file is one picture: its name, and the controls to use first.
+`docker/window/run` checks that the real window opens and works. `docker/window/run --pictures DIR [NAME]...` takes pictures in light and dark. The newest ones are in [docs/findings/window.md](../../docs/findings/window.md): take them again when a view changes its look. Each line of a view's `pictures` file is one picture: its name, and the controls to use first.
 
 ```
 add-links: Link grabber, button | Add links, button
