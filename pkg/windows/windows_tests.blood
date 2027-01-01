@@ -60,6 +60,7 @@ shareable service Held {
     fn refuse(kind: std.sys.IoKind, times: u64)
 }
 
+@derive(Copy)
 struct Refusals { kind: std.sys.IoKind, left: u64 }
 
 layer Held.Memory: Held {
@@ -69,11 +70,11 @@ layer Held.Memory: Held {
         std.sync.Mutex.with(now) { mut r =>
             if r.left == 0 { return .None }
             r.left -= 1
-            .Some(r.kind.clone())
+            .Some(r.kind)
         }
     }
     fn refuse(kind: std.sys.IoKind, times: u64) {
-        std.sync.Mutex.with(now) { mut r => r = Refusals { kind: kind.clone(), left: times } }
+        std.sync.Mutex.with(now) { mut r => r = Refusals { kind, left: times } }
     }
 }
 
