@@ -1,4 +1,5 @@
-/// What the engine shows of the download list, and its words.
+/// The download list as the engine has it, and the words of its rows. A list may be long and changes up to 10
+/// times a second, so words are only made for the rows that are drawn.
 namespace bd.window.downloads
 
 /// One download as the engine has it now.
@@ -10,45 +11,46 @@ pub struct Entry {
     pub waiting: Option<bd.engine.Waiting> = .None
 }
 
-pub struct Shown {
-    /// In the order of the list: a package is where its first file is.
-    pub packages: Vec<PackageRow> = []
+/// The download list as the engine has it now. The window takes it over, so nothing of it is copied there.
+pub struct List {
+    /// In the order of the queue.
+    pub entries: Vec<Entry> = []
+    /// A download that is in none of them is left out.
+    pub packages: Vec<bd.model.Package> = []
+    /// What the running downloads receive, in bytes per second.
+    pub speeds: Map<bd.model.DownloadId, u64> = Map.new()
     /// Whether the queue is held, and how.
     pub hold: bd.engine.Queue.Hold = .Open
-    /// Where each download is in `packages`.
-    pub places: Map<bd.model.DownloadId, Place> = Map.new()
+}
+
+/// The newest [[List]], and where its rows are. The words of a row are made when it is drawn.
+pub struct Shown {
+    priv list: List = List {}
+    /// In the order of the list: a package is where its first file is. One without files is left out.
+    priv groups: Vec<Group> = []
+    priv places: Map<bd.model.DownloadId, Place> = Map.new()
+    /// The name of the button for trying again, for each failed download.
+    priv retries: Map<bd.model.DownloadId, str> = Map.new()
+}
+
+/// A package that is shown.
+struct Group {
+    /// Its place in `List.packages`.
+    package: u64
+    /// The places of its files in `List.entries`.
+    files: Vec<u64>
 }
 
 /// The places of a package and of a file in it.
 @derive(Copy)
-pub struct Place {
-    pub package: u64
-    pub file: u64
-}
-
-pub struct PackageRow {
-    pub id: bd.model.PackageId
-    /// Where its files are saved.
-    pub folder: str
-    /// The sums of its files, and the state of the most telling one.
-    pub cells: Cells
-    /// What can be done to at least one of its files.
-    pub can: Can
-    /// Whether its files are the first of the list.
-    pub top: bool
-    pub files: Vec<FileRow>
+struct Place {
+    package: u64
+    file: u64
 }
 
 pub struct FileRow {
     pub id: bd.model.DownloadId
     pub cells: Cells
-    pub can: Can
-    /// How many bytes are there. Of an unfinished file, removing or starting over throws them away.
-    pub done: u64
-    /// Whether the file is complete. The app never deletes such a file.
-    pub finished: bool
-    /// Whether it is the first of the list.
-    pub top: bool
     /// The name of its button for trying again, if it failed.
     pub retry: Option<str>
 }
@@ -86,102 +88,170 @@ struct Amount {
     rank: u8
 }
 
-/// The packages with their downloads. `list` is in the order of the queue, and `speeds` has those that run, in
-/// bytes per second. An id of a package that is not in `list` is left out, and so is a package without files.
-pub fn Shown.of(
-    list: [Entry],
-    packages: [bd.model.Package],
-    speeds: Map<bd.model.DownloadId, u64>,
-    hold: bd.engine.Queue.Hold,
-) -> Shown {
-    let package_of: Map<bd.model.DownloadId, u64> = Map.new()
-    for p in 0..packages.len() {
-        for id in packages[p].downloads { package_of.insert(id, p) }
-    }
-    // The packages in the order of their first files, each with the places of its files in `list`.
-    let order: Vec<u64> = []
-    let members: Map<u64, Vec<u64>> = Map.new()
-    for i in 0..list.len() {
-        let .Some(p) = package_of.lookup(list[i].download.id) else { continue }
-        if !members.contains(p) {
-            order.push(p)
-            members.insert(p, [])
-        }
-        let of_p = members.remove(p) ?? []
-        of_p.push(i)
-        members.insert(p, of_p)
-    }
-    let retries = retry_names(list, packages, package_of)
-    let shown = Shown { hold }
-    for p in order {
-        let files: Vec<FileRow> = []
-        let amounts: Vec<Amount> = []
-        let can = Can {}
-        let last: u64 = 0
-        for i in members.lookup(p) ?? [] {
-            let e = list[i]
-            let d = e.download
-            let amount = amount_of(e, speeds.lookup(d.id) ?? 0)
-            let file_can = can_do(d.state, amount.done)
-            can.start = can.start || file_can.start
-            can.pause = can.pause || file_can.pause
-            can.start_over = can.start_over || file_can.start_over
-            can.retry = can.retry || file_can.retry
-            can.disable = can.disable || file_can.disable
-            can.enable = can.enable || file_can.enable
-            shown.places.insert(d.id, Place { package: shown.packages.len(), file: files.len() })
-            files.push(FileRow {
-                id: d.id,
-                cells: file_cells(e, amount),
-                can: file_can,
-                done: amount.done,
-                finished: d.state.phase is .Finished,
-                top: i == 0,
-                retry: retries.lookup(d.id),
-            })
-            amounts.push(amount)
-            last = i
-        }
-        // The first package, with none of its files further down than their count.
-        let top = shown.packages.is_empty() && last + 1 == files.len()
-        shown.packages.push(PackageRow {
-            id: packages[p].id,
-            folder: packages[p].folder.clone(),
-            cells: sum_cells(packages[p].name, amounts),
-            can,
-            top,
-            files,
-        })
-    }
+/// A list with nothing in it.
+pub fn Shown.new() -> Shown { Shown {} }
+
+/// The list as it is shown first.
+pub fn Shown.of(move list: List) -> Shown {
+    let shown = Shown {}
+    shown.take(move list)
     shown
 }
 
-fn name_of(d: bd.model.Download) -> str {
+/// Takes over a newer list. The places are only found again if downloads or packages have come, gone or moved.
+pub fn Shown.take(mut shown: Shown, move list: List) {
+    let old = std.mem.replace(mut shown.list, move list)
+    let moved = !same_places(old, shown.list)
+    if moved { shown.find_places() }
+    if moved || failed_anew(old.entries, shown.list.entries) { shown.retries = shown.retry_names() }
+}
+
+/// Whether each download and package is where it was.
+fn same_places(old: List, new: List) -> bool {
+    if old.entries.len() != new.entries.len() || old.packages.len() != new.packages.len() { return false }
+    for i in 0..old.entries.len() {
+        if old.entries[i].download.id != new.entries[i].download.id { return false }
+    }
+    for p in 0..old.packages.len() {
+        let was = old.packages[p]
+        let is = new.packages[p]
+        if was.id != is.id || was.name != is.name || was.downloads != is.downloads { return false }
+    }
+    true
+}
+
+/// Whether other downloads have failed than before, or under other names. Both lists have the same downloads.
+fn failed_anew(old: [Entry], new: [Entry]) -> bool {
+    for i in 0..old.len() {
+        let was = old[i].download
+        let is = new[i].download
+        let failed = is.state.phase is .Failed { .. }
+        if failed != (was.state.phase is .Failed { .. }) { return true }
+        if failed && name_of(was) != name_of(is) { return true }
+    }
+    false
+}
+
+fn Shown.find_places(mut shown: Shown) {
+    let package_of: Map<bd.model.DownloadId, u64> = Map.new()
+    for p in 0..shown.list.packages.len() {
+        for id in shown.list.packages[p].downloads { package_of.insert(id, p) }
+    }
+    shown.groups = []
+    shown.places = Map.new()
+    // The group of each package that has one.
+    let group_of: Map<u64, u64> = Map.new()
+    for i in 0..shown.list.entries.len() {
+        let id = shown.list.entries[i].download.id
+        let .Some(package) = package_of.lookup(id) else { continue }
+        let g = group_of.lookup(package) ?? shown.groups.len()
+        if g == shown.groups.len() {
+            group_of.insert(package, g)
+            shown.groups.push(Group { package, files: [] })
+        }
+        shown.places.insert(id, Place { package: g, file: shown.groups[g].files.len() })
+        shown.groups[g].files.push(i)
+    }
+}
+
+pub fn Shown.hold(shown: Shown) -> bd.engine.Queue.Hold { shown.list.hold }
+
+/// How many packages are shown.
+pub fn Shown.len(shown: Shown) -> u64 { shown.groups.len() }
+
+/// How many files the package at `package` has.
+pub fn Shown.files(shown: Shown, package: u64) -> u64 { shown.groups[package].files.len() }
+
+pub fn Shown.package_id(shown: Shown, package: u64) -> bd.model.PackageId {
+    shown.list.packages[shown.groups[package].package].id
+}
+
+pub fn Shown.file_id(shown: Shown, package: u64, file: u64) -> bd.model.DownloadId {
+    shown.list.entries[shown.groups[package].files[file]].download.id
+}
+
+/// Where the files of a package are saved.
+pub fn Shown.folder(shown: Shown, package: u64) -> str {
+    shown.list.packages[shown.groups[package].package].folder.clone()
+}
+
+/// The words of a package's row: the sums of its files, and the state of the most telling one.
+pub fn Shown.package(shown: Shown, package: u64) -> Cells {
+    shown.sum(package).cells(shown.list.packages[shown.groups[package].package].name)
+}
+
+/// What can be done to at least one file of a package.
+fn Shown.package_can(shown: Shown, package: u64) -> Can { shown.sum(package).can }
+
+fn Shown.sum(shown: Shown, package: u64) -> Sum {
+    let sum = Sum {}
+    for i in shown.groups[package].files { sum.add(shown.amount(i)) }
+    sum
+}
+
+/// The words of a file's row.
+pub fn Shown.file(shown: Shown, package: u64, file: u64) -> FileRow {
+    let i = shown.groups[package].files[file]
+    let e = shown.list.entries[i]
+    FileRow { id: e.download.id, cells: file_cells(e, shown.amount(i)), retry: shown.retries.lookup(e.download.id) }
+}
+
+/// What can be done to a file.
+fn Shown.file_can(shown: Shown, package: u64, file: u64) -> Can {
+    let a = shown.amount(shown.groups[package].files[file])
+    can_do(a.state, a.done)
+}
+
+/// How many bytes of a file are there, and whether it is complete. The app never deletes a complete file, but
+/// removing or starting over throws the bytes of another away.
+fn Shown.done(shown: Shown, package: u64, file: u64) -> (u64, bool) {
+    let e = shown.list.entries[shown.groups[package].files[file]]
+    (e.bytes, e.download.state.phase is .Finished { .. })
+}
+
+/// Whether the files of a package, or one of them, are the first of the list.
+fn Shown.is_top(shown: Shown, line: Line) -> bool {
+    match line {
+        .File { package, file } => shown.groups[package].files[file] == 0,
+        // None of its files is further down than their count.
+        .Package { package } => {
+            let files = shown.groups[package].files
+            package == 0 && files[files.len() - 1] + 1 == files.len()
+        },
+    }
+}
+
+fn Shown.amount(shown: Shown, i: u64) -> Amount {
+    let e = shown.list.entries[i]
+    let speed = if e.download.state.phase == .Running { shown.list.speeds.lookup(e.download.id) ?? 0 } else { 0 }
+    amount_of(e, speed)
+}
+
+/// The name that a download's file has, or is to have.
+pub fn name_of(d: bd.model.Download) -> str {
     d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url)
 }
 
 /// `Try again` with the file's name for each failed download. Two of one name also say their package, and two in
 /// one package are counted.
-fn retry_names(
-    list: [Entry],
-    packages: [bd.model.Package],
-    package_of: Map<bd.model.DownloadId, u64>,
-) -> Map<bd.model.DownloadId, str> {
+fn Shown.retry_names(shown: Shown) -> Map<bd.model.DownloadId, str> {
     let uses: Map<str, u64> = Map.new()
-    for e in list {
+    for e in shown.list.entries {
         if !(e.download.state.phase is .Failed { .. }) { continue }
         let name = name_of(e.download)
         uses.insert(name.clone(), (uses.lookup(name) ?? 0) + 1)
     }
     let names: Map<bd.model.DownloadId, str> = Map.new()
     let taken: Map<str, u64> = Map.new()
-    for e in list {
+    for e in shown.list.entries {
         let d = e.download
         if !(d.state.phase is .Failed { .. }) { continue }
-        let .Some(p) = package_of.lookup(d.id) else { continue }
+        let .Some(at) = shown.places.lookup(d.id) else { continue }
         let name = name_of(d)
         let words = "Try again $name"
-        if (uses.lookup(name) ?? 0) > 1 { words = "Try again $name in ${packages[p].name}" }
+        if (uses.lookup(name) ?? 0) > 1 {
+            words = "Try again $name in ${shown.list.packages[shown.groups[at.package].package].name}"
+        }
         let n = (taken.lookup(words) ?? 0) + 1
         taken.insert(words.clone(), n)
         if n > 1 { words = "$words ($n)" }
@@ -269,57 +339,77 @@ fn file_cells(e: Entry, amount: Amount) -> Cells {
     Cells { name: name_of(e.download), size, percent, speed: speed_words(amount.speed), left, mark, state }
 }
 
+/// What the files of a package come to, one after the other.
+struct Sum {
+    files: u64 = 0
+    finished: u64 = 0
+    done: u64 = 0
+    speed: u64 = 0
+    /// Of the files whose size is known.
+    known: u64 = 0
+    done_of_known: u64 = 0
+    unknown: u64 = 0
+    /// What the files that are running or waiting still have to get.
+    to_come: u64 = 0
+    to_come_known: bool = true
+    /// The most telling file, the first of these.
+    most: Option<Amount> = .None
+    can: Can = Can {}
+}
+
+fn Sum.add(mut s: Sum, move a: Amount) {
+    s.files += 1
+    s.done = s.done.saturating_add(a.done)
+    s.speed = s.speed.saturating_add(a.speed)
+    if a.state.phase is .Finished { .. } { s.finished += 1 }
+    let coming = !a.state.disabled && (a.state.phase == .Running || a.state.phase == .Waiting)
+    match a.size {
+        .Some(size) => {
+            s.known = s.known.saturating_add(size)
+            s.done_of_known = s.done_of_known.saturating_add(std.num.min(a.done, size))
+            if coming { s.to_come = s.to_come.saturating_add(size - std.num.min(a.done, size)) }
+        },
+        .None => {
+            s.unknown += 1
+            if coming { s.to_come_known = false }
+        },
+    }
+    let can = can_do(a.state, a.done)
+    s.can.start = s.can.start || can.start
+    s.can.pause = s.can.pause || can.pause
+    s.can.start_over = s.can.start_over || can.start_over
+    s.can.retry = s.can.retry || can.retry
+    s.can.disable = s.can.disable || can.disable
+    s.can.enable = s.can.enable || can.enable
+    let higher = if s.most is .Some(most) { a.rank > most.rank } else { true }
+    if higher { s.most = .Some(move a) }
+}
+
 /// The row of a package. Sizes and percent are of the files whose size is known, and a `+` says that there are
 /// more. The time left is of the files that are running or waiting, if all their sizes are known.
-fn sum_cells(name: str, amounts: [Amount]) -> Cells {
-    let known: u64 = 0
-    let done_of_known: u64 = 0
-    let done: u64 = 0
-    let speed: u64 = 0
-    let unknown: u64 = 0
-    let finished: u64 = 0
-    let to_come: u64 = 0
-    let to_come_known = true
-    let most: u64 = 0
-    for i in 0..amounts.len() {
-        let a = amounts[i]
-        done += a.done
-        speed += a.speed
-        if a.state.phase is .Finished { .. } { finished += 1 }
-        let coming = !a.state.disabled && (a.state.phase == .Running || a.state.phase == .Waiting)
-        match a.size {
-            .Some(size) => {
-                known = known.saturating_add(size)
-                done_of_known = done_of_known.saturating_add(std.num.min(a.done, size))
-                if coming { to_come = to_come.saturating_add(size - std.num.min(a.done, size)) }
-            },
-            .None => {
-                unknown += 1
-                if coming { to_come_known = false }
-            },
-        }
-        if a.rank > amounts[most].rank { most = i }
-    }
-    let all_finished = finished == amounts.len()
-    let some_known = unknown < amounts.len()
-    let percent: Option<u64> = if all_finished {
+fn Sum.cells(s: Sum, name: str) -> Cells {
+    let some_known = s.unknown < s.files
+    let percent: Option<u64> = if s.finished == s.files {
         .Some(100)
     } else if some_known {
         // Not 100 while a file is still to be finished.
-        .Some(std.num.min(bd.window.parts.percent(done_of_known, known), 99))
+        .Some(std.num.min(bd.window.parts.percent(s.done_of_known, s.known), 99))
     } else {
         .None
     }
     let size = if !some_known {
-        bd.window.parts.bytes(done)
-    } else if unknown > 0 {
-        "${bd.window.parts.bytes(known)}+"
+        bd.window.parts.bytes(s.done)
+    } else if s.unknown > 0 {
+        "${bd.window.parts.bytes(s.known)}+"
     } else {
-        bd.window.parts.bytes(known)
+        bd.window.parts.bytes(s.known)
     }
-    let left = if to_come_known { left_words(0, to_come, speed) } else { "" }
-    let (mark, state) = state_of_rank(amounts[most])
-    Cells { name: name.clone(), size, percent, speed: speed_words(speed), left, mark, state }
+    let left = if s.to_come_known { left_words(0, s.to_come, s.speed) } else { "" }
+    let (mark, state) = match s.most {
+        .Some(a) => state_of_rank(a),
+        .None => (bd.window.parts.Mark.Waiting, ""),
+    }
+    Cells { name: name.clone(), size, percent, speed: speed_words(s.speed), left, mark, state }
 }
 
 /// The state of a package whose most telling file is this one.

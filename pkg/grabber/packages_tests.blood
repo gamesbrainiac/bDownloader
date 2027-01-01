@@ -156,3 +156,29 @@ test "links of pages that nobody can name share a package only if they arrived t
     }
     assert package_of(g, .{ n: 6 }) != package_of(g, .{ n: 7 })
 }
+
+test "the version is another one after each change, and the same without one" {
+    let g = Grabber.new()
+    let versions: Vec<u64> = [g.version()]
+    let _ = g.add(Batch { text: "https://files.test/a https://files.test/b https://files.test/c", source: .User, package_name: .Some("p") }, [])
+    versions.push(g.version())
+    g.learn(.{ n: 1 }, .None, .Some(5))?
+    versions.push(g.version())
+    let _ = g.add(Batch { text: "https://files.test/d", source: .User, package_name: .Some("q") }, [])
+    versions.push(g.version())
+    g.move_link(.{ n: 1 }, .{ n: 2 })?
+    versions.push(g.version())
+    g.remove(.{ n: 1 })?
+    versions.push(g.version())
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(0))
+    let _ = g.start_package(.{ n: 2 }, mut queue, 1)?
+    versions.push(g.version())
+    let saved = g.saved()
+    g.remove_package(.{ n: 1 })?
+    versions.push(g.version())
+    g.restore(saved, [], Set.new())
+    versions.push(g.version())
+    for i in 1..versions.len() { assert versions[i] > versions[i - 1] }
+    let _ = g.packages()
+    assert g.version() == versions[versions.len() - 1]
+}

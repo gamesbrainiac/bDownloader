@@ -2,7 +2,7 @@
 Feature: Keyboard and readability
 
   Scenario: Keyboard only
-    When the user opens every view in turn, and in each presses the Tab key once for each control and once more
+    When the user opens every view, and goes round its controls with the Tab key
     Then each control gets the focus once, in reading order, and the focus is visible
 
   Scenario: State without colour

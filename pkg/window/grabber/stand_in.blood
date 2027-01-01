@@ -8,10 +8,27 @@ pub struct Made {
     pub added: Option<bd.grabber.Added> = .None
     /// Why a link is not checked yet, as `Checks.shown` says it of a private address.
     pub held: Map<bd.model.DownloadId, str> = Map.new()
+    pub feed: Feed = Feed.new()
+    /// How many links were held when the feed was last asked, as it does not know of them.
+    pub held_then: u64 = 0
+}
+
+/// What the window does not have yet, as the real engine sends it.
+pub fn show_new(mut engine: bd.window.StandIn) -> Option<Shown> {
+    if engine.for_grabber.held.len() != engine.for_grabber.held_then {
+        engine.for_grabber.held_then = engine.for_grabber.held.len()
+        engine.for_grabber.feed = Feed.new()
+    }
+    let news = engine.for_grabber.feed.next(engine.grabber, engine.for_grabber.checks, engine.for_grabber.added)?
+    .Some(with_held(engine, move news))
 }
 
 pub fn show(engine: bd.window.StandIn) -> Shown {
-    let shown = Shown.of(engine.grabber, engine.for_grabber.checks, engine.for_grabber.added)
+    with_held(engine, move Shown.of(engine.grabber, engine.for_grabber.checks, engine.for_grabber.added))
+}
+
+fn with_held(engine: bd.window.StandIn, move shown: Shown) -> Shown {
+    if engine.for_grabber.held.is_empty() { return shown }
     for p in mut shown.packages {
         for l in mut p.links {
             if engine.for_grabber.held.lookup(l.id) is .Some(why) { l.words = why.clone() }

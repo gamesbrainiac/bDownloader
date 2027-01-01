@@ -103,9 +103,9 @@ enum Line {
 fn starts(shown: Shown, closed: Set<bd.model.PackageId>) -> Vec<u64> {
     let all: Vec<u64> = [0]
     let n: u64 = 0
-    for p in shown.packages {
+    for p in 0..shown.len() {
         n += 1
-        if !closed.contains(p.id) { n += p.files.len() }
+        if !closed.contains(shown.package_id(p)) { n += shown.files(p) }
         all.push(n)
     }
     all
@@ -126,8 +126,8 @@ fn line_at(starts: [u64], row: u64) -> Line {
 fn line_of(shown: Shown, of: Picked) -> Option<Line> {
     match of {
         .Package { id } => {
-            for p in 0..shown.packages.len() {
-                if shown.packages[p].id == id { return .Some(.Package { package: p }) }
+            for p in 0..shown.len() {
+                if shown.package_id(p) == id { return .Some(.Package { package: p }) }
             }
             .None
         },
@@ -143,9 +143,17 @@ fn picked_line(shown: Shown, s: State) -> Option<Line> {
     let .Some(picked) = s.picked else { return .None }
     let .Some(line) = line_of(shown, picked) else { return .None }
     if line is .File { package, .. } {
-        if s.closed.contains(shown.packages[package].id) { return .None }
+        if s.closed.contains(shown.package_id(package)) { return .None }
     }
     .Some(line)
+}
+
+/// What the buttons above the list can do to this row.
+fn Shown.can(shown: Shown, line: Line) -> Can {
+    match line {
+        .Package { package } => shown.package_can(package),
+        .File { package, file } => shown.file_can(package, file),
+    }
 }
 
 fn row_of(starts: [u64], line: Line) -> u64 {
@@ -166,7 +174,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
             bd.window.parts.cut_text(mut v, "words", s.note, look.room.w - 2.0 * EDGE, soft, ui.Font {})
         }
     }
-    if shown.packages.is_empty() {
+    if shown.len() == 0 {
         let pad = v.style(ui.Style { pad: ui.Insets.all(24.0) })
         v.col("empty", ui.Box { style: pad }) { mut v =>
             bd.window.parts.soft(mut v, "words", "No downloads yet. Copy a link and paste it into this window, or use Add links.", look)
@@ -194,10 +202,10 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     ) { i, mut v =>
         match line_at(at.view_of(), i) {
             .Package { package } => {
-                let p = shown.packages[package]
-                package_row(p, !s.closed.contains(p.id), name_w, look, mut v)
+                let open = !s.closed.contains(shown.package_id(package))
+                package_row(shown.package(package), open, name_w, look, mut v)
             },
-            .File { package, file } => file_row(shown.packages[package].files[file], name_w, look, mut v),
+            .File { package, file } => file_row(shown.file(package, file), name_w, look, mut v),
         }
     }
     if line.is_some() {
@@ -216,11 +224,12 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
 fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let pad = v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
     v.row("tools", ui.Box { h: .Fixed(BAR_H), gap: 8.0, align: .Center, style: pad }) { mut v =>
-        let some = !shown.packages.is_empty()
-        let runs = shown.hold == .Open || shown.hold == .AfterRunning
+        let some = shown.len() > 0
+        let hold = shown.hold()
+        let runs = hold == .Open || hold == .AfterRunning
         bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add)
         bd.window.parts.button_if(mut v, "pause-all", "Pause all", .Plain, some && runs, look, .PauseAll)
-        bd.window.parts.button_if(mut v, "start-all", "Start all", .Plain, shown.hold != .Open, look, .StartAll)
+        bd.window.parts.button_if(mut v, "start-all", "Start all", .Plain, hold != .Open, look, .StartAll)
         if shown.some_finished() {
             bd.window.parts.button(mut v, "clear", "Clear finished", .Plain, look, .ClearFinished)
         }
@@ -230,16 +239,12 @@ fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
 /// The buttons for the picked row.
 fn actions(shown: Shown, s: State, line: Option<Line>, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let (can, top) = match line {
-        .Some(.Package { package }) => (shown.packages[package].can, shown.packages[package].top),
-        .Some(.File { package, file }) => {
-            let f = shown.packages[package].files[file]
-            (f.can, f.top)
-        },
+        .Some(at) => (shown.can(at), shown.is_top(at)),
         .None => (Can {}, true),
     }
     let (toggle, package_picked) = match line {
         .Some(.Package { package }) => {
-            let closed = s.closed.contains(shown.packages[package].id)
+            let closed = s.closed.contains(shown.package_id(package))
             (if closed { "Open package" } else { "Close package" }, true)
         },
         .Some(.File { .. }) | .None => ("Close package", false),
@@ -273,16 +278,16 @@ fn header(name_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     }
 }
 
-fn package_row(p: PackageRow, open: bool, name_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn package_row(c: Cells, open: bool, name_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let mark = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
     v.text_box("open", if open { "▾" } else { "▸" }, .Fixed(MARK_W), .Hug, mark)
     v.describe_label(if open { "open" } else { "closed" })
     let font = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
     let bold = v.style(ui.Style { font })
-    bd.window.parts.cut_text(mut v, "name", p.cells.name, name_w, bold, font)
-    cells(p.cells, look, mut v)
+    bd.window.parts.cut_text(mut v, "name", c.name, name_w, bold, font)
+    cells(c, look, mut v)
     v.row("state", ui.Box { w: .Fixed(STATE_W), align: .Center }) { mut v =>
-        bd.window.parts.mark(mut v, "mark", p.cells.mark, p.cells.state, look)
+        bd.window.parts.mark(mut v, "mark", c.mark, c.state, look)
     }
 }
 
@@ -341,8 +346,8 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             if row >= at[at.len() - 1] { return }
             s.offset = offset
             s.picked = .Some(match line_at(at.view_of(), row) {
-                .Package { package } => .Package { id: shown.packages[package].id },
-                .File { package, file } => .File { id: shown.packages[package].files[file].id },
+                .Package { package } => .Package { id: shown.package_id(package) },
+                .File { package, file } => .File { id: shown.file_id(package, file) },
             })
         },
         .Do { act } => {
@@ -392,7 +397,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
         .ClearFinished => clear_finished(mut s, shown, mut out),
         .OpenFolder => {
             let .Some(line) = picked_line(shown, s) else { return }
-            out.desktop.push(.OpenFolder { path: shown.packages[line.package()].folder.clone() })
+            out.desktop.push(.OpenFolder { path: shown.folder(line.package()) })
         },
         .Confirm => confirm(mut s, shown, mut out),
         .Cancel => {
@@ -405,10 +410,9 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
 /// The downloads of the picked row that `wanted` takes.
 fn picked_ids(shown: Shown, s: State, wanted: |Can| -> bool) -> Vec<bd.model.DownloadId> {
     match picked_line(shown, s) {
-        .Some(.Package { package }) => [f.id for f in shown.packages[package].files if wanted(f.can)],
-        .Some(.File { package, file }) => {
-            let f = shown.packages[package].files[file]
-            if wanted(f.can) { [f.id] } else { [] }
+        .Some(line) => {
+            let package = line.package()
+            [shown.file_id(package, i) for i in files_of(shown, line) if wanted(shown.file_can(package, i))]
         },
         .None => [],
     }

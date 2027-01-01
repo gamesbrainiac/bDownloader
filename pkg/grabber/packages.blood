@@ -68,6 +68,7 @@ pub fn Grabber.asks_folder(g: Grabber, id: bd.model.PackageId) -> Option<str> {
 pub fn Grabber.agree_folder(mut g: Grabber, id: bd.model.PackageId) {
     if id.n == 0 || id.n > g.packs.len() { return }
     if g.packs[id.n - 1].asks is .Some(folder) {
+        g.version += 1
         g.packs[id.n - 1].package.folder = folder.clone()
         g.packs[id.n - 1].asks = .None
     }
@@ -77,6 +78,7 @@ pub fn Grabber.agree_folder(mut g: Grabber, id: bd.model.PackageId) {
 pub fn Grabber.move_link(mut g: Grabber, id: bd.model.DownloadId, to: bd.model.PackageId) fails { NotFound } {
     let e = g.link(id) ?? fail NotFound {}
     if to.n == 0 || to.n > g.packs.len() { fail NotFound {} }
+    g.version += 1
     g.entries[id.n - 1].placed = true
     if to == e.package { return }
     if e.origin != g.packs[to.n - 1].origin { g.packs[to.n - 1].mixed = true }
@@ -89,6 +91,7 @@ pub fn Grabber.move_link(mut g: Grabber, id: bd.model.DownloadId, to: bd.model.P
 /// fits its new name.
 pub fn Grabber.learn(mut g: Grabber, id: bd.model.DownloadId, name: Option<str>, size: Option<u64>) fails { NotFound } {
     let e = g.link(id) ?? fail NotFound {}
+    g.version += 1
     let renamed = false
     if name is .Some(found) {
         renamed = (e.link.name ?? "") != found

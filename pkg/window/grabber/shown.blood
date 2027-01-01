@@ -17,28 +17,70 @@ pub struct Shown {
 pub struct PackageRow {
     pub id: bd.model.PackageId
     pub name: str
-    /// `name`, cut to fit its row.
-    pub title: str
-    /// Of all links together. Empty while one of them has no known size.
-    pub size: str
+    /// Of all links together, if each has a known size.
+    pub size: Option<u64>
     pub links: Vec<LinkRow>
     /// How many links the packages before this one have.
     pub before: u64
 }
 
+/// A link as the grabber has it. Its words are made when it is drawn, because there may be 100,000.
 pub struct LinkRow {
     pub id: bd.model.DownloadId
-    pub name: str
-    /// `name`, cut to fit its row.
-    pub title: str
-    pub host: str
-    /// Empty while it is not known.
-    pub size: str
+    pub url: str
+    /// The file name, if something else than the address gives one.
+    pub given: Option<str>
+    pub size: Option<u64>
     /// `.None` before the online check.
     pub state: Option<bd.grabber.LinkState>
-    /// The state in the words of `Checks.shown`. Without a state, why the link is not checked yet, or empty.
+    /// The state in words. Without a state, why the link is not checked yet, or empty.
     pub words: str
     pub already_downloaded: bool
+}
+
+/// The name, cut to fit its row.
+pub fn PackageRow.title(p: PackageRow) -> str { bd.window.parts.shorten(p.name, PACKAGE_NAME_CHARS) }
+
+/// Empty while it is not known.
+pub fn PackageRow.size_words(p: PackageRow) -> str { size_words(p.size) }
+
+pub fn LinkRow.name(l: LinkRow) -> str { bd.engine.choose_name(.None, l.given, l.url) }
+
+/// The host, cut to fit its row.
+pub fn LinkRow.host(l: LinkRow) -> str {
+    let link = bd.model.Link { url: l.url.clone(), source: .User }
+    bd.window.parts.shorten(link.host() ?? "", HOST_CHARS)
+}
+
+/// Empty while it is not known.
+pub fn LinkRow.size_words(l: LinkRow) -> str { size_words(l.size) }
+
+/// A link's name, cut to fit its row.
+pub fn link_title(name: str) -> str { bd.window.parts.shorten(name, LINK_NAME_CHARS) }
+
+fn size_words(size: Option<u64>) -> str {
+    if size is .Some(bytes) { bd.grabber.size_words(bytes) } else { "" }
+}
+
+/// Makes the grabber's part of the snapshots, and only if something in it is new. Keep one for the whole run.
+pub struct Feed {
+    /// The versions of the grabber and its checks, and the words of the last add, that were last shown.
+    priv last: Option<(u64, u64, str)> = .None
+}
+
+pub fn Feed.new() -> Feed { Feed {} }
+
+/// What the window does not have yet, or `.None` if it has all.
+pub fn Feed.next(
+    mut f: Feed,
+    grabber: bd.grabber.Grabber,
+    checks: bd.grabber.Checks,
+    added: Option<bd.grabber.Added>,
+) -> Option<Shown> {
+    let now = (grabber.version(), checks.version(), if added is .Some(a) { a.words() } else { "" })
+    if f.last is .Some(last) && last == now { return .None }
+    f.last = .Some(move now)
+    .Some(Shown.of(grabber, checks, added))
 }
 
 /// The packages of the grabber with their links. Their ids go up, as the grabber has them.
@@ -48,31 +90,34 @@ pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: O
     let before: u64 = 0
     for p in grabber.packages() {
         let links: Vec<LinkRow> = []
-        let total: u64 = 0
-        let all_sized = true
+        let total: Option<u64> = .Some(0)
         for member in p.downloads {
-            let .Some(entry) = grabber.link(member) else { continue }
-            let .Some(seen) = checks.shown(grabber, member) else { continue }
-            if entry.link.size is .Some(bytes) { total = total.saturating_add(bytes) } else { all_sized = false }
+            let row = row_of(grabber, checks, member) ?? continue
+            total = if total is .Some(sum) && row.size is .Some(size) { .Some(sum.saturating_add(size)) } else { .None }
             places.insert(member, (packages.len(), links.len()))
-            links.push(LinkRow {
-                id: member,
-                title: bd.window.parts.shorten(seen.name, LINK_NAME_CHARS),
-                name: seen.name.clone(),
-                host: bd.window.parts.shorten(entry.link.host() ?? "", HOST_CHARS),
-                size: seen.size.clone(),
-                state: checks.state(member),
-                words: seen.state.clone(),
-                already_downloaded: entry.already_downloaded,
-            })
+            links.push(move row)
         }
-        let size = if all_sized { bd.grabber.size_words(total) } else { "" }
         let count = links.len()
-        packages.push(PackageRow { id: p.id, name: p.name.clone(), title: bd.window.parts.shorten(p.name, PACKAGE_NAME_CHARS), size, links, before })
+        packages.push(PackageRow { id: p.id, name: p.name.clone(), size: total, links: move links, before })
         before += count
     }
     let words = if added is .Some(a) { a.words() } else { "" }
     Shown { packages, added: words, places }
+}
+
+fn row_of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, id: bd.model.DownloadId) -> Option<LinkRow> {
+    try {
+        let entry = grabber.waiting(id)?
+        LinkRow {
+            id,
+            url: entry.link.url.clone(),
+            given: entry.link.name.clone(),
+            size: entry.link.size,
+            state: checks.state(id),
+            words: checks.state_words(id, entry.link.source),
+            already_downloaded: entry.already_downloaded,
+        }
+    }
 }
 
 /// The place of the package with this id, if it is there.

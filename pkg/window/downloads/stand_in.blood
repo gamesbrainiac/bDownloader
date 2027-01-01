@@ -6,20 +6,20 @@ pub struct Made {
     pub waiting: Map<bd.model.DownloadId, bd.engine.Waiting> = Map.new()
 }
 
-pub fn show(engine: bd.window.StandIn) -> Shown {
+pub fn show(engine: bd.window.StandIn) -> List {
     // The removed ones are in no package.
     let listed: Set<bd.model.DownloadId> = Set.new()
     for p in engine.packages {
         for id in p.downloads { let _ = listed.insert(id) }
     }
-    let list: Vec<Entry> = []
+    let entries: Vec<Entry> = []
     for d in engine.downloads() {
         if !listed.contains(d.id) { continue }
         let bytes = d.progress.total()
         let waiting = engine.for_downloads.waiting.lookup(d.id)
-        list.push(Entry { download: d.clone(), bytes, waiting })
+        entries.push(Entry { download: d.clone(), bytes, waiting })
     }
-    Shown.of(list.view_of(), engine.packages.view_of(), engine.speeds(), engine.queue.held_as())
+    List { entries, packages: engine.packages.clone(), speeds: engine.speeds(), hold: engine.queue.held_as() }
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {

@@ -189,7 +189,7 @@ test "typing stays when a new snapshot arrives" {
 test "a long name is cut in the middle, and said in full" {
     let w = open_with("https://files.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv")
     assert w.says("a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv, text")
-    let row = Shown.of(w.engine.grabber, w.engine.for_grabber.checks, .None).packages[0].links[0].title.clone()
+    let row = link_title(Shown.of(w.engine.grabber, w.engine.for_grabber.checks, .None).packages[0].links[0].name())
     assert row.len() == 32 && row.contains("…") && row.ends_with(".mkv")
     assert bd.window.parts.shorten("ää", 30) == "ää"
 }
@@ -215,6 +215,45 @@ test "lines are found past closed packages" {
     }
 }
 
+/// A feed of a grabber with two links, which has shown them.
+fn fed() -> (bd.grabber.Grabber, bd.grabber.Checks, Feed) {
+    let grabber = bd.grabber.Grabber.new()
+    let _ = grabber.add(bd.grabber.Batch { text: "https://files.test/a.bin https://files.test/b.bin", source: .User }, [])
+    let checks = bd.grabber.Checks.new()
+    let feed = Feed.new()
+    assert feed.next(grabber, checks, .None) is .Some(_)
+    (grabber, checks, feed)
+}
+
+test "the links are only sent when something about them is new" {
+    let (grabber, checks, feed) = fed()
+    assert feed.next(grabber, checks, .None).is_none()
+    let id = grabber.links()[0].id
+    checks.record(mut grabber, bd.grabber.Checked { id, state: .Online, size: .Some(1536) })
+    let .Some(shown) = feed.next(grabber, checks, .None) else { fail NotFound {} }
+    let (package, at) = shown.places.lookup(id) ?? fail NotFound {}
+    let row = shown.packages[package].links[at]
+    assert row.words == "online" && row.size_words() == "1.5 KiB"
+    assert feed.next(grabber, checks, .None).is_none()
+    checks.forget(id)
+    assert feed.next(grabber, checks, .None).is_some()
+    grabber.remove(id)?
+    assert feed.next(grabber, checks, .None).is_some()
+    // Nothing was added, and the user is told so.
+    let nothing = grabber.add(bd.grabber.Batch { text: "no link", source: .User }, [])
+    let .Some(told) = feed.next(grabber, checks, .Some(nothing)) else { fail NotFound {} }
+    assert told.added == "no links found"
+}
+
+/// With 100,000 links this fits in many times over, if the links are not gone through.
+@budget(max_steps: 100_000)
+fn many_snapshots(mut feed: Feed, grabber: bd.grabber.Grabber, checks: bd.grabber.Checks) -> bool {
+    for _ in 0..100 {
+        if feed.next(grabber, checks, .None).is_some() { return false }
+    }
+    true
+}
+
 test "only the visible rows of 100,000 links are drawn" {
     let engine = bd.window.StandIn.new()
     for batch in 0..5 {
@@ -222,6 +261,9 @@ test "only the visible rows of 100,000 links are drawn" {
         let _ = engine.grabber.add(bd.grabber.Batch { text, source: .User }, [])
     }
     assert engine.grabber.len() == 100000
+    let feed = Feed.new()
+    assert feed.next(engine.grabber, engine.for_grabber.checks, .None).is_some()
+    assert many_snapshots(mut feed, engine.grabber, engine.for_grabber.checks)
     let w = bd.window.TestWindow.open(engine)
     w.press("Link grabber, button")?
     assert w.says("100000 links, text")

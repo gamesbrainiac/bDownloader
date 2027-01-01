@@ -95,7 +95,7 @@ fn problems(mut w: bd.window.TestWindow) -> Vec<str> {
     }
     let unmarked: Set<str> = Set.new()
     for back in [false, true] {
-        let round = w.tab_round(back)
+        let round = w.go_round_controls_with_tab_key(back)
         let key = if back { "Shift+Tab" } else { "Tab" }
         if !round.in_order { found.push("$key: ${std.text.join(round.stops, " / ")} AMONG ${std.text.join(round.controls, " / ")}") }
         for words in round.unmarked {
