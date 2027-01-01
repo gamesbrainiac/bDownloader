@@ -1,0 +1,111 @@
+/// Downloads through the user's accounts.
+namespace bd.pluginhost
+
+/// What a plugin came to in [[find_file]].
+pub struct Resolved {
+    /// `Done`, or `Captcha` or `ShowCode` for the user, who then goes on with `session`. Never `Wait`.
+    pub halt: Halt
+    /// The session that got there, for [[FetchFile]] or to go on with.
+    pub session: Session
+    /// The account that it uses, and `""` for a free download. Its cookies are in the jars under this name.
+    pub account: str
+    /// What the user has to be told about accounts.
+    pub notices: Vec<str>
+}
+
+/// The link to find the file of, and the plugin that gets it.
+pub struct Wanted {
+    pub manifest: bd.plugin.Manifest
+    /// The link's number at the gate.
+    pub link: u64
+    pub url: str
+}
+
+/// One way through the plugin, with this account's secrets and cookies, or with none.
+fn attempt(
+    mut jars: Map<str, bd.plugin.Cookies>,
+    wanted: Wanted,
+    account: str,
+    move secrets: Vec<bd.plugin.Secret>,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    shown: |u64, bd.plugin.Why| -> bool,
+) -> (Halt, Session) needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let job = bd.plugin.Job { task: .Download { url: wanted.url.clone() }, link: wanted.link, account: account.clone(), secrets }
+    let session = Session.new(wanted.manifest.clone(), move job)
+    let cookies = jar(jars, account)
+    defer std.sync.Shared.release_mutex(move cookies)
+    let halt = session.find(gate, cookies, shown)
+    keep_jar(mut jars, account, cookies)
+    (move halt, move session)
+}
+
+/// Signs in to a listed account again. Says whether it worked, and counts it if the service refused.
+pub fn sign_in_again(
+    mut list: bd.accounts.List,
+    mut vault: bd.secrets.Vault,
+    mut jars: Map<str, bd.plugin.Cookies>,
+    manifest: bd.plugin.Manifest,
+    id: str,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    mut notices: Vec<str>,
+) -> bool needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let pending = list.begin_sign_in_again(vault, id, manifest.clone()) catch {
+        error => {
+            notices.push(error.words())
+            return false
+        }
+    }
+    let cookies = jar(jars, id)
+    defer std.sync.Shared.release_mutex(move cookies)
+    let outcome = drive(mut pending.run, manifest, gate, cookies)
+    keep_jar(mut jars, id, cookies)
+    let verdict = list.finish_check(mut vault, move pending, outcome) catch {
+        error => {
+            notices.push(error.words())
+            return false
+        }
+    }
+    match verdict {
+        .Valid { .. } => true,
+        .Rejected { .. } | .SessionEnded => {
+            note_failure(mut list, id, mut notices)
+            false
+        }
+        .Unchecked { .. } => {
+            notices.push(verdict.words())
+            false
+        }
+    }
+}
+
+/// Takes a job that the app started, such as [[bd.accounts.Adding.agree]]'s, to its end. A job that
+/// needs the user, as with a captcha or a code, is not one for this, and ends as `Unreachable`.
+pub fn drive(
+    mut run: bd.plugin.Run,
+    manifest: bd.plugin.Manifest,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> bd.plugin.Outcome needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let first = run.start()
+    match pump(mut run, manifest, move first, gate, cookies) {
+        .Done { outcome } => outcome.clone(),
+        _ => .Unreachable,
+    }
+}
+
+fn note_failure(mut list: bd.accounts.List, id: str, mut notices: Vec<str>) {
+    if list.sign_in_failed(id) {
+        notices.push("The account $id is paused: signing in failed twice, and the service could lock it.")
+    }
+}
+
+/// The account's cookies, to share while a job runs. A free download starts with none.
+fn jar(jars: Map<str, bd.plugin.Cookies>, account: str) -> std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>> {
+    std.sync.Shared.new_mutex<bd.plugin.Cookies>(jars.lookup(account) ?? bd.plugin.Cookies.new())
+}
+
+fn keep_jar(mut jars: Map<str, bd.plugin.Cookies>, account: str, cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>) {
+    if account.is_empty() { return }
+    let now: bd.plugin.Cookies = std.sync.Shared.with_mutex(cookies) { mut c => c.clone() }
+    jars.insert(account.clone(), move now)
+}

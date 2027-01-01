@@ -1,0 +1,147 @@
+namespace bd.plugins.realdebrid
+
+// Every value here is made up, in the shape that docs/protocols/real-debrid.md gives.
+
+const ACCOUNT: str = "realdebrid/1"
+const CODE_ASKED: str = "GET https://api.real-debrid.com/oauth/v2/device/code?client_id=X245A4XAIBGVM&new_credentials=yes"
+const LOOKED: str = "GET https://api.real-debrid.com/oauth/v2/device/credentials?client_id=X245A4XAIBGVM&code=device-code-1"
+const TOKEN: str = "POST https://api.real-debrid.com/oauth/v2/token"
+const USER: str = "GET https://api.real-debrid.com/rest/1.0/user"
+const DOMAINS: str = "GET https://api.real-debrid.com/rest/1.0/hosts/domains"
+const UNRESTRICT: str = "POST https://api.real-debrid.com/rest/1.0/unrestrict/link"
+const LINK: str = "https://bighost.test/f/1"
+
+const CODE_BODY: str = "{\"device_code\":\"device-code-1\",\"user_code\":\"AB12CD34\",\"interval\":5,\"expires_in\":1800,\"verification_url\":\"https://real-debrid.com/device\"}"
+const CREDENTIALS_BODY: str = "{\"client_id\":\"own-client-1\",\"client_secret\":\"own-secret-1\"}"
+const TOKEN_BODY: str = "{\"access_token\":\"access-1\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\"}"
+const USER_BODY: str = "{\"id\":42,\"username\":\"x\",\"email\":\"x@example.test\",\"type\":\"premium\",\"premium\":666666,\"expiration\":\"2032-06-06T04:42:42.000Z\",\"points\":10}"
+const LINK_BODY: str = "{\"id\":\"A1\",\"filename\":\"file.bin\",\"filesize\":1048576,\"host\":\"bighost.test\",\"link\":\"https://bighost.test/f/1\",\"chunks\":8,\"crc\":1,\"download\":\"https://dl.example.test/d/abc/file.bin\",\"streamable\":0}"
+
+fn plugin() -> bd.plugin.Plugin { bd.plugin.Plugin { manifest: MANIFEST.clone(), step: step } }
+
+fn held(name: str, value: str) -> bd.plugin.Secret {
+    bd.plugin.Secret { name: name.clone(), value: std.Redacted.new(value.clone()) }
+}
+
+fn signed() -> Vec<bd.plugin.Secret> {
+    [held("client_id", "own-client-1"), held("client_secret", "own-secret-1"), held("access_token", "access-1"), held("refresh_token", "refresh-1")]
+}
+
+fn run(
+    task: bd.plugin.Task,
+    secrets: Vec<bd.plugin.Secret>,
+    replies: Vec<bd.plugin.Scripted>,
+) -> bd.plugin.Played fails { bd.plugin.ScriptError } {
+    let link: u64 = if task is .Download { .. } { 1 } else { 0 }
+    let job = bd.plugin.Job { task: task.clone(), link, account: ACCOUNT, secrets: secrets.clone() }
+    let private: Vec<str> = ["device-code-1", "own-client-1", "own-secret-1", "access-1", "refresh-1"]
+    bd.plugin.play(plugin(), move job, bd.plugin.Script { replies: replies.clone(), private })?
+}
+
+fn asked(replies: Vec<bd.plugin.Scripted>) -> bd.plugin.Played fails { bd.plugin.ScriptError } {
+    run(.Download { url: LINK }, signed(), replies)?
+}
+
+test "signing in shows a code, looks until the user agrees, and keeps what comes back" {
+    let played = run(.SignIn, [], [
+        bd.plugin.reply(CODE_ASKED, 200, CODE_BODY),
+        bd.plugin.reply(LOOKED, 403, "{\"error\":\"authorization_pending\"}"),
+        bd.plugin.reply(LOOKED, 200, CREDENTIALS_BODY),
+        bd.plugin.reply(TOKEN, 200, TOKEN_BODY),
+        bd.plugin.reply(USER, 200, USER_BODY),
+    ])?
+    assert played.shown == ["code AB12CD34 https://real-debrid.com/device 5", "wait 5"]
+    let .Account { account } = played.outcome else { assert false; return }
+    assert account == bd.plugin.AccountInfo { premium: true, kind: "Premium", until: .Some(1970109762) }
+    assert played.secret("access_token") == .Some("access-1") && played.secret("refresh_token") == .Some("refresh-1")
+    assert played.secret("client_id") == .Some("own-client-1") && played.secret("client_secret") == .Some("own-secret-1")
+    assert played.sent[3].body == "client_id=own-client-1&client_secret=own-secret-1&code=device-code-1&grant_type=http%3A%2F%2Foauth.net%2Fgrant_type%2Fdevice%2F1.0"
+    assert played.sent[4].header("Authorization") == .Some("Bearer access-1")
+}
+
+test "a code that nobody enters ends the sign-in, and the app stays within its limits" {
+    let replies: Vec<bd.plugin.Scripted> = [bd.plugin.reply(CODE_ASKED, 200, CODE_BODY)]
+    for _ in 0..360 { replies.push(bd.plugin.reply(LOOKED, 403, "{\"error\":\"authorization_pending\"}")) }
+    let played = run(.SignIn, [], replies)?
+    assert played.outcome == .Failed { reason: .WrongLogin { message: "The code was not entered in time." } }
+}
+
+test "looking too often is not waited out" {
+    let played = run(.SignIn, [], [bd.plugin.reply(CODE_ASKED, 200, CODE_BODY), bd.plugin.reply(LOOKED, 429, "")])?
+    assert played.outcome == .Failed { reason: .TooManyRequests { seconds: .None } }
+}
+
+test "an ended session is renewed with the refresh token, without a code" {
+    let renewed = "{\"access_token\":\"access-2\",\"expires_in\":3600,\"refresh_token\":\"refresh-2\"}"
+    let played = run(.SignIn, signed(), [bd.plugin.reply(TOKEN, 200, renewed), bd.plugin.reply(USER, 200, USER_BODY)])?
+    assert played.shown.is_empty() && played.outcome is .Account { .. }
+    assert played.sent[0].body.contains("code=refresh-1")
+    assert played.secret("access_token") == .Some("access-2") && played.secret("refresh_token") == .Some("refresh-2")
+}
+
+fn refreshed(status: u16, body: str) -> bd.plugin.Outcome fails { bd.plugin.ScriptError } {
+    run(.SignIn, signed(), [bd.plugin.reply(TOKEN, status, body)])?.outcome.clone()
+}
+
+test "a refused refresh token is a wrong login, and other trouble is not" {
+    assert refreshed(401, "{\"error\":\"bad_token\",\"error_code\":8}")? == .Failed { reason: .WrongLogin { message: "bad_token" } }
+    assert refreshed(400, "{\"error\":\"invalid_grant\"}")? == .Failed { reason: .WrongLogin { message: "invalid_grant" } }
+    assert refreshed(403, "{\"error\":\"account_locked\",\"error_code\":14}")? == .Failed { reason: .Refused { message: "account_locked" } }
+    assert refreshed(503, "oops")? == .Failed { reason: .TryLater { message: "HTTP 503" } }
+    assert refreshed(429, "")? == .Failed { reason: .TooManyRequests { seconds: .None } }
+}
+
+test "checking an account says whether it is premium" {
+    let premium = run(.CheckAccount, signed(), [bd.plugin.reply(USER, 200, USER_BODY)])?
+    assert premium.outcome is .Account { .. }
+    let free = run(.CheckAccount, signed(), [bd.plugin.reply(USER, 200, "{\"type\":\"free\",\"premium\":0}")])?
+    assert free.outcome == .Account { account: bd.plugin.AccountInfo { premium: false, kind: "Free" } }
+    let ended = run(.CheckAccount, signed(), [bd.plugin.reply(USER, 401, "{\"error\":\"bad_token\",\"error_code\":8}")])?
+    assert ended.outcome == .Failed { reason: .SessionEnded }
+}
+
+test "the supported hosts are listed without sign-in data" {
+    let played = run(.ListHosts, signed(), [bd.plugin.reply(DOMAINS, 200, "[\"bighost.test\",\"otherhost.test\"]")])?
+    assert played.outcome == .Hosts { hosts: ["bighost.test", "otherhost.test"] }
+    assert played.sent[0].header("Authorization") is .None
+}
+
+test "a link becomes a direct link with the file's name, size and connections" {
+    let played = asked([bd.plugin.reply(UNRESTRICT, 200, LINK_BODY)])?
+    assert played.sent[0].body == "link=https%3A%2F%2Fbighost.test%2Ff%2F1"
+    assert played.sent[0].header("Authorization") == .Some("Bearer access-1")
+    let .Ready { download: file } = played.outcome else { assert false; return }
+    assert file.url.expose().to_owned() == "https://dl.example.test/d/abc/file.bin" && !file.private
+    assert file.name == .Some("file.bin") && file.size == .Some(1048576) && file.connections == .Some(8)
+}
+
+test "without an account, nothing is sent" {
+    let played = run(.Download { url: LINK }, [], [])?
+    assert played.outcome == .Failed { reason: .NeedAccount } && played.sent.is_empty()
+}
+
+fn failed(status: u16, code: u64) -> bd.plugin.Reason fails { bd.plugin.ScriptError } {
+    let body = "{\"error\":\"e$code\",\"error_code\":$code}"
+    let played = asked([bd.plugin.reply(UNRESTRICT, status, body)])?
+    let .Failed { reason } = played.outcome else { return .Gone }
+    reason.clone()
+}
+
+test "each error code gives the reason that lets the app do the right thing" {
+    for code in [5u64, 34] { assert failed(403, code)? == .TooManyRequests { seconds: .None } }
+    assert failed(401, 8)? == .SessionEnded
+    for code in [9u64, 14, 15, 20, 22] { assert failed(403, code)? == .Refused { message: "e$code" } }
+    for code in [16u64, 17, 18, 19] { assert failed(503, code)? == .NotSupported { message: "e$code" } }
+    for code in [23u64, 36] { assert failed(503, code)? == .TrafficUsedUp { seconds: .None } }
+    for code in [24u64, 35] { assert failed(503, code)? == .Gone }
+    assert failed(503, 25)? == .TryLater { message: "e25" }
+    // A code that is not in the notes.
+    assert failed(400, 999)? == .Refused { message: "e999" }
+    assert failed(500, 999)? == .TryLater { message: "e999" }
+    assert failed(429, 999)? == .TooManyRequests { seconds: .None }
+}
+
+test "an answer that does not have the link is out of date" {
+    let played = asked([bd.plugin.reply(UNRESTRICT, 200, "<html>")])?
+    assert played.outcome == .Failed { reason: .OutOfDate { missing: "the direct link" } }
+}

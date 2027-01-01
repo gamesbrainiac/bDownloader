@@ -1,0 +1,55 @@
+/// What the app says before a service account is added. A service sees the links that are sent to it, and
+/// adding the account is the agreement.
+namespace bd.accounts
+
+/// What the app shows, with a way to go on and one to cancel.
+@derive(std.Eq, std.Show)
+pub struct Notice {
+    /// The service's name.
+    pub service: str
+    pub words: str
+}
+
+/// An account that the user has started to add. Nothing is saved or sent until [[Adding.agree]].
+pub struct Adding {
+    /// What to show first. `.None` for a site's own account, which sees no other links.
+    pub notice: Option<Notice>
+    priv manifest: bd.plugin.Manifest
+}
+
+pub fn start_adding(move manifest: bd.plugin.Manifest) -> Adding {
+    // A service is a plugin that declares no hosts of links: it says itself which ones it supports.
+    let notice: Option<Notice> = if manifest.links.is_empty() {
+        .Some(
+            Notice {
+                service: manifest.name.clone(),
+                words: "${manifest.name} will see the links to hosts that it supports, because bDownloader sends them to it to get the files. By adding the account you agree to that.",
+            },
+        )
+    } else {
+        .None
+    }
+    Adding { notice, manifest }
+}
+
+/// The user cancels at the notice.
+pub fn Adding.cancel(move adding: Adding) {}
+
+/// The user goes on, and types what the plugin's way to sign in asks for, which is nothing for a code. Nothing
+/// is saved yet. Drive the run until it is `Done`, and give the outcome to [[List.finish_add]].
+///
+/// This is the only way to add an account, so that no service account is added without its notice.
+pub fn Adding.agree(
+    move adding: Adding,
+    mut list: List,
+    mut gate: bd.consent.Gate,
+    move typed: Vec<bd.plugin.Secret>,
+) -> Pending {
+    list.last += 1
+    let manifest = adding.manifest.clone()
+    let service = manifest.id.clone()
+    let id = "$service/${list.last}"
+    gate.add_account(id, manifest.hosts)
+    let job = bd.plugin.Job { task: .SignIn, account: id.clone(), secrets: typed }
+    Pending { run: bd.plugin.Run.new(move manifest, move job), id, service }
+}

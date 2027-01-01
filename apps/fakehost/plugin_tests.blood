@@ -1,0 +1,237 @@
+/// The plugin of plugins/fakehost against this host: every page, wait, limit, captcha and account. The app's
+/// rules for plugins are the real ones; only the network is left out, see [[respond]].
+namespace bd.fakehost
+
+const LINK: str = "https://fakehost.test/f/1"
+
+struct Client {
+    site: Site
+    now: u64 = 0
+    cookies: bd.plugin.Cookies
+    waits: u64 = 0
+    wrong_first: bool = false
+}
+
+fn client() -> Client {
+    Client { site: Site {}, cookies: bd.plugin.Cookies.new() }
+}
+
+fn get(mut c: Client, target: str) -> Answered {
+    let ask = Ask { method: "GET", target: target.clone(), range: .None, if_range: .None }
+    respond(mut c.site, ask, c.now)
+}
+
+fn path_of(url: str) -> str {
+    let start = url.find("://") catch { NotFound {} => return url.clone() }
+    let slash = url.find_from("/", start + 3) catch { NotFound {} => return "/" }
+    url[slash..url.len()].clone()
+}
+
+/// What a user answers to the captcha with this picture, as the host's own answer page says.
+fn solved(mut c: Client, picture: str, key: str) -> str {
+    let number = picture.split("/captcha/")[1].split(".")[0].split("-")[0].clone()
+    let told = get(mut c, "/captcha/$number/answer")
+    for line in std.text.from_utf8_lossy(told.body).split("\n") {
+        if line.starts_with("$key=") { return line[key.len() + 1..line.len()].clone() }
+    }
+    ""
+}
+
+/// Runs one job to its end. Waits pass at once.
+fn play(mut c: Client, move task: bd.plugin.Task, move secrets: Vec<bd.plugin.Secret>) -> bd.plugin.Outcome {
+    let manifest = bd.plugins.fakehost.MANIFEST
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin(manifest.id, manifest.hosts)
+    let account = if secrets.is_empty() { "" } else { "fakehost/1" }
+    if !account.is_empty() { gate.add_account(account, manifest.hosts) }
+    if task is .Download { url } { gate.add_link(1, url) }
+    let run = bd.plugin.Run.new(manifest.clone(), bd.plugin.Job { task, link: 1, account, secrets })
+    let next = run.start()
+    let picture = ""
+    let ended: bd.plugin.Outcome = .Unreachable
+    while true {
+        next = match move next {
+            .Call { call } => run.stepped(mut gate, .Ok(bd.plugins.fakehost.step(call))),
+            .Send { send } => {
+                let url = send.permit.url()
+                if url.contains("/captcha/") { picture = url.clone() }
+                let to = std.url.parse(url) catch { std.Malformed { .. } => return ended }
+                let cookie = if c.cookies.header(manifest, to) is .Some(header) { header.value.clone() } else { "" }
+                let method = if send.body is .Some(_) { "POST" } else { "GET" }
+                let ask = Ask {
+                    method: method.clone(),
+                    target: path_of(url),
+                    range: .None,
+                    if_range: .None,
+                    cookie,
+                    body: send.body ?? "",
+                }
+                let answered = respond(mut c.site, ask, c.now)
+                let headers: Vec<bd.consent.Header> = []
+                for (name, value) in answered.headers { headers.push(bd.consent.Header { name: name.clone(), value: value.clone() }) }
+                c.cookies.take(to, headers)
+                run.received(mut gate, bd.plugin.Response { status: answered.status, headers, body: answered.body.clone() })
+            }
+            .Wait { seconds, .. } => {
+                c.waits += seconds
+                c.now += seconds * SECOND
+                run.waited()
+            }
+            .Captcha { kind, .. } => {
+                if c.wrong_first {
+                    c.wrong_first = false
+                    run.typed("0000x")
+                } else if kind == .Text {
+                    run.typed(solved(mut c, picture, "text"))
+                } else {
+                    let x = std.num.parse_u64(solved(mut c, picture, "x")) ?? 0
+                    let y = std.num.parse_u64(solved(mut c, picture, "y")) ?? 0
+                    run.clicked(x, y)
+                }
+            }
+            .ShowCode { .. } => return ended,
+            .Done { outcome } => return outcome,
+        }
+    }
+    ended
+}
+
+fn download(mut c: Client, query: str, move secrets: Vec<bd.plugin.Secret>) -> bd.plugin.Outcome {
+    play(mut c, .Download { url: "$LINK$query" }, move secrets)
+}
+
+fn secrets_of(user: str, password: str) -> Vec<bd.plugin.Secret> {
+    [
+        bd.plugin.Secret { name: "username", value: std.Redacted.new(user.clone()), hidden: false },
+        bd.plugin.Secret { name: "password", value: std.Redacted.new(password.clone()) },
+    ]
+}
+
+fn sign_in_as(mut c: Client, user: str, password: str) -> bd.plugin.Outcome {
+    play(mut c, .SignIn, secrets_of(user, password))
+}
+
+/// The path of the file that was found, or why there is none.
+fn found(outcome: bd.plugin.Outcome) -> str {
+    match outcome {
+        .Ready { download } => {
+            let url = download.url.expose().to_owned()
+            "file ${download.name ?? ""} ${download.size ?? 0} ${path_of(url).split("/")[1]}"
+        },
+        .Failed { reason } => "$reason",
+        other => "$other",
+    }
+}
+
+test "a free user waits, solves a captcha and gets the file" {
+    for query in ["", "?captcha=point", "?captcha=none&size=5000"] {
+        let c = client()
+        let outcome = download(mut c, query, [])
+        let size = if query.contains("size") { "5000" } else { "100000" }
+        assert found(outcome) == "file file-1.bin $size dl" && c.waits == 30
+    }
+}
+
+test "a wrong answer gets a new captcha, and one that is not a picture is said to be so" {
+    let c = client()
+    c.wrong_first = true
+    assert found(download(mut c, "?wait=0", [])) == "file file-1.bin 100000 dl"
+    assert download(mut c, "?wait=0&captcha=puzzle", []) == .Failed { reason: .CaptchaNotSupported }
+}
+
+test "a limit, a rebuilt site and a missing file have their own reasons" {
+    let c = client()
+    assert download(mut c, "?limit=7200", []) == .Failed { reason: .Limit { seconds: .Some(7_200) } }
+    assert download(mut c, "?changed", []) == .Failed { reason: .OutOfDate { missing: "the download link" } }
+    let url = "https://fakehost.test/f/missing"
+    assert play(mut c, .Download { url }, []) == .Failed { reason: .Gone }
+}
+
+test "a premium account gets the file without wait or captcha, until its session ends" {
+    let c = client()
+    let account = sign_in_as(mut c, "premium", "premium-pass")
+    let .Account { account: info } = account else { assert false; return }
+    assert info.premium && info.kind == "Premium" && info.traffic_left == .Some(100_000_000_000)
+    assert found(download(mut c, "", secrets_of("premium", "premium-pass"))) == "file file-1.bin 100000 dl"
+    assert c.waits == 0
+    let _ = get(mut c, "/control/end-sessions")
+    assert download(mut c, "", secrets_of("premium", "premium-pass")) == .Failed { reason: .SessionEnded }
+}
+
+test "accounts that give no premium file say why" {
+    for (user, want) in [
+        ("expired", "${bd.plugin.Reason.AccountExpired}"),
+        ("empty", "${bd.plugin.Reason.TrafficUsedUp { seconds: .None }}"),
+        ("free", "file file-1.bin 100000 dl"),
+    ] {
+        let c = client()
+        let account = sign_in_as(mut c, user, "$user-pass")
+        assert account is .Account { .. }
+        assert found(download(mut c, "", secrets_of(user, "$user-pass"))) == want
+    }
+}
+
+test "a wrong password, a locked account and a host that is down refuse the sign-in" {
+    let c = client()
+    for _ in 0..3 {
+        let wrong: bd.plugin.Reason = .WrongLogin { message: "wrong user name or password" }
+        assert sign_in_as(mut c, "premium", "nonsense") == .Failed { reason: wrong }
+    }
+    assert sign_in_as(mut c, "premium", "premium-pass") == .Failed { reason: .Refused { message: "account locked" } }
+    assert sign_in_as(mut c, "down", "down-pass") == .Failed { reason: .TryLater { message: "service unavailable" } }
+}
+
+test "an account is checked with the session it has" {
+    let c = client()
+    assert play(mut c, .CheckAccount, secrets_of("premium", "premium-pass")) == .Failed { reason: .SessionEnded }
+    assert sign_in_as(mut c, "expired", "expired-pass") is .Account { .. }
+    let .Account { account } = play(mut c, .CheckAccount, secrets_of("expired", "expired-pass")) else { assert false; return }
+    assert account.until == .Some(1_577_836_800)
+}
+
+/// An answer with all of its body.
+struct Answered {
+    status: u16
+    /// As name and value.
+    headers: Vec<(str, str)>
+    body: Vec<u8>
+}
+
+/// Answers one request at `now`, in nanoseconds on any clock that does not go back. `target` is the path with
+/// its query, and `cookie` is empty if the request has no such header.
+fn respond(mut s: Site, ask: Ask, now: u64) -> Answered {
+    let target = ask.target.clone()
+    let q = target.find("?") catch { NotFound {} => target.len() }
+    let path = target[0..q].clone()
+    let query = if q == target.len() { "" } else { target[q + 1..target.len()].clone() }
+    if visit(mut s, ask, path, query, now) is .Some(reply) { return collected(reply) }
+    let found: Option<(u64, str)> = match link_path(path) {
+        .Some((token, size, name)) => {
+            if !link_works(s, token, now) { return collected(text_reply(410, "", "link expired\n")) }
+            .Some((size, name.clone()))
+        }
+        .None => file_path(path, "files")
+    }
+    let .Some((size, name)) = found else { return collected(not_found()) }
+    let faults = parse_faults(query) catch { std.Malformed {} => return collected(text_reply(400, "", "unknown fault\n")) }
+    collected(file_reply(ask, faults, size, name, 1, 1))
+}
+
+fn collected(r: Reply) -> Answered {
+    let headers: Vec<(str, str)> = []
+    for line in r.headers.split("\r\n") {
+        let colon = line.find(": ") catch { NotFound {} => continue }
+        headers.push((line[0..colon].clone(), line[colon + 2..line.len()].clone()))
+    }
+    let body: Vec<u8> = []
+    if !r.raw.is_empty() {
+        body = r.raw.clone()
+    } else if !r.text.is_empty() {
+        body = std.bytes.of_str(r.text)
+    } else {
+        let bytes = std.bytes.Bytes.new()
+        fill(r.key, r.start, r.len, mut bytes)
+        body = std.bytes.Bytes.into_vec(move bytes)
+    }
+    Answered { status: r.status.to_u16(), headers, body }
+}

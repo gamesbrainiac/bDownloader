@@ -36,14 +36,15 @@ world = "acceptance.steps.jdownloader_import.World"
 
 [suites.accounts]
 world = "acceptance.steps.accounts.World"
-layers = ["std.sys.MemFs", "bd.secrets.FileModes.Memory", "bd.secrets.FakeModes", "bd.secrets.FakeRandom", "crypto.Unaudited", "bd.secrets.SystemStore.Fake"]
+layers = ["std.sys.MemFs", "bd.secrets.FileModes.Memory", "bd.secrets.FakeModes", "bd.secrets.FakeRandom", "crypto.Unaudited", "bd.secrets.SystemStore.Fake", "std.sys.Clock.Test", "std.tasks.PoolTasks"]
 
 [suites.captchas]
 world = "acceptance.steps.captchas.World"
 
 [suites.premium_services]
 world = "acceptance.steps.premium_services.World"
+layers = ["std.sys.Clock.Test", "std.sys.MemFs", "std.tasks.PoolTasks", "bd.secrets.FileModes.Memory", "bd.secrets.FakeModes", "bd.secrets.FakeRandom", "crypto.Unaudited", "bd.secrets.SystemStore.Fake"]
 
 [suites.site_plugins]
 world = "acceptance.steps.site_plugins.World"
-layers = ["std.sys.Clock.Test"]
+layers = ["std.sys.Clock.Test", "std.sys.MemFs", "std.tasks.PoolTasks"]

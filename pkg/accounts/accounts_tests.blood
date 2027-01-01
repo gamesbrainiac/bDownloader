@@ -35,7 +35,7 @@ fn with_one(
     mut gate: bd.consent.Gate,
 ) -> List needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
     let list = List.new()
-    let pending = list.begin_add(mut gate, site(), typed())
+    let pending = start_adding(site()).agree(mut list, mut gate, typed())
     let _ = list.finish_add(mut vault, mut gate, move pending, good("Pro"))?
     list
 }
@@ -89,7 +89,7 @@ test "a failed save of credentials lists nothing" {
         let v = vault()?
         let gate = bd.consent.Gate.new()
         let list = List.new()
-        let pending = list.begin_add(mut gate, site(), typed())
+        let pending = start_adding(site()).agree(mut list, mut gate, typed())
         bd.secrets.SystemStore.FakeControl.refuse(.Some(.Failed))
         let added = try list.finish_add(mut v, mut gate, move pending, good("Pro"))
         assert added is .Err(Error.Secrets { .. })
@@ -161,7 +161,7 @@ test "the saved list has no secret or user name and brings the accounts back" {
         let v = vault()?
         let gate = bd.consent.Gate.new()
         let list = List.new()
-        let pending = list.begin_add(mut gate, site(), typed())
+        let pending = start_adding(site()).agree(mut list, mut gate, typed())
         let _ = list.finish_add(mut v, mut gate, move pending, good("dana's plan"))?
         assert entry(list, "site/1")?.kind == ""
         let saved = list.saved()
@@ -175,7 +175,7 @@ test "the saved list has no secret or user name and brings the accounts back" {
         // A removed account's id is not given out again.
         restored.remove(mut v, mut fresh, "site/1")?
         let reopened = List.restore(restored.saved())?
-        let next = reopened.begin_add(mut fresh, site(), typed())
+        let next = start_adding(site()).agree(mut reopened, mut fresh, typed())
         assert next.id() == "site/2"
     }
 }

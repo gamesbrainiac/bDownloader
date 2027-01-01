@@ -1,10 +1,51 @@
 namespace acceptance.steps.premium_services
 
 /// The state shared by the steps of the premium_services suite.
+///
+/// For all services: the step `a link to ... is downloaded` is defined once, in downloading.blood, because two
+/// functions may not match one step. Your Given fills `service` with a [[ServiceAccount]], and your Then reads
+/// what came of the download from it. Do not define that When again.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    pub service: Option<ServiceAccount>
+    /// For the scenarios of choosing.blood.
+    pub choosing: ChoosingWorld
+}
 
 pub fn World.new() -> World {
-    World {}
+    World { service: .None, choosing: ChoosingWorld.new() }
+}
+
+/// A signed-in account of a service, and the scripted servers behind it: all that the shared When needs, so it
+/// never names a service. The plugin is the one in `bd.testregistry` with the manifest's id, so run
+/// `node tools/registry.mjs` once it has `MANIFEST` and `step`. In a Given:
+///
+///     w.service = .Some(ServiceAccount {
+///         manifest: bd.plugins.x.MANIFEST.clone()
+/// ///         secrets: [bd.plugin.Secret { name: "apikey", value: std.Redacted.new("..") }]
+///         hosts: ["bighost.test"]
+///         answers: [("https://api.x.test/link", .Answer { head: .{ status: 200 }, body: std.bytes.of_str("..") })]
+///         files: [("https://cdn.x.test/file.bin", std.bytes.of_str("data"))]
+///     })
+pub struct ServiceAccount {
+    pub manifest: bd.plugin.Manifest
+    /// What signing in left for the account.
+    pub secrets: Vec<bd.plugin.Secret>
+    /// The hosts that the service supports, as if the app had asked for them before. Leave it empty to have the
+    /// app ask the plugin, and answer that in `answers`.
+    pub hosts: Vec<str> = []
+    /// What servers answer during the download, by address: each answers one request, in order.
+    pub answers: Vec<(str, bd.engine.Transfer.Reply)> = []
+    /// The files that servers have, by address. They answer every request, with ranges.
+    pub files: Vec<(str, Vec<u8>)> = []
+    /// After the download: the address that the plugin gave for the file.
+    pub direct_link: str = ""
+    /// After the download: the bytes that are on the disk.
+    pub arrived: Vec<u8> = []
+    /// After the download: every request that a server got.
+    pub seen: Vec<bd.engine.Transfer.Seen> = []
+    /// After the download: why the download waited, each second that it did, such as a service's progress.
+    pub shown: Vec<bd.plugin.Why> = []
+    /// After the download: what the user was told about accounts.
+    pub notices: Vec<str> = []
 }

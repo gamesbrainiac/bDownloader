@@ -1,0 +1,46 @@
+/// Which accounts a download uses, and what their trouble means for them.
+namespace bd.accounts
+
+/// After this many failed sign-ins in a row an account is paused, before its service locks it.
+pub const SIGN_IN_FAILURES: u64 = 2
+
+/// The accounts of a service that a download may use, in the order in which they were added: those that
+/// are enabled, not paused and not expired.
+pub fn List.usable(list: List, service: str) -> Vec<str> {
+    [
+        account.id.clone() for account in list.accounts
+        if account.service == service && account.enabled && !account.paused && !account.expired
+    ]
+}
+
+/// Records that the account is no longer premium. True the first time, which is when the user is told.
+pub fn List.expire(mut list: List, id: str) -> bool {
+    for account in mut list.accounts {
+        if account.id != id || account.expired { continue }
+        account.expired = true
+        return true
+    }
+    false
+}
+
+/// Counts a sign-in that the service refused. True if that paused the account.
+pub fn List.sign_in_failed(mut list: List, id: str) -> bool {
+    for account in mut list.accounts {
+        if account.id != id || account.paused { continue }
+        account.failures += 1
+        account.paused = account.failures >= SIGN_IN_FAILURES
+        return account.paused
+    }
+    false
+}
+
+/// The saved credentials of a listed account, for a download.
+pub fn List.secrets(
+    list: List,
+    vault: bd.secrets.Vault,
+    id: str,
+    move manifest: bd.plugin.Manifest,
+) -> Vec<bd.plugin.Secret> needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { Error } {
+    let pending = list.begin_check(vault, id, move manifest)?
+    pending.run.secrets()
+}

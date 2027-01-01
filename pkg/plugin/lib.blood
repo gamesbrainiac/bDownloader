@@ -45,6 +45,7 @@ pub struct Manifest {
     pub plain_http: bool = false
 }
 
+/// How a user signs in to an account. See [[Manifest.sign_in]].
 @derive(std.Eq, std.Show)
 pub enum SignInWay {
     /// The user types these. Each becomes a secret with the field's name.
@@ -54,10 +55,12 @@ pub enum SignInWay {
     Code
 }
 
+/// One thing that the user types to sign in.
 @derive(std.Eq, std.Show)
 pub struct SignInField {
     /// The secret's name, such as `password`.
     pub secret: str
+    /// What the app writes next to the field, such as `Password`.
     pub label: str
     /// Whether the value is hidden while the user types, and taken out of what the plugin gets. Turn it
     /// off only for a user name.
@@ -67,6 +70,8 @@ pub struct SignInField {
 /// An entry of the registry. A function that needs any access cannot be stored in `step`, so the
 /// compiler refuses such a plugin.
 pub struct Plugin {
+    /// The plugin's constant `MANIFEST`.
     pub manifest: Manifest
+    /// The plugin's function `step`.
     pub step: fn(Call) -> Step
 }

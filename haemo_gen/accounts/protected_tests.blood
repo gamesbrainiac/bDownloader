@@ -25,7 +25,7 @@ priv fn case_5() needs { bd.secrets.SystemStore, bd.secrets.SystemStore.FakeCont
 
 @tag("accounts")
 test "Credentials are protected > Keychain on macOS" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:5")) }
     }
 }
@@ -50,7 +50,7 @@ priv fn case_9() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.
 
 @tag("accounts")
 test "Credentials are protected > File on Linux" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:9")) }
     }
 }
@@ -80,7 +80,7 @@ priv fn case_13() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std
 
 @tag("accounts")
 test "Credentials are protected > Passphrase" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:13")) }
     }
 }
@@ -111,7 +111,7 @@ priv fn case_18() needs { bd.secrets.FileModes, bd.secrets.SystemStore, crypto.C
 
 @tag("accounts")
 test "Credentials are protected > File open to others" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_18()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:18")) }
     }
 }
@@ -151,7 +151,7 @@ priv fn case_23() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std
 
 @tag("accounts")
 test "Credentials are protected > Not in logs or state" {
-    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
         try { case_23()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:23")) }
     }
 }

@@ -1,0 +1,137 @@
+/// The steps of features/premium_services/torbox.feature. The download itself is shared with the other services,
+/// in downloading.blood. The answers are made up, in the shape of docs/protocols/torbox.md.
+namespace acceptance.steps.premium_services
+
+const TORBOX_HOSTERS: str = "https://api.torbox.app/v1/api/webdl/hosters"
+const TORBOX_ADD: str = "https://api.torbox.app/v1/api/webdl/createwebdownload"
+const TORBOX_ITEM: str = "https://api.torbox.app/v1/api/webdl/mylist?id=7"
+const TORBOX_KEY: str = "made-up-torbox-key"
+const TORBOX_DIRECT: str = "https://cdn.example.test/f/abc123"
+
+/// The address that TorBox is asked at for the direct link.
+fn torbox_link_request() -> str {
+    "https://api.torbox.app/v1/api/webdl/requestdl?token=$TORBOX_KEY&web_id=7"
+}
+
+/// What TorBox answers with this `data`.
+fn torbox_says(data: str) -> str { "{\"success\":true,\"error\":null,\"detail\":\"ok\",\"data\":$data}" }
+
+fn torbox_bytes() -> Vec<u8> { std.bytes.of_str("the bytes of the file, as TorBox has them") }
+
+/// The answers to one download of `link` from `host`, by address: the list of hosts, the link taken over, what
+/// TorBox says about its own fetch each time, and the direct link.
+fn torbox_script(host: str, fetching: Vec<str>) -> Vec<(str, str)> {
+    let hosters = "[{\"name\":\"Bighost\",\"domains\":[\"$host\"],\"status\":true,\"daily_link_limit\":10,\"daily_link_used\":2}]"
+    let answers: Vec<(str, str)> = [
+        (TORBOX_HOSTERS.clone(), torbox_says(hosters)),
+        (TORBOX_ADD.clone(), torbox_says("{\"webdownload_id\":7}")),
+    ]
+    for state in fetching { answers.push((TORBOX_ITEM.clone(), torbox_says(state))) }
+    answers.push((torbox_link_request(), torbox_says("\"$TORBOX_DIRECT\"")))
+    answers
+}
+
+/// A signed-in TorBox account, in front of a server that gives these answers and then the file.
+fn torbox_account(host: str, answers: Vec<(str, str)>) -> ServiceAccount {
+    let replies: Vec<(str, bd.engine.Transfer.Reply)> = []
+    for (url, body) in answers {
+        replies.push((url.clone(), .Answer { head: .{ status: 200 }, body: std.bytes.of_str(body) }))
+    }
+    ServiceAccount {
+        manifest: bd.plugins.torbox.MANIFEST.clone()
+        secrets: [bd.plugin.Secret { name: "api_key", value: std.Redacted.new(TORBOX_KEY.clone()) }]
+        hosts: [host.clone()]
+        answers: replies
+        files: [(TORBOX_DIRECT.clone(), torbox_bytes())]
+    }
+}
+
+/// What the real plugin does with a job of this account, against these answers.
+fn torbox_plays(task: bd.plugin.Task, answers: Vec<(str, str)>) -> bd.plugin.Played fails { bd.plugin.ScriptError } {
+    let replies: Vec<bd.plugin.Scripted> = []
+    for (url, body) in answers {
+        let method = if url == TORBOX_ADD { "POST" } else { "GET" }
+        replies.push(bd.plugin.reply("$method $url", 200, body))
+    }
+    let key = bd.plugin.Secret { name: "api_key", value: std.Redacted.new(TORBOX_KEY.clone()) }
+    let job = bd.plugin.Job { task: task.clone(), link: 1, account: "torbox/1", secrets: [key] }
+    let plugin = bd.plugin.Plugin { manifest: bd.plugins.torbox.MANIFEST.clone(), step: bd.plugins.torbox.step }
+    bd.plugin.play(plugin, move job, .{ replies })?
+}
+
+/// The account's list of hosts has the host.
+///
+/// @given a TorBox account that supports `{word}`
+pub fn torbox_account_supports(mut w: World, host: str) fails { haemo.Mismatch, bd.plugin.ScriptError } {
+    let answers = torbox_script(host, ["{\"progress\":1,\"download_present\":true}"])
+    let account = torbox_account(host, answers)
+    let listed = torbox_plays(.ListHosts, [answers[0].clone()])?
+    haemo.equal("the hosts that the account supports", listed.outcome, .Hosts { hosts: [host.clone()] })?
+    w.service = .Some(move account)
+}
+
+/// @then TorBox gives the direct link, and the file is downloaded from there
+pub fn torbox_gives_the_link(mut w: World) fails { haemo.Mismatch } {
+    let account = haemo.some("the TorBox account", w.service.clone())?
+    let asked = account.seen.filter { request => request.url == torbox_link_request() }
+    haemo.equal("requests to TorBox for a direct link", asked.len(), 1)?
+    haemo.equal("the direct link", account.direct_link, TORBOX_DIRECT)?
+    let fetched = account.seen.filter { request => !request.url.starts_with("https://api.torbox.app/") }
+    haemo.is_true("the file was asked for", !fetched.is_empty())?
+    for request in fetched { haemo.equal("where the file was asked for", request.url, TORBOX_DIRECT)? }
+    haemo.is_true("the file that arrived is the one behind the direct link", account.arrived == torbox_bytes())?
+}
+
+/// TorBox says twice that it is still fetching the file, and then that it has it.
+///
+/// @given a service that first has to fetch the file itself
+pub fn service_fetches_first(mut w: World) fails { haemo.Mismatch, bd.plugin.ScriptError } {
+    let answers = torbox_script("bighost.test", [
+        "{\"progress\":0.4,\"download_state\":\"downloading\",\"download_present\":false}",
+        "{\"progress\":0.75,\"download_state\":\"downloading\",\"download_present\":false}",
+        "{\"progress\":1,\"download_state\":\"completed\",\"download_present\":true}",
+    ])
+    let link: bd.plugin.Task = .Download { url: "https://bighost.test/f/1" }
+    let played = torbox_plays(link, answers)?
+    haemo.equal("what the service says before it has the file", played.shown, ["not ready 40% 10", "not ready 75% 12"])?
+    w.service = .Some(torbox_account("bighost.test", answers))
+}
+
+/// @when the link is downloaded
+pub fn the_link_is_downloaded(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, std.sys.IoError, bd.accounts.Error, bd.secrets.Error,
+} {
+    let account = haemo.some("a service account", w.service.clone())?
+    download_with(mut account, "https://bighost.test/f/1")?
+    w.service = .Some(move account)
+}
+
+/// @then the app shows the service's progress and starts when the file is ready
+pub fn progress_and_then_the_start(mut w: World) fails { haemo.Mismatch } {
+    let account = haemo.some("the account", w.service.clone())?
+    // One entry for each second that the app waited: keep each progress once.
+    let progress: Vec<u64> = []
+    for why in account.shown {
+        let .NotReady { percent: .Some(percent) } = why else {
+            fail haemo.Mismatch { what: "what the app shows while it waits", want: "progress", got: "$why" }
+        }
+        if progress.is_empty() || progress[progress.len() - 1] != percent { progress.push(percent) }
+    }
+    haemo.equal("the progress that the app showed", progress, [40, 75])?
+    // The third answer about the file says that it is there.
+    let said: u64 = 0
+    let early: u64 = 0
+    let fetched: u64 = 0
+    for request in account.seen {
+        if request.url == TORBOX_ITEM { said += 1 }
+        if request.url == TORBOX_DIRECT {
+            fetched += 1
+            if said < 3 { early += 1 }
+        }
+    }
+    haemo.equal("requests for the file before it was ready", early, 0)?
+    haemo.is_true("the file was asked for once it was ready", fetched > 0)?
+    haemo.is_true("the whole file arrived", account.arrived == torbox_bytes())?
+}

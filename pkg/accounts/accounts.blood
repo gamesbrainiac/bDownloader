@@ -18,12 +18,20 @@ pub struct Account {
     pub kind: str
     /// When it ends, in seconds since 1970, if the service says.
     pub until: Option<i64> = .None
+    /// A download found that it is no longer premium, and the user was told. It is not used until a check says
+    /// that it is premium, or the user enables it.
+    pub expired: bool = false
+    /// Signing in failed [[SIGN_IN_FAILURES]] times in a row. It is not used until the user enables it again.
+    pub paused: bool = false
+    /// How often signing in has failed in a row.
+    pub failures: u64 = 0
 }
 
 @derive(std.Json)
 struct Saved {
     last: u64
     accounts: Vec<Account>
+    ordered: bool = false
 }
 
 /// The accounts that the user has.
@@ -31,6 +39,8 @@ pub struct List {
     priv accounts: Vec<Account>
     /// The number of the last id that was given out, so that a removed one is not used again.
     priv last: u64
+    /// The user has set the order of the accounts, see [[List.set_order]].
+    priv ordered: bool = false
 }
 
 pub fn List.new() -> List {
@@ -39,13 +49,13 @@ pub fn List.new() -> List {
 
 /// The list as JSON, for the app to save. It holds the fields of [[Account]] and the last number.
 pub fn List.saved(list: List) -> str {
-    std.json.encode(Saved { last: list.last, accounts: list.accounts.clone() })
+    std.json.encode(Saved { last: list.last, accounts: list.accounts.clone(), ordered: list.ordered })
 }
 
 /// Brings back a list made by [[List.saved]]. Then call [[List.admit]].
 pub fn List.restore(saved: str) -> List fails { std.json.Bad } {
     let found = std.json.decode<Saved>(saved)?
-    List { accounts: found.accounts.clone(), last: found.last }
+    List { accounts: found.accounts.clone(), last: found.last, ordered: found.ordered }
 }
 
 /// Tells the gate about every listed account of these plugins, when the app starts.
@@ -146,22 +156,6 @@ pub fn Pending.id(pending: Pending) -> str {
     pending.id.clone()
 }
 
-/// Starts to sign in to a new account with what the user typed, which is nothing for a code. Nothing
-/// is saved yet. Give the outcome to [[List.finish_add]].
-pub fn List.begin_add(
-    mut list: List,
-    mut gate: bd.consent.Gate,
-    move manifest: bd.plugin.Manifest,
-    move typed: Vec<bd.plugin.Secret>,
-) -> Pending {
-    list.last += 1
-    let service = manifest.id.clone()
-    let id = "$service/${list.last}"
-    gate.add_account(id, manifest.hosts)
-    let job = bd.plugin.Job { task: .SignIn, account: id.clone(), secrets: typed }
-    Pending { run: bd.plugin.Run.new(move manifest, move job), id, service }
-}
-
 /// Saves the account if the service accepted it: first its credentials, then its entry. Otherwise
 /// nothing is saved, and the gate forgets it.
 pub fn List.finish_add(
@@ -246,18 +240,28 @@ pub fn List.finish_check(
     let .Account { account: info } = outcome else { return refusal(outcome) }
     for account in mut list.accounts {
         if account.id != pending.id { continue }
+        // A downloaded page can end an account that its service still calls premium, so this is only undone
+        // here, by a check: an expired account is not used, and so not signed in again, by a download.
+        if info.premium { account.expired = false }
         account.premium = info.premium
         account.kind = without_secrets(info.kind, secrets)
         account.until = info.until
+        account.failures = 0
     }
     .Valid { account: list.get(pending.id) ?? fail Error.NotFound { id: pending.id.clone() } }
 }
 
-/// A disabled account stays listed with its credentials, and is not to be used for downloads.
+/// A disabled account stays listed with its credentials, and is not to be used for downloads. Enabling one
+/// also ends a pause, and tries an expired one again.
 pub fn List.set_enabled(mut list: List, id: str, enabled: bool) fails { Error } {
     for account in mut list.accounts {
         if account.id == id {
             account.enabled = enabled
+            if enabled {
+                account.paused = false
+                account.failures = 0
+                account.expired = false
+            }
             return
         }
     }

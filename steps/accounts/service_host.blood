@@ -1,0 +1,135 @@
+/// A stand-in for the fake host of apps/fakehost, which cannot be a dependency here, with its accounts, behind
+/// `Transfer`. apps/fakehost tests the plugin against the host itself.
+namespace acceptance.steps.accounts
+
+const FILE_PAGE: str = "https://fakehost.test/f/1"
+const DIRECT: str = "/dl/t1/4/file-1.bin"
+const FILE_BYTES: str = "data"
+
+/// The host's users, whose passwords are `<user>-pass`, and its sessions. The user `empty` has no traffic
+/// left, and the account of `expired` has run out. Everyone else is premium.
+pub struct ServiceHost {
+    pub users: Vec<str>
+    /// The session to its user.
+    pub sessions: Map<str, str>
+    /// Signing in is refused, as after the password was changed on the site.
+    pub refuses: bool
+    /// Whether a free download asks for a captcha, besides its wait.
+    pub captcha: bool
+    pub made: u64
+}
+
+pub fn ServiceHost.new() -> ServiceHost {
+    ServiceHost { users: [], sessions: Map.new(), refuses: false, captcha: false, made: 0 }
+}
+
+/// A request that the host got.
+pub struct Asked {
+    pub method: str
+    pub url: str
+    pub cookie: str
+}
+
+pub shareable service Served {
+    fn host() -> ServiceHost
+    fn asked() -> Vec<Asked>
+}
+
+struct Running {
+    host: ServiceHost
+    asked: Vec<Asked>
+    bodies: Map<u64, str>
+}
+
+pub layer ServiceRuns(first: ServiceHost): bd.engine.Transfer, Served {
+    let state: std.sync.Shared<std.sync.Mutex<Running>> = started(first)
+
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let body = bd.engine.Transfer.Body.new()
+        let id = body.id()
+        let head = std.sync.Shared.with_mutex(state, |mut s: Running| { s.answer(id, request) })
+        (head, move body)
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, _max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        let id = body.id()
+        let text = std.sync.Shared.with_mutex(state, |mut s: Running| { s.bodies.remove(id) })
+        if text is .Some(found) { .Some(std.bytes.of_str(found)) } else { .None }
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) {
+        let _ = bd.engine.Transfer.Body.into_id(move body)
+    }
+
+    fn host() -> ServiceHost { std.sync.Shared.with_mutex(state, |mut s: Running| { s.host.clone() }) }
+
+    fn asked() -> Vec<Asked> { std.sync.Shared.with_mutex(state, |mut s: Running| { s.asked.clone() }) }
+}
+
+fn started(host: ServiceHost) -> std.sync.Shared<std.sync.Mutex<Running>> {
+    std.sync.Shared.new_mutex<Running>(Running { host: host.clone(), asked: [], bodies: Map.new() })
+}
+
+fn Running.answer(mut s: Running, id: u64, request: bd.engine.Transfer.Request) -> bd.engine.Transfer.Head {
+    let url = request.permit.url()
+    let cookie = ""
+    for header in request.headers {
+        if header.name == "Cookie" { cookie = header.value.clone() }
+    }
+    let (method, form): (str, str) = match request.method {
+        .Get => ("GET", ""),
+        .Post { body } => ("POST", std.text.from_utf8_lossy(body)),
+    }
+    s.asked.push(Asked { method: method.clone(), url: url.clone(), cookie: cookie.clone() })
+    let (status, set, text) = s.host.respond(url, cookie, form)
+    let headers: Vec<bd.consent.Header> = [bd.consent.Header { name: "Content-Length", value: "${text.len()}" }]
+    if !set.is_empty() { headers.push(bd.consent.Header { name: "Set-Cookie", value: set.clone() }) }
+    s.bodies.insert(id, text.clone())
+    bd.engine.Transfer.Head { status, headers }
+}
+
+/// The status, the cookie to set and the body of the answer.
+fn ServiceHost.respond(mut h: ServiceHost, url: str, cookie: str, form: str) -> (u16, str, str) {
+    let user = h.sessions.lookup(cookie) ?? ""
+    if url == "https://fakehost.test/api/login" { return h.log_in(form) }
+    if url == "https://fakehost.test/api/account" {
+        if user == "" { return (401, "", "{\"error\":\"session ended\"}") }
+        let expires = if user == "expired" { "2020-01-01" } else { "2099-01-01" }
+        let traffic: u64 = if user == "empty" { 0 } else { 1_000_000 }
+        return (200, "", "{\"type\":\"premium\",\"expires\":\"$expires\",\"traffic_left\":$traffic}")
+    }
+    let link = "<a class=\"download\" href=\"$DIRECT\">Download</a>"
+    if url == FILE_PAGE {
+        let free = "<a class=\"free\" href=\"/f/1/free\">Free download</a>"
+        if user == "expired" { return (200, "", "<p class=\"expired\">Your premium account has expired.</p>\n$free") }
+        if user == "empty" { return (200, "", "<p class=\"traffic\">No traffic left.</p>\n$free") }
+        return (200, "", if user == "" { free } else { link })
+    }
+    if url == "$FILE_PAGE/free" {
+        let captcha = if h.captcha { "<div class=\"captcha\" data-kind=\"text\"><img src=\"/captcha/1.png\"></div>" } else { "" }
+        return (200, "", "<span class=\"wait\">30</span>\n<form action=\"/f/1/get\">\n<input name=\"ticket\" value=\"1\">\n$captcha</form>")
+    }
+    if url == "$FILE_PAGE/get" { return (200, "", link) }
+    if url == "https://fakehost.test$DIRECT" { return (200, "", FILE_BYTES.clone()) }
+    (404, "", "not found")
+}
+
+fn ServiceHost.log_in(mut h: ServiceHost, form: str) -> (u16, str, str) {
+    for user in h.users {
+        if !h.refuses && form == "user=$user&password=$user-pass" {
+            h.made += 1
+            let cookie = "session=s${h.made}"
+            h.sessions.insert(cookie.clone(), user.clone())
+            return (200, "$cookie; Path=/", "{}")
+        }
+    }
+    (401, "", "{\"error\":\"wrong user name or password\"}")
+}
+
+/// The code of the fake host's plugin, run here and not in a worker process.
+pub layer FakehostCode: bd.plugin.Steps {
+    fn step(_plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+        .Ok(bd.plugins.fakehost.step(call))
+    }
+}

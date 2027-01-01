@@ -1,11 +1,35 @@
 {
   "entries": [
     {
-      "key": "4df8723b4d6c247c0631733335f65a593254f358e4d2d37f7e59fb74f921b3cd",
+      "key": "8f285fad4b75eeeb2a6f697acd727c8560fa0a215180080c6706073c4eefa773",
+      "step": "a file is downloaded",
+      "function": "acceptance.steps.accounts.a_file_downloaded",
+      "keyword": "when",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "873474b9eefd19d7ed61afe05de1dbd4ee76c6be9b9a83aa04f3d866d6a1abaf",
+      "step": "the account is paused, so that the service does not lock it",
+      "function": "acceptance.steps.accounts.account_is_paused",
+      "keyword": "then",
+      "score": 0.71,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6fe6f3fb95e8ca45f3e7cdb32d561f578d2ce6fc624f05f378bcf2e163fbe9fe",
       "step": "an account whose credentials are on the device",
       "function": "acceptance.steps.accounts.account_on_device",
       "keyword": "given",
       "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "409442e6961a94cafe7632e77072e9a9b997c882f81298e7f47d1e2114d89d86",
+      "step": "an account whose session has ended",
+      "function": "acceptance.steps.accounts.account_with_ended_session",
+      "keyword": "given",
+      "score": 0.81,
       "model": "jev-1.14.0"
     },
     {
@@ -33,11 +57,19 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "329982ccd54d7e02e27a78ee43ce9027f7c875cd6d2de0d3f42d65929f5839dd",
+      "key": "c6d77b847924b15ac2e0f9a62ca96880c3cfb3484459259d8de3cbb04ead1bc2",
       "step": "it is added, used and fails",
       "function": "acceptance.steps.accounts.added_used_and_fails",
       "keyword": "when",
       "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d352fd17e46b9f100089b6f88a6098b16bf4bf7742cc828d080b7a5d8b98ec21",
+      "step": "an expired account",
+      "function": "acceptance.steps.accounts.an_expired_account",
+      "keyword": "given",
+      "score": 0.75,
       "model": "jev-1.14.0"
     },
     {
@@ -54,6 +86,14 @@
       "function": "acceptance.steps.accounts.credentials_deleted",
       "keyword": "then",
       "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "45860843f8bb4946a6156a3fed0792056ece1e273a2e21e4d203053e1d0a8b94",
+      "step": "a file from it is downloaded",
+      "function": "acceptance.steps.accounts.file_from_it_downloaded",
+      "keyword": "when",
+      "score": 0.93,
       "model": "jev-1.14.0"
     },
     {
@@ -97,6 +137,14 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "f3d41e691659eb0025fd54f0a70ce7e853a5b277747d01e28593200a2221f86f",
+      "step": "there is no wait and no captcha",
+      "function": "acceptance.steps.accounts.no_wait_and_no_captcha",
+      "keyword": "then",
+      "score": 0.77,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "b9868ca9c1679de572a67be1dbab0f605ee47bb424389d3980ec0f8004b64c7b",
       "step": "the user is told of the failure, and no message has `hunter2`",
       "function": "acceptance.steps.accounts.not_in_any_message",
@@ -121,11 +169,11 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "5c7ecd4988a8a6b8e492221399475b3c1eeeaa47efad17705639fe48cc20abc3",
+      "key": "41067441e829e08f713dcf6d07aa11be46959bd0ebd72c5192858f2399487885",
       "step": "it is not called invalid, and the user can try again",
       "function": "acceptance.steps.accounts.not_invalid_and_can_try_again",
       "keyword": "then",
-      "score": 0.89,
+      "score": 0.9,
       "model": "jev-1.14.0"
     },
     {
@@ -153,6 +201,14 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "c89ab76e058299383e8543910f28eb46035bf2703f57e15349dc4cbb509e6416",
+      "step": "a premium account for `fakehost.test`",
+      "function": "acceptance.steps.accounts.premium_account_for",
+      "keyword": "given",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "6852ac8689c26be198300004ddd92c6db06736f5a16a0c9e7d227e36b5db256b",
       "step": "it makes the file private again and tells the user",
       "function": "acceptance.steps.accounts.private_again_and_told",
@@ -161,27 +217,67 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "5c415422e0a0dbdb624f1ab79052d3137a4593075a4f4309b2b95879f28eb20c",
-      "step": "the user adds an account, and the service does not answer",
-      "function": "acceptance.steps.accounts.service_does_not_answer",
-      "keyword": "when",
-      "score": 0.89,
+      "key": "022157a67db0cb0e6c1def90b5f973813f64fc3eccdd5f3e0a4e847b8fef4b65",
+      "step": "the second account is used",
+      "function": "acceptance.steps.accounts.second_account_used",
+      "keyword": "then",
+      "score": 0.75,
       "model": "jev-1.14.0"
     },
     {
-      "key": "c178d47eb77073455ddbd7f535ba15ade0b8ef0d6268cd53701e3db1e8163a2f",
-      "step": "the user adds a valid account",
-      "function": "acceptance.steps.accounts.user_adds_valid_account",
+      "key": "883c1f631cb1def755025fd52c4bfb9ea044c163a413b6598d390ebb7375726e",
+      "step": "the user adds an account, and the service does not answer",
+      "function": "acceptance.steps.accounts.service_does_not_answer",
       "keyword": "when",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f86ef2d2b70ad6837f096ec6cf9b36ec94a4f0e24a86a828b1ca9c0c42cb4f64",
+      "step": "signing in fails twice in a row",
+      "function": "acceptance.steps.accounts.signing_in_fails_twice",
+      "keyword": "when",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ee21ee867baab091ed5bbe2c0c3d6633d2d3a9a4513d550a9234dd028a39e04f",
+      "step": "the app signs in again once and goes on",
+      "function": "acceptance.steps.accounts.signs_in_again_once",
+      "keyword": "then",
+      "score": 0.73,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "14d8b3d24e20947d263d36a7e0d3e016ea3e198b76e0a081631814733120a449",
+      "step": "the user is told once, and the download goes on as a free one if the host allows that",
+      "function": "acceptance.steps.accounts.told_once_and_goes_on_free",
+      "keyword": "then",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ffbf900cf1fc52e37812df60faace2d530afc36b380c32cbef2c9a266a0d101e",
+      "step": "two accounts for one host, the first of which has no traffic left",
+      "function": "acceptance.steps.accounts.two_accounts_first_empty",
+      "keyword": "given",
       "score": 0.92,
       "model": "jev-1.14.0"
     },
     {
-      "key": "ab9ceead4691999ebd007e4f3a12a83a7d6614fa866369054c353217a4f15ab9",
+      "key": "3aab5784b8d69e3077cd38761f7d2333bdb5fa449b5d14750f5d7ddbc122af24",
+      "step": "the user adds a valid account",
+      "function": "acceptance.steps.accounts.user_adds_valid_account",
+      "keyword": "when",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7d6ce3a4e03dc8d8e21d56098c9d0edc7910a95f2db1a51b12eade579c9e52c1",
       "step": "the user adds an account with a wrong password",
       "function": "acceptance.steps.accounts.user_adds_wrong_password",
       "keyword": "when",
-      "score": 0.81,
+      "score": 0.86,
       "model": "jev-1.14.0"
     },
     {
@@ -617,11 +713,11 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "344380dfd0b83d07aa266036dc62c3ffeaaa2246f78f40da48763270a31ae213",
+      "key": "f6102359cac60ceeb16f0848270c01a6099c57e9d46c53b4e5fdec294c5cdb4a",
       "step": "an archive with the file `../../evil.sh`",
       "function": "acceptance.steps.extraction.archive_with_outside_path",
       "keyword": "given",
-      "score": 0.94,
+      "score": 0.95,
       "model": "jev-1.14.0"
     },
     {
@@ -1174,6 +1270,254 @@
       "function": "acceptance.steps.link_grabber.watching_on",
       "keyword": "given",
       "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "663d63d7e8cbaf46e4d286e73c72e058e05037529ef8b2cfa51fada3e0991437",
+      "step": "a premium account for the host and one for a service",
+      "function": "acceptance.steps.premium_services.accounts_for_host_and_service",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "305d15aa9b3f43aa9873f7d25537bd57117c00e5f9d4e03b5fb90701358d34b5",
+      "step": "the app names the service and says that it will see links to supported hosts",
+      "function": "acceptance.steps.premium_services.app_names_service_and_says",
+      "keyword": "then",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6c785d31a5cfa9d92bfba58ef8a7e9b09d3683fdd03863760f036e1e5ca31614",
+      "step": "both support a link",
+      "function": "acceptance.steps.premium_services.both_support_a_link",
+      "keyword": "when",
+      "score": 0.69,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d33144e7d8eb91c9ed4f45b976e01a1cf859019a5ff4801afbde50016493433a",
+      "step": "the host's own account is used, unless the user set another order",
+      "function": "acceptance.steps.premium_services.hosts_own_account_unless_ordered",
+      "keyword": "then",
+      "score": 0.52,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "dc5cb8629d86484848d5753749c564d9b6330d9985b943fc6c2985d8b92db417",
+      "step": "a link to `bighost.test` is downloaded",
+      "function": "acceptance.steps.premium_services.link_is_downloaded",
+      "keyword": "when",
+      "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8ae282e5f780ad502bb78675e3c7aa775493e91a8a3ed99761ffac916400663f",
+      "step": "a link to `small.test` is downloaded",
+      "function": "acceptance.steps.premium_services.link_is_downloaded",
+      "keyword": "when",
+      "score": 0.78,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1de87f9135cd73477ef58346df36438c4ef574bc4bd4e03c70e1a97036ec3dc4",
+      "step": "the link is not sent to the service",
+      "function": "acceptance.steps.premium_services.link_not_sent_to_service",
+      "keyword": "then",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f4d1e63545b7bfaa586097c4a6636285f555776743437e24700abb9b8dc9ac38",
+      "step": "a link to that host is downloaded",
+      "function": "acceptance.steps.premium_services.link_to_that_host_is_downloaded",
+      "keyword": "when",
+      "score": 0.74,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "2c3cb5c99f5cf6a528421a02370d86f8a0e6b4c16daeb6fa368f3dc9f8c6ad32",
+      "step": "the next service in the order is used, or the download waits with that reason",
+      "function": "acceptance.steps.premium_services.next_service_or_waits",
+      "keyword": "then",
+      "score": 0.57,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "623a0ce13a020243c3a474f981b479c0e42a3bf3978a462407eacd2c0e918db5",
+      "step": "no account is saved and nothing was sent",
+      "function": "acceptance.steps.premium_services.no_account_saved_nothing_sent",
+      "keyword": "then",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3a32b7a683bf35d4f7b005d6e4afe6d00067455ad52d1cbdfc30d6093ffaac32",
+      "step": "only TorBox gets the link",
+      "function": "acceptance.steps.premium_services.only_torbox_gets_the_link",
+      "keyword": "then",
+      "score": 0.55,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f52b87b67be78b767cac6d4b9378bac50936aff21b5fa087b69d1a0ca7316861",
+      "step": "the order TorBox, then Real-Debrid",
+      "function": "acceptance.steps.premium_services.order_torbox_then_real_debrid",
+      "keyword": "given",
+      "score": 0.89,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8110dc7d1f7d0a5a75cc778d900a64f65987e5ec1ea33b3971765b75c31850be",
+      "step": "a Premiumize account that supports `bighost.test`",
+      "function": "acceptance.steps.premium_services.premiumize_account",
+      "keyword": "given",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7d16c0cb9fa59d11799b2955b70e5e01926e09dae1df430047eeb72500f02f67",
+      "step": "Premiumize gives the direct link, and the file is downloaded from there",
+      "function": "acceptance.steps.premium_services.premiumize_gives_link",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "35c4eaecb245a1ef9fba1a48da73aa717e8c919a1c5381eb8179b2c6df789b44",
+      "step": "the app shows the service's progress and starts when the file is ready",
+      "function": "acceptance.steps.premium_services.progress_and_then_the_start",
+      "keyword": "then",
+      "score": 0.73,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d99525ab951d57699cc2e625e0e44fc67061993ce83d35001f81d658f7a5d098",
+      "step": "a Real-Debrid account that supports `bighost.test`",
+      "function": "acceptance.steps.premium_services.real_debrid_account",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c5df30b18045cf664d855d04085c099d6b49bc298bd8d6e380554d8bad696570",
+      "step": "Real-Debrid gives the direct link, and the file is downloaded from there",
+      "function": "acceptance.steps.premium_services.real_debrid_gives_link",
+      "keyword": "then",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c89b705e350618c46f58f36a9159b284f5df2cf72221b5214b24ebd8f1aaffc1",
+      "step": "Real-Debrid is tried",
+      "function": "acceptance.steps.premium_services.real_debrid_is_tried",
+      "keyword": "then",
+      "score": 0.61,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "9dba85caeca7536c8a1308062a48580c23264a87bfff74c760fa1899fca77b7e",
+      "step": "the app sends it nothing for 30 seconds, and the download shows why it waits",
+      "function": "acceptance.steps.premium_services.sends_nothing_and_shows_why",
+      "keyword": "then",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ef63850c40a344476fd5ac9b6eb7b5035265db1027cf72bb5055aa739e7ec28d",
+      "step": "a service that first has to fetch the file itself",
+      "function": "acceptance.steps.premium_services.service_fetches_first",
+      "keyword": "given",
+      "score": 0.87,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "4b8946f6273c4b5ffd9183e511c343fc8560d605da97d099e48d570ce122bde0",
+      "step": "a service that does not support `small.test`",
+      "function": "acceptance.steps.premium_services.service_without_support",
+      "keyword": "given",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ff0b201ecbf31b62ff812e482214ceac49aa0c54a4fabf24bfb9c9bb32718d4c",
+      "step": "the link is downloaded",
+      "function": "acceptance.steps.premium_services.the_link_is_downloaded",
+      "keyword": "when",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "4ea592b03f246f4a254b6d6a41e7e7ba639815441681e3c2d256f3a293943b87",
+      "step": "a service answers that there were too many requests and names a wait of 30 seconds",
+      "function": "acceptance.steps.premium_services.too_many_requests_with_wait",
+      "keyword": "when",
+      "score": 0.53,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "0e0543c2f74898e74ee65cea95fc7acffae91d3c7e1bf541298fcbe94ecb340f",
+      "step": "a service answers that there were too many requests and names no wait",
+      "function": "acceptance.steps.premium_services.too_many_requests_without_wait",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d24f3a3234a559b2f8de8e8e409b3f07e78f528c9761a5a39180a5b37a917d8d",
+      "step": "a TorBox account that supports `bighost.test`",
+      "function": "acceptance.steps.premium_services.torbox_account_supports",
+      "keyword": "given",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c3f4248ddf62dd0d3f022fcc5d5bcb8f959d02e1a5b506dca43630e943e710b0",
+      "step": "TorBox gives the direct link, and the file is downloaded from there",
+      "function": "acceptance.steps.premium_services.torbox_gives_the_link",
+      "keyword": "then",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "0e2dbeb57de707f534b60b4b392da401833661568199ec148d1895d0b72a73b8",
+      "step": "TorBox reports that the host is down",
+      "function": "acceptance.steps.premium_services.torbox_reports_host_down",
+      "keyword": "when",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ba609465fd49768a71a631a91244ff5e81a69cbceab1426ad53ee7d6da0b416a",
+      "step": "a service reports that the account's traffic is used up",
+      "function": "acceptance.steps.premium_services.traffic_used_up",
+      "keyword": "when",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "52b052199983a8d1f160524abd8f38d26839e1c805342f0dc5eddaf52c1d2069",
+      "step": "the user cancels at the notice",
+      "function": "acceptance.steps.premium_services.user_cancels_at_notice",
+      "keyword": "when",
+      "score": 0.8,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d37ebc4d3f7f7e2ac0d9b0bc305104a1289df992e731dcfa29ed14484baefc7d",
+      "step": "the user starts to add a service account",
+      "function": "acceptance.steps.premium_services.user_starts_to_add_service",
+      "keyword": "when",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1755a5542bb9748d8684e84365b1b885fa73fb5202bb59c7b75f2a45c61994a4",
+      "step": "the app sends it nothing for 60 seconds, and for twice as long after each repeat, up to 15 minutes",
+      "function": "acceptance.steps.premium_services.waits_twice_as_long",
+      "keyword": "then",
+      "score": 0.64,
       "model": "jev-1.14.0"
     },
     {
@@ -1857,6 +2201,14 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "d59922995cc7aa4cbfbd3fb15661af26cdca2ca0bc881e798b04e5ee588d6392",
+      "step": "a download starts",
+      "function": "acceptance.steps.site_plugins.a_download_starts",
+      "keyword": "when",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "94fb27f7c701f9e1b18019a9f2cd6ca0b6276e228b352f7697813014d1f92b6d",
       "step": "the app waits 5 seconds for its answer",
       "function": "acceptance.steps.site_plugins.app_waits",
@@ -1937,6 +2289,38 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "dfc6ca4ab502865912e6f9883d8b9998dcacb5fa2698893e6c7948299f04b865",
+      "step": "a host that makes free users wait 30 seconds",
+      "function": "acceptance.steps.site_plugins.host_makes_free_users_wait",
+      "keyword": "given",
+      "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "afb46241b92e966a985cefe680c92878f867b242a8abff3a056268c988342bc1",
+      "step": "a host says that the limit is reached for 2 hours",
+      "function": "acceptance.steps.site_plugins.host_says_limit_reached",
+      "keyword": "when",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1b64fc49629ac52e0e8f0e17bb4e29cebc1283d907ad56c6f6c29a61220093d2",
+      "step": "it continues",
+      "function": "acceptance.steps.site_plugins.it_continues",
+      "keyword": "when",
+      "score": 0.87,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "e0a85816d908b4b14346adfa2310faff77c3cf287abe7197ca06cf5998c404cf",
+      "step": "downloads from it wait for 2 hours",
+      "function": "acceptance.steps.site_plugins.its_downloads_wait",
+      "keyword": "then",
+      "score": 0.84,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "1f1762aaa751a0f10f53563b266cae86c441196c1e44eb090da99468496387e6",
       "step": "`https://fakehost.test/f/123` is added",
       "function": "acceptance.steps.site_plugins.link_added",
@@ -1961,6 +2345,30 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "d2986a32b60e15b5ac61fc2f720ea8fb07de67af0e79585053262d1ae5cfebfc",
+      "step": "the link fails with `plugin out of date`",
+      "function": "acceptance.steps.site_plugins.link_fails_with",
+      "keyword": "then",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "022272acf849cec9987ba970d2fb13d9d514194357a92c2578c029ec7137591d",
+      "step": "the message names the plugin `Fake host`",
+      "function": "acceptance.steps.site_plugins.message_names_plugin",
+      "keyword": "then",
+      "score": 0.8,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "b790498fd69fa7da3523a256fd9cc5bce73cf1dd0a4f4a6bb417e84e78d5c815",
+      "step": "the plugin gets a new link, and the download resumes from its progress",
+      "function": "acceptance.steps.site_plugins.new_link_and_resumes",
+      "keyword": "then",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "05943be9cf02e2a814c15044b8eaa8f58af76ff01cea7e085673ec00954753e3",
       "step": "the declared host got the password and the cookie, and the undeclared host got neither",
       "function": "acceptance.steps.site_plugins.nothing_secret_is_sent_on",
@@ -1974,6 +2382,30 @@
       "function": "acceptance.steps.site_plugins.nothing_secret_to_the_file_host",
       "keyword": "then",
       "score": 0.78,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "031729649d6d8db5778d459f99f80286e9abf7567b309d157e3068b1917bfc79",
+      "step": "a download from another host goes on",
+      "function": "acceptance.steps.site_plugins.other_host_goes_on",
+      "keyword": "then",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "cb9c95746f6c6b6cf6555114566d547eea94829ca1e2584eec82fb1d0457b96c",
+      "step": "a page does not have what the plugin expects",
+      "function": "acceptance.steps.site_plugins.page_lacks_what_is_expected",
+      "keyword": "when",
+      "score": 0.7,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "0c6512ad4e695d0d1a2d2171a60efa5e222fe7699e7b1eb1068225d9b10a0adc",
+      "step": "a paused download whose direct link is no longer valid",
+      "function": "acceptance.steps.site_plugins.paused_with_expired_link",
+      "keyword": "given",
+      "score": 0.92,
       "model": "jev-1.14.0"
     },
     {
@@ -2046,6 +2478,14 @@
       "function": "acceptance.steps.site_plugins.treated_as_direct",
       "keyword": "then",
       "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "7fe12e453e0165f62f1485d250febc36289884886c743c459cb1ab46f7191813",
+      "step": "the remaining wait is shown, and the download starts after it",
+      "function": "acceptance.steps.site_plugins.wait_shown_then_download",
+      "keyword": "then",
+      "score": 0.89,
       "model": "jev-1.14.0"
     },
     {

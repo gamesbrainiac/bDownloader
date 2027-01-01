@@ -3,5 +3,8 @@ namespace bd.registry
 
 /// The plugins of a release build, in the order of their names.
 pub fn plugins() -> Vec<bd.plugin.Plugin> {
-    []
+    [
+        bd.plugin.Plugin { manifest: bd.plugins.premiumize.MANIFEST, step: bd.plugins.premiumize.step },
+        bd.plugin.Plugin { manifest: bd.plugins.realdebrid.MANIFEST, step: bd.plugins.realdebrid.step },
+    ]
 }

@@ -95,6 +95,7 @@ const CHECKS = [
   command('plugin registry', 'node', 'tools/registry.mjs', '--check'),
   command('blood check', 'blood', 'check'),
   command('blood lint', 'blood', 'lint'),
+  command('plugin reference', 'node', 'tools/sdk-reference.mjs', '--check'),
   command('format', 'sh', '.githooks/format', '--all'),
   { name: 'unit tests', run: unitTests },
   { name: 'tool tests', run: toolTests },

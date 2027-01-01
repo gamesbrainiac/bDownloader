@@ -1,0 +1,70 @@
+/// The file that a plugin found, downloaded by `bd.engine.Fetch` with its segments, retries and resume.
+///
+/// A direct link is good for a short time, so the download keeps the link that the user added, and the
+/// engine is given this layer. Every request that the engine makes for that link goes to the file instead,
+/// with a permit of its own from [[Session.file_request]] and [[Session.file_redirect]]:
+///
+///     take_file(mut download, file)
+///     let fetch = bd.engine.Fetch.new(download, file_limits(limits, file))
+///     provide { FetchFile(move session, move file, gate, cookies) } { fetch.run(..) }
+namespace bd.pluginhost
+
+/// A `Transfer` that opens the plugin's file. It follows redirects itself, so that each goes through
+/// [[Session.file_redirect]].
+pub layer FetchFile(
+    move session: Session,
+    move file: bd.plugin.Download,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+): bd.engine.Transfer needs { bd.engine.Transfer } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        open_file(session, file, gate, cookies, request)?
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        bd.engine.Transfer.read(mut body, max_bytes)?
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) { bd.engine.Transfer.close(move body) }
+}
+
+/// Opens the file with the range and proxy of `asked`.
+fn open_file(
+    session: Session,
+    file: bd.plugin.Download,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+    asked: bd.engine.Transfer.Request,
+) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body) needs { bd.engine.Transfer } fails { bd.engine.Transfer.Error } {
+    let real = session.file_request(file, gate, cookies) catch { why => fail not_allowed(why) }
+    for _ in 0..=bd.engine.MAX_REDIRECTS {
+        real.range = asked.range
+        real.proxy = asked.proxy.clone()
+        let (head, body) = bd.engine.Transfer.open(real)?
+        let location: Option<str> = if head.status >= 300 && head.status < 400 { head.header("Location") } else { .None }
+        let .Some(to) = location else { return (head, move body) }
+        bd.engine.Transfer.close(move body)
+        let next: Option<std.url.Url> = try std.url.resolve(real.permit.url(), to)
+        let .Some(url) = next else { fail .BadResponse { detail: "a redirect to nowhere" } }
+        real = session.file_redirect(real, file, url.text, gate, cookies) catch { why => fail not_allowed(why) }
+    }
+    fail .BadResponse { detail: "too many redirects" }
+}
+
+fn not_allowed(why: bd.consent.Refused) -> bd.engine.Transfer.Error {
+    .Invalid { detail: "the file may not be requested: $why" }
+}
+
+/// Puts what the plugin knows of the file on the download, before its first transfer.
+pub fn take_file(mut download: bd.model.Download, file: bd.plugin.Download) {
+    if download.link.name is .None { download.link.name = file.name.clone() }
+    if download.link.size is .None { download.link.size = file.size }
+}
+
+/// The user's limits, with no more connections than the site allows for this file.
+pub fn file_limits(limits: bd.engine.Fetch.Limits, file: bd.plugin.Download) -> bd.engine.Fetch.Limits {
+    let own = limits
+    own.connections = std.num.min(limits.connections, file.connections ?? limits.connections)
+    own
+}

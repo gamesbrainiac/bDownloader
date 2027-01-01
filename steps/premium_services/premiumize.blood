@@ -1,0 +1,73 @@
+/// The steps of features/premium_services/premiumize.feature. The download itself is shared with the other
+/// services, in downloading.blood. Every answer of the scripted Premiumize is made up.
+namespace acceptance.steps.premium_services
+
+const PREMIUMIZE_API: str = "https://www.premiumize.me/api"
+const PREMIUMIZE_KEY: str = "made-up-premiumize-key"
+const PREMIUMIZE_DIRECT: str = "https://dl.premiumize.test/x/file.bin"
+
+/// The bytes of the file that is behind Premiumize's direct link.
+fn premiumize_file() -> Vec<u8> { std.bytes.of_str("the bytes of the file that Premiumize has") }
+
+/// Runs a job of the account to its end, as the app does.
+fn premiumize_job(
+    task: bd.plugin.Task,
+    secrets: Vec<bd.plugin.Secret>,
+) -> bd.plugin.Outcome needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } fails { haemo.Mismatch } {
+    let app_gate = bd.consent.Gate.new()
+    app_gate.add_plugin("premiumize", bd.plugins.premiumize.MANIFEST.hosts)
+    app_gate.add_account("premiumize/1", bd.plugins.premiumize.MANIFEST.hosts)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(app_gate)
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let job = bd.plugin.Job { task: task.clone(), account: "premiumize/1", secrets: secrets.clone() }
+    let session = bd.pluginhost.Session.new(bd.plugins.premiumize.MANIFEST.clone(), move job)
+    let halt = session.go(.Started, gate, cookies)
+    let .Done { outcome } = halt else { fail haemo.Mismatch { what: "the plugin", want: "an end", got: "a stop" } }
+    outcome.clone()
+}
+
+/// Signs in with an API key, checks that the account is a premium one, and asks for its supported hosts.
+///
+/// @given a Premiumize account that supports `{word}`
+pub fn premiumize_account(mut w: World, host: str) needs { std.sys.Clock } fails { haemo.Mismatch } {
+    let secrets: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "key", value: std.Redacted.new(PREMIUMIZE_KEY.clone()) }]
+    let size = premiumize_file().len()
+    let direct = "{\"status\":\"success\",\"content\":[{\"path\":\"file.bin\",\"size\":$size,\"link\":\"$PREMIUMIZE_DIRECT\"}]}"
+    provide { bd.engine.Transfer.Fake, RegisteredPlugins } {
+        bd.engine.Transfer.FakeControl.plan("$PREMIUMIZE_API/account/info", says("{\"status\":\"success\",\"customer_id\":\"1\",\"premium_until\":1830000000,\"limit_used\":0.25,\"booster_points\":0}"))
+        bd.engine.Transfer.FakeControl.plan("$PREMIUMIZE_API/services/list", says("{\"status\":\"success\",\"directdl\":[\"$host\",\"otherhost.test\"],\"queue\":[]}"))
+
+        let signed_in = premiumize_job(.SignIn, secrets)?
+        let .Account { account } = signed_in else { fail haemo.Mismatch { what: "signing in", want: "an account", got: "$signed_in" } }
+        haemo.is_true("the account is a premium one", account.premium)?
+
+        let listed = premiumize_job(.ListHosts, secrets)?
+        let .Hosts { hosts } = listed else { fail haemo.Mismatch { what: "the list of hosts", want: "hosts", got: "$listed" } }
+        haemo.is_true("the account supports $host", hosts.contains(host))?
+
+        w.service = .Some(ServiceAccount {
+            manifest: bd.plugins.premiumize.MANIFEST.clone()
+            secrets: secrets.clone()
+            hosts: hosts.clone()
+            answers: [("$PREMIUMIZE_API/transfer/directdl", says(direct))]
+            files: [(PREMIUMIZE_DIRECT.clone(), premiumize_file())]
+        })
+    }
+}
+
+/// @then Premiumize gives the direct link, and the file is downloaded from there
+pub fn premiumize_gives_link(mut w: World) fails { haemo.Mismatch } {
+    let account = haemo.some("the Premiumize account", w.service.clone())?
+    let link_request = "$PREMIUMIZE_API/transfer/directdl"
+    let asked = account.seen.filter { request => request.url == link_request }
+    haemo.equal("requests to Premiumize for a direct link", asked.len(), 1)?
+    let sent = std.text.from_utf8_lossy(asked[0].post ?? [])
+    haemo.equal("what was sent to Premiumize", sent, "src=https%3A%2F%2Fbighost.test%2Ff%2F1")?
+    haemo.equal("the direct link", account.direct_link, PREMIUMIZE_DIRECT)?
+    let others = account.seen.filter { request => request.url != link_request }
+    haemo.is_true("the file was asked for", !others.is_empty())?
+    for request in others { haemo.equal("where the file was asked for", request.url, PREMIUMIZE_DIRECT)? }
+    haemo.is_true("the file that arrived is the one behind the direct link", account.arrived == premiumize_file())?
+}

@@ -1,0 +1,52 @@
+/// A site that gives this user nothing more for a while.
+namespace bd.pluginhost
+
+/// How long to wait if the site does not say.
+pub const LIMIT_SECONDS: u64 = 3_600
+
+/// Holds the download `id`, which its plugin just ended with `outcome`, and the others of the same plugin
+/// that wait, until the site's limit is over. Downloads of other sites start in the free places. `now_ms`
+/// is the wall-clock time. Returns whether the outcome was a limit.
+pub fn hold_for_limit(
+    mut queue: bd.engine.Queue,
+    manifest: bd.plugin.Manifest,
+    id: bd.model.DownloadId,
+    outcome: bd.plugin.Outcome,
+    now_ms: i64,
+) -> bool {
+    let .Failed { reason: .Limit { seconds } } = outcome else { return false }
+    let until_ms = now_ms + (seconds ?? LIMIT_SECONDS).to_i64() * 1_000
+    let held: Vec<bd.model.DownloadId> = []
+    for d in queue.downloads() {
+        if d.state.phase == .Waiting && served_by(manifest, d.link) { held.push(d.id) }
+    }
+    // The one that is running goes last: the place that it frees must not go to one of the same site.
+    held.push(id)
+    for each in held { change(mut queue, each, .Block { need: .Time { until_ms } }) }
+    true
+}
+
+/// Puts the downloads back in the queue whose time has come.
+pub fn release_due(mut queue: bd.engine.Queue, now_ms: i64) {
+    let due: Vec<bd.model.DownloadId> = []
+    for d in queue.downloads() {
+        if d.state.phase is .WaitingFor { need: .Time { until_ms } } && until_ms <= now_ms { due.push(d.id) }
+    }
+    for id in due { change(mut queue, id, .Unblock) }
+}
+
+fn served_by(manifest: bd.plugin.Manifest, link: bd.model.Link) -> bool {
+    let .Some(host) = link.host() else { return false }
+    for declared in manifest.links {
+        if host == declared || host.ends_with(".$declared") { return true }
+    }
+    false
+}
+
+/// One that is gone, or that the user has changed meanwhile, stays as it is.
+fn change(mut queue: bd.engine.Queue, id: bd.model.DownloadId, event: bd.model.Event) {
+    let _ = queue.apply(id, event) catch {
+        NotFound {} => return
+        bd.model.Refused { .. } => return
+    }
+}

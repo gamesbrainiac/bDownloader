@@ -1,6 +1,7 @@
 // Runs in a container that shares JDownloader's network, which has no way out: it serves the
 // made-up files that the links point at, and drives the program through its local API.
 //   node agent.mjs serve | <step>
+// The second run: only what the first one (run of 1 January 2027) left open.
 // A step prints JSON lines: {"r": [answer, question, detail]} or {"log": line}.
 import { createServer } from 'node:http';
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -16,33 +17,28 @@ const log = (line) => console.log(JSON.stringify({ log: line }));
 // ---- the made-up file host ----
 
 function serve() {
-  let failing = false;
   createServer((request, response) => {
     const name = request.url.split('?')[0].slice(1);
-    if (name === 'control/fail') {
-      failing = true;
-      return response.end('ok');
-    }
-    if (!/^[a-z]+\.zip$/.test(name) || (failing && name === 'fail.zip')) {
+    // broken.zip is there when asked about, and gone when fetched. offline.zip is never there.
+    if (!/^[a-z]+\.zip$/.test(name) || name === 'offline.zip' || (name === 'broken.zip' && request.method !== 'HEAD')) {
       response.writeHead(404);
       return response.end();
     }
-    const slow = name === 'slow.zip';
-    const size = slow ? 20_000_000 : 4096;
+    const size = name === 'fast.zip' ? 50_000_000 : 4096;
     const from = Number(/^bytes=(\d+)-/.exec(request.headers.range ?? '')?.[1] ?? 0);
     const headers = { 'Content-Type': 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Content-Length': size - from };
     if (from) headers['Content-Range'] = `bytes ${from}-${size - 1}/${size}`;
     response.writeHead(from ? 206 : 200, headers);
     if (request.method === 'HEAD') return response.end();
     let left = size - from;
-    const chunk = Buffer.alloc(slow ? 5000 : 4096);
+    const chunk = Buffer.alloc(65536);
     const send = () => {
-      if (response.destroyed) return;
-      const part = chunk.subarray(0, Math.min(chunk.length, left));
-      left -= part.length;
-      if (left <= 0) return response.end(part);
-      response.write(part);
-      setTimeout(send, slow ? 250 : 0);
+      while (left > 0 && !response.destroyed) {
+        const part = chunk.subarray(0, Math.min(chunk.length, left));
+        left -= part.length;
+        if (!response.write(part) && left > 0) return response.once('drain', send);
+      }
+      if (!response.destroyed) response.end();
     };
     send();
   }).listen(8000, '127.0.0.1');
@@ -104,171 +100,151 @@ const until = async (test, seconds) => {
 
 // ---- the steps ----
 
-async function about() {
-  await attempt('Version of the program', async () => {
-    const version = await call('/jd/version');
-    return Number.isInteger(version) ? `revision ${version}` : shape(version, 'list').join('; ');
-  });
+const PARTS = ['extraction', 'folderwatch'];
+
+async function extensions() {
   await attempt('The API lists its methods', async () => {
     const help = await call('/help');
     const text = typeof help === 'string' ? help : JSON.stringify(help);
-    const wanted = /\/(linkgrabberv2|downloadsV2|downloadcontroller|config|system|extraction|accountsV2)\/[A-Za-z]+/g;
-    const methods = [...new Set(text.match(wanted) ?? [])].sort();
-    if (!methods.length) throw new Error('no method names found');
+    const methods = [...new Set(text.match(/\/(extensions|downloadsV2|extraction|config)\/[A-Za-z]+/g) ?? [])].sort();
     for (const method of methods) log(`method ${method}`);
     return `${methods.length} methods`;
   });
-}
-
-const RELEVANT = /speedlimit|simult|chunks|downloadfolder|fileexists|retr|passwordlist|deletearchive|autoextract|unpack|clipboard|autoconfirm|autostart|folderwatch|clicknload|externinterface|^proxy/i;
-
-async function entries() {
-  const query = { pattern: '.*', returnDescription: false, returnValues: true, returnDefaultValues: true, returnEnumInfo: true };
-  let list;
-  try {
-    list = await call('/config/list', query);
-  } catch {
-    list = await call('/config/list', '.*', false, true, true, true);
-  }
-  return list.filter((e) => RELEVANT.test(e.key));
-}
-
-const first = (value, key) => shape(value ?? null, 'settings', key).join('; ');
-
-async function settings() {
-  let list = [];
-  await attempt('The settings can be listed', async () => {
-    list = await entries();
-    for (const e of list) {
-      log(`setting ${safeName(e.interfaceName)} | ${safeKey(e.key)} | ${safeName(String(e.abstractType ?? e.type))} | default ${first(e.defaultValue, e.key)}`);
-    }
-    return `${list.length} entries that may matter`;
+  const list = () => call('/extensions/list', { installed: true, enabled: true, name: true, configInterface: true });
+  const describe = (e) => `${safeName(String(e.id))}: installed ${e.installed === true}, enabled ${e.enabled === true}, ${safeName(String(e.configInterface))}`;
+  await attempt('The extensions can be listed', async () => {
+    const all = await list();
+    for (const e of all) log(`extension ${describe(e)}`);
+    return `${all.length} extensions`;
   });
-  const wanted = {
-    defaultdownloadfolder: '/data/dl/default',
-    downloadspeedlimit: 2048000,
-    downloadspeedlimitenabled: true,
-    maxsimultanedownloads: 5,
-    maxsimultanedownloadsperhost: 2,
-    maxsimultanedownloadsperhostenabled: true,
-    maxchunksperfile: 3,
-    maxpluginretries: 7,
-    passwordlist: ['made-up-pass-1', 'made-up-pass-2'],
-    iffileexistsaction: 'SKIP_FILE',
-    deletearchivefilesafterextractionaction: 'NULL',
-  };
-  for (const [name, value] of Object.entries(wanted)) {
-    const e = list.find((entry) => entry.key.toLowerCase() === name);
-    if (!e) {
-      say('no', `Setting ${name} is found`, 'no key of that name');
-      continue;
-    }
-    await attempt(`Setting ${name} can be changed`, async () => {
-      const at = [e.interfaceName, e.storage ?? 'null', e.key];
-      await call('/config/set', ...at, value);
-      const now = await call('/config/get', ...at);
-      return `asked ${first(value, e.key)}; now ${first(now, e.key)}`;
+  for (const id of PARTS) {
+    await attempt(`Extension ${id} can be installed`, async () => {
+      const find = async () => (await list()).find((e) => String(e.id).toLowerCase() === id);
+      const e = await find();
+      if (!e) throw new Error('not in the list');
+      if (e.installed !== true) {
+        await call('/extensions/install', e.id);
+        if (!(await until(async () => (await find())?.installed === true, 90))) throw new Error('not installed after 90 s');
+        return 'installed now';
+      }
+      return 'was installed already';
     });
   }
 }
 
-async function grabbed() {
-  return call('/linkgrabberv2/queryPackages', { childCount: true, saveTo: true, comment: true, enabled: true });
+const config = async () => {
+  const query = { pattern: '.*', returnDescription: false, returnValues: true, returnDefaultValues: true, returnEnumInfo: true };
+  try {
+    return await call('/config/list', query);
+  } catch {
+    return call('/config/list', '.*', false, true, true, true);
+  }
+};
+
+const first = (value, key) => shape(value ?? null, 'settings', key).join('; ');
+
+async function enumValues(e) {
+  const values = await call('/config/listEnum', e.type);
+  return values.map((v) => safeName(String(v?.name ?? v))).join(', ');
 }
 
-async function links(state) {
-  return call(`/${state}/queryLinks`, {
-    bytesLoaded: true, bytesTotal: true, enabled: true, finished: true, running: true, status: true,
-    priority: true, comment: true, url: true, availability: true, extractionStatus: true,
+async function extensionSettings() {
+  let list = [];
+  await attempt('The settings can be listed', async () => {
+    list = await config();
+    return `${list.length} entries`;
   });
-}
-
-async function show(state) {
-  await attempt(`Links of ${state} can be read`, async () => {
-    const list = await links(state);
-    for (const link of list) {
-      const own = safeName(String(link.name));
-      const { name, url, ...rest } = link;
-      log(`${state} ${own}: ${shape(rest, 'list').slice(1).join('; ')}`);
+  const shown = list.filter((e) => /xtraction|folderwatch/i.test(e.interfaceName) ||
+    /^(IfFileExistsAction|OnSkipDueToAlreadyExistsAction|MaxDownloadsPerHostEnabled|CleanupAfterDownloadAction)$/i.test(e.key));
+  for (const e of shown) {
+    log(`setting ${safeName(e.interfaceName)} | ${safeKey(e.key)} | ${safeName(String(e.abstractType ?? e.type))} | default ${first(e.defaultValue, e.key)}`);
+    if (String(e.abstractType).startsWith('ENUM')) {
+      await attempt(`Values of ${safeKey(e.key)}`, () => enumValues(e));
     }
-    return `${list.length} links`;
-  });
+  }
+  const find = (pattern) => shown.find((e) => pattern.test(e.key) && /xtraction/i.test(e.interfaceName));
+  const set = async (question, e, value) => {
+    if (!e) return say('no', question, 'no such setting');
+    await attempt(question, async () => {
+      const at = [e.interfaceName, e.storage ?? 'null', e.key];
+      await call('/config/set', ...at, typeof value === 'function' ? await value(e) : value);
+      return `${safeKey(e.key)} now ${first(await call('/config/get', ...at), e.key)}`;
+    });
+  };
+  await set('The password list can be set', find(/passwordlist/i), ['made-up-pass-1', 'made-up-pass-3']);
+  await set('Deleting archives can be set', find(/delete.*archive/i), async (e) =>
+    (await enumValues(e)).split(', ').find((v) => v !== 'NULL' && !/NOTHING|KEEP/.test(v)));
+  await set('The unpack folder can be switched on', find(/custom.*path.*enabled|custom.*folder.*enabled/i), true);
+  await set('The unpack folder can be set', find(/^customextractionpath$|unpackpath|extractionpath$/i), '/data/dl/unpacked');
 }
 
-async function add() {
-  const job = [{ text: `${FILES}job.zip`, packageName: 'Made Up Job', comment: 'a made-up comment', enabled: 'TRUE', autoStart: 'FALSE' }];
+async function folderwatch() {
   mkdirSync('/jd/folderwatch', { recursive: true });
+  const job = [{ text: `${FILES}job.zip`, packageName: 'Made Up Job', autoStart: 'FALSE' }];
   writeFileSync('/jd/folderwatch/made.crawljob', JSON.stringify(job));
-  const batches = {
-    'Made Up One': { links: ['ok.zip', 'slow.zip', 'fail.zip'], extractPassword: 'made-up-pass-1', destinationFolder: '/data/dl/default' },
-    'Made Up Two': { links: ['off.zip', 'later.zip'], destinationFolder: '/data/dl/custom', priority: 'HIGH' },
-    'Made Up Grabber': { links: ['grab.zip'], destinationFolder: '/data/dl/default' },
-  };
-  for (const [packageName, batch] of Object.entries(batches)) {
+  const taken = await until(async () => !existsSync('/jd/folderwatch/made.crawljob'), 45);
+  say(taken ? 'yes' : 'no', 'A .crawljob file is taken within 45 s with Folder Watch installed');
+}
+
+const setting = async (key, value) => {
+  const e = (await config()).find((entry) => entry.key.toLowerCase() === key);
+  if (!e) throw new Error(`no setting ${key}`);
+  await call('/config/set', e.interfaceName, e.storage ?? 'null', e.key, value);
+};
+
+const packagesOf = (state) => call(`/${state}/queryPackages`, { childCount: true });
+const linksOf = (state) => call(`/${state}/queryLinks`, { bytesLoaded: true, enabled: true, finished: true, running: true, status: true });
+
+async function states() {
+  await attempt('One download at once, 200000 as the speed limit, and no automatic start', async () => {
+    await setting('linkgrabberautostartenabled', false);
+    await setting('maxsimultanedownloads', 1);
+    await setting('downloadspeedlimit', 200000);
+    await setting('downloadspeedlimitenabled', true);
+  });
+  const batches = [
+    ['Made Up One', { links: ['broken.zip', 'offline.zip', 'fast.zip', 'queued.zip', 'disabled.zip'], destinationFolder: '/data/dl/default' }],
+    ['Made Up Two', { links: ['secret.zip'], extractPassword: 'made-up-pass-2', downloadPassword: 'made-up-pass-3' }],
+    ['Made Up Three', { links: ['plain.zip'] }],
+  ];
+  for (const [packageName, batch] of batches) {
     await attempt(`Links of ${packageName} can be added`, () =>
       call('/linkgrabberv2/addLinks', { ...batch, links: batch.links.map((l) => FILES + l).join('\r\n'), packageName, autostart: false }).then(() => ''));
   }
-  await attempt('The link grabber holds the packages', async () => {
-    let names = [];
-    await until(async () => {
-      names = (await grabbed()).map((p) => p.name);
-      return ['Made Up One', 'Made Up Two', 'Made Up Grabber'].every((n) => names.includes(n));
-    }, 60);
-    await sleep(15_000);
-    names = (await grabbed()).map((p) => p.name);
-    return names.map((n) => (/^Made Up [A-Za-z]+$/.test(n) ? n : '<other>')).join(', ');
-  });
-  say(existsSync('/jd/folderwatch/made.crawljob') ? 'no' : 'yes', 'A .crawljob file in folderwatch is taken');
-
-  const packages = await grabbed();
+  await sleep(20_000);
+  const packages = await packagesOf('linkgrabberv2');
   const moved = packages.filter((p) => ['Made Up One', 'Made Up Two'].includes(p.name)).map((p) => p.uuid);
   await attempt('Two packages move to the download list', () => call('/linkgrabberv2/moveToDownloadlist', [], moved).then(() => ''));
   await sleep(5000);
-  const list = await links('downloadsV2');
+  const list = await linksOf('downloadsV2');
   const named = (name) => list.filter((l) => l.name === name).map((l) => l.uuid);
-  await attempt('A link can be disabled', () => call('/downloadsV2/setEnabled', false, named('off.zip'), []).then(() => ''));
-  await attempt('A link can be given a comment', () =>
-    call('/downloadsV2/setComment', named('later.zip'), [], false, 'a made-up comment').then(() => ''));
-  await fetch(`${FILES}control/fail`);
+  await attempt('A link can be disabled before it starts', () => call('/downloadsV2/setEnabled', false, named('disabled.zip'), []).then(() => ''));
+  const two = (await packagesOf('downloadsV2')).filter((p) => p.name === 'Made Up Two').map((p) => p.uuid);
+  await attempt('A package can be given a comment', () => call('/downloadsV2/setComment', [], two, false, 'a made-up comment').then(() => ''));
+  await attempt('A package can be given a priority', () => call('/downloadsV2/setPriority', 'HIGHEST', [], two).then(() => ''));
   await attempt('Downloads start', () => call('/downloadcontroller/start').then(() => ''));
-  await sleep(25_000);
-  await show('downloadsV2');
-  await show('linkgrabberv2');
-}
-
-async function again() {
-  await show('downloadsV2');
-  await show('linkgrabberv2');
-  await attempt('Downloads start again', () => call('/downloadcontroller/start').then(() => ''));
-  await sleep(10_000);
-  await attempt('Downloads can be paused', () => call('/downloadcontroller/pause', true).then(() => ''));
+  await sleep(30_000);
+  await attempt('Bytes per second of fast.zip with the limit at 200000', async () => {
+    const bytes = async () => (await linksOf('downloadsV2')).find((l) => l.name === 'fast.zip')?.bytesLoaded ?? 0;
+    const before = await bytes();
+    await sleep(20_000);
+    const after = await bytes();
+    if (!before || after >= 50_000_000) throw new Error(`not measured: ${before} then ${after}`);
+    return String(Math.round((after - before) / 20));
+  });
+  await attempt('Downloads stop', () => call('/downloadcontroller/stop').then(() => ''));
   await sleep(3000);
-  await show('downloadsV2');
-}
-
-async function late() {
-  await attempt('A link is added just before the kill', async () => {
-    await call('/linkgrabberv2/addLinks', { links: `${FILES}late.zip`, packageName: 'Made Up Late', autostart: false });
-    const there = await until(async () => (await grabbed()).some((p) => p.name === 'Made Up Late'), 30);
-    if (!there) throw new Error('it did not appear');
-    await call('/downloadcontroller/start');
-    await sleep(8000);
-  });
-}
-
-async function after() {
-  await attempt('After the kill, the link added just before it is there', async () => {
-    await sleep(10_000);
-    if (!(await grabbed()).some((p) => p.name === 'Made Up Late')) throw new Error('it is gone');
-  });
-  await show('downloadsV2');
+  for (const link of await linksOf('downloadsV2')) {
+    const { name, ...rest } = link;
+    log(`downloadsV2 ${safeName(String(name))}: ${shape(rest, 'list').slice(1).join('; ')}`);
+  }
 }
 
 async function exit() {
   await attempt('The program accepts to exit', () => call('/system/exitJD').then(() => ''));
 }
 
-const STEPS = { ready, about, settings, add, again, late, after, exit };
+const STEPS = { ready, extensions, extensionSettings, folderwatch, states, exit };
 const step = process.argv[2];
 if (step === 'serve') {
   serve();

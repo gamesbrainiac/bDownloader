@@ -1,0 +1,126 @@
+/// The one download that every service's scenarios share. The plugins, the accounts, the vault, the gate and
+/// the engine are the real ones; only the servers are scripted. [[ServiceAccount]] says how a Given uses it.
+namespace acceptance.steps.premium_services
+
+const DOWNLOAD_FOLDER: str = "/downloads"
+const CREDENTIALS_FOLDER: str = "/state/credentials"
+
+/// Runs the plugins of the test build's registry here, and not in a worker process.
+layer RegisteredPlugins: bd.plugin.Steps {
+    fn step(plugin: str, call: bd.plugin.Call) -> Result<bd.plugin.Step, bd.plugin.Fault> {
+        for known in bd.testregistry.plugins() {
+            let run = known.step
+            if known.manifest.id == plugin { return .Ok(run(call).clone()) }
+        }
+        .Err(.NotStarted)
+    }
+}
+
+/// A list with this one account, whose secrets are in the vault, as after signing in.
+fn signed_in_list(
+    account: ServiceAccount,
+    mut vault: bd.secrets.Vault,
+    mut gate: bd.consent.Gate,
+) -> bd.accounts.List needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.accounts.Error } {
+    let list = bd.accounts.List.new()
+    let pending = bd.accounts.start_adding(account.manifest.clone()).agree(mut list, mut gate, account.secrets.clone())
+    let info: bd.plugin.Outcome = .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Premium" } }
+    let verdict = list.finish_add(mut vault, mut gate, move pending, info)?
+    haemo.is_true("the account was added: ${verdict.words()}", verdict is .Valid { .. })?
+    list
+}
+
+/// What the app does with a link that a service account takes: the plugin finds the file through the
+/// service, and the engine downloads it.
+fn download_with(
+    mut account: ServiceAccount,
+    link: str,
+) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, std.sys.IoError, bd.accounts.Error, bd.secrets.Error,
+} {
+    let id = bd.model.DownloadId { n: 1 }
+    let download = bd.model.Download.new(id, .{ url: link.clone(), source: .User })
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "the download", want: "running", got: "refused" } }
+    let .Some(place) = bd.secrets.Place.of(.Linux) else { fail haemo.Mismatch { what: "a place for credentials", want: "one", got: "none" } }
+    let vault = bd.secrets.open(place, CREDENTIALS_FOLDER)?.vault.clone()
+    let app_gate = bd.consent.Gate.new()
+    app_gate.add_plugin(account.manifest.id, account.manifest.hosts)
+    app_gate.add_link(id.n, link)
+    let list = signed_in_list(account, mut vault, mut app_gate)?
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(app_gate)
+    defer std.sync.Shared.release_mutex(move gate)
+    let limiter = std.sync.Shared.new_mutex<bd.engine.SpeedLimiter>(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move limiter)
+    let jars: Map<str, bd.plugin.Cookies> = Map.new()
+    let shown: Vec<bd.plugin.Why> = []
+    provide { bd.engine.Transfer.Fake, RegisteredPlugins } {
+        for (url, reply) in account.answers { bd.engine.Transfer.FakeControl.plan(url, reply.clone()) }
+        for (url, bytes) in account.files { bd.engine.Transfer.FakeControl.serve(url, .{ bytes: bytes.clone() }) }
+        let services = bd.pluginhost.Services.new()
+        if !account.hosts.is_empty() {
+            for known in list.accounts() { services.remember(known.id, account.hosts) }
+        }
+        let request = bd.pluginhost.Request {
+            own: .None,
+            services: [account.manifest.clone()],
+            link: id.n,
+            url: link.clone(),
+            now_ms: 0,
+        }
+        let outcome = bd.pluginhost.find_file(mut list, mut vault, mut jars, mut services, request, gate) { _, why =>
+            shown.push(why)
+            true
+        }
+        match move outcome {
+            .Through { resolved: found } => {
+                account.notices = found.notices.clone()
+                let .Done { outcome: .Ready { download: file } } = found.halt else {
+                    fail haemo.Mismatch { what: "the plugin's end", want: "a file", got: "something else" }
+                }
+                account.direct_link = file.url.expose().to_owned()
+                bd.pluginhost.take_file(mut download, file)
+                let limits = bd.pluginhost.file_limits(.{ connections: 4, retries: 0 }, file)
+                let fetch = bd.engine.Fetch.new(move download, limits)
+                let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(jars.lookup(found.account) ?? bd.plugin.Cookies.new())
+                defer std.sync.Shared.release_mutex(move cookies)
+                let session = bd.pluginhost.Session.new(account.manifest.clone(), .{
+                    task: .Download { url: link.clone() },
+                    link: id.n,
+                    account: found.account.clone(),
+                    secrets: account.secrets.clone(),
+                })
+                provide { bd.pluginhost.FetchFile(move session, file.clone(), gate, cookies) } {
+                    fetch.run(gate, limiter, .{ folder: DOWNLOAD_FOLDER, if_taken: .Number }) { _ => true }
+                }
+                account.arrived = arrived(bd.engine.Fetch.into_download(move fetch))?
+            }
+            // No service takes it, so the link is downloaded as it is.
+            .Direct { .. } => {
+                let fetch = bd.engine.Fetch.new(move download, .{ connections: 4, retries: 0 })
+                fetch.run(gate, limiter, .{ folder: DOWNLOAD_FOLDER, if_taken: .Number }) { _ => true }
+                account.arrived = arrived(bd.engine.Fetch.into_download(move fetch))?
+            }
+            .Waits { why, .. } => fail haemo.Mismatch { what: "the link", want: "a file", got: "a wait: $why" },
+        }
+        account.seen = bd.engine.Transfer.FakeControl.seen()
+    }
+    account.shown = shown
+}
+
+/// The file that the download left on the disk.
+fn arrived(done: bd.model.Download) -> Vec<u8> needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let name = haemo.some("the file's name", done.file_name.clone())?
+    std.sys.Fs.read("$DOWNLOAD_FOLDER/$name")?
+}
+
+/// @when a link to `{word}` is downloaded
+pub fn link_is_downloaded(
+    mut w: World,
+    host: str,
+) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, std.sys.IoError, bd.accounts.Error, bd.secrets.Error,
+} {
+    let account = haemo.some("a service account", w.service.clone())?
+    download_with(mut account, "https://$host/f/1")?
+    w.service = .Some(move account)
+}

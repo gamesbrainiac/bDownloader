@@ -3,5 +3,10 @@ namespace bd.testregistry
 
 /// Every plugin, for test builds only, in the order of their names.
 pub fn plugins() -> Vec<bd.plugin.Plugin> {
-    []
+    [
+        bd.plugin.Plugin { manifest: bd.plugins.fakehost.MANIFEST, step: bd.plugins.fakehost.step },
+        bd.plugin.Plugin { manifest: bd.plugins.premiumize.MANIFEST, step: bd.plugins.premiumize.step },
+        bd.plugin.Plugin { manifest: bd.plugins.realdebrid.MANIFEST, step: bd.plugins.realdebrid.step },
+        bd.plugin.Plugin { manifest: bd.plugins.torbox.MANIFEST, step: bd.plugins.torbox.step },
+    ]
 }

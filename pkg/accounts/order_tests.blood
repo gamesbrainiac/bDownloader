@@ -1,0 +1,28 @@
+namespace bd.accounts
+
+fn ordered_entry(id: str, service: str) -> str {
+    "{\"id\":\"$id\",\"service\":\"$service\",\"enabled\":true,\"premium\":true,\"kind\":\"Premium\"}"
+}
+
+fn mixed() -> List {
+    let saved = "{\"last\":3,\"accounts\":[${ordered_entry("box/1", "box")},${ordered_entry("host/2", "host")},${ordered_entry("other/3", "other")}]}"
+    List.restore(saved) catch { std.json.Bad { .. } => List.new() }
+}
+
+test "the host's own account comes first until the user sets an order, which is kept" {
+    let list = mixed()
+    assert list.candidates("host", ["box"]) == ["host/2", "box/1"]
+    assert list.candidates("", ["box", "other"]) == ["box/1", "other/3"]
+    list.set_order(["box/1", "host/2"])
+    let again = List.restore(list.saved())?
+    assert again.candidates("host", ["box"]) == ["box/1", "host/2"]
+    again.set_enabled("box/1", false)?
+    assert again.candidates("host", ["box"]) == ["host/2"]
+}
+
+test "only a service has a notice" {
+    let service = start_adding(bd.plugin.Manifest { id: "box", name: "Box", hosts: ["api.box.test"] })
+    assert service.notice is .Some(_)
+    let own = start_adding(bd.plugin.Manifest { id: "host", name: "Host", links: ["host.test"], hosts: ["host.test"] })
+    assert own.notice is .None
+}
