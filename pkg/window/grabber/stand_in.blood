@@ -54,6 +54,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             for link in p.downloads { remove(mut engine, link) }
         },
         .RemoveLink { link } => remove(mut engine, link),
+        .MoveLink { link, to } => engine.grabber.move_link(link, to) catch { NotFound {} => {} },
     }
 }
 
@@ -75,6 +76,9 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
         passwords: [],
         folder: .None,
     })
+    if picture == "grabber-missing" {
+        serve(mut engine, .Add { text: "https://files.test/photos.part5.rar", package_name: .None, passwords: [], folder: .None })
+    }
     let found: [(u64, bd.grabber.LinkState, Option<u64>); 5] = [
         (0, .Online, .Some(734003200)),
         (1, .Online, .Some(251658240)),

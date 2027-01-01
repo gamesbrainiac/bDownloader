@@ -316,6 +316,7 @@ fn every_dialog() -> Vec<Opened> {
     [
         Opened { steps: "Downloads, button;Down;Remove, button", after: "Download list, list" },
         Opened { steps: "Downloads, button;Down;Start over, button", after: "Download list, list" },
+        Opened { steps: "Link grabber, button;Down;Move link, button", after: "Move link, button" },
         Opened { steps: "Privacy, button;Your data, button;Delete all app data, button", after: "Delete all app data, button" },
         Opened { steps: "Link grabber, button;Add links, button", after: "Add links, button" },
         Opened { steps: "Link grabber, button;Add links, button;fill Links|none;Add, button", after: "Add links, button" },
@@ -372,6 +373,11 @@ test "in every dialog Tab stays inside, reaches everything, and Escape closes it
         }
     }
     none(found)
+}
+
+test "the question before a pause is a dialog like the others" {
+    let w = go(bd.window.StandIn.sample("downloads-pause"), ["Downloads, button", "Pause all, button"])?
+    none(dialog_problems(mut w, "Download list, list"))
 }
 
 test "the question about a folder is a dialog like the others" {
