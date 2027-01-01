@@ -1,0 +1,134 @@
+/// A pull interface over one libcurl transfer. `Transfer.next` waits on curl's descriptors with
+/// Blood's own poller, so a cancelled scope ends the wait and the worker is free meanwhile.
+namespace spike_curl
+
+priv const WAIT: i32 = 0
+priv const HEAD: i32 = 1
+priv const DATA: i32 = 2
+priv const DONE: i32 = 3
+
+/// Opaque non-null `bd_curl *`.
+@derive(Copy)
+@repr(transparent)
+priv struct Handle { priv raw: u64 }
+
+@derive(Copy)
+@repr(C)
+priv struct RawOut { written: u64, timeout_ms: i64 }
+
+@derive(Copy)
+@repr(C)
+priv struct RawFd { fd: i32, events: u32 }
+
+@derive(Copy)
+@repr(C)
+priv struct RawErr { code: i32, os_errno: i32, verify: i64, proxy: i64, connect_status: i64 }
+
+pub shareable extern service Sys {
+    priv fn open(url: [u8], headers: [u8], proxy: [u8], ca: [u8]) -> Option<Handle> = "bd_curl_open"
+    priv fn step(h: Handle, mut buf: [u8], mut out: RawOut) -> i32 = "bd_curl_step"
+    priv fn fds(h: Handle, mut out: [RawFd]) -> i32 = "bd_curl_fds"
+    priv fn head(h: Handle, mut buf: [u8]) -> std.ffi.CSize = "bd_curl_head"
+    priv fn error(h: Handle, mut out: RawErr, mut buf: [u8]) -> std.ffi.CSize = "bd_curl_error"
+    priv fn close(h: Handle) = "bd_curl_close"
+    priv fn easy_get(op: i32, url: [u8], ca: [u8], mut got: u64) -> i32 = "bd_easy_get"
+}
+
+pub struct Failure {
+    code: i32
+    verify: i64
+    proxy: i64
+    connect_status: i64
+    detail: str
+}
+
+pub enum Event {
+    /// The final response's status line and headers. Redirects are reported here, never followed.
+    Head { text: str }
+    /// This many bytes are in the caller's buffer.
+    Data { len: u64 }
+    Done
+}
+
+pub linear struct Transfer {
+    priv h: Handle
+    priv poll: std.sys.Poller
+    priv watched: Vec<i32>
+}
+
+@derive(Copy)
+pub struct Refused {}
+
+pub fn Transfer.open(url: str, headers: str, proxy: str, ca: [u8]) -> Transfer
+    needs { Sys, std.sys.Poll } fails { Refused, std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    let .Some(h) = Sys.open(std.bytes.of_str(url), std.bytes.of_str(headers), std.bytes.of_str(proxy), ca) else {
+        std.sys.Poll.close(mut poll)?
+        fail Refused {}
+    }
+    Transfer { h, poll: move poll, watched: [] }
+}
+
+/// Frees curl's connection and both buffers. Safe at any point of the transfer.
+pub fn Transfer.close(move t: Transfer) needs { Sys, std.sys.Poll } {
+    let Transfer { h, poll, .. } = move t
+    std.sys.Poll.close(mut poll) ?? ()
+    Sys.close(h)
+}
+
+/// Waits for the next event. Body bytes go into `buf`; curl reads no more until they are taken.
+pub fn Transfer.next(mut t: Transfer, mut buf: [u8]) -> Event
+    needs { Sys, std.sys.Poll } fails { Failure, std.tasks.Cancelled, std.sys.IoError } {
+    loop {
+        // A cancelled scope ends `Poll.wait` early but does not fail it, so ask on every turn.
+        if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+        let out = RawOut { written: 0, timeout_ms: 0 }
+        let status = Sys.step(t.h, mut buf, mut out)
+        if status == WAIT {
+            wait(mut t, out.timeout_ms)?
+            continue
+        }
+        if status == HEAD { return .Head { text: read_head(t.h) } }
+        if status == DATA { return .Data { len: out.written } }
+        if status == DONE { return .Done }
+        fail read_error(t.h)
+    }
+}
+
+/// curl may close a descriptor and get the same number back, so each wait registers them afresh.
+priv fn wait(mut t: Transfer, timeout_ms: i64) needs { Sys, std.sys.Poll } fails { Failure, std.sys.IoError } {
+    for fd in t.watched { std.sys.Poll.deregister(mut t.poll, fd)? }
+    t.watched.clear()
+    let raw: Vec<RawFd> = Vec.filled(16, RawFd { fd: -1, events: 0 })
+    let n = Sys.fds(t.h, mut raw)
+    if n < 0 { fail Failure { code: -1, verify: 0, proxy: 0, connect_status: 0, detail: "too many descriptors" } }
+    for i in 0..n.to_u64() {
+        let want = std.sys.Interest.empty()
+        if raw[i].events & 1 != 0 { want = want.with(.Readable) }
+        if raw[i].events & 2 != 0 { want = want.with(.Writable) }
+        std.sys.Poll.register(mut t.poll, raw[i].fd, std.sys.Token { raw: i }, want)?
+        t.watched.push(raw[i].fd)
+    }
+    // curl asks to be called again within its own timeout; 1 s is the cap when it has none.
+    let ms = if timeout_ms < 0 || timeout_ms > 1_000 { 1_000 } else { timeout_ms }
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut t.poll, mut events, .Some(ms.to_u64() * 1_000_000))?
+}
+
+priv fn read_head(h: Handle) -> str needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(65_536, 0)
+    let n = Sys.head(h, mut buf).to_u64()
+    lossy(buf, n)
+}
+
+priv fn read_error(h: Handle) -> Failure needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(256, 0)
+    let e = RawErr { code: 0, os_errno: 0, verify: 0, proxy: 0, connect_status: 0 }
+    let n = Sys.error(h, mut e, mut buf).to_u64()
+    Failure { code: e.code, verify: e.verify, proxy: e.proxy, connect_status: e.connect_status, detail: lossy(buf, n) }
+}
+
+priv fn lossy(buf: Vec<u8>, n: u64) -> str {
+    let len = if n > buf.len() { buf.len() } else { n }
+    std.text.from_utf8_slice(buf.view_of()[0..len]) ?? "(not UTF-8)"
+}

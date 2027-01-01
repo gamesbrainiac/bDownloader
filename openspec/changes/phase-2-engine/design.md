@@ -29,6 +29,8 @@ Downloads set `total_ms: 0`, because Blood's default ends every request after 60
 
 Curl has certificate checks on and a minimum of TLS 1.2. An attacker on the network can force the fallback, but still needs a valid certificate.
 
+`bd.curl` has a shim of six C functions around `curl_multi`. Blood waits for its sockets with `std.sys.Poll` and pulls the data, so C never calls into Blood and a slow disk slows the download instead of filling memory. Each transfer has its own task scope, because cancelling a task cancels its whole scope, and checks for cancellation on every turn. The proxy and the certificates are always set explicitly. Otherwise curl takes them from the environment. See `docs/findings/curl.md`.
+
 The list of hosts that needed curl is kept in memory only, because it shows which sites the user visits.
 
 ## Saved state

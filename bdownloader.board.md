@@ -334,15 +334,21 @@ Log:
 - 2027-01-01T13:46:04Z haiku-1: done
 
 ### P2E-103 Build the fake host: deterministic files, ranges, validators, and each fault…
-status: ready
+status: doing
+agent: sonnet-2
+lease: 2027-01-01T14:31:38Z
 depends: P2E-102
 group: phase-2-engine
+updated: 2027-01-01T13:46:38Z
 x-model: sonnet
 x-openspec: phase-2-engine#1.3
 
 Build the fake host: deterministic files, ranges, validators, and each fault from the design, with TLS 1.3, 1.2 and 1.1 ports and a compose file
 
 verify: a curl script gets the expected answer for each fault
+
+Log:
+- 2027-01-01T13:46:38Z sonnet-2: claimed
 
 ### P2E-104 Define the `Transfer` service, its errors, and a scripted fake layer for…
 status: ready

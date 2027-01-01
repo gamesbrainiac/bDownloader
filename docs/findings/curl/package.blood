@@ -1,0 +1,22 @@
+Package {
+    name: "spike_curl"
+    entry: "spike_curl.main"
+    src: "src"
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: [
+            "bd_curl_open",
+            "bd_curl_step",
+            "bd_curl_fds",
+            "bd_curl_head",
+            "bd_curl_error",
+            "bd_curl_close",
+            "bd_easy_get",
+        ]
+        common: Link {
+            c_sources: ["src/curl_shim.c", "src/easy_shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["curl"]
+        }
+    }
+}

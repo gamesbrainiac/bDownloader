@@ -1,0 +1,261 @@
+/// Runs every check against lab/server.py. Arguments: lab directory, then a check name or "all".
+namespace spike_curl
+
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
+
+priv fn port(lab: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for line in std.sys.Fs.read_text("$lab/ports.env")?.lines() {
+        if line.starts_with("$name=") { return line[name.len() + 1..line.len()].clone() }
+    }
+    ""
+}
+
+priv struct Got { status: str, head: str, bytes: u64, wrong: u64 }
+
+/// Reads to the end and compares each byte with the server's pattern, starting at `from`.
+priv fn fetch(url: str, headers: str, proxy: str, ca: [u8], from_byte: u64) -> Got
+    needs { Sys, std.sys.Poll } fails { Refused, Failure, std.tasks.Cancelled, std.sys.IoError } {
+    let t = Transfer.open(url, headers, proxy, ca)?
+    defer Transfer.close(move t)
+    let buf: Vec<u8> = Vec.filled(65_536, 0)
+    let got = Got { status: "", head: "", bytes: 0, wrong: 0 }
+    loop {
+        match Transfer.next(mut t, mut buf)? {
+            .Head { text } => {
+                got.status = text.lines()[0].trim().clone()
+                got.head = text.clone()
+            }
+            .Data { len } => {
+                for i in 0..len {
+                    if buf[i].to_u64() != (from_byte + got.bytes + i) % 251 { got.wrong += 1 }
+                }
+                got.bytes += len
+            }
+            .Done => break
+        }
+    }
+    got
+}
+
+priv fn header(head: str, name: str) -> str {
+    for line in head.lines() { if line.starts_with(name) { return line.trim().clone() } }
+    "(no $name)"
+}
+
+priv fn show(label: str, url: str, headers: str, proxy: str, ca: [u8], from_byte: u64) needs { Sys, std.sys.Poll, std.sys.Stdio } {
+    let text = try {
+        let g = fetch(url, headers, proxy, ca, from_byte)?
+        "${g.status}, ${g.bytes} bytes, ${g.wrong} wrong; ${header(g.head, "X-Tls")}; ${header(g.head, "Content-Range")}; ${header(g.head, "Location")}; ${header(g.head, "X-Proxy")}"
+    } catch {
+        Refused {} => "refused by the shim"
+        std.tasks.Cancelled {} => "cancelled"
+        Failure { code, verify, proxy: why, connect_status, detail } => "curl=$code verify=$verify proxy=$why connect=$connect_status: $detail"
+        std.sys.IoError { .. } => "I/O error"
+    }
+    say("$label: $text")
+}
+
+/// Streams and cancels itself at `limit` bytes, or reads for ever.
+priv fn pump(url: str, ca: [u8], seen: std.sync.Atomic<u64>) -> bool needs { Sys, std.sys.Poll } {
+    try {
+        let t = Transfer.open(url, "", "", ca)?
+        defer Transfer.close(move t)
+        let buf: Vec<u8> = Vec.filled(16_384, 0)
+        loop {
+            match Transfer.next(mut t, mut buf)? {
+                .Head { .. } => ()
+                .Data { len } => { let _ = seen.fetch_add(len, .Relaxed) }
+                .Done => break
+            }
+        }
+        true
+    } catch {
+        Refused {} | Failure { .. } | std.tasks.Cancelled {} | std.sys.IoError { .. } => false
+    }
+}
+
+priv fn fd_count() -> u64 needs { std.sys.Fs } { (try { std.sys.Fs.list("/proc/self/fd")?.len() } catch { std.sys.IoError { .. } => 0 }) }
+
+priv fn rss_kb() -> str needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/self/status")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+    header(text, "VmRSS:")
+}
+
+/// Cancels `url` from another task after `at` bytes (or 100 ms if none come). Answers the milliseconds it took to stop.
+priv fn cancel_once(url: str, ca: [u8], at: u64) -> (u64, u64) needs { Sys, std.sys.Poll, std.tasks.Tasks, std.sys.Clock } {
+    let seen: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let took: u64 = 0
+    scope {
+        let job = fork { pump(url, ca, seen) }
+        let waited: u64 = 0
+        while seen.load(.Relaxed) < at && waited < 100 {
+            std.sys.Clock.sleep(std.time.millis(1))
+            waited += 1
+        }
+        let start = std.sys.Clock.now()
+        std.tasks.Task.cancel(move job)
+        took = start
+    }
+    ((std.sys.Clock.now() - took) / 1_000_000, seen.load(.Relaxed))
+}
+
+/// What eight transfers that never get an answer do to other work on the pool.
+priv struct Crowd { started: u64, other_delay_ms: u64, stop_ms: u64 }
+
+priv fn crowd(url: str, stats: str, ca: [u8], blocking: bool) -> Crowd
+    needs { Sys, std.sys.Poll, std.tasks.Tasks, std.sys.Clock } fails { Refused, Failure, std.tasks.Cancelled, std.sys.IoError } {
+    let seen: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let first: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let out = Crowd { started: 0, other_delay_ms: 0, stop_ms: 0 }
+    let stopped: u64 = 0
+    let none: u64 = 0
+    let _ = Sys.easy_get(2, [], [], mut none)
+    let before = count(body_of(stats, ca)?)
+    scope {
+        let jobs = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
+        for _ in 0..8 {
+            let job = fork {
+                if blocking {
+                    let got: u64 = 0
+                    Sys.easy_get(0, std.bytes.of_str(url), ca, mut got) == 0
+                } else { pump(url, ca, seen) }
+            }
+            jobs.push_linear(move job)
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+        out.started = count(body_of(stats, ca) ?? "") - before
+        let asked = std.sys.Clock.now()
+        let other = fork { first.store(std.sys.Clock.now(), .Relaxed) }
+        while first.load(.Relaxed) == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+        out.other_delay_ms = (first.load(.Relaxed) - asked) / 1_000_000
+        stopped = std.sys.Clock.now()
+        let _ = Sys.easy_get(1, [], [], mut none)
+        std.tasks.CancelToken.cancel(std.tasks.scope_token())
+        let _ = std.tasks.Task.join(move other)
+        Vec.drain_with(move jobs, |move job: std.tasks.Task<bool, std.tasks.NoError>| { let _ = std.tasks.Task.join(move job) })
+    }
+    out.stop_ms = (std.sys.Clock.now() - stopped) / 1_000_000
+    out
+}
+
+/// The server's count of requests for /silent.
+priv fn count(stats: str) -> u64 {
+    let n: u64 = 0
+    let digits = stats.replace("{\"silent\": ", "")
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < 48 || c > 57 { break }
+        n = n * 10 + (c - 48).to_u64()
+    }
+    n
+}
+
+/// Takes the head, then nothing for two seconds, then the rest.
+priv fn slow_reader(url: str, stats: str, ca: [u8]) needs { Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Refused, Failure, std.tasks.Cancelled, std.sys.IoError } {
+    let t = Transfer.open(url, "", "", ca)?
+    defer Transfer.close(move t)
+    let buf: Vec<u8> = Vec.filled(1_024, 0)
+    let _ = Transfer.next(mut t, mut buf)?
+    let got: u64 = 0
+    for _ in 0..3 {
+        if Transfer.next(mut t, mut buf)? is .Data { len } { got += len }
+        std.sys.Clock.sleep(std.time.millis(700))
+        say("  took $got bytes; server: ${body_of(stats, ca)?}; ${rss_kb()}")
+    }
+    buf = Vec.filled(65_536, 0)
+    loop {
+        match Transfer.next(mut t, mut buf)? {
+            .Head { .. } => ()
+            .Data { len } => { got += len }
+            .Done => break
+        }
+    }
+    say("  then all $got bytes; ${rss_kb()}")
+}
+
+priv fn body_of(url: str, ca: [u8]) -> str needs { Sys, std.sys.Poll } fails { Refused, Failure, std.tasks.Cancelled, std.sys.IoError } {
+    let t = Transfer.open(url, "", "", ca)?
+    defer Transfer.close(move t)
+    let buf: Vec<u8> = Vec.filled(65_536, 0)
+    let all = ""
+    loop {
+        match Transfer.next(mut t, mut buf)? {
+            .Head { .. } => ()
+            .Data { len } => { all.push(lossy(buf, len)) }
+            .Done => break
+        }
+    }
+    all
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.tasks.Cancelled, Refused, Failure } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys } {
+        let args = std.os.args()
+        let lab = args[0].clone()
+        let only = args[1].clone()
+        let ca = std.sys.Fs.read("$lab/ca.pem")?
+        let ok = port(lab, "ok")?
+        let plain = port(lab, "plain")?
+        let far = port(lab, "far")?
+        let file = "https://localhost:$ok/file"
+        let stats = "http://127.0.0.1:$plain/stats"
+        let range = "Range: bytes=1000-3000999\nUser-Agent: spike"
+        if only == "all" || only == "basic" {
+            show("range", file, range, "", ca, 1_000)
+            show("redirect", "https://localhost:$ok/redirect", "", "", ca, 0)
+            show("header injection", file, "A: b\rX: y", "", ca, 0)
+            show("expired", "https://localhost:${port(lab, "expired")?}/file", "", "", ca, 0)
+            show("wrong name", "https://localhost:${port(lab, "name")?}/file", "", "", ca, 0)
+            show("unknown CA", "https://localhost:${port(lab, "other")?}/file", "", "", ca, 0)
+            show("TLS 1.1 only", "https://localhost:${port(lab, "old")?}/file", "", "", ca, 0)
+            show("refused", "https://localhost:1/file", "", "", ca, 0)
+            show("bad CA file", file, "", "", std.bytes.of_str("nonsense"), 0)
+        }
+        if only == "all" || only == "proxy" {
+            let http = port(lab, "http")?
+            let socks = port(lab, "socks")?
+            show("no proxy, unknown name", "https://far.test:$far/file", range, "", ca, 1_000)
+            show("HTTP proxy", "https://far.test:$far/file", range, "http://u:p@127.0.0.1:$http", ca, 1_000)
+            show("HTTP proxy, no login", "https://far.test:$far/file", range, "http://127.0.0.1:$http", ca, 1_000)
+            show("SOCKS5 (socks5h)", "https://far.test:$far/file", range, "socks5h://127.0.0.1:$socks", ca, 1_000)
+            show("SOCKS5 (socks5)", "https://far.test:$far/file", range, "socks5://127.0.0.1:$socks", ca, 1_000)
+            show("proxy down", "https://far.test:$far/file", range, "socks5h://127.0.0.1:1", ca, 1_000)
+            say("proxies saw: ${body_of(stats, ca)?}")
+        }
+        if only == "all" || only == "slow" {
+            say("slow reader of 64 MiB, ${rss_kb()}")
+            slow_reader(file, stats, ca)?
+        }
+        if only == "all" || only == "cancel" {
+            let before = fd_count()
+            let worst: u64 = 0
+            let least = std.u64.MAX
+            for _ in 0..30 {
+                let (ms, at) = cancel_once(file, ca, 32 * 1024 * 1024)
+                worst = std.num.max(worst, ms)
+                least = std.num.min(least, at)
+            }
+            say("30 cancels near half way: slowest $worst ms, fewest bytes $least of 67108864")
+            let (silent, _) = cancel_once("https://localhost:$ok/silent", ca, 1)
+            say("cancel with no answer from the server: $silent ms")
+            say("descriptors before $before, after ${fd_count()}")
+        }
+        if only == "leak" {
+            // Control: proves that the leak detector sees curl's memory.
+            let _ = Sys.open(std.bytes.of_str(file), [], [], ca)
+        }
+        if only == "dns" {
+            let (ms, _) = cancel_once("https://slow-dns.test/", ca, 1)
+            say("cancel during a name lookup: $ms ms")
+            std.sys.Clock.sleep(std.time.millis(4_000)) // let curl's abandoned lookup thread finish
+        }
+        if only == "all" || only == "tasks" {
+            let url = "https://localhost:$ok/silent"
+            for blocking in [false, true] {
+                let c = crowd(url, stats, ca, blocking)?
+                let kind = if blocking { "blocking easy handle" } else { "multi, polled by Blood" }
+                say("$kind: ${c.started} of 8 stalled transfers running after 100 ms; another task waited ${c.other_delay_ms} ms; stopping took ${c.stop_ms} ms")
+            }
+        }
+    }
+}
