@@ -27,8 +27,11 @@ pub const SHORTEST_SECRET: u64 = 3
 const SHORTEST_KEPT: u64 = 6
 const LONGEST_MESSAGE: u64 = 300
 
+/// A value that the plugin names but never sees, such as a password or a token.
 pub struct Secret {
+    /// The name that a [[Request]] uses for it.
     pub name: str
+    /// The secret itself. It is not shown when printed.
     pub value: std.Redacted<str>
     /// Whether to take it out of answers. Off for a user name.
     pub hidden: bool = true
@@ -36,11 +39,13 @@ pub struct Secret {
 
 /// What to run a plugin for.
 pub struct Job {
+    /// What the plugin is to do.
     pub task: Task
     /// The link's number at the gate. Only for `Download`.
     pub link: u64 = 0
     /// The account's name at the gate, which is not shown to the plugin. Empty to use none.
     pub account: str = ""
+    /// The account's secrets. The plugin gets only their names.
     pub secrets: Vec<Secret> = []
 }
 
@@ -81,16 +86,22 @@ pub struct Send {
 
 /// A server's answer, as it came.
 pub struct Response {
+    /// The HTTP status.
     pub status: u16
+    /// The headers, with their cookies.
     pub headers: Vec<bd.consent.Header> = []
+    /// The body, as bytes.
     pub body: Vec<u8> = []
 }
 
+/// How a run ended.
 @derive(std.Eq, std.Show)
 pub enum Outcome {
+    /// The file of a `Download`.
     Ready { download: Download }
     /// For the link grabber, as links that a web page gave. There is at least one.
     Links { links: Vec<FoundLink> }
+    /// What the service says of the account, after `SignIn` or `CheckAccount`.
     Account { account: AccountInfo }
     /// Each is a host name that could be read, in lower case.
     Hosts { hosts: Vec<str> }
@@ -107,6 +118,7 @@ pub enum Outcome {
 /// Where the file is. The URL may be good for only a short time, so do not save it.
 @derive(std.Show)
 pub struct Download {
+    /// The address of the file. It is not shown when printed.
     pub url: std.Redacted<str>
     /// For the host of `url` only. Leave them out after a redirect to another host.
     pub headers: std.Redacted<Vec<bd.consent.Header>>
@@ -115,7 +127,9 @@ pub struct Download {
     pub private: bool
     /// The site's suggestion. Make it a safe file name before use.
     pub name: Option<str>
+    /// The size in bytes, if the site said one above 0.
     pub size: Option<u64>
+    /// The most connections for this file, if the site said.
     pub connections: Option<u64>
 }
 
@@ -126,11 +140,14 @@ impl std.Eq for Download {
     }
 }
 
+/// Why the app stopped a run: the plugin broke a rule, or its process failed.
 @derive(std.Eq, std.Show)
 pub enum Fault {
     /// A request to a host that the plugin may not use, or not with a secret.
     NotAllowed { host: str }
+    /// More requests than [[REQUEST_LIMIT]], or [[SIGN_IN_REQUEST_LIMIT]] when signing in.
     TooManyRequests
+    /// So many steps that the plugin seems to go on for ever.
     TooManySteps
     /// A step that makes no sense, such as an account at the end of a download.
     BadStep { why: str }

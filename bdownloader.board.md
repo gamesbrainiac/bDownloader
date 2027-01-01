@@ -1122,9 +1122,12 @@ Log:
 - 2027-01-01T15:18:54Z sonnet-14: done
 
 ### P4AP-501 Choose between services, show the notice and keep to limits
-status: ready
+status: doing
+agent: sonnet-18
+lease: 2027-01-01T16:28:17Z
 depends: P4AP-102, P4AP-303
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:43:17Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.1
 
@@ -1132,11 +1135,16 @@ Choose between services, show the notice and keep to limits. Cover "The user's o
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T15:43:17Z sonnet-18: claimed
+
 ### P4AP-502 Write the Real-Debrid plugin
-status: ready
+status: doing
+agent: sonnet-20
+lease: 2027-01-01T16:27:58Z
 depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-01T15:42:58Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.2
 
@@ -1146,6 +1154,7 @@ verify: it passes with recorded answers
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:42:58Z sonnet-20: claimed
 
 ### P4AP-503 Write the TorBox plugin
 status: doing
@@ -1166,10 +1175,12 @@ Log:
 - 2027-01-01T15:42:55Z sonnet-21: claimed
 
 ### P4AP-504 Write the Premiumize plugin
-status: ready
+status: doing
+agent: sonnet-22
+lease: 2027-01-01T16:32:48Z
 depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-01T15:47:48Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.4
 
@@ -1179,6 +1190,10 @@ verify: it passes with recorded answers
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-01T15:43:23Z sonnet-22: claimed
+- 2027-01-01T15:44:42Z sonnet-22: heartbeat
+- 2027-01-01T15:47:32Z sonnet-22: heartbeat
+- 2027-01-01T15:47:48Z sonnet-22: heartbeat
 
 ### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
 status: ready
@@ -1215,12 +1230,11 @@ Log:
 - 2027-01-01T14:24:24Z haiku-1: done
 
 ### P5EI-102 Describe JDownloader's settings and list files in…
-status: doing
+status: done
 agent: sonnet-8
-lease: 2027-01-01T16:24:34Z
 depends: P1F-501
 group: phase-5-extraction-import
-updated: 2027-01-01T15:39:34Z
+updated: 2027-01-01T15:46:26Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#1.2
 
@@ -1244,6 +1258,8 @@ Log:
 - 2027-01-01T15:31:38Z sonnet-8: heartbeat
 - 2027-01-01T15:31:38Z sonnet-8: Prepared the runner run: .github/workflows/jdownloader-formats.yml, docker/jdownloader/{common,install,run}.sh, docs/findings/jdownloader/{shape,agent,formats}.mjs, tests. Waiting for the orchestrator to push and start it.
 - 2027-01-01T15:39:34Z sonnet-8: claimed
+- 2027-01-01T15:46:26Z sonnet-8: docs/protocols/jdownloader-files.md and pkg/importer/fixtures written from the runner run. Open: extension settings (password list, delete/unpack, watch folder), failed/offline link states, archive password storage. docs/findings/jdownloader/ and the workflow now ask only those: second run not yet started.
+- 2027-01-01T15:46:26Z sonnet-8: done
 
 ### P5EI-201 Unpack zip and tar formats through a staging folder
 status: done
@@ -1353,10 +1369,10 @@ Log:
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
 status: doing
 agent: opus-11
-lease: 2027-01-01T16:27:55Z
+lease: 2027-01-01T16:31:31Z
 depends: P6DA-303
 group: phase-6-desktop-app
-updated: 2027-01-01T15:42:55Z
+updated: 2027-01-01T15:46:31Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.1
 
@@ -1367,6 +1383,7 @@ verify: the app downloads one file in the container, and a test reads it from th
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:42:55Z opus-11: claimed
+- 2027-01-01T15:46:31Z opus-11: heartbeat
 
 ### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
 status: ready
@@ -1791,10 +1808,10 @@ verify: that scenario passes, and the installed app downloads a file on the runn
 ### P8PS-101 Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare…
 status: doing
 agent: opus-10
-lease: 2027-01-01T16:27:56Z
+lease: 2027-01-01T16:31:31Z
 depends: P4AP-202
 group: phase-8-plugin-sdk
-updated: 2027-01-01T15:42:56Z
+updated: 2027-01-01T15:46:31Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#1.1
 
@@ -1804,6 +1821,7 @@ verify: a module that loops, one that fills memory and one that imports file acc
 
 Log:
 - 2027-01-01T15:42:56Z opus-10: claimed
+- 2027-01-01T15:46:31Z opus-10: heartbeat
 
 ### P8PS-102 Settle the SDK: what belongs to it and what stays private, its version, the…
 status: ready

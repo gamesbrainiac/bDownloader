@@ -1,0 +1,43 @@
+namespace bd.pluginhost
+
+fn one(n: u64) -> bd.model.DownloadId { bd.model.DownloadId { n } }
+
+fn site() -> bd.plugin.Manifest {
+    bd.plugin.Manifest { id: "shop", name: "Shop", links: ["files.test"], hosts: ["files.test"] }
+}
+
+fn queue_of(links: Vec<str>) -> bd.engine.Queue {
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(1))
+    for i in 0..links.len() { queue.add(bd.model.Download.new(one(i + 1), .{ url: links[i].clone(), source: .User })) }
+    let _ = queue.fill()
+    queue
+}
+
+test "a limit holds the site's downloads until it is over, and no others" {
+    let queue = queue_of(["https://files.test/1", "https://www.files.test/2", "https://notfiles.test/3"])
+    let limit: bd.plugin.Outcome = .Failed { reason: .Limit { seconds: .None } }
+    assert hold_for_limit(mut queue, site(), one(1), limit, 1_000)
+    let held: bd.model.Phase = .WaitingFor { need: .Time { until_ms: 3_601_000 } }
+    assert (queue.get(one(1))?).state.phase == held && (queue.get(one(2))?).state.phase == held
+    assert (queue.get(one(3))?).state.phase == .Running
+    release_due(mut queue, 3_600_999)
+    assert (queue.get(one(1))?).state.phase == held
+    release_due(mut queue, 3_601_000)
+    assert (queue.get(one(1))?).state.phase == .Waiting && (queue.get(one(2))?).state.phase == .Waiting
+}
+
+test "another end holds nothing" {
+    let queue = queue_of(["https://files.test/1"])
+    assert !hold_for_limit(mut queue, site(), one(1), .Unreachable, 0)
+    assert (queue.get(one(1))?).state.phase == .Running
+}
+
+test "a plugin that no longer fits its site is named, and its reason is kept in a saved list" {
+    let outcome: bd.plugin.Outcome = .Failed { reason: .OutOfDate { missing: "the link" } }
+    assert fail_words(site(), outcome) == .Some("plugin out of date: Shop")
+    assert fail_words(site(), .Failed { reason: .Gone }) == .Some("not found")
+    assert fail_words(site(), .Failed { reason: .SessionEnded }) is .None
+    let phase: bd.model.Phase = .Failed { reason: .PluginOutOfDate }
+    let read = std.json.decode<bd.model.Phase>(std.json.encode(phase))?
+    assert read == phase
+}

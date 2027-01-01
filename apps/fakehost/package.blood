@@ -2,4 +2,9 @@ Package {
     name: "bd.fakehost"
     entry: "bd.fakehost.main"
     caps: [.Clock, .Net]
+    test_deps: [
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.plugins.fakehost", caps: [] }
+    ]
 }

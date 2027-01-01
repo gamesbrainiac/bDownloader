@@ -1,0 +1,57 @@
+{
+  "_comment": "The public parts of pkg/plugin that a plugin author uses, in the order of docs/plugins/reference.md. A first proposal: task 1.2 settles it. Every other public item must be under internal; a method of an internal type is internal too. Read by tools/sdk-reference.mjs.",
+  "package": "pkg/plugin",
+  "namespace": "bd.plugin",
+  "groups": [
+    {
+      "title": "The manifest",
+      "intro": "A plugin is a package with a constant `MANIFEST` and a function `step`. The manifest says which links the plugin takes and which hosts it may reach.",
+      "items": ["Manifest", "SignInWay", "SignInField", "Plugin"]
+    },
+    {
+      "title": "Tasks and calls",
+      "intro": "The app calls `step` with a [[Call]]: what to do, and what happened last. The plugin keeps nothing between calls.",
+      "items": ["Call", "Call.has", "Task", "Event"]
+    },
+    {
+      "title": "Steps",
+      "intro": "`step` returns a [[Step]], which says what the app does next.",
+      "items": ["Step", "STEP_SECONDS", "STEP_LIMIT"]
+    },
+    {
+      "title": "Requests and answers",
+      "intro": "A plugin does not use the network itself. It returns [[Step.Ask]] with a [[Request]], and gets an [[Answer]] with the next call.",
+      "items": ["Request", "Body", "Field", "text", "Answer", "Answer.header", "Header", "REQUEST_LIMIT", "SIGN_IN_REQUEST_LIMIT", "BODY_LIMIT"]
+    },
+    {
+      "title": "Secrets",
+      "intro": "A plugin names a secret, such as a password or a token, and never sees its value.",
+      "items": ["Value", "secret", "bearer", "Keep", "SHORTEST_SECRET"]
+    },
+    {
+      "title": "Waits and captchas",
+      "intro": "To make the user wait, return [[Step.Wait]] or, while a service fetches a file, [[Step.NotReady]]. To ask the user something, return [[Step.Captcha]]. The next call has the [[Event]] that ended it.",
+      "items": ["CaptchaKind"]
+    },
+    {
+      "title": "Accounts",
+      "intro": "A plugin with accounts lists its [[SignInWay]]s in the manifest, and handles [[Task.SignIn]] and [[Task.CheckAccount]]. [[Step.ShowCode]] is for sign-in with a code.",
+      "items": ["AccountInfo"]
+    },
+    {
+      "title": "Results",
+      "intro": "A run ends with [[Step.Ready]], [[Step.Links]], [[Step.Account]], [[Step.Hosts]] or [[Step.Failed]].",
+      "items": ["File", "FoundLink", "LINKS_LIMIT", "Reason"]
+    },
+    {
+      "title": "Testing",
+      "intro": "[[play]] runs a plugin in a test against a [[Script]] of requests and answers, without a network, a clock or a user. It returns what happened, as [[Played]].",
+      "items": ["play", "Job", "Secret", "Script", "Scripted", "reply", "reply_redirect", "Response", "UserDoes", "Played", "Played.secret", "Outcome", "Download", "Fault", "Sent", "Sent.header", "ScriptError"]
+    }
+  ],
+  "internal": [
+    "Behaviour", "Cookies", "Manifest.declares", "Manifest.trusts", "Next", "Pace", "Pace.Live", "Pretended", "Program",
+    "Programs", "Programs.Live", "Programs.Pretend", "Run", "Send", "Steps", "Steps.InWorkers", "Why", "Worker",
+    "WorkerCommand", "play_with", "same_origin", "serve"
+  ]
+}

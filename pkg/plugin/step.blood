@@ -20,6 +20,7 @@ pub fn Call.has(call: Call, secret: str) -> bool {
     call.secrets.contains(secret)
 }
 
+/// What the plugin is to do. It is the same on every call of a run.
 @derive(std.Eq, std.Show, std.Json)
 pub enum Task {
     /// Find the file behind this link. Ends in `Ready`, or in `Links` if there are several files. It also runs again when a file's link has
@@ -35,8 +36,10 @@ pub enum Task {
     ListHosts
 }
 
+/// Why `step` is called: the start, or the end of what the last step asked for.
 @derive(std.Eq, std.Show, std.Json)
 pub enum Event {
+    /// The first call of a run.
     Start
     /// The answer to `Ask`.
     Answered { answer: Answer }
@@ -55,17 +58,22 @@ pub enum Event {
 /// The app has taken out cookies, and has put `(secret)` in the place of every secret that it knows.
 @derive(std.Eq, std.Show, std.Json)
 pub struct Answer {
+    /// The HTTP status, such as 200.
     pub status: u16
     /// The address that answered, after redirects. Resolve a page's links against it.
     pub url: str
+    /// The headers of the answer, without cookies. Find one with [[Answer.header]].
     pub headers: Vec<Header> = []
     /// The body as text. What is not UTF-8 is replaced.
     pub body: str = ""
 }
 
+/// A header of an answer.
 @derive(std.Eq, std.Show, std.Json)
 pub struct Header {
+    /// The header's name, in any letter case.
     pub name: str
+    /// The header's value.
     pub value: str
 }
 
@@ -105,23 +113,29 @@ pub enum Step {
     Account { account: AccountInfo }
     /// The end of `ListHosts`. Leave out hosts that are down.
     Hosts { hosts: Vec<str> }
+    /// There is no file or account, and `reason` says why. It ends any task.
     Failed { reason: Reason }
 }
 
+/// How the user solves a captcha.
 @derive(std.Eq, std.Show, std.Json, Copy)
 pub enum CaptchaKind {
+    /// The user types what the picture shows. The answer is [[Event.Typed]].
     Text
+    /// The user clicks a place in the picture. The answer is [[Event.Clicked]].
     Click
 }
 
 /// A request: GET without a body, and POST with one.
 @derive(std.Eq, std.Show, std.Json)
 pub struct Request {
+    /// The address, with its scheme, such as `https://api.test/file`.
     pub url: str
     /// Added to the URL. Values are encoded for you.
     pub query: Vec<Field> = []
     /// Only `Accept`, `Authorization`, `Origin`, `Referer`, and names that start with `X-`.
     pub headers: Vec<Field> = []
+    /// What is sent. Without a body the request is a GET, and otherwise a POST.
     pub body: Body = .None
     /// Turn this off to see a redirect instead of following it, such as after a login.
     pub follow: bool = true
@@ -129,8 +143,10 @@ pub struct Request {
     pub keep: Vec<Keep> = []
 }
 
+/// What a request sends.
 @derive(std.Eq, std.Show, std.Json)
 pub enum Body {
+    /// Nothing: a GET.
     None
     /// `application/x-www-form-urlencoded`.
     Form { fields: Vec<Field> }
@@ -138,9 +154,13 @@ pub enum Body {
     Json { fields: Vec<Field> }
 }
 
+/// One name and value in the query, the headers or the body of a [[Request]]. Make one with [[text]],
+/// [[secret]] or [[bearer]].
 @derive(std.Eq, std.Show, std.Json)
 pub struct Field {
+    /// The name of the query parameter, header or body field.
     pub name: str
+    /// Plain text, or the name of a secret.
     pub value: Value
 }
 
@@ -148,6 +168,7 @@ pub struct Field {
 /// sends it to a host of the manifest.
 @derive(std.Eq, std.Show, std.Json)
 pub enum Value {
+    /// The text itself.
     Text { text: str }
     /// `before` is put in front of the secret, such as `Bearer `.
     Secret { name: str, before: str = "" }
@@ -160,6 +181,7 @@ pub enum Value {
 pub struct Keep {
     /// The keys on the way to it, such as `data.access_token`.
     pub path: str
+    /// The name to store the value under.
     pub secret: str
 }
 
@@ -169,6 +191,7 @@ pub struct File {
     /// A request without a body. It may go to any host. Secrets and headers are only allowed for a
     /// host of the manifest, and are not sent on if that host redirects to another.
     pub request: Request
+    /// The file's name, if the site says it.
     pub name: Option<str> = .None
     /// In bytes, if the site says. 0 counts as not said.
     pub size: Option<u64> = .None
@@ -179,14 +202,18 @@ pub struct File {
 /// A link to one file, which must work without the account's secrets.
 @derive(std.Eq, std.Show, std.Json)
 pub struct FoundLink {
+    /// The address of the link.
     pub url: str
+    /// The file's name, if the site says it.
     pub name: Option<str> = .None
     /// In bytes, if the site says. 0 counts as not said.
     pub size: Option<u64> = .None
 }
 
+/// What the service says of an account.
 @derive(std.Eq, std.Show, std.Json)
 pub struct AccountInfo {
+    /// Whether the account is paid for now.
     pub premium: bool
     /// What the service calls it, such as `Pro`.
     pub kind: str

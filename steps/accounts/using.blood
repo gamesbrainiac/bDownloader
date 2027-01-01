@@ -1,0 +1,269 @@
+/// The steps of features/accounts/using.feature. The plugin, the accounts, the vault and the download are the
+/// real ones, and the host is [[ServiceRuns]].
+namespace acceptance.steps.accounts
+
+const DOWNLOADS: str = "/downloads"
+const FIRST_ACCOUNT: str = "fakehost/1"
+const SECOND_ACCOUNT: str = "fakehost/2"
+
+pub struct UsingWorld {
+    pub host: ServiceHost
+    pub list: bd.accounts.List
+    pub gate: bd.consent.Gate
+    pub jars: Map<str, bd.plugin.Cookies>
+    /// What the host got during the last download.
+    pub asked: Vec<Asked>
+    /// The account that the last download used, and `""` for a free one.
+    pub account: str
+    /// The seconds that were shown as left.
+    pub waits: Vec<u64>
+    pub captcha: bool
+    pub notices: Vec<str>
+}
+
+pub fn UsingWorld.new() -> UsingWorld {
+    UsingWorld {
+        host: ServiceHost.new(),
+        list: bd.accounts.List.new(),
+        gate: bd.consent.Gate.new(),
+        jars: Map.new(),
+        asked: [],
+        account: "",
+        waits: [],
+        captcha: false,
+        notices: [],
+    }
+}
+
+/// Adds the account of this user, as the user does.
+fn add_for(
+    mut w: World,
+    user: str,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    if w.protected.vault.is_none() { open_credentials(mut w, .Linux)? }
+    let vault = w.vault()?
+    w.using.host.users.push(user.clone())
+    let typed: Vec<bd.plugin.Secret> = [
+        bd.plugin.Secret { name: "username", value: std.Redacted.new(user.clone()), hidden: false },
+        bd.plugin.Secret { name: "password", value: std.Redacted.new("$user-pass") },
+    ]
+    let pending = w.using.list.begin_add(mut w.using.gate, bd.plugins.fakehost.MANIFEST.clone(), move typed)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(w.using.gate.clone())
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let outcome: bd.plugin.Outcome = .Unreachable
+    provide { ServiceRuns(w.using.host), FakehostCode } {
+        outcome = bd.pluginhost.drive(mut pending.run, bd.plugins.fakehost.MANIFEST.clone(), gate, cookies)
+        w.using.host = Served.host()
+    }
+    let jar: bd.plugin.Cookies = std.sync.Shared.with_mutex(cookies) { mut c => c.clone() }
+    w.using.jars.insert(pending.id(), move jar)
+    let verdict = w.using.list.finish_add(mut vault, mut w.using.gate, move pending, outcome)?
+    haemo.is_true("the account was added: ${verdict.words()}", verdict is .Valid { .. })?
+    w.protected.vault = .Some(vault.clone())
+}
+
+/// Downloads the host's file as the app does: through an account if there is one to use, and then by the
+/// engine. Leaves in the world what the host got, and what the user saw.
+fn download_file(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch,
+} {
+    let vault = w.vault()?
+    w.using.gate.add_plugin("fakehost", bd.plugins.fakehost.MANIFEST.hosts)
+    w.using.gate.add_link(1, FILE_PAGE)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(w.using.gate.clone())
+    defer std.sync.Shared.release_mutex(move gate)
+    let limiter = std.sync.Shared.new_mutex<bd.engine.SpeedLimiter>(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move limiter)
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: FILE_PAGE, source: .User })
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "the download", want: "started", got: "refused" } }
+    let waits: Vec<u64> = []
+    provide { ServiceRuns(w.using.host), FakehostCode } {
+        let wanted = bd.pluginhost.Wanted { manifest: bd.plugins.fakehost.MANIFEST.clone(), link: 1, url: FILE_PAGE }
+        let found = bd.pluginhost.find_with_accounts(mut w.using.list, mut vault, mut w.using.jars, wanted, gate) { left, _ =>
+            waits.push(left)
+            true
+        }
+        w.using.account = found.account.clone()
+        w.using.notices = found.notices.clone()
+        w.using.captcha = found.halt is .Captcha { .. }
+        if found.halt is .Done { outcome: .Ready { download: file } } {
+            let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(w.using.jars.lookup(found.account) ?? bd.plugin.Cookies.new())
+            defer std.sync.Shared.release_mutex(move cookies)
+            let session = bd.pluginhost.Session.new(bd.plugins.fakehost.MANIFEST.clone(), .{
+                task: .Download { url: FILE_PAGE },
+                link: 1,
+                account: found.account.clone(),
+            })
+            bd.pluginhost.take_file(mut download, file)
+            let fetch = bd.engine.Fetch.new(move download, .{ connections: 1, retries: 0 })
+            provide { bd.pluginhost.FetchFile(move session, file.clone(), gate, cookies) } {
+                fetch.run(gate, limiter, .{ folder: DOWNLOADS, if_taken: .Replace }) { _ => true }
+            }
+        }
+        w.using.asked = Served.asked()
+        w.using.host = Served.host()
+    }
+    w.using.waits = waits
+    w.protected.vault = .Some(vault.clone())
+}
+
+fn asked_for(w: World, path: str) -> u64 {
+    w.using.asked.filter { request => request.url == "https://fakehost.test$path" }.len()
+}
+
+fn file_arrived() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists("$DOWNLOADS/file-1.bin")? && std.sys.Fs.read("$DOWNLOADS/file-1.bin")? == std.bytes.of_str(FILE_BYTES)
+}
+
+/// @given a premium account for `{word}`
+pub fn premium_account_for(
+    mut w: World,
+    host: str,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    haemo.equal("the host of the plugin", bd.plugins.fakehost.MANIFEST.links, [host.clone()])?
+    // A free download from this host waits and asks for a captcha.
+    w.using.host.captcha = true
+    add_for(mut w, "premium")?
+    haemo.is_true("the account is a premium one", haemo.some("the account", w.using.list.get(FIRST_ACCOUNT))?.premium)?
+}
+
+/// @when a file from it is downloaded
+pub fn file_from_it_downloaded(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch,
+} {
+    download_file(mut w)?
+}
+
+/// @then there is no wait and no captcha
+pub fn no_wait_and_no_captcha(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the seconds shown as left", w.using.waits, [])?
+    haemo.is_false("a captcha is shown", w.using.captcha)?
+    haemo.equal("requests for the free download", asked_for(w, "/f/1/free"), 0)?
+    haemo.is_true("the file arrived", file_arrived()?)?
+}
+
+/// @given two accounts for one host, the first of which has no traffic left
+pub fn two_accounts_first_empty(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    add_for(mut w, "empty")?
+    add_for(mut w, "premium")?
+    haemo.equal("the accounts for the host", w.using.list.usable("fakehost"), [FIRST_ACCOUNT.clone(), SECOND_ACCOUNT.clone()])?
+    let first = w.using.host.clone()
+    let session = haemo.some("the first account's session", w.using.jars.lookup(FIRST_ACCOUNT))?
+    let cookie = haemo.some("its cookie", session_cookie(session))?
+    let (_, _, page) = first.respond(FILE_PAGE, cookie, "")
+    haemo.contains_text("the host's page for the first account", page, "No traffic left")?
+}
+
+/// The cookie that a jar sends to the host.
+fn session_cookie(jar: bd.plugin.Cookies) -> Option<str> {
+    let url: Option<std.url.Url> = try std.url.parse(FILE_PAGE)
+    let .Some(to) = url else { return .None }
+    let .Some(header) = jar.header(bd.plugins.fakehost.MANIFEST, to) else { return .None }
+    .Some(header.value.clone())
+}
+
+/// @when a file is downloaded
+pub fn a_file_downloaded(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch,
+} {
+    download_file(mut w)?
+}
+
+/// @then the second account is used
+pub fn second_account_used(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("the account that was used", w.using.account, SECOND_ACCOUNT)?
+    let file = w.using.asked.filter { request => request.url.ends_with(DIRECT) }
+    haemo.equal("requests for the file", file.len(), 1)?
+    let session = haemo.some("the second account's session", w.using.jars.lookup(SECOND_ACCOUNT))?
+    haemo.equal("the session that asked for the file", Option.Some(file[0].cookie.clone()), session_cookie(session))?
+    haemo.is_true("the file arrived", file_arrived()?)?
+}
+
+/// @given an expired account
+pub fn an_expired_account(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    add_for(mut w, "expired")?
+    let until = haemo.some("the account", w.using.list.get(FIRST_ACCOUNT))?.until
+    // 2020-01-01.
+    haemo.equal("when the account ended", until, .Some(1_577_836_800))?
+}
+
+/// The account is marked as expired, so that no later download uses it or speaks of it again.
+///
+/// @then the user is told once, and the download goes on as a free one if the host allows that
+pub fn told_once_and_goes_on_free(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("what the user is told", w.using.notices, ["The premium account $FIRST_ACCOUNT has expired."])?
+    haemo.equal("accounts that later downloads use", w.using.list.usable("fakehost"), [])?
+    haemo.is_false("the account can be marked expired again", w.using.list.expire(FIRST_ACCOUNT))?
+    haemo.equal("the account that was used", w.using.account, "")?
+    haemo.equal("the first second shown as left", w.using.waits.get_cloned(0), .Some(30))?
+    haemo.equal("requests for the free download", asked_for(w, "/f/1/free"), 1)?
+    haemo.is_true("the file arrived", file_arrived()?)?
+}
+
+/// @given an account whose session has ended
+pub fn account_with_ended_session(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    add_for(mut w, "premium")?
+    w.using.host.sessions = Map.new()
+    let jar = haemo.some("the account's session", w.using.jars.lookup(FIRST_ACCOUNT))?
+    let cookie = haemo.some("its cookie", session_cookie(jar))?
+    let host = w.using.host.clone()
+    let (status, _, _) = host.respond("https://fakehost.test/api/account", cookie, "")
+    haemo.equal("the host's answer to the session", status, 401u16)?
+}
+
+/// @then the app signs in again once and goes on
+pub fn signs_in_again_once(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("sign-ins", asked_for(w, "/api/login"), 1)?
+    haemo.equal("the account that was used", w.using.account, FIRST_ACCOUNT)?
+    haemo.equal("what the user is told", w.using.notices, [])?
+    haemo.is_true("the file arrived", file_arrived()?)?
+}
+
+/// The account's password no longer works, and two downloads in a row try to sign in with it.
+///
+/// @when signing in fails twice in a row
+pub fn signing_in_fails_twice(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    add_for(mut w, "premium")?
+    w.using.host.sessions = Map.new()
+    w.using.host.refuses = true
+    download_file(mut w)?
+    haemo.equal("sign-ins of the first download", asked_for(w, "/api/login"), 1)?
+    download_file(mut w)?
+    haemo.equal("sign-ins of the second download", asked_for(w, "/api/login"), 1)?
+}
+
+/// @then the account is paused, so that the service does not lock it
+pub fn account_is_paused(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the account is paused", haemo.some("the account", w.using.list.get(FIRST_ACCOUNT))?.paused)?
+    haemo.equal("accounts that later downloads use", w.using.list.usable("fakehost"), [])?
+    let told = std.text.join(w.using.notices, "\n")
+    haemo.contains_text("what the user is told", told, "is paused")?
+}

@@ -18,6 +18,11 @@ folder [E], every 10 s in the example settings [E]. It picks up `*.crawljob` [E]
 read is moved to an `added` subfolder [B]
 ([also a forum report](https://cdn1.appwork.org/showthread.php?p=480607), summary).
 
+**Not confirmed.** On a fresh install without a window (revision 48637, 1 January 2027) a job written to
+`folderwatch` in the install folder was still there when checked about 15 s later. The run showed no
+Folder Watch settings, so the extension was probably not installed, but the log cannot tell that
+from switched off. See [jdownloader-files.md](jdownloader-files.md).
+
 ## Properties form
 Text file, one `name=value` per line; [X] writes UTF-8. Only `text` is needed [F]. The sample [G]
 has a `#` comment line and starts with `->NEW ENTRY<-`, which appears to separate jobs in one file

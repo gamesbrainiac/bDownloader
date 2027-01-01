@@ -68,17 +68,29 @@ pub fn Session.go(
         .Clicked { x, y } => s.run.clicked(x, y),
         .CaptchaExpired => s.run.captcha_expired(),
     }
+    pump(mut s.run, s.manifest, move next, gate, cookies)
+}
+
+/// Does what `run` asks for, beginning with `first`.
+fn pump(
+    mut run: bd.plugin.Run,
+    manifest: bd.plugin.Manifest,
+    move first: bd.plugin.Next,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+) -> Halt needs { bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock } {
+    let next = move first
     while true {
         if std.tasks.scope_cancelled() { return .Cancelled }
         next = match move next {
             .Call { call } => {
-                let step = bd.plugin.Steps.step(s.manifest.id, call)
-                std.sync.Shared.with_mutex(gate) { mut g => s.run.stepped(mut g, step) }
+                let step = bd.plugin.Steps.step(manifest.id, call)
+                std.sync.Shared.with_mutex(gate) { mut g => run.stepped(mut g, step) }
             }
-            .Send { send } => match move s.exchange(move send, cookies) {
-                .Ok(response) => std.sync.Shared.with_mutex(gate) { mut g => s.run.received(mut g, response.clone()) },
+            .Send { send } => match exchange(manifest, move send, cookies) {
+                .Ok(response) => std.sync.Shared.with_mutex(gate) { mut g => run.received(mut g, response.clone()) },
                 .Err(.Cancelled) => return .Cancelled,
-                .Err(_) => s.run.unreachable(),
+                .Err(_) => run.unreachable(),
             },
             .Wait { seconds, why } => return .Wait { seconds, why },
             .ShowCode { page, code, seconds } => return .ShowCode { page, code, seconds },
@@ -90,19 +102,19 @@ pub fn Session.go(
 }
 
 /// Sends one request and reads its whole answer.
-fn Session.exchange(
-    s: Session,
+fn exchange(
+    manifest: bd.plugin.Manifest,
     move send: bd.plugin.Send,
     cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
 ) -> Result<bd.plugin.Response, bd.engine.Transfer.Error> needs { bd.engine.Transfer, std.sys.Clock } {
     let url: Option<std.url.Url> = try std.url.parse(send.permit.url())
     let .Some(to) = url else { return .Err(.Invalid { detail: "the address" }) }
     let headers = send.headers.clone()
-    add_cookies(mut headers, s.manifest, to, cookies)
+    add_cookies(mut headers, manifest, to, cookies)
     let request = bd.engine.Transfer.Request { permit: send.permit, headers }
     if send.body is .Some(body) { request.method = .Post { body: std.bytes.of_str(body) } }
     let result: Result<bd.plugin.Response, bd.engine.Transfer.Error> = try answer_to(request)
-    if result is .Ok(response) && s.manifest.trusts(to) {
+    if result is .Ok(response) && manifest.trusts(to) {
         std.sync.Shared.with_mutex(cookies) { mut c => c.take(to, response.headers) }
     }
     result

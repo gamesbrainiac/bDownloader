@@ -18,6 +18,12 @@ pub struct Account {
     pub kind: str
     /// When it ends, in seconds since 1970, if the service says.
     pub until: Option<i64> = .None
+    /// The service said that it is no longer premium, and the user was told.
+    pub expired: bool = false
+    /// Signing in failed [[SIGN_IN_FAILURES]] times in a row. It is not used until the user enables it again.
+    pub paused: bool = false
+    /// How often signing in has failed in a row.
+    pub failures: u64 = 0
 }
 
 @derive(std.Json)
@@ -246,18 +252,25 @@ pub fn List.finish_check(
     let .Account { account: info } = outcome else { return refusal(outcome) }
     for account in mut list.accounts {
         if account.id != pending.id { continue }
+        if account.until != info.until { account.expired = false }
         account.premium = info.premium
         account.kind = without_secrets(info.kind, secrets)
         account.until = info.until
+        account.failures = 0
     }
     .Valid { account: list.get(pending.id) ?? fail Error.NotFound { id: pending.id.clone() } }
 }
 
-/// A disabled account stays listed with its credentials, and is not to be used for downloads.
+/// A disabled account stays listed with its credentials, and is not to be used for downloads. Enabling one
+/// also ends a pause.
 pub fn List.set_enabled(mut list: List, id: str, enabled: bool) fails { Error } {
     for account in mut list.accounts {
         if account.id == id {
             account.enabled = enabled
+            if enabled {
+                account.paused = false
+                account.failures = 0
+            }
             return
         }
     }

@@ -8,7 +8,8 @@ export const OWN = {
   exact: [
     'Made Up One', 'Made Up Two', 'Made Up Grabber', 'Made Up Job', 'made-up-pass-1', 'made-up-pass-2',
     'a made-up comment', 'ok.zip', 'slow.zip', 'fail.zip', 'off.zip', 'later.zip', 'grab.zip',
-    'job.zip', 'late.zip',
+    'job.zip', 'fast.zip', 'queued.zip', 'disabled.zip', 'broken.zip', 'offline.zip', 'secret.zip',
+    'plain.zip', 'Made Up Three', 'made-up-pass-3', '<jd:packagename>',
   ],
   prefixes: ['http://files.test:8000/', '/data/dl'],
 };

@@ -8,7 +8,16 @@ pub fn fail_reason(outcome: bd.plugin.Outcome) -> Option<bd.model.FailReason> {
         .Unreachable => .Some(.Connection),
         .CaptchaWrong => .Some(.WrongCaptcha),
         .Failed { reason: .Gone } => .Some(.NotFound),
+        .Failed { reason: .OutOfDate { .. } } => .Some(.PluginOutOfDate),
         .Failed { reason: .CaptchaNotSupported } => .Some(.CaptchaNotSupported),
         .Failed { .. } | .Ready { .. } | .Links { .. } | .Account { .. } | .Hosts { .. } => .None,
     }
+}
+
+/// What the user is told about a link that its plugin failed. A plugin that no longer fits its site is
+/// named, so that the user knows what has to be updated.
+pub fn fail_words(manifest: bd.plugin.Manifest, outcome: bd.plugin.Outcome) -> Option<str> {
+    let .Some(reason) = fail_reason(outcome) else { return .None }
+    if reason == .PluginOutOfDate { return .Some("${reason.words()}: ${manifest.name}") }
+    .Some(reason.words())
 }

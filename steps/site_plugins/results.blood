@@ -1,0 +1,259 @@
+/// The steps of features/site_plugins/results.feature.
+namespace acceptance.steps.site_plugins
+
+const FOLDER: str = "/downloads"
+const FIRST: bd.model.DownloadId = bd.model.DownloadId { n: 1 }
+const SAME_HOST: bd.model.DownloadId = bd.model.DownloadId { n: 2 }
+const ELSEWHERE: bd.model.DownloadId = bd.model.DownloadId { n: 3 }
+/// The wall-clock time when the host speaks of its limit.
+const NOW_MS: i64 = 1_800_000_000_000
+const SECOND: u64 = 1_000_000_000
+
+pub struct ResultsWorld {
+    /// What the host serves.
+    pub host: StandIn
+    pub download: Option<bd.model.Download>
+    /// When the download started, by the app's clock.
+    pub started_ns: u64
+    /// The seconds that were shown as left, one after the other.
+    pub shown: Vec<u64>
+    /// What the host got in the last step.
+    pub got: Vec<bd.engine.Transfer.Seen>
+    /// How many requests for the file there were while a wait was still shown.
+    pub asked_while_waiting: u64
+    pub queue: bd.engine.Queue
+    /// What the user is told about the failed link.
+    pub told: Option<str>
+    /// The direct link that the plugin found before the pause, and the progress at the pause.
+    pub old_link: str
+    pub saved: bd.model.Progress
+}
+
+pub fn ResultsWorld.new() -> ResultsWorld {
+    ResultsWorld {
+        host: .{ pages: [], files: [] },
+        download: .None,
+        started_ns: 0,
+        shown: [],
+        got: [],
+        asked_while_waiting: 0,
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(1)),
+        told: .None,
+        old_link: "",
+        saved: bd.model.Progress.new(),
+    }
+}
+
+/// A download of this link that the queue has just started.
+fn running(link: str) -> bd.model.Download fails { haemo.Mismatch } {
+    let download = bd.model.Download.new(FIRST, .{ url: link.clone(), source: .User })
+    change_state(mut download, .Run)?
+    download
+}
+
+fn change_state(mut download: bd.model.Download, event: bd.model.Event) fails { haemo.Mismatch } {
+    download.apply(event) catch { _ => fail haemo.Mismatch { what: "the change of state", want: "allowed", got: "refused" } }
+}
+
+/// The app's gate, which knows the plugin and this link.
+fn gate_for(download: bd.model.Download) -> bd.consent.Gate {
+    let gate = bd.consent.Gate.new()
+    gate.add_plugin("fakehost", bd.plugins.fakehost.MANIFEST.hosts)
+    gate.add_link(download.id.n, download.link.url)
+    gate
+}
+
+fn new_session(download: bd.model.Download) -> bd.pluginhost.Session {
+    let job = bd.plugin.Job { task: .Download { url: download.link.url.clone() }, link: download.id.n }
+    bd.pluginhost.Session.new(bd.plugins.fakehost.MANIFEST.clone(), job)
+}
+
+/// What the app does with a download that runs: the plugin finds the file, waiting where the site says so,
+/// and the engine downloads it. `go_on` is asked with the bytes that are there. Returns the direct link, and
+/// leaves the download, the seconds shown and what the host got in the world.
+fn download_through_plugin(
+    mut r: ResultsWorld,
+    move download: bd.model.Download,
+    go_on: |u64| -> bool,
+) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(gate_for(download))
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let limiter = std.sync.Shared.new_mutex<bd.engine.SpeedLimiter>(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move limiter)
+    let link = ""
+    let shown: Vec<u64> = []
+    let early: u64 = 0
+    provide { bd.engine.Transfer.Fake, FakehostCode } {
+        serve(r.host)
+        let session = new_session(download)
+        let halt = session.find(gate, cookies) { left, _ =>
+            shown.push(left)
+            early += file_requests(bd.engine.Transfer.FakeControl.seen()).len()
+            true
+        }
+        let .Done { outcome: .Ready { download: file } } = halt else {
+            fail haemo.Mismatch { what: "the plugin's end", want: "a file", got: "something else" }
+        }
+        link = file.url.expose().to_owned()
+        bd.pluginhost.take_file(mut download, file)
+        let limits = bd.pluginhost.file_limits(.{ connections: 4, retries: 0 }, file)
+        let fetch = bd.engine.Fetch.new(move download, limits)
+        provide { bd.pluginhost.FetchFile(move session, file.clone(), gate, cookies) } {
+            fetch.run(gate, limiter, .{ folder: FOLDER, if_taken: .Number }) { f => go_on(f.shown().bytes) }
+        }
+        r.download = .Some(bd.engine.Fetch.into_download(move fetch))
+        r.got = bd.engine.Transfer.FakeControl.seen()
+    }
+    r.shown = shown
+    r.asked_while_waiting = early
+    link
+}
+
+/// The requests for a direct link.
+fn file_requests(got: Vec<bd.engine.Transfer.Seen>) -> Vec<bd.engine.Transfer.Seen> {
+    got.filter { request => request.url.contains("/dl/") }
+}
+
+/// @given a host that makes free users wait {int} seconds
+pub fn host_makes_free_users_wait(mut w: World, seconds: u64) fails { haemo.Mismatch } {
+    let link = "$SITE_FILE"
+    w.results.download = .Some(running(link)?)
+    w.results.host = free_host(seconds, "t1")
+    haemo.contains_text("the host's page for a free user", w.results.host.page("$SITE_FILE/free"), "<span class=\"wait\">$seconds</span>")?
+}
+
+/// @when a download starts
+pub fn a_download_starts(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    let download = haemo.some("the download", w.results.download.clone())?
+    w.results.started_ns = std.sys.Clock.now()
+    let link = download_through_plugin(mut w.results, move download) { _ => true }?
+    w.results.old_link = link
+}
+
+/// @then the remaining wait is shown, and the download starts after it
+pub fn wait_shown_then_download(mut w: World) needs { std.sys.Fs, std.sys.Clock } fails { haemo.Mismatch, std.sys.IoError } {
+    let counted_down: Vec<u64> = [30 - i for i in 0..30]
+    haemo.equal("the seconds shown as left, one after the other", w.results.shown, counted_down)?
+    haemo.equal("requests for the file while the wait was shown", w.results.asked_while_waiting, 0)?
+    let waited_ns = std.sys.Clock.now() - w.results.started_ns
+    haemo.is_true("$waited_ns ns have passed, which is the whole wait", waited_ns >= 30 * SECOND)?
+    haemo.is_true("the file was asked for afterwards", file_requests(w.results.got).len() > 0)?
+    haemo.is_true("the file arrived", std.sys.Fs.read("$FOLDER/file-1.bin")? == content())?
+}
+
+/// Runs the plugin for the queue's running download, and does with the queue what its end calls for.
+fn run_for_queue(mut r: ResultsWorld, id: bd.model.DownloadId) needs { std.sys.Clock } fails { haemo.Mismatch, NotFound } {
+    let download = r.queue.get(id)?.to_owned()
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(gate_for(download))
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    provide { bd.engine.Transfer.Fake, FakehostCode } {
+        serve(r.host)
+        let session = new_session(download)
+        let halt = session.find(gate, cookies) { _, _ => true }
+        let .Done { outcome } = halt else { fail haemo.Mismatch { what: "the plugin", want: "an end", got: "a wait" } }
+        let manifest = bd.plugins.fakehost.MANIFEST
+        if !bd.pluginhost.hold_for_limit(mut r.queue, manifest, id, outcome, NOW_MS) {
+            r.told = bd.pluginhost.fail_words(manifest, outcome)
+            if bd.pluginhost.fail_reason(outcome) is .Some(reason) {
+                let _ = r.queue.apply(id, .Fail { reason }) catch {
+                    _ => fail haemo.Mismatch { what: "the link", want: "can fail", got: "refused" }
+                }
+            }
+        }
+    }
+}
+
+fn add_to_queue(mut r: ResultsWorld, id: bd.model.DownloadId, link: str) {
+    r.queue.add(bd.model.Download.new(id, .{ url: link.clone(), source: .User }))
+    let _ = r.queue.fill()
+}
+
+/// One download runs, and one of the same host and one of another host wait for its place.
+///
+/// @when a host says that the limit is reached for {int} hours
+pub fn host_says_limit_reached(mut w: World, hours: u64) needs { std.sys.Clock } fails { haemo.Mismatch, NotFound } {
+    w.results.host = limit_host(hours * 3_600)
+    add_to_queue(mut w.results, FIRST, SITE_FILE)
+    add_to_queue(mut w.results, SAME_HOST, "https://fakehost.test/f/2")
+    add_to_queue(mut w.results, ELSEWHERE, "https://direct.test/other.bin")
+    run_for_queue(mut w.results, FIRST)?
+}
+
+/// @then downloads from it wait for {int} hours
+pub fn its_downloads_wait(mut w: World, hours: i64) fails { haemo.Mismatch, NotFound } {
+    let until: bd.model.Phase = .WaitingFor { need: .Time { until_ms: NOW_MS + hours * 3_600_000 } }
+    haemo.is_true("the download that met the limit waits $hours hours", w.results.queue.get(FIRST)?.state.phase == until)?
+    haemo.is_true("the host's other download waits $hours hours", w.results.queue.get(SAME_HOST)?.state.phase == until)?
+}
+
+/// @then a download from another host goes on
+pub fn other_host_goes_on(mut w: World) fails { haemo.Mismatch, NotFound } {
+    haemo.is_true("the other host's download runs", w.results.queue.get(ELSEWHERE)?.state.phase is .Running)?
+}
+
+/// The host's pages are those of a rebuilt site.
+///
+/// @when a page does not have what the plugin expects
+pub fn page_lacks_what_is_expected(mut w: World) needs { std.sys.Clock } fails { haemo.Mismatch, NotFound } {
+    w.results.host = .{ pages: [(SITE_FILE.clone(), "<p>Welcome to our new site.</p>")], files: [] }
+    add_to_queue(mut w.results, FIRST, SITE_FILE)
+    run_for_queue(mut w.results, FIRST)?
+}
+
+/// @then the link fails with `{}`
+pub fn link_fails_with(mut w: World, words: str) fails { haemo.Mismatch, NotFound } {
+    let phase = w.results.queue.get(FIRST)?.state.phase
+    let .Failed { reason } = phase else { fail haemo.Mismatch { what: "the link", want: "failed", got: "another state" } }
+    haemo.equal("the reason", reason.words(), words)?
+}
+
+/// @then the message names the plugin `{}`
+pub fn message_names_plugin(mut w: World, name: str) fails { haemo.Mismatch } {
+    let told = haemo.some("what the user is told", w.results.told.clone())?
+    haemo.contains_text("what the user is told", told, name)?
+}
+
+/// @given a paused download whose direct link is no longer valid
+pub fn paused_with_expired_link(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.results.host = free_host(0, "t1")
+    let download = running(SITE_FILE)?
+    w.results.old_link = download_through_plugin(mut w.results, move download) { bytes => bytes < SIZE / 2 }?
+    let paused = haemo.some("the download", w.results.download.clone())?
+    change_state(mut paused, .Pause { reason: .User })?
+    w.results.saved = paused.progress.clone()
+    let there = paused.progress.total()
+    haemo.is_true("$there bytes are part of the file", there > 0 && there < SIZE)?
+    w.results.download = .Some(paused)
+    // The host now gives another direct link, and the old one is not there any more.
+    w.results.host = free_host(0, "t2")
+    let old = w.results.old_link.clone()
+    haemo.equal("the host's answer to the direct link", status_of(w.results.host, old)?, 404u16)?
+}
+
+/// @when it continues
+pub fn it_continues(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    let download = haemo.some("the download", w.results.download.clone())?
+    change_state(mut download, .Start)?
+    change_state(mut download, .Run)?
+    let _ = download_through_plugin(mut w.results, move download) { _ => true }?
+}
+
+/// @then the plugin gets a new link, and the download resumes from its progress
+pub fn new_link_and_resumes(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let asked = file_requests(w.results.got)
+    let first = haemo.some("a request for the file", asked.get_cloned(0))?
+    haemo.is_true("it is another link than before", first.url != w.results.old_link)?
+    let there = w.results.saved.total()
+    let from = haemo.some("the range that was asked for", first.range)?.start
+    haemo.equal("the first byte asked for", from, there)?
+    for request in asked {
+        haemo.is_true("no request is for bytes that were there", (haemo.some("a range", request.range)?).start >= there)?
+    }
+    haemo.is_true("the file is the host's", std.sys.Fs.read("$FOLDER/file-1.bin")? == content())?
+}
