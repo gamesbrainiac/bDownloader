@@ -150,7 +150,7 @@ fn close(mut s: State, mut out: bd.window.Out<Msg, Request>) {
 fn contact_row(c: Contact, reason_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let plain = v.style(ui.Style {})
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    bd.window.parts.cut_text(mut v, "host", c.host, HOST_W, plain, ui.Font {})
+    bd.window.parts.cut_host(mut v, "host", c.host, HOST_W, plain, ui.Font {})
     bd.window.parts.cut_text(mut v, "reason", c.reason, reason_w, soft, ui.Font {})
     v.text_box("times", c.times_words, .Fixed(TIMES_W), .Hug, soft)
     if c.times_words.is_empty() { v.decorative() }

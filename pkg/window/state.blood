@@ -8,6 +8,7 @@ pub struct Shown {
     pub downloads: bd.window.downloads.Shown = bd.window.downloads.Shown {}
     pub grabber: bd.window.grabber.Shown = bd.window.grabber.Shown {}
     pub accounts: bd.window.accounts.Shown = bd.window.accounts.Shown {}
+    pub plugins: bd.window.plugins.Shown = bd.window.plugins.Shown {}
     pub settings: bd.window.settings.Shown = bd.window.settings.Shown {}
     pub privacy: bd.window.privacy.Shown = bd.window.privacy.Shown {}
     pub questions: bd.window.questions.Shown = bd.window.questions.Shown {}
@@ -22,6 +23,7 @@ pub struct State {
     pub downloads: bd.window.downloads.State = bd.window.downloads.State {}
     pub grabber: bd.window.grabber.State = bd.window.grabber.State {}
     pub accounts: bd.window.accounts.State = bd.window.accounts.State {}
+    pub plugins: bd.window.plugins.State = bd.window.plugins.State {}
     pub settings: bd.window.settings.State = bd.window.settings.State {}
     pub privacy: bd.window.privacy.State = bd.window.privacy.State {}
     pub questions: bd.window.questions.State = bd.window.questions.State {}
@@ -36,6 +38,7 @@ pub enum Msg {
     Downloads { msg: bd.window.downloads.Msg }
     Grabber { msg: bd.window.grabber.Msg }
     Accounts { msg: bd.window.accounts.Msg }
+    Plugins { msg: bd.window.plugins.Msg }
     Settings { msg: bd.window.settings.Msg }
     Privacy { msg: bd.window.privacy.Msg }
     Questions { msg: bd.window.questions.Msg }
@@ -66,11 +69,12 @@ pub fn State.theme(s: State) -> ui.tokens.Theme {
 
 /// Takes over what the engine sent. Draw the window again after it.
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
-    let Snapshot { status, downloads, grabber, accounts, settings, privacy, questions, importing } = move snapshot
+    let Snapshot { status, downloads, grabber, accounts, plugins, settings, privacy, questions, importing } = move snapshot
     if status is .Some(part) { s.shown.status = part }
     if move downloads is .Some(part) { s.shown.downloads = move part }
     if move grabber is .Some(part) { s.shown.grabber = move part }
     if move accounts is .Some(part) { s.shown.accounts = move part }
+    if move plugins is .Some(part) { s.shown.plugins = move part }
     if move settings is .Some(part) {
         s.shown.settings = move part
         bd.window.settings.arrived(mut s.settings, s.shown.settings)
@@ -144,6 +148,11 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.privacy.draw_over(s.privacy, look, mut v)
         }
     }
+    if s.tab == .Plugins {
+        v.scope("plugins-over", |move msg: bd.window.plugins.Msg| -> Msg { .Plugins { msg } }) { mut v =>
+            bd.window.plugins.draw_over(s.shown.plugins, s.plugins, look, mut v)
+        }
+    }
     v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
         bd.window.questions.draw_over(s.shown.questions, s.questions, look, mut v)
     }
@@ -159,6 +168,9 @@ fn draw_tab(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         },
         .Accounts => v.scope("accounts", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
             bd.window.accounts.draw(s.shown.accounts, s.accounts, look, mut v)
+        },
+        .Plugins => v.scope("plugins", |move msg: bd.window.plugins.Msg| -> Msg { .Plugins { msg } }) { mut v =>
+            bd.window.plugins.draw(s.shown.plugins, s.plugins, look, mut v)
         },
         .Privacy => v.scope("privacy", |move msg: bd.window.privacy.Msg| -> Msg { .Privacy { msg } }) { mut v =>
             bd.window.privacy.draw(s.shown.privacy, s.privacy, look, mut v)
@@ -228,6 +240,11 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             bd.window.accounts.on(mut s.accounts, move msg, s.shown.accounts, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Accounts { msg } }, { move request => Request.Accounts { request } })
         },
+        .Plugins { msg } => {
+            let out = Out<bd.window.plugins.Msg, bd.window.plugins.Request> { cmds: ui.Cmds.new() }
+            bd.window.plugins.on(mut s.plugins, move msg, s.shown.plugins, mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Plugins { msg } }, { move request => Request.Plugins { request } })
+        },
         .Settings { msg } => {
             let out = Out<bd.window.settings.Msg, bd.window.settings.Request> { cmds: ui.Cmds.new() }
             bd.window.settings.on(mut s.settings, move msg, s.shown.settings, mut out)
@@ -259,6 +276,7 @@ fn State.forget_views(mut s: State) {
     s.downloads = bd.window.downloads.State {}
     s.grabber = bd.window.grabber.State {}
     s.accounts = bd.window.accounts.State {}
+    s.plugins = bd.window.plugins.State {}
     s.settings = bd.window.settings.State {}
     s.importing = bd.window.importing.State {}
 }
