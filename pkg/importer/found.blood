@@ -1,0 +1,148 @@
+// What was read from a JDownloader folder, and what the user is told about it.
+namespace bd.importer
+
+/// What [[read_folder]] read. Nothing of it is in bDownloader yet.
+pub struct Found {
+    pub folder: str
+    /// The download list, in JDownloader's order.
+    priv downloads: Vec<FoundPackage>
+    /// The link grabber's list.
+    priv grabbed: Vec<FoundPackage>
+    priv settings: Vec<Setting>
+    priv notes: Vec<Note>
+}
+
+struct FoundPackage {
+    name: str
+    folder: Option<str>
+    links: Vec<FoundLink>
+    has_comment: bool
+    has_priority: bool
+}
+
+struct FoundLink {
+    url: str
+    name: Option<str>
+    size: Option<u64>
+    finished: bool
+    /// JDownloader found it gone from its server.
+    offline: bool
+    /// Some bytes are there, but it is not finished.
+    partly: bool
+    /// JDownloader gave it a final state that is not "finished".
+    other_state: bool
+    disabled: bool
+    priority: bd.model.Priority
+    other_priority: bool
+    comment: bool
+    /// It has a download password, which is not kept.
+    password: bool
+}
+
+/// JDownloader runs, so its files may be incomplete.
+@derive(Copy)
+pub struct CloseFirst {}
+
+/// The words that the user sees.
+pub fn CloseFirst.words(_c: CloseFirst) -> str {
+    "Close JDownloader first. While it runs, its files may be incomplete."
+}
+
+/// The folder has none of the files that a used JDownloader has.
+pub struct NotJDownloader {
+    pub folder: str
+    pub looked_for: Vec<str>
+}
+
+/// The words that the user sees.
+pub fn NotJDownloader.words(n: NotJDownloader) -> str {
+    let files = std.text.join(n.looked_for, " and ")
+    "${n.folder} is not a JDownloader folder. Looked for $files, and found neither."
+}
+
+/// Something that the preview says besides the numbers and settings.
+@derive(Eq)
+pub enum Note {
+    /// The newest list file could not be read, and an older one is used.
+    OlderListUsed { damaged: str, used: str }
+    /// No list file of this kind could be read.
+    NoListRead { damaged: str }
+    SettingsNotRead { file: str }
+    SettingNotImported { name: str, why: str }
+    HalfFinished { count: u64 }
+    /// Downloads that are stopped until the user starts them.
+    HeldUntilStarted { count: u64 }
+    /// Links of the grabber that go into the list, stopped, because bDownloader would start them.
+    GrabberHeld { count: u64 }
+    PasswordsNotImported { count: u64 }
+    /// Links that are not http, https or ftp, or that could not be understood.
+    LinksLeftOut { count: u64 }
+    /// ftp links of the grabber, which takes only http and https.
+    FtpLeftOut { count: u64 }
+    /// ftp links that go into the list, where they cannot be downloaded yet.
+    FtpKept { count: u64 }
+    /// A list has more than the import takes.
+    TooMany
+    /// A package whose folder cannot be used, so it gets the download folder.
+    UsualFolder { package: str }
+    CommentsNotImported { count: u64 }
+    PrioritiesNotImported { count: u64 }
+    StatesNotImported { count: u64 }
+    /// Links of the grabber that were disabled or had a priority, which the grabber does not hold.
+    GrabberChoicesNotImported { count: u64 }
+    ClickNLoadStillAsked
+    AccountsNotImported
+    ArchivePasswordsNotImported
+    ExtensionsNotImported
+    ProxyNotImported
+    /// As [[Note.ProxyNotImported]], where bDownloader has a proxy of its own.
+    ProxyKept
+}
+
+/// The words that the user sees.
+pub fn Note.words(n: Note) -> str {
+    match n {
+        .OlderListUsed { damaged, used } => "$damaged is damaged or too large, so $used is used.",
+        .NoListRead { damaged } => "$damaged cannot be read, so its links are not imported.",
+        .SettingsNotRead { file } => "$file cannot be read, so its settings are not imported.",
+        .SettingNotImported { name, why } => "The setting for $name is not imported: $why.",
+        .HalfFinished { count } => if count == 1 {
+            "1 half-finished download starts again from the beginning."
+        } else {
+            "$count half-finished downloads start again from the beginning."
+        },
+        .HeldUntilStarted { count } => "Unfinished downloads that wait until you start them: $count.",
+        .GrabberHeld { count } => "Links of the link grabber that go into the download list, stopped, so that they do not start by themselves: $count.",
+        .PasswordsNotImported { count } => "Links with a download password, which is not imported: $count.",
+        .LinksLeftOut { count } => "Links that are not http, https or ftp, or cannot be understood, and are left out: $count.",
+        .FtpLeftOut { count } => "ftp links of the link grabber that are left out: $count.",
+        .FtpKept { count } => "ftp links that are imported but cannot be downloaded yet: $count.",
+        .TooMany => "The list is longer than an import takes, so the rest is left out.",
+        .UsualFolder { package } => "The folder of the package \"$package\" cannot be used, so it gets the download folder.",
+        .CommentsNotImported { count } => "Comments that are not imported: $count.",
+        .PrioritiesNotImported { count } => "Priorities that are not imported: $count.",
+        .StatesNotImported { count } => "Downloads whose state is not known here, so they wait again: $count.",
+        .GrabberChoicesNotImported { count } => "Links in the link grabber that lose being disabled or their priority: $count.",
+        .ClickNLoadStillAsked => "bDownloader asks you itself whether web pages may send links.",
+        .AccountsNotImported => "Accounts are not imported. Add them again.",
+        .ArchivePasswordsNotImported => "Archive passwords are not imported.",
+        .ExtensionsNotImported => "Settings for unpacking and the watch folder are not imported.",
+        .ProxyNotImported => "The proxy is not imported. bDownloader connects directly, showing your own address, until you set a proxy.",
+        .ProxyKept => "The proxy is not imported. bDownloader keeps using its own proxy.",
+    }
+}
+
+/// A setting of JDownloader that bDownloader has too.
+@derive(Eq)
+enum Setting {
+    DownloadFolder(str)
+    DownloadsAtOnce(u64)
+    DownloadsPerHost(u64)
+    ConnectionsPerFile(u64)
+    Retries(u64)
+    SpeedLimit(u64)
+    NameTaken(bd.model.NameTaken)
+    StartAutomatically(bool)
+    ClipboardWatching(bool)
+    ClickNLoadRefused
+}

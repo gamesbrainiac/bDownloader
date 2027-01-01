@@ -1,0 +1,132 @@
+// Opens a list file. The file may come from anyone, so its size, its entries and what they unpack
+// to are limited.
+namespace bd.importer
+
+/// A larger list file is not read.
+const MAX_LIST_BYTES: u64 = 67108864
+
+/// A larger settings file is not read.
+const MAX_SETTINGS_BYTES: u64 = 1048576
+
+const MAX_ENTRIES: u64 = 120000
+
+/// What one entry, and what all entries together, may unpack to.
+const MAX_ENTRY_BYTES: u64 = 4194304
+const MAX_UNPACKED_BYTES: u64 = 268435456
+
+const MAX_PACKAGES: u64 = 10000
+const MAX_LINKS: u64 = 100000
+
+/// A longer package name is cut.
+const MAX_NAME_BYTES: u64 = 1024
+
+/// Not a zip, not JSON inside, or over a limit.
+@derive(Copy)
+struct Unreadable {}
+
+/// The entries of a list file that name a place, in the order of their places.
+fn open_list(bytes: [u8]) -> Vec<(Place, std.json.Value)> fails { Unreadable } {
+    let options = zip.Options {
+        max_entries: MAX_ENTRIES,
+        max_archive_bytes: MAX_LIST_BYTES,
+        max_entry_bytes: MAX_ENTRY_BYTES,
+        max_inflated_bytes: MAX_UNPACKED_BYTES,
+        max_inflate_bytes: MAX_ENTRY_BYTES,
+        validate_paths: true,
+    }
+    let archive = try { zip.Archive.from_bytes_with(bytes, options)? } catch { _ => fail Unreadable {} }
+    let entries: Vec<(Place, std.json.Value)> = []
+    let listed = archive.entries()
+    for index in 0..listed.len() {
+        let name = listed[index].path.clone()
+        if name == EXTRA_ENTRY { continue }
+        let .Some(place) = place_of(name) else { continue }
+        let text = try { archive.bytes_at(index, options)? } catch { _ => fail Unreadable {} }
+        let value = try { std.json.Value.parse_bytes(text.view_of())? } catch { std.json.Bad { .. } => fail Unreadable {} }
+        if !value.is_object() { fail Unreadable {} }
+        entries.push((place, move value))
+    }
+    entries.sort_by() { a, b => order_of(a.0).cmp(order_of(b.0)) }
+    entries
+}
+
+/// A package comes before its links.
+fn order_of(place: Place) -> (u64, u64) {
+    match place.link {
+        .Some(link) => (place.package, link + 1),
+        .None => (place.package, 0),
+    }
+}
+
+/// The packages of a list with their links. `wrapped` is the grabber's form of a link.
+fn packages_of(entries: Vec<(Place, std.json.Value)>, wrapped: bool, mut notes: Vec<Note>) -> Vec<FoundPackage> {
+    let packages: Vec<FoundPackage> = []
+    let current: Option<u64> = .None
+    let links: u64 = 0
+    let lost: u64 = 0
+    let too_many = false
+    for (place, entry) in entries {
+        match place.link {
+            .None => {
+                if packages.len() == MAX_PACKAGES {
+                    too_many = true
+                    current = .None
+                    continue
+                }
+                let package = package_of(entry, wrapped)
+                if package.name.len() > MAX_NAME_BYTES {
+                    package.name = "${package.name[0..package.name.floor_char_boundary(MAX_NAME_BYTES)]}"
+                }
+                packages.push(move package)
+                current = .Some(place.package)
+            },
+            .Some(_) => {
+                if current != .Some(place.package) {
+                    lost += 1
+                    continue
+                }
+                if links == MAX_LINKS {
+                    too_many = true
+                    continue
+                }
+                if link_of(entry, wrapped) is .Some(link) {
+                    packages[packages.len() - 1].links.push(link.clone())
+                    links += 1
+                } else {
+                    lost += 1
+                }
+            },
+        }
+    }
+    if lost > 0 { notes.push(.LinksLeftOut { count: lost }) }
+    if too_many { notes.push(.TooMany) }
+    packages
+}
+
+/// A full path without `..`, which is what a folder may be.
+fn is_safe_folder(path: str) -> bool {
+    if path.len() > 4096 || has_control(path) { return false }
+    // The second and third are Windows: `C:\` or `C:/`, and `\\server\share`.
+    let full = path.starts_with("/")
+        || path.starts_with("\\\\")
+        || (path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\'))
+    if !full { return false }
+    for part in path.replace("\\", "/").split("/") {
+        if part == ".." { return false }
+    }
+    true
+}
+
+/// A name that can be a file in a folder, and nothing else.
+fn is_file_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= 255 && name != "." && name != ".." && !name.contains("/")
+        && !name.contains("\\") && !has_control(name)
+}
+
+fn has_control(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < ' ' || b == 127 { return true }
+    }
+    false
+}

@@ -1,0 +1,209 @@
+// What a folder that someone else made must not get past, and the choices that no scenario has.
+namespace bd.importer
+
+const FOLDER: str = "/jd"
+
+fn zip_of(entries: Vec<(str, str)>) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    for (name, json) in entries {
+        archive.put(name, std.bytes.of_str(json).view_of(), .Deflated)?
+    }
+    archive.to_bytes()
+}
+
+fn put(name: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$FOLDER/cfg")?
+    std.sys.Fs.write("$FOLDER/cfg/$name", bytes)?
+}
+
+fn link(url: str, name: str) -> str {
+    "{\"name\":\"$name\",\"url\":\"$url\",\"size\":10,\"current\":10,\"enabled\":true,\"finalLinkState\":\"FINISHED\"}"
+}
+
+/// The state after agreeing to an import of `FOLDER`, with the notes of the preview.
+struct State {
+    packages: Vec<bd.model.Package>
+    downloads: Vec<bd.model.Download>
+    settings: bd.model.Settings
+    grabber: bd.grabber.Grabber
+    said: Vec<str>
+}
+
+fn imported() -> State needs { std.sys.Fs } fails { CloseFirst, NotJDownloader, std.sys.IoError } {
+    let state = State { packages: [], downloads: [], settings: bd.model.Settings.new(), grabber: bd.grabber.Grabber.new(), said: [] }
+    let found = read_folder(FOLDER)?
+    let shown = preview(found, state.downloads, state.settings, state.grabber)
+    state.said = [note.words() for note in shown.notes]
+    shown.agree(mut state.packages, mut state.downloads, mut state.settings, mut state.grabber, "/usual")
+    state
+}
+
+test "only http, https and ftp links come in, and no name or folder climbs out" {
+    provide { std.sys.MemFs } {
+        put("downloadList.zip", zip_of([
+            ("00", "{\"name\":\"Bad folder\",\"downloadFolder\":\"/data/../etc\"}"),
+            ("00_00", link("file:///etc/passwd", "a")),
+            ("00_01", link("javascript:alert(1)", "b")),
+            ("00_02", link("ftp://files.test/c", "c")),
+            ("00_03", link("https://files.test/d", "../../d")),
+        ])?)?
+        let state = imported()?
+        assert state.downloads.len() == 2
+        assert state.packages[0].folder == "/usual"
+        assert state.downloads[1].file_name == .None
+        assert state.downloads[1].link.name == .None
+        assert state.said.contains("Links that are not http, https or ftp, or cannot be understood, and are left out: 2.")
+        assert state.said.contains("The folder of the package \"Bad folder\" cannot be used, so it gets the download folder.")
+        assert state.said.contains("ftp links that are imported but cannot be downloaded yet: 1.")
+    }
+}
+
+test "a list that unpacks to too much is not used, and the next one is" {
+    provide { std.sys.MemFs } {
+        let much = std.bytes.Bytes.new()
+        for _ in 0..(MAX_ENTRY_BYTES / 16 + 1) {
+            much.push_str("                ")
+        }
+        much.push_str("{}")
+        put("downloadList1.zip", zip_of([("00", "{\"name\":\"Old\",\"downloadFolder\":\"/d\"}"), ("00_00", link("https://files.test/a", "a"))])?)?
+        put("downloadList2.zip", zip_of([("00", much.to_str()?)])?)?
+        let state = imported()?
+        assert state.downloads.len() == 1
+        assert state.said.contains("downloadList2.zip is damaged or too large, so downloadList1.zip is used.")
+    }
+}
+
+test "lists are ordered by number, and entries by their places" {
+    provide { std.sys.MemFs } {
+        put("downloadList.zip", zip_of([])?)?
+        put("downloadList9.zip", zip_of([])?)?
+        put("downloadList10.zip", zip_of([
+            ("10", "{\"name\":\"Second\",\"downloadFolder\":\"/d/2\"}"),
+            ("02_10", link("https://files.test/b", "b")),
+            ("02", "{\"name\":\"First\",\"downloadFolder\":\"/d/1\"}"),
+            ("10_00", link("https://files.test/c", "c")),
+            ("02_9", link("https://files.test/a", "a")),
+        ])?)?
+        let state = imported()?
+        assert [p.name.clone() for p in state.packages] == ["First", "Second"]
+        assert [d.link.url.clone() for d in state.downloads] == ["https://files.test/a", "https://files.test/b", "https://files.test/c"]
+    }
+}
+
+test "a setting that is not allowed is left, and web pages are not let in by an import" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{\"maxsimultanedownloads\":50,\"downloadspeedlimit\":9000,\"downloadspeedlimitenabled\":false}"))?
+        put(REMOTE_SETTINGS, std.bytes.of_str("{\"externinterfaceenabled\":true}"))?
+        let state = imported()?
+        assert state.settings.values().downloads_at_once == 3
+        assert state.settings.values().speed_limit == 0
+        assert state.settings.values().click_n_load == .NotAsked
+        assert state.said.contains("The setting for downloads at once is not imported: it must be from 1 to 20.")
+        assert state.said.contains("bDownloader asks you itself whether web pages may send links.")
+    }
+}
+
+test "a refusal of links from web pages is taken over" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{}"))?
+        put(REMOTE_SETTINGS, std.bytes.of_str("{\"externinterfaceenabled\":false}"))?
+        assert imported()?.settings.values().click_n_load == .Refused
+    }
+}
+
+test "the link grabber's links go to the grabber, and a broken settings file is named" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{"))?
+        put("linkcollector.zip", zip_of([
+            ("00", "{\"name\":\"Waiting\",\"downloadFolder\":\"relative\"}"),
+            ("00_00", "{\"enabled\":false,\"downloadLink\":${link("https://files.test/g", "g")}}"),
+            ("00_01", "{\"enabled\":true,\"downloadLink\":${link("ftp://files.test/h", "h")}}"),
+        ])?)?
+        let state = imported()?
+        assert state.grabber.len() == 1
+        assert state.downloads.is_empty()
+        assert state.grabber.packages()[0].name == "Waiting"
+        assert state.said.contains("org.jdownloader.settings.GeneralSettings.json cannot be read, so its settings are not imported.")
+        assert state.said.contains("ftp links of the link grabber that are left out: 1.")
+        assert state.said.contains("Links in the link grabber that lose being disabled or their priority: 1.")
+    }
+}
+
+test "a JD2.lock that a kill left behind does not stop the import, and a held one does" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{}"))?
+        std.sys.Fs.write("$FOLDER/JD2.lock", Vec.filled(7, 48))?
+        let _ = read_folder(FOLDER)?
+        let lock = std.sys.Fs.open("$FOLDER/JD2.lock", .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .RangeExclusive { start: 0, len: 7 })?
+        let refused: Option<Found> = try read_folder(FOLDER)
+        assert refused.is_none()
+    }
+}
+
+test "package comment and priority are in properties, offline is not found, and a password is never shown" {
+    provide { std.sys.MemFs } {
+        put("downloadList.zip", zip_of([
+            ("00", "{\"name\":\"P\",\"downloadFolder\":\"/d\",\"properties\":{\"COMMENT\":\"c\",\"PRIORITY\":\"HIGHEST\"}}"),
+            ("00_00", "{\"name\":\"gone\",\"url\":\"https://files.test/gone\",\"size\":-1,\"current\":0,\"finalLinkState\":\"OFFLINE\",\"properties\":null}"),
+            ("00_01", "{\"name\":\"p\",\"url\":\"https://files.test/p\",\"current\":0,\"properties\":{\"pass\":\"made-up-secret\"}}"),
+        ])?)?
+        let state = imported()?
+        assert state.said.contains("Comments that are not imported: 1.")
+        assert state.said.contains("Priorities that are not imported: 1.")
+        assert state.said.contains("Links with a download password, which is not imported: 1.")
+        assert !std.text.join(state.said, " ").contains("made-up-secret")
+        assert !std.json.encode(state.downloads).contains("made-up-secret")
+        assert state.downloads[0].state.phase == (bd.model.Phase.Failed { reason: .NotFound })
+        assert state.downloads[0].link.size == .None
+    }
+}
+
+test "what to do when a file exists is taken over" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{\"iffileexistsaction\":\"OVERWRITE_FILE\"}"))?
+        assert imported()?.settings.values().name_taken == .Replace
+        put(GENERAL, std.bytes.of_str("{\"iffileexistsaction\":\"ASK_FOR_EACH_FILE\"}"))?
+        let asking = imported()?
+        assert asking.said.contains("The setting for what to do when a file exists is not imported: bDownloader does not know this choice.")
+        put(GENERAL, std.bytes.of_str("{\"iffileexistsaction\":\"AUTO_RENAME\"}"))?
+        let renaming = imported()?
+        assert renaming.settings.values().name_taken == .Number
+        assert renaming.said.contains("The setting for what to do when a file exists is not imported: bDownloader does not know this choice.") == false
+    }
+}
+
+test "a grabber folder that is only a placeholder becomes the usual one, without a note" {
+    provide { std.sys.MemFs } {
+        put(GENERAL, std.bytes.of_str("{}"))?
+        put("linkcollector.zip", zip_of([
+            ("00", "{\"name\":\"G\",\"downloadFolder\":\"<jd:packagename>\"}"),
+            ("00_00", "{\"downloadLink\":${link("https://files.test/g", "g")}}"),
+        ])?)?
+        let state = imported()?
+        assert state.grabber.len() == 1
+        assert !std.text.join(state.said, " ").contains("folder of the package")
+    }
+}
+
+test "nothing that is imported starts by itself, also with automatic start on" {
+    provide { std.sys.MemFs } {
+        put(GRABBER_SETTINGS, std.bytes.of_str("{\"linkgrabberautoconfirmenabled\":true}"))?
+        put(GENERAL, std.bytes.of_str("{}"))?
+        put("downloadList.zip", zip_of([
+            ("00", "{\"name\":\"L\",\"downloadFolder\":\"/d\"}"),
+            ("00_00", "{\"url\":\"https://files.test/a\",\"current\":0}"),
+        ])?)?
+        put("linkcollector.zip", zip_of([
+            ("00", "{\"name\":\"G\"}"),
+            ("00_00", "{\"downloadLink\":{\"url\":\"https://files.test/g\"}}"),
+        ])?)?
+        let state = imported()?
+        assert state.settings.values().start_automatically
+        assert state.grabber.len() == 0
+        assert [d.link.url.clone() for d in state.downloads] == ["https://files.test/a", "https://files.test/g"]
+        assert bd.engine.next_to_run(state.downloads, bd.engine.Limits.at_once(3), Set.new()).is_empty()
+        assert state.said.contains("Links of the link grabber that go into the download list, stopped, so that they do not start by themselves: 1.")
+    }
+}

@@ -1,0 +1,79 @@
+namespace acceptance.steps.jdownloader_import
+
+/// @given JDownloader in its usual folder
+pub fn jdownloader_in_its_usual_folder(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder("$HOME/jd2", cfg_files()?)?
+    haemo.is_true("the usual folder has JDownloader's settings", std.sys.Fs.exists("$HOME/jd2/cfg/$GENERAL_SETTINGS")?)?
+}
+
+/// @when the import looks for a JDownloader folder
+pub fn the_import_looks_for_a_folder(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.suggested = bd.importer.suggest(HOME)?
+}
+
+/// @then that folder is suggested
+pub fn that_folder_is_suggested(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the suggested folder", w.suggested ?? "none", "$HOME/jd2")?
+}
+
+/// The user reads the folder, is shown the preview and agrees.
+///
+/// @when an import was done
+pub fn an_import_was_done(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder(JD, cfg_files()?)?
+    w.open(JD)?
+    w.agree()?
+    haemo.equal("downloads that were imported", w.downloads.len(), 5)?
+}
+
+/// Compares with the files that were put there, and looks for files that were added.
+///
+/// @then every file in the JDownloader folder is as it was
+pub fn every_file_is_as_it_was(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    let written = cfg_files()?
+    let names = [name.clone() for (name, _) in written]
+    names.sort()
+    let there = [entry.name.clone() for entry in std.sys.Fs.list("$JD/cfg")?]
+    there.sort()
+    haemo.equal("files in cfg", there, names)?
+    haemo.equal("entries in the folder itself", [entry.name.clone() for entry in std.sys.Fs.list(JD)?], ["cfg"])?
+    for (name, bytes) in written {
+        haemo.is_true("$name has the bytes that it had", std.sys.Fs.read("$JD/cfg/$name")? == bytes)?
+    }
+}
+
+/// @when the user chooses another folder
+pub fn the_user_chooses_another_folder(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$HOME/Pictures")?
+    std.sys.Fs.write("$HOME/Pictures/cat.jpg", std.bytes.of_str("made up"))?
+    w.open("$HOME/Pictures")?
+}
+
+/// @then the app says what it looked for and did not find
+pub fn the_app_says_what_it_looked_for(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("what the user is told", w.refusal, "$HOME/Pictures is not a JDownloader folder. Looked for cfg/org.jdownloader.settings.GeneralSettings.json and cfg/downloadList*.zip, and found neither.")?
+}
+
+/// JDownloader keeps a lock on `JD2.lock` while it runs. [[Recording]] holds it for the pretended one.
+///
+/// @given a running JDownloader
+pub fn a_running_jdownloader(mut w: World) needs { std.sys.Fs, Pretend } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder(JD, cfg_files()?)?
+    std.sys.Fs.write("$JD/JD2.lock", Vec.filled(7, 48))?
+    Pretend.run_jdownloader()
+    let lock = std.sys.Fs.open("$JD/JD2.lock", .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let free = try std.sys.Fs.lock(lock, .RangeTestExclusive { start: 0, len: 7 })
+    haemo.is_true("the lock file is locked", free.is_err())?
+}
+
+/// @when the user starts an import
+pub fn the_user_starts_an_import(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.open(JD)?
+}
+
+/// @then the app asks to close it first, because its files may be incomplete
+pub fn the_app_asks_to_close_it_first(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("what the user is told", w.refusal, "Close JDownloader first. While it runs, its files may be incomplete.")?
+    haemo.is_true("nothing is shown to import", w.preview.is_none())?
+}
