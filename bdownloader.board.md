@@ -109,10 +109,10 @@ Log:
 ### P1F-203 Spike the native UI in Docker: what Linux needs, whether a window opens under…
 status: doing
 agent: opus-3
-lease: 2027-01-01T14:20:04Z
+lease: 2027-01-01T14:27:20Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:35:04Z
+updated: 2027-01-01T13:42:20Z
 x-model: opus
 x-openspec: phase-1-foundation#2.3
 
@@ -122,14 +122,14 @@ verify: a screenshot and a headless test from the container
 
 Log:
 - 2027-01-01T13:35:04Z opus-3: claimed
+- 2027-01-01T13:42:20Z opus-3: heartbeat
 
 ### P1F-204 Spike plugin isolation: show that a `caps: []` package cannot reach files…
-status: doing
+status: done
 agent: sonnet-5
-lease: 2027-01-01T14:19:56Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:34:56Z
+updated: 2027-01-01T13:41:07Z
 x-model: sonnet
 x-openspec: phase-1-foundation#2.4
 
@@ -139,6 +139,8 @@ verify: each attempt has the compiler's refusal
 
 Log:
 - 2027-01-01T13:34:56Z sonnet-5: claimed
+- 2027-01-01T13:41:07Z sonnet-5: heartbeat
+- 2027-01-01T13:41:07Z sonnet-5: done
 
 ### P1F-301 Write `tools/trace.mjs` and its tests
 status: done
@@ -1127,4 +1129,15 @@ x-openspec: phase-7-release#1.7
 Review the whole app against the privacy and security specs, and list what the owner must check by hand, real service accounts included
 
 verify: `scripts/verify --docker` exits 0 with trace strict for this change
+
+### P4AP-205 Add the manifest rules for plugins to `tools/access.mjs`
+status: ready
+depends: P4AP-101
+group: phase-4-accounts-plugins
+x-model: sonnet
+x-openspec: phase-4-accounts-plugins#2.5
+
+Add the manifest rules for plugins to `tools/access.mjs`. Cover "Plugin that widens its own access"
+
+verify: a test breaks each rule once, with the cases from `docs/findings/plugins/run.sh`
 

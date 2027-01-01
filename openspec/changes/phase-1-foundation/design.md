@@ -2,7 +2,7 @@
 
 ## Checks
 `scripts/verify` runs these in order and names the first that fails:
-toolchain version, `blood check`, `blood lint`, format, unit tests, `haemo check`, `haemo test`, trace, conformance (offline), package access, secret scan, `openspec validate --all --strict`, `boardy validate`.
+toolchain version, package access, `blood check`, `blood lint`, format, unit tests, `haemo check`, `haemo test`, trace, conformance (offline), secret scan, `openspec validate --all --strict`, `boardy validate`.
 
 The format check covers whitespace only (`.editorconfig`), because Blood 0.0.30 has no formatter: `blood fmt` says that it is not implemented.
 
@@ -47,7 +47,7 @@ So Jev adds to the rule that a scenario must be seen to fail first, and does not
 The container test is independent of that code: the app runs in a network where every name resolves to a recorder, and the recorder must see nothing.
 
 ## Plugin isolation
-Plugin packages have `caps: []`. They return descriptions of requests, and the host makes them. The compiler refuses a plugin that opens a file or a socket. Spike 2.4 has to confirm this on 0.0.30.
+Plugin packages have `caps: []`. They return descriptions of requests, and the host makes them. The compiler refuses a plugin that opens a file or a socket. Spike 2.4 confirmed this, and found that a package can widen its own access in its manifest. So the access check runs before anything that could run code. See `docs/findings/plugins.md`.
 
 ## Spikes
 Each one records its answer in `docs/findings.md` with a runnable snippet. If TLS fallback or the UI spike fails, stop and ask the owner, because those were the owner's decisions.

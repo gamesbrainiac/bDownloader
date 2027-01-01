@@ -44,6 +44,20 @@ A plugin SHALL have no access to files, network, processes, other plugins' data 
 - **WHEN** a plugin asks for a 51st request for one link
 - **THEN** it is stopped, and other downloads go on
 
+#### Scenario: Plugin that never answers
+- **GIVEN** a plugin that runs in an endless loop
+- **WHEN** it has not answered for 5 seconds
+- **THEN** its link fails with `plugin error`, and links of other plugins go on
+
+#### Scenario: Plugin crashes
+- **WHEN** a plugin crashes while it reads a page
+- **THEN** its link fails with `plugin error`, and the app and running downloads go on
+
+#### Scenario: Plugin that widens its own access
+- **GIVEN** a plugin whose manifest has `test_caps: [.Fs]`
+- **WHEN** the access check runs
+- **THEN** it fails before any of the plugin's code runs
+
 ### Requirement: Clear results
 A plugin SHALL end in a download or in a reason that the user can act on.
 
