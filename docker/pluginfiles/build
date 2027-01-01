@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Builds in a workspace that `workspace` made: the plugin files into files/, or the program files_check.
+#
+#   docker/pluginfiles/build files|program      needs blood; `files` also needs a clang and a wasm-ld for WebAssembly
+set -eu
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if [ "$1" = program ]; then
+    blood lint check
+    exec blood build files_check.main --release -o files_check
+fi
+mkdir files
+BLOOD_CPU=-mno-simd128 blood build sample_file --target wasm32-unknown-unknown --emit cdylib --opt s -o files/sample.wasm
+hostile() { # NAME [OPTION..]
+    name=$1
+    shift
+    clang --target=wasm32 -nostdlib -O1 -Wall -Werror "-DNAME=\"$name\"" "-D$name=1" -Wl,--no-entry \
+        -Wl,--export=__wasm_call_ctors "$@" check/hostile.c -o "files/$name.wasm"
+}
+for name in control loop loop_at_start memory recursion read_outside write_outside bad_call bad_length negative_length \
+    bad_buffer no_json no_step imports; do hostile "$name"; done
+hostile simd -msimd128
+hostile huge_memory -Wl,--initial-memory=4294967296
+head -c 50000 files/sample.wasm >files/cut.wasm
+echo hello >files/text.wasm
+: >files/empty.wasm

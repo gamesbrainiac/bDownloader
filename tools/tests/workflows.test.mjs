@@ -145,43 +145,46 @@ test('pages.yml has only the rights it needs, one run at a time and a timeout', 
   failing('pages.yml', edit(yml, 'path: site\n', 'path: .\n'), /path: site/);
 });
 
-test('windows-trial.yml runs only by hand, reads only, and has a limit', () => {
-  const name = 'windows-trial.yml';
-  const yml = read(name);
-  assert.deepEqual(checkWorkflowFile(name, yml), []);
-  failing(name, edit(yml, 'on:\n', 'on:\n  pull_request:\n'), /unexpected trigger pull_request/);
-  failing(name, edit(yml, 'on:\n', 'on:\n  schedule:\n'), /unexpected trigger schedule/);
-  failing(name, edit(yml, 'on:\n', "on:\n  push:\n    tags:\n      - 'v*'\n"), /unexpected trigger push/);
-  failing(name, edit(yml, 'on:\n  workflow_dispatch:\n', 'on: [workflow_dispatch, pull_request]\n'), /no workflow_dispatch trigger/);
-  failing(name, edit(yml, 'contents: read', 'contents: write'), /contents: read/);
-  failing(name, edit(yml, 'contents: read', 'contents: read\n  actions: write'), /contents: read/);
-  failing(name, edit(yml, '    runs-on:', '    permissions: write-all\n    runs-on:'), /own permissions/);
-  failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, ''), /time limit/);
-  failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, '    timeout-minutes: 61\n'), /time limit/);
-  failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, '    timeout-minutes: ${{ 600 }}\n'), /time limit/);
-  failing(name, edit(yml, 'runs-on: windows-2025', 'runs-on: windows-2025-8core'), /windows-2025/);
-  failing(name, edit(yml, 'jobs:\n', 'jobs:\n  more:\n    runs-on: windows-2025\n    timeout-minutes: 5\n'), /one job/);
-  failing(name, edit(yml, '    runs-on:', '    strategy:\n      matrix:\n        n: [1, 2]\n    runs-on:'), /matrix/);
-});
+for (const [name, runner] of [
+  ['windows-trial.yml', 'windows-2025'],
+  ['macos-trial.yml', 'macos-15'],
+]) {
+  test(`${name} runs only by hand, reads only, and has a limit`, () => {
+    const yml = read(name);
+    assert.deepEqual(checkWorkflowFile(name, yml), []);
+    failing(name, edit(yml, 'on:\n', 'on:\n  pull_request:\n'), /unexpected trigger pull_request/);
+    failing(name, edit(yml, 'on:\n', 'on:\n  schedule:\n'), /unexpected trigger schedule/);
+    failing(name, edit(yml, 'on:\n', "on:\n  push:\n    tags:\n      - 'v*'\n"), /unexpected trigger push/);
+    failing(name, edit(yml, 'on:\n  workflow_dispatch:\n', 'on: [workflow_dispatch, pull_request]\n'), /no workflow_dispatch trigger/);
+    failing(name, edit(yml, 'contents: read', 'contents: write'), /contents: read/);
+    failing(name, edit(yml, 'contents: read', 'contents: read\n  actions: write'), /contents: read/);
+    failing(name, edit(yml, '    runs-on:', '    permissions: write-all\n    runs-on:'), /own permissions/);
+    failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, ''), /time limit/);
+    failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, '    timeout-minutes: 61\n'), /time limit/);
+    failing(name, yml.replace(/^ {4}timeout-minutes:.*\n/m, '    timeout-minutes: ${{ 600 }}\n'), /time limit/);
+    failing(name, edit(yml, `runs-on: ${runner}`, `runs-on: ${runner}-8core`), /must run on/);
+    failing(name, edit(yml, 'jobs:\n', `jobs:\n  more:\n    runs-on: ${runner}\n    timeout-minutes: 5\n`), /one job/);
+    failing(name, edit(yml, '    runs-on:', '    strategy:\n      matrix:\n        n: [1, 2]\n    runs-on:'), /matrix/);
+  });
 
-test('windows-trial.yml has no secrets, pinned actions, and artifacts for at most 5 days', () => {
-  const name = 'windows-trial.yml';
-  const yml = read(name);
-  for (const secret of ['secrets.TYPESAFE_API_KEY', "secrets['KEY']", 'github.token', "github['token']", 'toJSON(github)']) {
-    failing(name, `${yml}        env:\n          K: \${{ ${secret} }}\n`, /secret/);
-  }
-  failing(name, edit(yml, 'persist-credentials: false', 'persist-credentials: true'), /persist-credentials/);
-  failing(name, yml.replace(/^ +retention-days:.*\n/m, ''), /retention-days/);
-  failing(name, yml.replace(/retention-days:.*/, 'retention-days: 6'), /retention-days/);
-  failing(name, yml.replace(/actions\/checkout@\S+/, 'actions/checkout@v7'), /Pinned actions/);
-  failing(name, `${yml}      - run: gh release create v1\n`, /publish/);
-  const others = [verifyYml, macosYml, read('installers.yml'), read('pages.yml')];
-  assert.deepEqual(checkKnownActions(name, yml, others), []);
-  const newAction = yml.replace(/actions\/checkout@\S+/, `actions/cache@${SHA}`);
-  assert.match(checkKnownActions(name, newAction, others).join(), /actions\/cache.*not used in another workflow/);
-  const newCommit = yml.replace(/actions\/checkout@\S+/, `actions/checkout@${'a'.repeat(40)}`);
-  assert.match(checkKnownActions(name, newCommit, others).join(), /not used in another workflow/);
-});
+  test(`${name} has no secrets, pinned actions, and artifacts for at most 5 days`, () => {
+    const yml = read(name);
+    for (const secret of ['secrets.TYPESAFE_API_KEY', "secrets['KEY']", 'github.token', "github['token']", 'toJSON(github)']) {
+      failing(name, `${yml}        env:\n          K: \${{ ${secret} }}\n`, /secret/);
+    }
+    failing(name, edit(yml, 'persist-credentials: false', 'persist-credentials: true'), /persist-credentials/);
+    failing(name, yml.replace(/^ +retention-days:.*\n/m, ''), /retention-days/);
+    failing(name, yml.replace(/retention-days:.*/, 'retention-days: 6'), /retention-days/);
+    failing(name, yml.replace(/actions\/checkout@\S+/, 'actions/checkout@v7'), /Pinned actions/);
+    failing(name, `${yml}      - run: gh release create v1\n`, /publish/);
+    const others = [verifyYml, macosYml, read('installers.yml'), read('pages.yml')];
+    assert.deepEqual(checkKnownActions(name, yml, others), []);
+    const newAction = yml.replace(/actions\/checkout@\S+/, `actions/cache@${SHA}`);
+    assert.match(checkKnownActions(name, newAction, others).join(), /actions\/cache.*not used in another workflow/);
+    const newCommit = yml.replace(/actions\/checkout@\S+/, `actions/checkout@${'a'.repeat(40)}`);
+    assert.match(checkKnownActions(name, newCommit, others).join(), /not used in another workflow/);
+  });
+}
 
 test('a workflow file that is not in the list is refused', () => {
   // The same content under another name, so only the name is wrong.

@@ -25,6 +25,20 @@ test('the kept plugin files are the ones that were built then', () => {
   }
 });
 
+test('the built hostile files belong to their source', () => {
+  const folder = join(root, 'docker', 'pluginfiles');
+  const hash = createHash('sha256');
+  for (const name of ['hostile.c', 'build']) {
+    hash.update(readFileSync(join(folder, name)));
+  }
+  const readme = readFileSync(join(folder, 'hostile', 'README.md'), 'utf8');
+  assert.equal(/sha256sum`: ([0-9a-f]{64})$/m.exec(readme)?.[1], hash.digest('hex'), 'build them again: hostile/README.md');
+  const cases = readFileSync(join(folder, 'src', 'main.blood'), 'utf8');
+  for (const name of readdirSync(join(folder, 'hostile')).filter((file) => file.endsWith('.wasm'))) {
+    assert.ok(cases.includes(`"${name.slice(0, -5)}"`), `${name} is not tried`);
+  }
+});
+
 test('[plugin-sdk] Plugin of an earlier SDK', (t) => {
   const work = mkdtempSync(join(tmpdir(), 'plugin-file-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));

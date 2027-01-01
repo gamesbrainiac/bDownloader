@@ -1,0 +1,75 @@
+name: macos trial
+
+# What of the workers, the plugin files and the deletion works on macOS? Only by hand. Each part goes on after a
+# failure, and the last step is red if an answer is "no". docs/findings/macos/trial says what each part asks.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        continue-on-error: true
+        timeout-minutes: 4
+        run: docs/findings/macos/trial install macos-trial "$RUNNER_TEMP/trial"
+
+      - name: See what the sandbox takes away
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: docs/findings/macos/trial probe macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Try plugin files
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 18
+        run: docs/findings/macos/trial plugins macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Try built-in plugins
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: docs/findings/macos/trial worker macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Delete all app data
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: docs/findings/macos/trial erase macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Build a plugin as an author
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: docs/findings/macos/trial sdk macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Check and test each package
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 11
+        run: docs/findings/macos/trial packages macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: docs/findings/macos/trial report macos-trial "$RUNNER_TEMP/trial"
+
+      - name: Keep the report and the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-trial
+          path: macos-trial/
+          if-no-files-found: error
+          retention-days: 5
