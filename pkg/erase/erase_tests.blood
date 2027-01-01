@@ -1,0 +1,257 @@
+/// Deleting all app data, in memory. docker/erase has the same with real files, links and disks.
+namespace bd.erase
+
+const HOME: str = "/home/ann"
+const DATA: str = "/home/ann/.local/share/bdownloader"
+const KEYCHAIN: bd.secrets.Place = bd.secrets.Place.System { name: "the Keychain" }
+
+fn folders() -> Folders {
+    Folders { data: DATA, others: ["/home/ann/.cache/bdownloader"], credentials: "$DATA/credentials", home: HOME }
+}
+
+fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, "x")?
+}
+
+/// An app that has run for a while, with the user's files around and inside its folder.
+fn set_up() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["settings.json", "downloads.json", "downloads.previous.json", "plugins.json", "plugins/ab.wasm",
+        "credentials/accounts", "credentials/.accounts.lock", "logs/app.log", "something new/later.txt"] { put("$DATA/$name")? }
+    put("/home/ann/.cache/bdownloader/page")?
+    if bd.store.start(DATA, .None)? is .Some(running) { running.close() }
+    for path in mine() { put(path)? }
+}
+
+fn mine() -> Vec<str> { ["$HOME/letter.txt", "$HOME/Downloads/a.zip", "$DATA/logs/saved/b.zip"] }
+
+fn all_mine_are_there() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in mine() { if !std.sys.Fs.exists(path)? { return false } }
+    true
+}
+
+/// Every file and folder below this one.
+fn below(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return all }
+    for entry in std.sys.Fs.list(folder)? {
+        let path = "$folder/${entry.name}"
+        all.push(path.clone())
+        if entry.kind is .Dir { for deeper in below(path)? { all.push(deeper.clone()) } }
+    }
+    all
+}
+
+const SAVED_TO: [str; 2] = ["/home/ann/Downloads", "/home/ann/.local/share/bdownloader/logs/saved"]
+
+fn saved_to() -> Vec<str> { SAVED_TO.to_vec() }
+
+/// Only the user's file in the data folder is left, and the way to it.
+fn is_clean() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    below(DATA)? == ["$DATA/logs", "$DATA/logs/saved", "$DATA/logs/saved/b.zip"]
+        && !std.sys.Fs.exists("/home/ann/.cache/bdownloader")? && all_mine_are_there()?
+}
+
+test "everything goes, whatever its name, and the user's files stay" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        assert delete_all(folders(), saved_to(), .File, ["sample/1"]) == .Done
+        assert is_clean()?
+    }
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        std.sys.Fs.remove_tree("$DATA/logs")?
+        assert delete_all(folders(), ["$HOME/Downloads"], .File, []) == .Done
+        assert !std.sys.Fs.exists(DATA)?
+    }
+}
+
+test "a download folder stays by whatever way it is named" {
+    for name in ["$DATA/logs/saved/", "$DATA/logs/../logs/saved/.", "$DATA//logs/saved", "$HOME/link", "$HOME/link/", "$HOME/far/saved"] {
+        provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+            set_up()?
+            std.sys.Fs.symlink("$DATA/logs/saved", "$HOME/link")?
+            std.sys.Fs.symlink("$DATA/logs", "$HOME/far")?
+            assert delete_all(folders(), ["$HOME/Downloads", name.clone()], .File, []) == .Done
+            assert is_clean()?
+        }
+    }
+}
+
+test "a link in the data folder goes, and what it leads to stays" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        std.sys.Fs.symlink("$HOME/Downloads", "$DATA/to a folder")?
+        std.sys.Fs.symlink("$HOME/letter.txt", "$DATA/plugins/to a file")?
+        std.sys.Fs.symlink("$HOME/nowhere", "$DATA/to nothing")?
+        // Not even named as a download folder.
+        assert delete_all(folders(), ["$DATA/logs/saved"], .File, []) == .Done
+        assert is_clean()?
+    }
+}
+
+test "a data folder behind a link is emptied, and can be used again" {
+    for name in [DATA.clone(), "$DATA/"] {
+        provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+            set_up()?
+            std.sys.Fs.remove_tree("$DATA/logs")?
+            std.sys.Fs.make_dir_all("/big")?
+            std.sys.Fs.rename(DATA, "/big/bdownloader")?
+            std.sys.Fs.symlink("/big/bdownloader", DATA)?
+            let all = folders()
+            all.data = name.clone()
+            assert delete_all(all, [], .File, []) == .Done
+            assert below("/big")? == ["/big/bdownloader"]
+        }
+    }
+}
+
+/// Tries this, and sees that nothing at all has changed and that the words name `want`.
+fn is_refused(all: Folders, downloads: Vec<str>, want: str) -> bool
+    needs { std.sys.Fs, bd.secrets.SystemStore } fails { std.sys.IoError } {
+    let before = below("/")?
+    let outcome = delete_all(all, downloads, .File, [])
+    let .Failed { why } = outcome else { return false }
+    why.starts_with("Nothing was deleted. ") && why.contains(want) && below("/")? == before
+}
+
+test "a folder that is not the app's own is left alone" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        // Even with all that the app makes in it.
+        for path in ["$HOME/handover/app", "$HOME/Documents/handover/app", "/home/handover/app", "/handover/app", "/home/ann/src/bdownloader/main.c"] { put(path)? }
+        std.sys.Fs.symlink(HOME, "$HOME/src/home")?
+        std.sys.Fs.make_dir_all("$HOME/links")?
+        std.sys.Fs.symlink(HOME, "$HOME/links/bdownloader")?
+        for wrong in [HOME.clone(), "/", "/home", "$HOME/", "$DATA/../../..", "$HOME/Documents", "$HOME/src/home", "$HOME/links/bdownloader",
+            "$HOME/src/bdownloader", "$HOME/nowhere/bdownloader", "bdownloader", ""] {
+            let data = folders()
+            data.data = wrong.clone()
+            data.credentials = "$wrong/credentials"
+            assert is_refused(data, [], "")?
+            if wrong != "$HOME/nowhere/bdownloader" && wrong != "$HOME/src/bdownloader" {
+                let other = folders()
+                other.others = [wrong.clone()]
+                assert is_refused(other, [], "")?
+            }
+        }
+    }
+}
+
+test "a home folder with the app's name is not the app's folder" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        for path in ["/home/bdownloader/handover/app", "/home/bdownloader/letter.txt"] { put(path)? }
+        let all = Folders { data: "/home/bdownloader", credentials: "/home/bdownloader/credentials", home: "/home/bdownloader" }
+        assert is_refused(all, [], "not a folder of bDownloader alone")?
+        put("/home/bdownloader/ann/a")?
+        all.home = "/home/bdownloader/ann"
+        assert is_refused(all, [], "not a folder of bDownloader alone")?
+    }
+}
+
+test "nothing is deleted if a folder of the user is in doubt" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        std.sys.Fs.symlink("/media/disk/films", "$HOME/films")?
+        std.sys.Fs.symlink("$HOME/circle", "$HOME/circle")?
+        for lost in ["/media/disk/films", "$HOME/films", "$HOME/circle", "films", "~", ""] {
+            assert is_refused(folders(), ["$HOME/Downloads", lost.clone()], "your download folder $lost")?
+        }
+        // The data folder, or one that it is in.
+        for around in [DATA.clone(), HOME.clone(), "/", "$HOME/.local/share"] {
+            assert is_refused(folders(), [around.clone()], "inside one of your download folders")?
+        }
+        let all = folders()
+        all.credentials = "$DATA/logs/saved/credentials"
+        assert is_refused(all, saved_to(), "inside one of your download folders")?
+        all.credentials = "$HOME/Documents/credentials"
+        assert is_refused(all, saved_to(), "not inside a folder of bDownloader")?
+    }
+}
+
+test "a download folder that was never made is no doubt" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        assert delete_all(folders(), ["$HOME/Downloads/new", "$DATA/logs/saved"], .File, []) == .Done
+        assert is_clean()?
+    }
+}
+
+test "the credentials in the system's store go, or nothing else does" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Fake } {
+        set_up()?
+        for id in ["sample/1", "sample/2"] { bd.secrets.SystemStore.set(id, std.bytes.of_str("made up")) ?? () }
+        bd.secrets.SystemStore.FakeControl.refuse(.Some(.Denied))
+        let before = below("/")?
+        let refused = delete_all(folders(), saved_to(), KEYCHAIN, ["sample/1", "sample/2"])
+        assert refused == .Failed { why: "the Keychain did not delete what you signed in to sample/1 with. Your other data is still there." }
+        assert below("/")? == before && unfinished(folders(), KEYCHAIN).is_none()
+
+        bd.secrets.SystemStore.FakeControl.refuse(.None)
+        // One that has no credentials is no failure.
+        assert delete_all(folders(), saved_to(), KEYCHAIN, ["sample/1", "gone/1", "sample/2"]) == .Done
+        assert bd.secrets.SystemStore.FakeControl.held("sample/1").is_none() && bd.secrets.SystemStore.FakeControl.held("sample/2").is_none()
+        assert is_clean()?
+    }
+}
+
+/// Stops like a kill: after this many changes, no other one is made.
+layer KilledAfter(changes: u64): std.sys.Fs needs { std.sys.Fs } {
+    let left: std.sync.Atomic<u64> = std.sync.Atomic.new(changes)
+
+    fn remove(path: str) fails { std.sys.IoError } {
+        if std.sync.Atomic.load(left, .SeqCst) == 0 { fail std.sys.io(.Denied, path) }
+        let _ = std.sync.Atomic.fetch_sub(left, 1, .SeqCst)
+        std.sys.Fs.remove(path)?
+    }
+
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        if std.sync.Atomic.load(left, .SeqCst) == 0 { fail std.sys.io(.Denied, path) }
+        let _ = std.sync.Atomic.fetch_sub(left, 1, .SeqCst)
+        std.sys.Fs.write(path, bytes)?
+    }
+    ..
+}
+
+test "after a kill anywhere, the next start has the old app or a new one" {
+    let done = false
+    let changes: u64 = 0
+    while !done {
+        provide { std.sys.MemFs, bd.secrets.SystemStore.Fake } {
+            set_up()?
+            bd.secrets.SystemStore.set("sample/1", std.bytes.of_str("made up")) ?? ()
+            let before = below(DATA)?
+            let outcome = provide { KilledAfter(changes) } { delete_all(folders(), saved_to(), KEYCHAIN, ["sample/1"]) }
+            done = outcome == .Done
+            assert done == is_clean()?
+
+            // The next start.
+            if bd.store.start(DATA, .None)? is .Some(running) { running.close() }
+            let next = unfinished(folders(), KEYCHAIN)
+            if changes == 0 {
+                assert next.is_none() && bd.secrets.SystemStore.FakeControl.held("sample/1").is_some()
+                assert before == [path.clone() for path in below(DATA)?]
+            } else if !done {
+                assert next == .Some(.Done) && is_clean()? && bd.secrets.SystemStore.FakeControl.held("sample/1").is_none()
+            } else {
+                assert next.is_none()
+            }
+        }
+        changes += 1
+    }
+    assert changes > 15
+}
+
+test "an interrupted deletion that cannot go on says so" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        let _ = provide { KilledAfter(3) } { delete_all(folders(), saved_to(), .File, []) }
+        std.sys.Fs.rename("$HOME/Downloads", "$HOME/kept")?
+        std.sys.Fs.rename(HOME, "/home/moved")?
+        let .Some(.Failed { why }) = unfinished(Folders { data: "/home/moved/.local/share/bdownloader", credentials: "/home/moved/.local/share/bdownloader/credentials", home: "/home/moved" }, .File) else { assert false; return }
+        assert why.starts_with("Not everything was deleted. ") && why.contains("your download folder")
+        std.sys.Fs.rename("/home/moved", HOME)?
+        std.sys.write_text("$DATA/deleting.json", "{")?
+        assert unfinished(folders(), .File) is .Some(.Failed { .. })
+    }
+}

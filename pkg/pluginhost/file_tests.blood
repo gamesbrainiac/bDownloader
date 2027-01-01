@@ -41,3 +41,27 @@ test "the file's layer asks for the file in place of the link, follows redirects
         assert seen[1].range == .Some(.{ start: 1 }) && bd.engine.Transfer.FakeControl.open_bodies() == 0
     }
 }
+
+test "a file that redirects from https to http is not asked for there" {
+    provide { std.sys.Clock.Test, bd.engine.Transfer.Fake } {
+        let moved: Vec<bd.consent.Header> = [bd.consent.Header { name: "Location", value: "http://cdn.test/dl" }]
+        bd.engine.Transfer.FakeControl.plan("https://cdn.test/dl", .Answer { head: .{ status: 302, headers: moved } })
+        bd.engine.Transfer.FakeControl.serve("http://cdn.test/dl", .{ bytes: std.bytes.of_str("abcd") })
+        let gate = shop_gate()
+        defer std.sync.Shared.release_mutex(move gate)
+        let cookies = no_cookies()
+        defer std.sync.Shared.release_mutex(move cookies)
+        let permit = std.sync.Shared.with_mutex(gate) { mut g => try g.permit(.UserLink { link: 1, url: FOUND }, FOUND) } ?
+        provide { FetchFile(buyer(), found_file(), gate, cookies) } {
+            let (_, body) = bd.engine.Transfer.open(bd.engine.Transfer.Request.new(permit)) catch {
+                error => {
+                    assert error == .NotSecure
+                    assert bd.engine.Transfer.FakeControl.seen().len() == 1 && bd.engine.Transfer.FakeControl.open_bodies() == 0
+                    return
+                }
+            }
+            bd.engine.Transfer.close(move body)
+            assert false
+        }
+    }
+}

@@ -302,3 +302,72 @@ test "only hosts that can be read are listed" {
     let .Done { outcome } = first(.ListHosts, .Ok(step)) else { assert false; return }
     assert outcome == .Hosts { hosts: ["bighost.test", "two.test"] }
 }
+
+test "a redirect from https to http is refused, for pages and for captcha pictures" {
+    let picture: Step = .Captcha { picture: Request { url: PAGE }, kind: .Text, wrong: false, seconds: .None, then: "x" }
+    for step in [get(PAGE), picture] {
+        for to in ["http://files.test/f/1", "HTTP://login.test/", "http://cdn.test/x"] {
+            let gate = gate()
+            let run = downloading()
+            assert fault_of(after(mut run, mut gate, step.clone(), moved(302, to))) == .Some(.NotSecure)
+        }
+    }
+}
+
+test "a plugin may name an http link itself, and sees a redirect to one that it does not follow" {
+    let gate = gate()
+    let run = downloading()
+    let .Send { send } = run.stepped(mut gate, .Ok(get("http://files.test/a"))) else { assert false; return }
+    assert send.permit.url() == "http://files.test/a"
+    let .Send { send: again } = run.received(mut gate, moved(302, "/b")) else { assert false; return }
+    assert again.permit.url() == "http://files.test/b"
+    let .Send { .. } = run.received(mut gate, moved(302, PAGE)) else { assert false; return }
+
+    let asks: Step = .Ask { request: Request { url: PAGE, follow: false }, then: "x" }
+    let .Call { call } = after(mut downloading(), mut gate, asks, moved(302, "http://files.test/b")) else { assert false; return }
+    let .Answered { answer } = call.event else { assert false; return }
+    assert answer.header("Location") == .Some("http://files.test/b")
+}
+
+/// What a plugin gets of this text, in a run with these secrets.
+fn shown(secrets: Vec<str>, text: str) -> str {
+    let all = [Secret { name: "s", value: std.Redacted.new(value.clone()) } for value in secrets]
+    let run = Run.new(manifest(), Job { task: .CheckAccount, account: "files/1", secrets: all })
+    run.without_secrets(text)
+}
+
+test "a secret is hidden in every form in which a page writes it" {
+    let secret = "a&b <\"ü'/+%41"
+    for written in [
+        "a&b <\"ü'/+%41",
+        "a&amp;b &lt;&quot;&uuml;&#39;/+%41",
+        "a&#38;b&#32;&#060;&#x22;&#xFC;&apos;&#x2f;&#x2B;&#37;41",
+        "a%26b%20%3C%22%C3%BC%27%2F%2B%2541",
+        "a%26b+%3c%22%c3%bc%27%2f%2b%2541",
+        "a&b <\\\"\\u00fc'\\/+%41",
+        "a\\u0026b \\u003C\\u0022\\u00FC\\u0027\\/\\u002b\\u002541",
+        "YSZiIDwiw7wnLyslNDE=",
+        "YSZiIDwiw7wnLyslNDE",
+        "YSZiIDwiw7wnLyslNDE%3D",
+    ] {
+        assert shown([secret.clone()], "x=$written;y") == "x=(secret);y"
+    }
+    assert shown(["~~~???"], "fn5+Pz8/ fn5-Pz8_") == "(secret) (secret)"
+    assert shown(["\u{1F600}abc"], "\\ud83d\\ude00abc") == "(secret)"
+}
+
+test "secrets that are in one another or overlap are hidden whole" {
+    let orders: Vec<Vec<str>> = [["blue", "sky-blue-77"], ["sky-blue-77", "blue"]]
+    for order in orders {
+        assert shown(order, "a sky-blue-77 b blue c") == "a (secret) b (secret) c"
+    }
+    assert shown(["abcd", "cdef"], "xabcdefx") == "x(secret)x"
+    assert shown(["abcd"], "abcdabcd") == "(secret)(secret)"
+}
+
+test "text without a secret stays as it is, also with broken escapes" {
+    for text in ["", "&", "%", "\\", "%4", "%zz", "&#;", "&#x;", "&#99999999999999999999;", "&#xD800;", "&nope;", "\\u12", "\\ud800x", "é%C3&amp;"] {
+        assert shown(["hunter2"], text) == text
+        assert shown(["hunter2"], "${text}hunter2${text}") == "$text(secret)$text"
+    }
+}

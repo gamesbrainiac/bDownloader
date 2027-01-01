@@ -1,0 +1,53 @@
+/// The steps of features/site_plugins/limits.feature about redirects from https to http. The plugin is the
+/// fake host's, and the session, the gate and the engine are the real ones.
+namespace acceptance.steps.site_plugins
+
+/// What the free user's direct link is, on a host with this token.
+const DIRECT_LINK: str = "https://fakehost.test/dl/t1/1000000/file-1.bin"
+
+/// @given a page at `{}` that redirects to `{}`
+pub fn page_redirects(mut w: World, page: str, to: str) fails { haemo.Mismatch } {
+    // Both addresses have the page, so that only the app can stop the plugin from getting it.
+    let text = free_host(0, "t1").page(SITE_FILE)
+    w.results.host = .{ pages: [(to.clone(), text)], files: [], redirects: [(page.clone(), to.clone())] }
+    haemo.equal("the host's answer to the page's address", status_of(w.results.host, page)?, 302u16)?
+    haemo.equal("the host's answer to the other address", status_of(w.results.host, to)?, 200u16)?
+}
+
+/// @when the plugin asks for the page
+pub fn plugin_asks_for_the_page(mut w: World) needs { std.sys.Clock } fails { haemo.Mismatch, NotFound } {
+    add_to_queue(mut w.results, FIRST, SITE_FILE)
+    run_for_queue(mut w.results, FIRST)?
+    haemo.equal("the first request", haemo.some("a request", w.results.got.get_cloned(0))?.url, SITE_FILE)?
+}
+
+/// @given a plugin's file at an `https` address that redirects to the same address over `http`
+pub fn file_redirects(mut w: World) fails { haemo.Mismatch } {
+    let plain = DIRECT_LINK.replace("https:", "http:")
+    w.results.host = free_host(0, "t1")
+    w.results.host.files = [(plain.clone(), content())]
+    w.results.host.redirects = [(DIRECT_LINK.clone(), plain.clone())]
+    haemo.equal("the host's answer to the file's address", status_of(w.results.host, DIRECT_LINK)?, 302u16)?
+    haemo.equal("the host's answer to the other address", status_of(w.results.host, plain)?, 200u16)?
+}
+
+/// @when the app downloads the file
+pub fn app_downloads_the_file(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, NotFound } {
+    add_to_queue(mut w.results, FIRST, SITE_FILE)
+    let link = download_through_plugin(mut w.results, w.results.queue.get(FIRST)?.to_owned()) { _ => true }?
+    haemo.equal("the file that the plugin found", link, DIRECT_LINK)?
+    let ended = haemo.some("the download", w.results.download.clone())?
+    if ended.state.phase is .Failed { reason } {
+        let _ = w.results.queue.apply(FIRST, .Fail { reason }) catch {
+            _ => fail haemo.Mismatch { what: "the link", want: "can fail", got: "refused" }
+        }
+    }
+}
+
+/// @then no server gets a request over `http`
+pub fn nothing_over_http(mut w: World) fails { haemo.Mismatch } {
+    let plain = [request.url.clone() for request in w.results.got if request.url.starts_with("http:")]
+    haemo.equal("requests over http", plain, [])?
+}

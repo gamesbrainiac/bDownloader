@@ -84,68 +84,178 @@ test "Limited plugins > Redirect to another host" {
     }
 }
 
-// acceptance.steps.site_plugins.asks_for_the_51st needs std.sys.Clock.
+// acceptance.steps.site_plugins.plugin_asks_for_the_page needs std.sys.Clock.
 priv fn case_22() needs { std.sys.Clock } fails { haemo.StepFailure } {
     let w = acceptance.steps.site_plugins.World.new()
-    // 23: When a plugin asks for a 51st request for one link
-    try { acceptance.steps.site_plugins.asks_for_the_51st(mut w)? } catch {
+    // 23: Given a page at `https://fakehost.test/f/1` that redirects to `http://fakehost.test/f/1`
+    try { acceptance.steps.site_plugins.page_redirects(mut w, "https://fakehost.test/f/1", "http://fakehost.test/f/1")? } catch {
         e => fail haemo.step_failure("features/site_plugins/limits.feature:23", 0, "$e")
     }
-    // 24: Then it is stopped, and other downloads go on
-    try { acceptance.steps.site_plugins.stopped_and_others_go_on(mut w)? } catch {
+    // 24: When the plugin asks for the page
+    try { acceptance.steps.site_plugins.plugin_asks_for_the_page(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/site_plugins/limits.feature:24", 1, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/site_plugins/limits.feature:24", 1, "$e")
+    }
+    // 25: Then no server gets a request over `http`
+    try { acceptance.steps.site_plugins.nothing_over_http(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:25", 2, "$e")
+    }
+    // 26: And the link fails with `connection is not secure enough`
+    try { acceptance.steps.site_plugins.link_fails_with(mut w, "connection is not secure enough")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/site_plugins/limits.feature:26", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:26", 3, "$e")
+    }
+}
+
+@tag("site-plugins")
+test "Limited plugins > Page that redirects to http" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        try { case_22()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:22")) }
+    }
+}
+
+// acceptance.steps.site_plugins.app_downloads_the_file needs std.sys.Clock.
+// acceptance.steps.site_plugins.app_downloads_the_file needs std.sys.Fs.
+// acceptance.steps.site_plugins.app_downloads_the_file needs std.tasks.Tasks.
+priv fn case_28() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
+    let w = acceptance.steps.site_plugins.World.new()
+    // 29: Given a plugin's file at an `https` address that redirects to the same address over `http`
+    try { acceptance.steps.site_plugins.file_redirects(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:29", 0, "$e")
+    }
+    // 30: When the app downloads the file
+    try { acceptance.steps.site_plugins.app_downloads_the_file(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/site_plugins/limits.feature:30", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:30", 1, "$e")
+    }
+    // 31: Then no server gets a request over `http`
+    try { acceptance.steps.site_plugins.nothing_over_http(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:31", 2, "$e")
+    }
+    // 32: And the link fails with `connection is not secure enough`
+    try { acceptance.steps.site_plugins.link_fails_with(mut w, "connection is not secure enough")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/site_plugins/limits.feature:32", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:32", 3, "$e")
+    }
+}
+
+@tag("site-plugins")
+test "Limited plugins > File that redirects to http" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        try { case_28()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:28")) }
+    }
+}
+
+priv fn case_34() fails { haemo.StepFailure } {
+    let w = acceptance.steps.site_plugins.World.new()
+    // 35: Given an account with the password `one&two "3"`
+    acceptance.steps.site_plugins.account_with_password(mut w, "one&two \"3\"")
+    // 36: And a page that shows it as HTML, in two addresses, in a script and as base64
+    acceptance.steps.site_plugins.page_shows_it(mut w)
+    // 37: When the plugin gets the page
+    try { acceptance.steps.site_plugins.plugin_gets_the_page(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:37", 2, "$e")
+    }
+    // 38: Then each of the 5 places has `(secret)` instead
+    try { acceptance.steps.site_plugins.each_place_has(mut w, 5, "(secret)")? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:38", 3, "$e")
+    }
+}
+
+@tag("site-plugins")
+test "Limited plugins > Page that shows the password" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        try { case_34()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:34")) }
+    }
+}
+
+priv fn case_40() fails { haemo.StepFailure } {
+    let w = acceptance.steps.site_plugins.World.new()
+    // 41: Given an account with the password `blue`
+    acceptance.steps.site_plugins.account_with_password(mut w, "blue")
+    // 42: And the account also has the token `sky-blue-77`
+    acceptance.steps.site_plugins.account_has_token(mut w, "sky-blue-77")
+    // 43: And a page with the text `Token: sky-blue-77.`
+    acceptance.steps.site_plugins.page_with_text(mut w, "Token: sky-blue-77.")
+    // 44: When the plugin gets the page
+    try { acceptance.steps.site_plugins.plugin_gets_the_page(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:44", 3, "$e")
+    }
+    // 45: Then the page's text is `Token: (secret).`
+    try { acceptance.steps.site_plugins.page_text_is(mut w, "Token: (secret).")? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:45", 4, "$e")
+    }
+}
+
+@tag("site-plugins")
+test "Limited plugins > One secret inside another" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        try { case_40()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:40")) }
+    }
+}
+
+// acceptance.steps.site_plugins.asks_for_the_51st needs std.sys.Clock.
+priv fn case_47() needs { std.sys.Clock } fails { haemo.StepFailure } {
+    let w = acceptance.steps.site_plugins.World.new()
+    // 48: When a plugin asks for a 51st request for one link
+    try { acceptance.steps.site_plugins.asks_for_the_51st(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:48", 0, "$e")
+    }
+    // 49: Then it is stopped, and other downloads go on
+    try { acceptance.steps.site_plugins.stopped_and_others_go_on(mut w)? } catch {
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:49", 1, "$e")
     }
 }
 
 @tag("site-plugins")
 test "Limited plugins > Endless plugin" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
-        try { case_22()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:22")) }
+        try { case_47()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:47")) }
     }
 }
 
 // acceptance.steps.site_plugins.app_works_on_all needs std.sys.Clock.
-priv fn case_26() needs { std.sys.Clock } fails { haemo.StepFailure } {
+priv fn case_51() needs { std.sys.Clock } fails { haemo.StepFailure } {
     let w = acceptance.steps.site_plugins.World.new()
-    // 27: Given a plugin that runs in an endless loop
+    // 52: Given a plugin that runs in an endless loop
     acceptance.steps.site_plugins.plugin_in_a_loop(mut w)
-    // 28: When the app works on its link, on a link of another plugin and on a running download
+    // 53: When the app works on its link, on a link of another plugin and on a running download
     try { acceptance.steps.site_plugins.app_works_on_all(mut w)? } catch {
-        e => fail haemo.step_failure("features/site_plugins/limits.feature:28", 1, "$e")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:53", 1, "$e")
     }
-    // 29: Then the app waits 5 seconds for its answer
+    // 54: Then the app waits 5 seconds for its answer
     try { acceptance.steps.site_plugins.app_waits(mut w, 5)? } catch {
-        e => fail haemo.step_failure("features/site_plugins/limits.feature:29", 2, "$e")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:54", 2, "$e")
     }
-    // 30: And its link fails with `plugin error`, and links of other plugins go on
+    // 55: And its link fails with `plugin error`, and links of other plugins go on
     try { acceptance.steps.site_plugins.fails_and_other_plugins_go_on(mut w, "plugin error")? } catch {
-        e => fail haemo.step_failure("features/site_plugins/limits.feature:30", 3, "$e")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:55", 3, "$e")
     }
 }
 
 @tag("site-plugins")
 test "Limited plugins > Plugin that never answers" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
-        try { case_26()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:26")) }
+        try { case_51()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:51")) }
     }
 }
 
 // acceptance.steps.site_plugins.crashes_while_reading needs std.sys.Clock.
-priv fn case_32() needs { std.sys.Clock } fails { haemo.StepFailure } {
+priv fn case_57() needs { std.sys.Clock } fails { haemo.StepFailure } {
     let w = acceptance.steps.site_plugins.World.new()
-    // 33: When a plugin crashes while it reads a page
+    // 58: When a plugin crashes while it reads a page
     try { acceptance.steps.site_plugins.crashes_while_reading(mut w)? } catch {
-        e => fail haemo.step_failure("features/site_plugins/limits.feature:33", 0, "$e")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:58", 0, "$e")
     }
-    // 34: Then its link fails with `plugin error`, and the app and running downloads go on
+    // 59: Then its link fails with `plugin error`, and the app and running downloads go on
     try { acceptance.steps.site_plugins.fails_and_the_app_goes_on(mut w, "plugin error")? } catch {
-        e => fail haemo.step_failure("features/site_plugins/limits.feature:34", 1, "$e")
+        e => fail haemo.step_failure("features/site_plugins/limits.feature:59", 1, "$e")
     }
 }
 
 @tag("site-plugins")
 test "Limited plugins > Plugin crashes" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks } {
-        try { case_32()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:32")) }
+        try { case_57()? } catch { e => std.test.fail_msg(e.report("features/site_plugins/limits.feature:57")) }
     }
 }

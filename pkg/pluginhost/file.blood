@@ -47,7 +47,10 @@ fn open_file(
         bd.engine.Transfer.close(move body)
         let next: Option<std.url.Url> = try std.url.resolve(real.permit.url(), to)
         let .Some(url) = next else { fail .BadResponse { detail: "a redirect to nowhere" } }
-        real = session.file_redirect(real, file, url.text, gate, cookies) catch { why => fail not_allowed(why) }
+        real = session.file_redirect(real, file, url.text, gate, cookies) catch {
+            NotSecure {} => fail .NotSecure
+            why => fail not_allowed(why)
+        }
     }
     fail .BadResponse { detail: "too many redirects" }
 }

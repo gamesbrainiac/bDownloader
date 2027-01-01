@@ -19,6 +19,31 @@ Feature: Limited plugins
     Then the declared host got the password and the cookie
     And the undeclared host got neither the password nor the cookie
 
+  Scenario: Page that redirects to http
+    Given a page at `https://fakehost.test/f/1` that redirects to `http://fakehost.test/f/1`
+    When the plugin asks for the page
+    Then no server gets a request over `http`
+    And the link fails with `connection is not secure enough`
+
+  Scenario: File that redirects to http
+    Given a plugin's file at an `https` address that redirects to the same address over `http`
+    When the app downloads the file
+    Then no server gets a request over `http`
+    And the link fails with `connection is not secure enough`
+
+  Scenario: Page that shows the password
+    Given an account with the password `one&two "3"`
+    And a page that shows it as HTML, in two addresses, in a script and as base64
+    When the plugin gets the page
+    Then each of the 5 places has `(secret)` instead
+
+  Scenario: One secret inside another
+    Given an account with the password `blue`
+    And the account also has the token `sky-blue-77`
+    And a page with the text `Token: sky-blue-77.`
+    When the plugin gets the page
+    Then the page's text is `Token: (secret).`
+
   Scenario: Endless plugin
     When a plugin asks for a 51st request for one link
     Then it is stopped, and other downloads go on

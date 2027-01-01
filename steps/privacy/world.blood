@@ -21,7 +21,24 @@ pub struct World {
     pub refusal: Option<bd.consent.Refused>
     /// The header lines of the request that was built.
     pub headers: Vec<str>
+    /// The app's folders and the user's home folder.
+    pub folders: bd.erase.Folders
+    /// The folders that downloads are saved to.
+    pub downloads: Vec<str>
+    /// Files of the user that must stay.
+    pub users_files: Vec<str>
+    /// Where credentials are kept, and the ids of the accounts.
+    pub place: bd.secrets.Place
+    pub accounts: Vec<str>
+    /// Every file and folder there was before the deletion.
+    pub before: Vec<str>
+    /// How the deletion ended.
+    pub outcome: Option<bd.erase.Outcome>
 }
+
+const HOME: str = "/home/ann"
+/// The app's data folder.
+const DATA: str = "/home/ann/.local/share/bdownloader"
 
 pub fn World.new() -> World {
     World {
@@ -38,5 +55,12 @@ pub fn World.new() -> World {
         installation_id: "",
         refusal: .None,
         headers: [],
+        folders: bd.erase.Folders { data: DATA, credentials: "$DATA/credentials", home: HOME },
+        downloads: [],
+        users_files: [],
+        place: .File,
+        accounts: [],
+        before: [],
+        outcome: .None,
     }
 }

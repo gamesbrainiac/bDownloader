@@ -65,7 +65,27 @@ test('packaging: macOS without every credential is unsigned and says so', (t) =>
   const app = join(dir, 'out', 'bDownloader.app', 'Contents');
   assert.match(readFileSync(join(app, 'Info.plist'), 'utf8'), /<string>1\.2\.3<\/string>/);
   assert.equal(readFileSync(join(app, 'Resources', 'bdownloader.icns')).toString('latin1', 0, 4), 'icns');
-  assert.ok(existsSync(join(app, 'Resources', 'licenses', 'bdownloader.txt')));
+  const licences = ['bdownloader.txt', 'public-suffix-list.txt', 'wamr.txt'];
+  assert.deepEqual(readdirSync(join(app, 'Resources', 'licenses')).sort(), licences);
+});
+
+test('packaging: the notices of WAMR and the suffix list say where the source of what we ship is', () => {
+  const read = (...path) => readFileSync(join(packaging, '..', ...path), 'utf8');
+  const wamr = read('packaging', 'licences', 'wamr.txt');
+  assert.match(wamr, /Apache License\s+Version 2\.0/);
+  assert.match(wamr, /LLVM Exceptions to the Apache 2\.0 License/);
+  const list = read('packaging', 'licences', 'public-suffix-list.txt');
+  assert.match(list, /Mozilla Public License Version 2\.0/);
+  const commit = (text, line) => line.exec(text)?.[1];
+  for (const [notice, source, name] of [
+    [wamr, read('packaging', 'wamr', 'add'), 'WAMR'],
+    [list, read('pkg', 'pluginstore', 'suffixes.sh'), 'the suffix list'],
+  ]) {
+    const pinned = commit(source, /^commit=([0-9a-f]{40}) /m);
+    assert.ok(pinned, name);
+    assert.equal(commit(notice, /^Commit: ([0-9a-f]{40})$/m), pinned, name);
+  }
+  assert.ok(read('pkg', 'pluginstore', 'suffixes.blood').includes(commit(list, /^Commit: ([0-9a-f]{40})$/m)));
 });
 
 test('packaging: macOS with credentials signs and notarises, and prints no secret', (t) => {

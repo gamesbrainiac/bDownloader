@@ -234,7 +234,7 @@ test('format and lint leave out the copy of Blood\'s ui, and lint takes every ot
   assert.equal(all(), 1, 'only the copy itself is left out');
 });
 
-test('pre-push runs verify in Docker, the privacy test, the website test and the check of blood-ui, and passes on their results', (t) => {
+test('pre-push runs verify in Docker, the privacy, website and side tests and the check of blood-ui, and passes on their results', (t) => {
   const r = repo(t);
   const remote = join(r.dir, '.git', 'remote.git');
   assert.equal(r.git('init', '-q', '--bare', remote).status, 0);
@@ -244,21 +244,23 @@ test('pre-push runs verify in Docker, the privacy test, the website test and the
     r.write(path, `#!/bin/sh\necho "ran ${name} $*"\nexit ${code}\n`);
     chmodSync(join(r.dir, path), 0o755);
   };
-  const push = (verify, privacy, website, bloodUi) => {
+  const push = (verify, privacy, website, bloodUi, side) => {
     script('blood-ui', bloodUi, 'third_party/blood-ui/apply');
     script('verify', verify);
     script('privacy-test', privacy);
     script('website-test', website);
+    script('side-test', side);
     const pushed = r.git('push', remote, 'main');
     return { status: pushed.status, output: pushed.stdout + pushed.stderr };
   };
-  for (const codes of [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {
+  for (const codes of [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1]]) {
     const failing = push(...codes);
     refused(failing);
     assert.match(failing.output, /ran verify --docker/);
     assert.match(failing.output, /ran privacy-test/);
     assert.match(failing.output, /ran website-test/);
     assert.match(failing.output, /ran blood-ui --check/);
+    assert.match(failing.output, /ran side-test/);
   }
-  accepted(push(0, 0, 0, 0));
+  accepted(push(0, 0, 0, 0, 0));
 });

@@ -14,7 +14,7 @@ cannot() { echo "wamr: $1" >&2; exit 2; }
 copy=${1:-}
 [ -f "$copy/shim.c" ] || cannot "add PKG_COPY"
 url=https://github.com/bytecodealliance/wasm-micro-runtime
-commit=0fa421193212b3fb45c7f59ec53662cc2851fcc7 # WAMR-2.4.6
+commit=0fa421193212b3fb45c7f59ec53662cc2851fcc7 # WAMR-2.4.6, also named in packaging/licences/wamr.txt
 cache=${BD_WAMR_CACHE:-$HOME/.cache/bdownloader/wamr}
 if [ ! -d "$cache/$commit" ]; then
     mkdir -p "$cache"

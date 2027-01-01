@@ -164,6 +164,7 @@ fn run_for_queue(mut r: ResultsWorld, id: bd.model.DownloadId) needs { std.sys.C
                 }
             }
         }
+        r.got = bd.engine.Transfer.FakeControl.seen()
     }
 }
 

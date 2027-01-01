@@ -1,0 +1,147 @@
+#!/bin/sh
+# Runs /erase on real files below /home.
+set -eu
+bad=0
+check() {
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: wanted '$3', got '$2'"
+        bad=1
+    fi
+}
+# What is below a folder, on one line.
+below() { (cd "$1" && find . -mindepth 1 | sort | tr '\n' ' '); }
+n=0
+# A new home folder with an app that has run.
+new_home() {
+    n=$((n + 1))
+    home=/home/user$n
+    data=$home/.local/share/bdownloader
+    mkdir -p "$home/Downloads" "$home/.local/share"
+    /erase start "$data"
+    mkdir -p "$data/credentials" "$data/plugins" "$data/logs/saved" "$data/later"
+    for file in settings.json downloads.json downloads.previous.json plugins.json plugins/ab.wasm credentials/accounts \
+        logs/app.log logs/saved/mine.zip later/x; do echo x >"$data/$file"; done
+    echo x >"$home/Downloads/mine.zip"
+    echo x >"$home/letter.txt"
+}
+LEFT="./logs ./logs/saved ./logs/saved/mine.zip "
+MINE="./.local ./.local/share ./.local/share/bdownloader ./.local/share/bdownloader/logs ./.local/share/bdownloader/logs/saved \
+./.local/share/bdownloader/logs/saved/mine.zip ./Downloads ./Downloads/mine.zip ./letter.txt "
+
+new_home
+check "it ends" "$(/erase delete "$home" "$data" "$home/Downloads" "$data/logs/saved")" done
+check "only the user's files are left" "$(below "$home")" "$MINE"
+check "the next start has nothing to do" "$(/erase next "$home" "$data")" "nothing to do"
+
+new_home
+check "without the user's files in it" "$(/erase delete "$home" "$data" "$home/Downloads")" done
+check "the whole data folder goes" "$(ls -A "$home/.local/share")" ""
+
+# The same folder by another name.
+for name in link link/ far/saved .local/share/bdownloader/logs/../logs/saved/ .local/share//bdownloader/./logs/saved; do
+    new_home
+    ln -s "$data/logs/saved" "$home/link"
+    ln -s .local/share/bdownloader/logs "$home/far"
+    check "a download folder that is named $name" "$(/erase delete "$home" "$data" "$home/$name")" done
+    check "it is kept" "$(below "$data")" "$LEFT"
+done
+
+# Links that lead out.
+new_home
+ln -s "$home/Downloads" "$data/folder"
+ln -s "$home/letter.txt" "$data/plugins/file"
+ln -s / "$data/later/root"
+ln -s /nowhere "$data/nowhere"
+ln "$home/letter.txt" "$data/same file"
+check "links in the data folder" "$(/erase delete "$home" "$data" "$data/logs/saved")" done
+check "only the links went" "$(below "$home")" "$MINE"
+check "a file with two names is whole" "$(cat "$home/letter.txt")" x
+
+# The data folder behind a link.
+new_home
+mkdir "$home/big"
+mv "$data" "$home/big/bdownloader"
+ln -s "$home/big/bdownloader" "$data"
+check "a data folder behind a link" "$(/erase delete "$home" "$data/" "$home/Downloads")" done
+check "it is empty and can be used again" "$(ls -A "$data"; /erase next "$home" "$data")" "nothing to do"
+
+# Wrong and doubtful ones: not one file may go.
+refuse() { # NAME WORDS HOME DATA [DOWNLOADS..]
+    name=$1 words=$2
+    shift 2
+    before=$(find /home 2>/dev/null | sort)
+    said=$(/erase delete "$@")
+    case $said in "Nothing was deleted. "*"$words"*) ok=yes ;; *) ok="$said" ;; esac
+    check "$name is refused" "$ok" yes
+    check "nothing went" "$(find /home 2>/dev/null | sort)" "$before"
+}
+new_home
+/erase start "$home"
+ln -s "$home" "$home/Downloads/bdownloader"
+mkdir "$home/shut"
+mkdir "$home/shut/films"
+chmod 0 "$home/shut"
+ln -s /media/disk "$home/disk"
+refuse "the home folder" "not a folder of bDownloader alone" "$home" "$home"
+refuse "a link to the home folder" "not a folder of bDownloader alone" "$home" "$home/Downloads/bdownloader"
+refuse "a folder above it" "not a folder of bDownloader alone" "$home" /home
+refuse "the root" "not a folder of bDownloader alone" "$home" /
+refuse "a disk that is not there" "your download folder /media/disk/films" "$home" "$data" /media/disk/films
+refuse "a link to it" "your download folder $home/disk/films" "$home" "$data" "$home/disk/films"
+refuse "a folder that cannot be looked into" "your download folder $home/shut/films" "$home" "$data" "$home/shut/films"
+refuse "a download folder around the data folder" "inside one of your download folders" "$home" "$data" "$home"
+mkdir "$data/later/shut"
+echo x >"$data/later/shut/y"
+chmod 0 "$data/later/shut"
+refuse "a folder of ours that cannot be read" "cannot read $data/later/shut" "$home" "$data" "$data/logs/saved"
+chmod 700 "$data/later/shut" "$home/shut"
+name=$(printf 'bad\377name')
+echo x >"$data/later/$name"
+refuse "a file whose name is not text" "a name that bDownloader cannot read" "$home" "$data" "$data/logs/saved"
+
+# Another disk inside the data folder.
+data=/home/ann/disk/bdownloader
+/erase start "$data"
+echo x >"$data/films/mine.zip"
+refuse "another disk in the data folder" "$data/films is on another disk" "$home" "$data"
+check "unless the user's files are on it" "$(/erase delete "$home" "$data" "$data/films")" done
+check "then they stay" "$(below "$data")" "./films ./films/mine.zip "
+
+# One that cannot go on says so, and can be finished.
+new_home
+chmod 500 "$data/later"
+said=$(/erase delete "$home" "$data" "$home/Downloads" "$data/logs/saved")
+check "a file that cannot be deleted" "$said" "Not everything was deleted. bDownloader cannot delete $data/later/x. Start bDownloader again to go on."
+check "the next start says so too" "$(/erase next "$home" "$data")" "$said"
+chmod 700 "$data/later"
+check "and finishes when it can" "$(/erase next "$home" "$data")" done
+check "only the user's files are left" "$(below "$home")" "$MINE"
+
+# Killed while it works.
+killed=0
+for i in $(seq 1 30); do
+    new_home
+    mkdir "$data/many"
+    (cd "$data/many" && seq 1 20000 | xargs touch)
+    /erase delete "$home" "$data" "$home/Downloads" "$data/logs/saved" >/dev/null &
+    # Most kills wait for the note, so that they hit the deletion on a slow machine too. Each third is at any time.
+    if [ $((i % 3)) != 0 ]; then
+        while [ ! -e "$data/deleting.json" ] && kill -0 $! 2>/dev/null; do :; done
+    fi
+    sleep "0.0$((i % 9))"
+    kill -KILL $! 2>/dev/null || :
+    wait $! || :
+    if [ -e "$data/deleting.json" ]; then
+        killed=$((killed + 1))
+        [ "$(/erase next "$home" "$data")" = done ] || check "start $i after a kill" failed done
+    elif [ -e "$data/settings.json" ]; then
+        [ "$(/erase next "$home" "$data")" = "nothing to do" ] || check "start $i, killed before it began" failed "nothing to do"
+        [ -e "$data/credentials/accounts" ] || check "the old app is whole" no yes
+        continue
+    fi
+    [ "$(below "$home")" = "$MINE" ] || check "what is left after kill $i" "$(below "$home" | head -c 300)" "$MINE"
+done
+if [ "$killed" -ge 3 ]; then echo "ok   killed $killed times while it worked"; else check "kills while it worked" "$killed" "3 or more"; fi
+exit $bad

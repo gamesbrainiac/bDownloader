@@ -45,7 +45,8 @@ install_package
 as_user bdownloader | grep -q 'stand-in started' || fail "the installed program did not start"
 files=$(owned | while read -r f; do [ -d "$f" ] || echo "$f"; done)
 for f in /usr/bin/bdownloader /usr/share/applications/bdownloader.desktop \
-    /usr/share/icons/hicolor/scalable/apps/bdownloader.svg /usr/share/licenses/bdownloader/bdownloader.txt; do
+    /usr/share/icons/hicolor/scalable/apps/bdownloader.svg /usr/share/licenses/bdownloader/bdownloader.txt \
+    /usr/share/licenses/bdownloader/wamr.txt /usr/share/licenses/bdownloader/public-suffix-list.txt; do
     # Some base images leave out documentation and licence files when they install.
     echo "$files" | grep -qx "$f" || fail "$f is not in the package"
 done

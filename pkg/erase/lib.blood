@@ -1,0 +1,108 @@
+/// "Delete all app data": everything in the app's own folders and its credentials, and nothing of the user's.
+///
+/// This is the one place in the app that can destroy the user's files. So it looks at everything before it deletes
+/// anything, and deletes nothing if something is in doubt. It compares folders by what the system says they are, and
+/// not by their names: a link, `..`, another letter case or a second mount of a disk make no difference.
+///
+/// A note in the data folder says that the deletion has begun, so that the next start finishes what a kill
+/// interrupted. See [[unfinished]].
+namespace bd.erase
+
+/// The app's own folders, and where the user's are.
+pub struct Folders {
+    /// The app's data folder, which `bd.store.start` was called with.
+    pub data: str
+    /// Other folders that are only the app's, such as for its logs. One that is not there is passed over.
+    pub others: Vec<str> = []
+    /// The folder of the credentials, which `bd.secrets.open` was called with. It is inside one of the others.
+    pub credentials: str
+    /// The user's home folder.
+    pub home: str
+}
+
+/// How it ended.
+@derive(std.Eq, std.Show)
+pub enum Outcome {
+    /// All of it is gone. The app must now end or start anew, without saving anything.
+    Done
+    /// `why` is for the user, and says whether anything was deleted.
+    Failed { why: str }
+}
+
+/// What the deletion needs to know again after a kill.
+@derive(std.Json)
+struct Note {
+    downloads: Vec<str>
+    accounts: Vec<str>
+}
+
+const NOTE: str = "deleting.json"
+
+/// The last part of the name of each folder that is the app's, in any letter case.
+const OWN_NAME: str = "bdownloader"
+
+/// Deletes the app's data after the user has agreed.
+///
+/// `downloads` are all folders that downloads are saved to: that of the settings, and that of each package in the list.
+/// They stay, with everything in them. `accounts` are the ids of all accounts, which are the names of their
+/// credentials in the system's store.
+///
+/// Before you call this, stop everything that writes, and remove the downloads from the queue with
+/// `bd.runner.Runner.remove`: that deletes unfinished `.part` files, which are in the user's folders and so stay here.
+/// Keep the claim of `bd.store.start` until this returns.
+pub fn delete_all(folders: Folders, downloads: Vec<str>, place: bd.secrets.Place, accounts: Vec<str>) -> Outcome
+    needs { std.sys.Fs, bd.secrets.SystemStore } {
+    let plan = plan_for(folders, downloads) catch { Doubt { why } => return .Failed { why: "Nothing was deleted. $why" } }
+    let note = std.path.join(plan.data, NOTE)
+    let text = std.json.encode(Note { downloads: downloads.clone(), accounts: accounts.clone() })
+    std.sys.write_text(note, text) catch {
+        e => return .Failed { why: "Nothing was deleted. ${cannot("write", e.path)}" }
+    }
+    if forget(place, accounts) is .Some(why) {
+        // Nothing else has begun, so the next start must not go on with it.
+        std.sys.Fs.remove(note) catch { e => return .Failed { why: "$why ${cannot("delete", e.path)}" } }
+        return .Failed { why }
+    }
+    carry_out(plan)
+}
+
+/// Finishes a deletion that was interrupted, or none if there is none. Call this at every start, after `bd.store.start`
+/// and before anything is read. After `Done` the app starts as if it were new. After `Failed`, tell the user.
+pub fn unfinished(folders: Folders, place: bd.secrets.Place) -> Option<Outcome> needs { std.sys.Fs, bd.secrets.SystemStore } {
+    let path = std.path.join(folders.data, NOTE)
+    let there = std.sys.Fs.exists(path) catch { e => return .Some(.Failed { why: not_all(cannot("read", e.path)) }) }
+    if !there { return .None }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return .Some(.Failed { why: not_all(cannot("read", path)) })
+    }
+    let note = std.json.decode<Note>(text) catch {
+        std.json.Bad { .. } => return .Some(.Failed { why: not_all(cannot("read", path)) })
+    }
+    let plan = plan_for(folders, note.downloads) catch { Doubt { why } => return .Some(.Failed { why: not_all(why) }) }
+    if forget(place, note.accounts) is .Some(why) { return .Some(.Failed { why: not_all(why) }) }
+    .Some(carry_out(plan))
+}
+
+fn not_all(why: str) -> str { "Not everything was deleted. $why" }
+
+fn cannot(what: str, path: str) -> str { "bDownloader cannot $what $path." }
+
+/// Deletes the credentials in the system's store, and says why if it refuses. In a file, they are in the folder that
+/// goes first.
+fn forget(place: bd.secrets.Place, accounts: Vec<str>) -> Option<str> needs { bd.secrets.SystemStore } {
+    let .System { name } = place else { return .None }
+    for account in accounts {
+        match try bd.secrets.SystemStore.delete(account) {
+            .Ok(()) | .Err(.NotFound) => {}
+            .Err(_) => return .Some("$name did not delete what you signed in to $account with. Your other data is still there.")
+        }
+    }
+    .None
+}
+
+fn carry_out(plan: Plan) -> Outcome needs { std.sys.Fs } {
+    try { plan.carry_out()? } catch {
+        e => return .Failed { why: not_all("${cannot("delete", e.path)} Start bDownloader again to go on.") }
+    }
+    .Done
+}

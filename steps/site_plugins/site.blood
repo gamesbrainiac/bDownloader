@@ -11,6 +11,8 @@ const SIZE: u64 = 1_000_000
 pub struct StandIn {
     pub pages: Vec<(str, str)>
     pub files: Vec<(str, Vec<u8>)>
+    /// Addresses that redirect, and where to.
+    pub redirects: Vec<(str, str)> = []
 }
 
 /// The text of the page at this address.
@@ -58,6 +60,10 @@ fn serve(host: StandIn) needs { bd.engine.Transfer.FakeControl } {
     }
     for (url, bytes) in host.files {
         bd.engine.Transfer.FakeControl.serve(url, .{ bytes: bytes.clone(), validator: .Some(.ETag("\"file-1\"")) })
+    }
+    for (url, to) in host.redirects {
+        let elsewhere = bd.consent.Header { name: "Location", value: to.clone() }
+        bd.engine.Transfer.FakeControl.plan(url, .Answer { head: .{ status: 302, headers: [elsewhere] } })
     }
 }
 

@@ -382,6 +382,10 @@ does not start.
 A longer one is taken out of answers wherever it stands, also inside a word. So a user's password such as
 `name` can take away the words that a plugin looks for. Then report `OutOfDate`, as for any missing part.
 
+It is found as it is, in HTML (`&amp;`, `&#38;`, `&#x26;`), in an address or a form (`%26`, and `+` for a
+space), in JSON and scripts (`\u0026`, `\"`), and as base64 of the secret alone. It is not found in two of
+these at once, in other forms, in base64 together with other text, or if the page changes or shortens it.
+
 ## Waits and captchas
 
 To make the user wait, return [`Step.Wait`](#step) or, while a service fetches a file, [`Step.NotReady`](#step). To ask the user something, return [`Step.Captcha`](#step). The next call has the [`Event`](#event) that ended it.
@@ -683,7 +687,7 @@ Variants:
 - **`Failed`** `{ reason: `[`Reason`](#reason)` }` — The plugin's reason. Its texts have no secrets and no control characters.
 - **`CaptchaWrong`** — The user gave the wrong answer too often.
 - **`Unreachable`** — A server did not answer. This says nothing about the link or the account.
-- **`Broken`** `{ fault: `[`Fault`](#fault)` }` — Show `plugin error`. What happened is for the log.
+- **`Broken`** `{ fault: `[`Fault`](#fault)` }` — Show `plugin error`, except for [`Fault.NotSecure`](#fault). What happened is for the log.
 
 ### Download
 
@@ -714,6 +718,8 @@ Why the app stopped a run: the plugin broke a rule, or its process failed.
 Variants:
 
 - **`NotAllowed`** `{ host: str }` — A request to a host that the plugin may not use, or not with a secret.
+- **`NotSecure`** — A server redirected from `https` to `http`. This is the site's doing, so show that the connection is
+  not secure enough.
 - **`TooManyRequests`** — More requests than [`REQUEST_LIMIT`](#request_limit), or [`SIGN_IN_REQUEST_LIMIT`](#sign_in_request_limit) when signing in.
 - **`TooManySteps`** — So many steps that the plugin seems to go on for ever.
 - **`BadStep`** `{ why: str }` — A step that makes no sense, such as an account at the end of a download.

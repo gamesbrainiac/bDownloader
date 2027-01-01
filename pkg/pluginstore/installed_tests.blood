@@ -110,3 +110,22 @@ test "two installed plugins for the same host are asked about too" {
         assert handler(plugins, [], "https://videos.test/") == "installed:two"
     }
 }
+
+test "answers that go round in a circle leave the link with the first plugin" {
+    provide { std.sys.MemFs } {
+        let plugins = nothing()
+        for name in ["one", "two", "three"] { add(mut plugins, name, "videos.test", "1.0")? }
+        for question in plugins.questions([]) {
+            let use = if question.first.id == "installed:one" && question.second.id == "installed:three" { question.second.id } else { question.first.id }
+            plugins.choose_between(question, use)?
+        }
+        assert plugins.questions([]).is_empty()
+        assert handler(plugins, [], "https://videos.test/") == "installed:one"
+        // Without the third there is no circle, and the answer of the other two counts.
+        plugins.set_enabled("installed:three", false)?
+        assert handler(plugins, [], "https://videos.test/") == "installed:one"
+        plugins.set_enabled("installed:three", true)?
+        plugins.set_enabled("installed:one", false)?
+        assert handler(plugins, [], "https://videos.test/") == "installed:two"
+    }
+}

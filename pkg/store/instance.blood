@@ -6,6 +6,9 @@
 // read: another program that got the old number is not mistaken for the app.
 namespace bd.store
 
+/// The folder in the data folder that [[start]] makes. Only a folder that the app has run on has it.
+pub const HANDOVER: str = "handover"
+
 /// Read, write and enter for the user, nothing for others: 0o700.
 const PRIVATE_DIR: u32 = 448
 
@@ -23,7 +26,7 @@ pub linear struct Running {
 ///
 /// It is refused if other users can open the hand-over folder.
 pub fn start(folder: str, link: Option<str>) -> Option<Running> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let inbox = std.path.join(folder, "handover")
+    let inbox = std.path.join(folder, HANDOVER)
     private_dir(folder)?
     private_dir(inbox)?
     require_private(inbox)?

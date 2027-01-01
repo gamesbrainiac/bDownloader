@@ -145,7 +145,23 @@ A memory error in the engine could run code of a plugin file in the worker, with
 | macOS | `sandbox_init` with `(version 1)(deny default)` | written, **not tried**; for task 5.1 on a runner |
 | Windows | nothing from inside: the app must start the worker with a restricted token or in an AppContainer, in a job object | not written. Workers do not start there yet, because `bd.worker` uses `/bin/sh` |
 
-Where there is no way, or it fails, the worker refuses every file. So plugin files do not run on Windows for now.
+Where there is no way, or it fails, the worker refuses every file.
+
+**Plugin files are left out of the first experimental version for Windows.** The app there must say so where plugins are added,
+and not start a worker for a file. The built-in plugins need workers too, so `bd.worker` still has to start them without
+`/bin/sh`.
+
+**To try on macOS**, in one run on a runner, on arm64 and if possible on x86-64:
+1. `pkg/wasm` builds: its list for macOS in `package.blood` comes from WAMR's own build files.
+2. `docker/pluginfiles/workspace DIR`, then the build and the two runs of `docker/pluginfiles/run` without Docker: every hostile
+   file is refused or stopped, and the sample plugin works.
+3. `docker/pluginfiles/attempts`: each attempt ends the process or fails. `sandbox_init` refuses with an error, where
+   seccomp ends the process, so the script's `status` 159 has to become "no" there.
+4. The worker still answers after `sandbox_init`, and does not need another file, such as for the clock or random numbers.
+5. A plugin that fills the memory stops at the module's 64 MB, since macOS does not hold a process to `ulimit -v`.
+6. The checks above on an app that is signed, if it then has the hardened runtime.
+7. `docker/erase/run-in-container` with its home folders on APFS, which has no difference between `A` and `a`: a download folder
+   named in another letter case stays. That line has to be added there.
 
 **What is left on Linux:** reading the standard input, writing the standard output, memory that cannot be run, `futex`,
 the clock, random numbers, and ending. Every other system call ends the process with SIGSYS, and the app sees a plugin
