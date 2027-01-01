@@ -38,7 +38,7 @@ pub struct Spoken {
     priv parent: u64
 }
 
-/// What Tab did in one round of a window: [[TestWindow.tab_round]].
+/// What Tab did in one round of a window: [[TestWindow.go_round_controls_with_tab_key]].
 pub struct Round {
     /// The controls of the window, or of its dialog, in reading order.
     pub controls: Vec<str>
@@ -217,7 +217,7 @@ pub fn TestWindow.tab_to(mut w: TestWindow, words: str) -> bool {
 }
 
 /// Presses Tab, with Shift if `back`, once for each control and once more.
-pub fn TestWindow.tab_round(mut w: TestWindow, back: bool) -> Round {
+pub fn TestWindow.go_round_controls_with_tab_key(mut w: TestWindow, back: bool) -> Round {
     let controls = w.controls()
     let n = controls.len()
     let round = Round { controls: [c.words.clone() for c in controls], stops: [], unmarked: [], in_order: n > 0 }

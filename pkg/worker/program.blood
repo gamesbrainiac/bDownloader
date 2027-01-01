@@ -8,8 +8,8 @@ namespace bd.worker
 pub struct WorkerCommand {
     pub program: str
     pub args: Vec<str>
-    /// The most address space that it may have, in bytes. Where the system cannot set this limit, only macOS
-    /// goes on without it.
+    /// The most address space that it may have, in bytes. macOS cannot set this limit: there [[serve]] and the engine
+    /// of plugin files keep to their own.
     pub memory: u64
 }
 
@@ -59,7 +59,9 @@ pub shareable service Programs {
 
 /// Real processes.
 ///
-/// Blood cannot limit a process's memory, so a shell sets the limit and then becomes the program.
+/// Blood cannot limit a process's memory, so a shell sets the limit and then becomes the program. On macOS it also closes
+/// what else is open: a library may have opened it in a way that new processes get it too, and the sandbox of a plugin
+/// file takes back nothing that is open. Elsewhere that sandbox lets nobody use it.
 pub layer Programs.Live: Programs needs { std.sys.Process } {
     let children: std.sync.Mutex<Children> = std.sync.Mutex.new<Children>(Children { keys: Map.new(), all: std.SlotMap.new<std.sys.IoChild>() })
     defer stop_children(move children)
@@ -67,7 +69,7 @@ pub layer Programs.Live: Programs needs { std.sys.Process } {
     fn start(command: WorkerCommand) -> Program fails { std.sys.IoError } {
         let shell = std.sys.command("/bin/sh")
         std.sys.arg(mut shell, "-c")
-        std.sys.arg(mut shell, "ulimit -v \"$1\" 2>/dev/null || [ \"$(uname)\" = Darwin ] || exit 1; shift; exec \"$@\"")
+        std.sys.arg(mut shell, if std.os.target() is .MacOs { ON_MACOS } else { "ulimit -v \"$1\" || exit 1; shift; exec \"$@\"" })
         std.sys.arg(mut shell, "sh")
         std.sys.arg(mut shell, "${command.memory / 1024}")
         std.sys.arg(mut shell, command.program)
@@ -115,6 +117,9 @@ pub layer Programs.Live: Programs needs { std.sys.Process } {
         if move found is .Some(child) { child.abort() }
     }
 }
+
+/// The shell there is Bash, which can close any number. The list names every open file of the shell itself.
+const ON_MACOS: str = "shift; for f in /dev/fd/*; do f=$${f##*/}; case $$f in 0|1|2) ;; *[!0-9]*) exit 1 ;; *) eval \"exec $$f>&-\" ;; esac; done; exec \"$@\""
 
 fn not_here() -> std.sys.IoError { std.sys.IoError { kind: .Invalid, path: "worker" } }
 

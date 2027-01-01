@@ -208,7 +208,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "worker" {
-            bd.worker.serve(registry())?
+            provide { std.tasks.PoolTasks } { bd.worker.serve(registry())? }
             return 0
         }
         let program = args[0]

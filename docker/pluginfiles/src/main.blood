@@ -1,6 +1,7 @@
 /// Adds and runs real plugin files, good and hostile, in real worker processes. docker/pluginfiles/run builds the
 /// files and starts it: `files_check PROGRAM FOLDER`, where PROGRAM is this program. `files_check PROGRAM kept FILE`
-/// only uses that plugin file for a link. `files_check attempt NAME [FILE]` is for `attempts`. With the argument `plugin-file` it is a worker process, as the app will be.
+/// only uses that plugin file for a link. `files_check attempt NAME [FILE]` and `files_check PROGRAM open-files` are for
+/// `attempts`. With the argument `plugin-file` it is a worker process, as the app will be.
 namespace files_check
 
 const STATE: str = "/tmp/state"
@@ -22,8 +23,16 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, bd.store.Newer } {
             provide { bd.wasm.Sys } { provide { bd.wasm.Engine } { bd.worker.serve_file()? } }
             return 0
         }
+        if args[0] == "list-open-files" {
+            provide { Attempts } { list_open_files()? }
+            return 0
+        }
         if args[0] == "attempt" {
             provide { bd.wasm.Sys, Attempts } { provide { bd.wasm.Engine } { attempt(args)? } }
+            return 0
+        }
+        if args[1] == "open-files" {
+            provide { bd.worker.Programs.Live, Attempts } { open_files(args[0])? }
             return 0
         }
         let worker = bd.worker.WorkerCommand { program: args[0].clone(), args: ["plugin-file"], memory: MEMORY }
@@ -229,11 +238,33 @@ fn received(request: bd.engine.Transfer.Request) -> Vec<u8> needs { bd.engine.Tr
 }
 
 extern service Attempts {
+    fn prepare() -> i32 = "bd_prepare"
     fn attempt(name: [u8]) -> i32 = "bd_attempt"
+    fn leak() -> i32 = "bd_leak"
+    fn open_files(mut out: [u8]) -> i32 = "bd_open_files"
+}
+
+/// Starts a process as the app starts a worker, after something in the app has left two files open, and prints what the
+/// process has open.
+fn open_files(program: str) needs { bd.worker.Programs, Attempts, std.sys.Stdio } fails { std.sys.IoError } {
+    if Attempts.leak() != 1 { std.sys.Stdio.write_out("no file could be left open\n")? }
+    let command = bd.worker.WorkerCommand { program: program.clone(), args: ["list-open-files"], memory: MEMORY }
+    let worker = bd.worker.Programs.start(command)?
+    let all = std.bytes.Bytes.new()
+    while (bd.worker.Programs.read(mut worker, mut all, 5_000_000_000) ?? 0) > 0 {}
+    bd.worker.Programs.stop(move worker)
+    std.sys.Stdio.write_out(all.view_of())?
+}
+
+fn list_open_files() needs { Attempts, std.sys.Stdio } fails { std.sys.IoError } {
+    let out: Vec<u8> = Vec.filled(4_096, 0)
+    let length = Attempts.open_files(mut out)
+    std.sys.Stdio.write_out(out.slice(0, length.to_u64()))?
 }
 
 /// Opens the plugin file, if there is one, and then tries what an attacker would.
 fn attempt(args: Vec<str>) needs { bd.worker.FileEngine, Attempts, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if Attempts.prepare() != 1 { std.sys.Stdio.write_out("nothing to reach\n")? }
     if args.len() > 2 {
         let opened = bd.worker.FileEngine.open(std.sys.Fs.read(args[2])?)
         std.sys.Stdio.write_out(if opened is .Plugin { .. } { "open\n" } else { "not a plugin\n" })?

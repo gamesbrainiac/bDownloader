@@ -1,11 +1,11 @@
 namespace acceptance.steps.desktop_app
 
-/// @when the user opens every view in turn, and in each presses the Tab key once for each control and once more
+/// @when the user opens every view, and goes round its controls with the Tab key
 pub fn goes_through_every_view_with_the_tab_key(mut w: World) fails { bd.window.NotShown } {
+    let backwards = false
     for view in bd.window.TABS {
         w.window.press("${view.title()}, button")?
-        let shift = false
-        let round = w.window.tab_round(shift)
+        let round = w.window.go_round_controls_with_tab_key(backwards)
         w.rounds.push((view.title(), round))
     }
 }

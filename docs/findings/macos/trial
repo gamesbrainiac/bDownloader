@@ -5,10 +5,10 @@
 #   docs/findings/macos/trial PART OUT WORK
 #
 # install  Blood, from its release; and what the machine is
-# probe    what sandbox_init takes away, with our profile and with others
+# probe    what sandbox_init takes away, with our profile and with others, also in a signed program
 # packages `blood check` and every unit test
-# plugins  hostile plugin files and the attempts to break out, in our engine; also with other ways to take its memory,
-#          and signed with the hardened runtime, as a release is
+# plugins  hostile plugin files and the attempts to break out, in our engine; also with a ban on new code,
+#          signed with the hardened runtime, as a release is; and what a worker gets open
 # sdk      whether an author can build a plugin on a Mac
 # worker   built-in plugins that misbehave, and how long a start takes
 # erase    deleting all app data, with links, a second disk, kills, and names in another letter case
@@ -89,10 +89,20 @@ install() {
     fi
 }
 
+# ask_sign NAME QUESTION PROGRAM: signs it as a release is, but without Apple. The log says what the signature has.
+ask_sign() {
+    ask "$1" 60 "$2" bash -c 'codesign --force --sign - --options runtime "$1" && codesign --display --verbose=4 --entitlements - "$1"' sign "$3" &&
+        answer note "its signature: $(grep -o 'flags=[^ ]*' "$out/logs/$1.txt")"
+}
+
 probe() {
     echo test >"$work/probe.txt"
     ask probe-build 120 "the probe compiles" clang -Wall -Wno-deprecated-declarations -o "$work/probe" "$here/probe.c" || return
     ask probe 300 "the probe ran: its table is below" "$work/probe" "$work/probe.txt"
+    [ "$(uname)" = Darwin ] || return
+    # As in a release, but with a signature that is not Apple's. It gets no entitlement, so none to make code.
+    ask_sign probe-sign "the probe can be signed with the hardened runtime" "$work/probe" &&
+        ask probe-signed 300 "the signed probe ran: its table is below" "$work/probe" "$work/probe.txt"
 }
 
 packages() {
@@ -116,16 +126,17 @@ plugins() {
     head -c 50000 "$kept" >"$files/cut.wasm"
     echo hello >"$files/text.wasm"
     : >"$files/empty.wasm"
-    # ours: as it ships. The others are for the case that our profile refuses the memory that WAMR takes, which on
-    # Apple's processors has the flag MAP_JIT although nothing in it is ever run.
+    # ours: as it ships. no_new_code: the same, but WAMR takes its memory without the flag MAP_JIT, which it does not need
+    # as nothing in that memory is ever run, and the profile forbids new code by name.
     local way dir
-    for way in ours plain_memory allow_dynamic_code; do
+    for way in ours no_new_code; do
         dir=$work/plugins-$way
         "$root/docker/pluginfiles/workspace" "$dir" >"$out/logs/plugins-$way-workspace.txt" 2>&1 ||
             { answer no "$way: the workspace can be made"; continue; }
         case $way in
-            plain_memory) replace "$dir/pkg/wasm/wamr/core/shared/platform/common/posix/posix_memmap.c" ' | MAP_JIT;' ';' ;;
-            allow_dynamic_code) replace "$dir/pkg/wasm/rights.c" '(deny default)' '(deny default)(allow dynamic-code-generation)' ;;
+            no_new_code)
+                replace "$dir/pkg/wasm/wamr/core/shared/platform/common/posix/posix_memmap.c" ' | MAP_JIT;' ';' &&
+                    replace "$dir/pkg/wasm/rights.c" '(deny default)' '(deny default)(deny dynamic-code-generation)' ;;
         esac || { answer no "$way: the source has the line to change"; continue; }
         (cd "$dir" && blood pkg fetch) >>"$out/logs/plugins-$way-workspace.txt" 2>&1
         ask "plugins-$way-build" 600 "$way: the engine builds" "$dir/check/build" program || continue
@@ -133,8 +144,7 @@ plugins() {
         try_plugins "$way" "$dir/files_check"
         if [ "$(uname)" = Darwin ]; then
             cp "$dir/files_check" "$dir/signed"
-            ask "plugins-$way-sign" 60 "$way: it can be signed with the hardened runtime" \
-                codesign --force --sign - --options runtime "$dir/signed" && try_plugins "$way-signed" "$dir/signed"
+            ask_sign "plugins-$way-sign" "$way: it can be signed with the hardened runtime" "$dir/signed" && try_plugins "$way-signed" "$dir/signed"
         fi
     done
 }
@@ -145,6 +155,7 @@ try_plugins() { # NAME PROGRAM
     ask "plugins-$1-kept" 60 "$1: the plugin file of SDK 1.0 works" "$2" "$2" kept "$root/docker/pluginfiles/kept/sdk-1.0.wasm"
     rm -rf /tmp/state
     ask "plugins-$1-attempts" 120 "$1: nothing breaks out" "$root/docker/pluginfiles/attempts" "$2" "$work/files/sample.wasm"
+    grep '^note' "$out/logs/plugins-$1-attempts.txt" | while read -r _ note; do answer note "$1: $note"; done
 }
 
 sdk() {
@@ -169,7 +180,6 @@ sdk() {
 }
 
 worker() {
-    if [ "$(uname)" = Darwin ]; then answer note "macOS has no limit on a worker's memory, so the case \`memory\` may end otherwise"; fi
     ask worker 600 "workers that loop, crash and fill the memory are stopped" "$root/pkg/worker/worker_check.sh"
     answer note "$(grep '^start and first call' "$out/logs/worker.txt" || echo 'no times')"
 }
@@ -204,6 +214,7 @@ report() {
                 echo "No answer: the part did not run."
             fi
             [ "$name" != probe ] || [ ! -f "$out/logs/probe.txt" ] || { echo; cat "$out/logs/probe.txt"; }
+            [ "$name" != probe ] || [ ! -f "$out/logs/probe-signed.txt" ] || { printf '\nSigned, with the hardened runtime:\n\n'; cat "$out/logs/probe-signed.txt"; }
         done
         printf '\n## What failed\n'
         [ ! -f "$out/failed.txt" ] || { echo '```'; cat "$out/failed.txt"; echo '```'; }
