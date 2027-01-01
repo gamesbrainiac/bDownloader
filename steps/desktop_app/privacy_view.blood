@@ -1,0 +1,51 @@
+namespace acceptance.steps.desktop_app
+
+/// @given a download from `{word}`
+pub fn download_from(mut w: World, host: str) fails { haemo.Mismatch } {
+    let ids = w.window.engine.put("films", ["https://$host/holiday.mkv"])
+    w.subject = .Some(ids[0])
+    w.window.refresh()
+    let running = false
+    for d in w.window.engine.queue.downloads() {
+        if d.id == ids[0] { running = d.state.phase == .Running }
+    }
+    haemo.is_true("the download from $host runs", running)?
+}
+
+/// @when the user opens the activity list
+pub fn opens_the_activity_list(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Privacy, button")?
+    w.window.press("Activity, button")?
+}
+
+/// @then it has `{word}` and the link it was for
+pub fn lists_host_and_link(mut w: World, host: str) fails { haemo.Mismatch } {
+    let id = haemo.some("the download", w.subject)?
+    let link = ""
+    for d in w.window.engine.queue.downloads() {
+        if d.id == id { link = d.link.url.clone() }
+    }
+    let row = w.window.around(host)
+    haemo.is_true("the list has a row of $host", !row.is_empty())?
+    haemo.is_true("that row says the link $link", row.contains("for the link $link, text"))?
+}
+
+/// @when the user opens the privacy settings
+pub fn opens_the_privacy_settings(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Privacy, button")?
+}
+
+/// @then every consent is listed with its text and a switch
+pub fn lists_every_consent(mut w: World) fails { haemo.Mismatch } {
+    let declared = w.window.engine.gate.declared()
+    haemo.is_true("the app has consents", !declared.is_empty())?
+    let words = w.window.words()
+    for id in declared {
+        let found: Option<bd.consent.Consent> = try { w.window.engine.gate.question(id)? }
+        let consent = haemo.some("the consent $id", found)?
+        haemo.is_true("it says what $id sends and why", words.contains("${consent.purpose}, text"))?
+        haemo.is_true("it says to whom $id sends it", words.contains("Sent to: ${consent.recipient}, text"))?
+        let name = bd.window.privacy.name_of(id)
+        haemo.is_true("$id has a switch named after it", words.contains("$name, switch"))?
+    }
+}

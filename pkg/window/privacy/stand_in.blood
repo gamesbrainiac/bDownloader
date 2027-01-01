@@ -4,8 +4,67 @@ namespace bd.window.privacy
 @derive(Copy)
 pub struct Made {}
 
-pub fn show(_engine: bd.window.StandIn) -> Shown { Shown {} }
+/// The two made-up consents of the stand-in's app.
+pub fn declare_consents(mut engine: bd.window.StandIn) {
+    engine.gate.declare(bd.consent.Consent {
+        id: "update-check",
+        purpose: "Once a day, sends the version of bDownloader and the name of your system, to tell you when a newer version is out.",
+        recipient: "updates.bdownloader.test",
+        version: 1,
+    })
+    engine.gate.declare(bd.consent.Consent {
+        id: "crash-report",
+        purpose: "After a crash, sends what bDownloader was doing, to help find the fault. It can name files that you download.",
+        recipient: "crashes.bdownloader.test",
+        version: 1,
+    })
+}
 
-pub fn serve(mut _engine: bd.window.StandIn, move _request: Request) {}
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    Shown.of(engine.gate)
+}
 
-pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .TurnOn { consent } => engine.gate.answer(consent, .Yes, engine.now_ms) catch { bd.consent.UnknownConsent { .. } => return },
+        .TurnOff { consent } => engine.gate.turn_off(consent, engine.now_ms) catch { bd.consent.UnknownConsent { .. } => return },
+    }
+}
+
+/// For the pictures of this view: two consents, one of them agreed to before its text changed, and requests
+/// of each kind.
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if !picture.starts_with("privacy") { return }
+    declare_consents(mut engine)
+    if picture == "privacy-off" { return }
+    agree(mut engine, "update-check")
+    agree(mut engine, "crash-report")
+    let changed = engine.gate.question("crash-report") catch { bd.consent.UnknownConsent { .. } => return }
+    engine.gate.declare(bd.consent.Consent { version: 2, ..changed })
+    request(mut engine, .Consented { consent: "update-check" }, "https://updates.bdownloader.test/latest")
+    engine.gate.add_account("debrid.test/1", ["api.debrid.test"])
+    request(mut engine, .Account { account: "debrid.test/1" }, "https://api.debrid.test/unlock")
+    let links = [
+        "https://files.test/holiday.mkv?token=not-a-real-token",
+        "https://mirror.test/recordings/2026/summer/a-very-long-name-of-a-recording-from-the-whole-holiday.part01.rar",
+        "https://a-very-long-name-of-a-server.downloads.other.test/manual.pdf",
+    ]
+    for i in 0..links.len() {
+        let link = i + 900
+        engine.gate.add_link(link, links[i])
+        request(mut engine, .UserLink { link, url: links[i].clone() }, links[i])
+    }
+    engine.gate.add_plugin("files", ["api.files.test"])
+    for _ in 0..12 {
+        request(mut engine, .Plugin { plugin: "files", link: 900, url: links[0].clone() }, "https://api.files.test/check")
+    }
+}
+
+fn agree(mut engine: bd.window.StandIn, id: str) {
+    engine.gate.answer(id, .Yes, engine.now_ms) catch { bd.consent.UnknownConsent { .. } => return }
+}
+
+fn request(mut engine: bd.window.StandIn, move reason: bd.consent.Reason, url: str) {
+    // What the gate refuses is not on its list.
+    if (try engine.gate.permit(move reason, url)) is .Err(_) { return }
+}
