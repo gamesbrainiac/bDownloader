@@ -23,32 +23,54 @@ test "Keyboard and readability > Keyboard only" {
 
 priv fn case_8() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 9: When a download is running, paused, finished or failed
-    acceptance.steps.desktop_app.downloads_in_each_state(mut w)
-    // 10: Then each has its own word or symbol
-    try { acceptance.steps.desktop_app.each_has_its_own_word(mut w)? } catch {
+    // 9: Given the packages `one` and `two` with one link each
+    try { acceptance.steps.desktop_app.two_packages(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/keyboard.feature:9", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:9", 0, "$e")
+    }
+    // 10: When the user moves the first link to the package `two` with the keys Tab, Down and Enter
+    try { acceptance.steps.desktop_app.moves_link_with_tab_down_and_enter(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/keyboard.feature:10", 1, "$e")
+    }
+    // 11: Then only the package `two` is left, and it has both links
+    try { acceptance.steps.desktop_app.package_two_has_both_links(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:11", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Keyboard and readability > Move a link by keyboard" {
+    try { case_8()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/keyboard.feature:8")) }
+}
+
+priv fn case_13() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 14: When a download is running, paused, finished or failed
+    acceptance.steps.desktop_app.downloads_in_each_state(mut w)
+    // 15: Then each has its own word or symbol
+    try { acceptance.steps.desktop_app.each_has_its_own_word(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:15", 1, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Keyboard and readability > State without colour" {
-    try { case_8()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/keyboard.feature:8")) }
+    try { case_13()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/keyboard.feature:13")) }
 }
 
-priv fn case_12() fails { haemo.StepFailure } {
+priv fn case_17() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 13: When a view is drawn
+    // 18: When a view is drawn
     try { acceptance.steps.desktop_app.a_view_is_drawn(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:13", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:18", 0, "$e")
     }
-    // 14: Then each control has a name and a role
+    // 19: Then each control has a name and a role
     try { acceptance.steps.desktop_app.each_control_has_name_and_role(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:14", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/keyboard.feature:19", 1, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Keyboard and readability > Names for screen readers" {
-    try { case_12()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/keyboard.feature:12")) }
+    try { case_17()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/keyboard.feature:17")) }
 }

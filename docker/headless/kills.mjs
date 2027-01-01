@@ -16,7 +16,6 @@ const KILLS = 20;
 const FILES = 50;
 const SPEED = 16_000_000;
 const AT_ONCE = 3;
-const FLUSH = 8 * 1024 * 1024;
 const PLAIN = 'http://127.0.0.1:18080';
 
 const seed = Number(seedText || Math.floor(Math.random() * 2 ** 32));
@@ -212,14 +211,14 @@ saved.forEach(({ requests: from, parts }, kill) => {
 check('what was saved is not asked for again', repeated.length === 0 && continued > 0,
   repeated.join(', ') || `${continued} requests continued a file`);
 
-// After a kill, each running download repeats what was not flushed, and what was flushed since the last save, which
-// is at most a second old. What cannot be continued starts again. Then there is what was sent and never read: up to
+// After a kill, the running downloads repeat what was not flushed, and what was flushed since the last save. Both are
+// done once a second, and a tick can be 0.2 s late. What cannot be continued starts again. Then there is what was sent and never read: up to
 // 4 MB for each of the 4 connections, in the buffers of the system and of the relay.
 const whole = files.filter((file) => /norange|nolength|wholefile/.test(file.target)).map((file) => file.size);
-const limit = total + KILLS * (AT_ONCE * (FLUSH + 4 * 4_000_000) + SPEED);
+const limit = total + KILLS * (AT_ONCE * 4 * 4_000_000 + 2.4 * SPEED);
 check('the servers sent no more than the kills explain', sent <= limit,
   `${Math.round(sent / 1e6)} MB for ${Math.round(total / 1e6)} MB of files, and the limit is ${Math.round(limit / 1e6)} MB`);
-if (Math.max(...whole) > FLUSH) check('the files that start again are small', false, Math.max(...whole));
+if (Math.max(...whole) > 8 * 1024 * 1024) check('the files that start again are small', false, Math.max(...whole));
 
 if (failed > 0) console.log(`Repeat it with: docker/headless/run ${seed}`);
 else rmSync(downloads, { recursive: true });

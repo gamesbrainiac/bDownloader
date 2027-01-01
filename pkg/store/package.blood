@@ -1,6 +1,8 @@
 Package {
     name: "bd.store"
     caps: []
+    // A test counts how often the saved files are read.
+    test_caps: [.Fs]
     deps: [
         Dep { name: "bd.model", caps: [] }
     ]

@@ -72,3 +72,46 @@ pub fn each_control_has_name_and_role(mut w: World) fails { haemo.Mismatch } {
         }
     }
 }
+
+/// @given the packages `one` and `two` with one link each
+pub fn two_packages(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    let batch = bd.grabber.Batch { text: "https://files.test/one.bin https://files.test/two.bin", source: .User }
+    let _ = w.window.engine.grabber.add(move batch, [])
+    w.window.refresh()
+    w.window.press("Link grabber, button")?
+    let packages = w.window.engine.grabber.packages()
+    haemo.equal("the packages", packages.len(), 2)?
+    let names = ["one", "two"]
+    for i in 0..2 {
+        haemo.equal("the name", packages[i].name.clone(), names[i].clone())?
+        haemo.equal("the links in ${names[i]}", packages[i].downloads.len(), 1)?
+    }
+}
+
+/// @when the user moves the first link to the package `two` with the keys Tab, Down and Enter
+pub fn moves_link_with_tab_down_and_enter(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("Tab gets to the list", tab_to_start(mut w.window, "Waiting links"))?
+    // From the row of its package down to the link.
+    w.window.key(.Down)
+    haemo.is_true("Tab gets to Move link", w.window.tab_to("Move link, button"))?
+    w.window.key(.Enter)
+    // The only other package is picked in the dialog.
+    w.window.key(.Enter)
+}
+
+/// @then only the package `two` is left, and it has both links
+pub fn package_two_has_both_links(mut w: World) fails { haemo.Mismatch } {
+    let packages = w.window.engine.grabber.packages()
+    haemo.equal("the packages that are left", packages.len(), 1)?
+    haemo.equal("its name", packages[0].name.clone(), "two")?
+    haemo.equal("its links", packages[0].downloads.len(), 2)?
+}
+
+/// Presses Tab until the focus is on a control whose words begin like this.
+fn tab_to_start(mut window: bd.window.TestWindow, start: str) -> bool {
+    for _ in 0..40 {
+        if window.focused().starts_with(start) { return true }
+        window.key(.Tab)
+    }
+    false
+}

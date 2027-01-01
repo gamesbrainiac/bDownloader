@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Runs every command of the user guide, as the guide has it, in a container without a network. Each has to exit 0, and
 # to print what the guide says it prints.
-# Needs Blood 0.0.30, Clang, Docker and Node 20 or newer. Takes about a minute.
+# Needs Blood 0.0.30, Clang, Docker and Node 20 or newer. Takes some seconds, and with --app about half a minute more once
+# its images are there.
 #
-#   docker/guide/run
+#   docker/guide/run [--app]
 #
 # The program is that of docker/cli: the app's own command line and socket, with a stand-in for the downloads. It does
-# not open a window.
+# not open a window. With --app it is the real app, with its window on a screen that nobody sees.
 #
-# IMAGE  the image to run in (default bdownloader-dev, built if it is missing)
+# IMAGE   the image to run in (default bdownloader-dev, built if it is missing)
+# APP_WS  for --app: a folder that `docker/app/build WORK` has made, to use instead of building
 #
 # Exit: 0 all passed, otherwise something failed.
 set -euo pipefail
@@ -24,23 +26,42 @@ node "$root/tools/guide.mjs" >"$work/run/commands"
 
 docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
 
-cp -r "$root"/pkg/{cli,store,model,engine,consent} "$work/ws/pkg/"
-cp "$root"/docker/cli/{main,package}.blood "$work/ws/app/"
-toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
-echo "Workspace { toolchain: \"$toolchain\", members: [\"app\", \"pkg/*\"] }" >"$work/ws/workspace.blood"
-(cd "$work/ws" && blood pkg lock && blood build --dev bd.clitest.main -o "$work/run/clitest")
-cat >"$work/run/bdownloader" <<'SH'
+if [ "${1:-}" = --app ]; then
+    if [ -z "${APP_WS:-}" ]; then
+        "$root/docker/app/build" "$work/built"
+        APP_WS=$work/built/ws
+    fi
+    cp "$APP_WS/bdownloader" "$work/run/"
+    # The image of the desktop has no certificates, and the app does not start without.
+    docker run --rm --network none "$image" cat /etc/ssl/certs/ca-certificates.crt >"$work/run/ca.crt"
+    docker build -q --target desktop -t bd-window-desktop "$root/docker/window" >/dev/null
+    image=bd-window-desktop
+    args=(-e DISPLAY=:7 -e XDG_RUNTIME_DIR=/home/reader/run -v "$work/run/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro")
+else
+    args=()
+    cp -r "$root"/pkg/{cli,store,model,engine,consent} "$work/ws/pkg/"
+    cp "$root"/docker/cli/{main,package}.blood "$work/ws/app/"
+    toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+    echo "Workspace { toolchain: \"$toolchain\", members: [\"app\", \"pkg/*\"] }" >"$work/ws/workspace.blood"
+    (cd "$work/ws" && blood pkg lock && blood build --dev bd.clitest.main -o "$work/run/clitest")
+    cat >"$work/run/bdownloader" <<'SH'
 #!/bin/sh
 exec /run/test/clitest run "$HOME/data" "$@"
 SH
-chmod +x "$work/run/bdownloader"
+    chmod +x "$work/run/bdownloader"
+fi
 chmod -R a+rX "$work"
 
 docker run --rm -i --init --network none --user 1001:1001 --tmpfs /home/reader:mode=0700,uid=1001,gid=1001 \
-    -e HOME=/home/reader -v "$work/run:/run/test:ro" "$image" bash -s <<'SH'
+    -e HOME=/home/reader -v "$work/run:/run/test:ro" ${args[@]+"${args[@]}"} "$image" bash -s <<'SH'
 set -euo pipefail
 export PATH="/run/test:$PATH"
 cd "$HOME"
+if [ -n "${DISPLAY:-}" ]; then
+    mkdir -m 700 "$XDG_RUNTIME_DIR"
+    Xvfb "$DISPLAY" -screen 0 1100x800x24 >xvfb.log 2>&1 &
+    for _ in $(seq 300); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
+fi
 failed=0
 while IFS=$'\t' read -r place command prints; do
     command=$(base64 -d <<<"$command")
@@ -58,6 +79,10 @@ while IFS=$'\t' read -r place command prints; do
         echo "ok   $place $command"
     fi
 done </run/test/commands
+if [ -n "${DISPLAY:-}" ] && ! timeout 30 xdotool search --sync --onlyvisible --name '^bDownloader$' >/dev/null; then
+    echo "FAIL the app has no window"
+    failed=1
+fi
 exit "$failed"
 SH
 echo "guide: all commands passed"

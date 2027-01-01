@@ -16,7 +16,7 @@ bDownloader asks at the first start whether you want this. To change it, open **
 bDownloader can look into a folder for small text files with links. Other programs can put such files there. It understands JDownloader's `.crawljob` files.
 
 1. Open **Settings**, **Links**.
-2. Type the **Watch folder**. It must not be in your download folder, nor the other way round.
+2. Type the **Watch folder**, with its full path. It must not be in your download folder, nor the other way round. If you leave it empty, it is the folder `watch` in [the app's own folder](privacy.md#what-is-saved-and-where).
 3. Turn on **Watch a folder for link files**.
 
 To try it, make a file `test.crawljob` in that folder with this text:
@@ -32,10 +32,17 @@ After a few seconds the link grabber has a package `Holiday`, and the file is in
 |---|---|
 | `text` | The links |
 | `packageName` | The name of the package |
-| `downloadFolder` | Where to save the files. It must be in your download folder. Otherwise the package stays in the link grabber, because the app cannot ask you about the folder yet. |
+| `downloadFolder` | Where to save the files. If it is outside your download folder, the package says **asks for a folder**, and nothing starts before you have seen the whole folder and chosen. |
 | `extractPasswords` | Passwords for unpacking |
 | `filename` | The name of the file |
 | `autoStart=TRUE` | Starts the download after the check. Other links wait for you. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/grabber-folder-dark.png">
+  <img alt="The question before files are saved outside the download folder, with the whole folder" src="../findings/ui/views/grabber-folder-light.png" width="720">
+</picture>
+
+**Allow and start** saves the files there. Do that only if you know the folder: files that other programs start or read could land there. **Use download folder** starts the package too, but saves it in your own download folder.
 
 If a file has other lines, its links are still added, and the app names the lines that it does not know. A file that cannot be read stays where it is, with a message.
 

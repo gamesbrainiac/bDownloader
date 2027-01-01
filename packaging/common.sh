@@ -29,7 +29,7 @@ test_mark() {
 }
 
 # The licences folder: ours, those of what is always in the app (packaging/licences), and those of everything else
-# bundled, from the folder BD_LICENSES.
+# bundled, from the folder BD_LICENSES, which packaging/app/build makes.
 # A real build without them fails.
 copy_licences() {
     local root=$1 dest=$2
@@ -42,6 +42,11 @@ copy_licences() {
     elif [ "${BD_TEST:-}" != 1 ]; then
         die "BD_LICENSES must name the folder with the licences of everything bundled"
     fi
+}
+
+# What check.sh is given as the licences folder: none for a stand-in, which bundles nothing.
+licences_to_check() {
+    if [ -n "${BD_LICENSES:-}" ] || [ "${BD_TEST:-}" != 1 ]; then echo "$1"; fi
 }
 
 # Writes <file>.sha256 beside each file, naming the file without its folder.

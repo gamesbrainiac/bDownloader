@@ -41,6 +41,45 @@ test "a gap in a set of parts makes the package incomplete" {
     assert is_incomplete_with(["f.part999999.rar"])
 }
 
+test "the missing parts are named as the others are, the first ones only" {
+    for (files, count, names) in [
+        ("f.part01.rar f.part04.rar", 2u64, "f.part02.rar f.part03.rar"),
+        ("f.rar f.r01", 1, "f.r00"),
+        ("f.r00", 1, "f.rar"),
+        ("f.z02", 2, "f.zip f.z01"),
+        ("f.7z.002", 1, "f.7z.001"),
+        ("f.part1.rar f.part9.rar f.part10.rar f.part12.rar", 8, "f.part2.rar f.part3.rar f.part4.rar f.part5.rar f.part6.rar f.part7.rar f.part8.rar f.part11.rar"),
+        ("f.part1.rar f.part2.rar", 0, ""),
+    ] {
+        let g = Grabber.new()
+        let _ = paste_files(mut g, files.split(" "))
+        let missing = g.missing_parts(g.packages()[0].id)
+        assert missing.count == count && std.text.join(missing.names, " ") == names
+    }
+    let g = Grabber.new()
+    let _ = paste_files(mut g, ["f.part999999.rar"])
+    let missing = g.missing_parts(g.packages()[0].id)
+    assert missing.count == 999998 && missing.names.len() == MOST_NAMED
+}
+
+test "parts are found by the name that a check gave, and after a restart" {
+    let g = Grabber.new()
+    let first = paste_files(mut g, ["get?id=1"]).added[0]
+    g.learn(first, .Some("f.part2.rar"), .None) catch { NotFound {} => assert false }
+    let id = g.packages()[0].id
+    assert g.missing_parts(id).names == ["f.part1.rar"]
+    let again = Grabber.new()
+    again.restore(g.saved(), [], Set.new())
+    assert again.missing_parts(again.packages()[0].id).names == ["f.part1.rar"]
+    // Without a name from a check, the address gives it.
+    let other = Grabber.new()
+    let _ = paste_files(mut other, ["x/my%20film.part2.rar?key=1/2.zip"])
+    let back = Grabber.new()
+    back.restore(other.saved(), [], Set.new())
+    assert back.missing_parts(back.packages()[0].id) == other.missing_parts(other.packages()[0].id)
+    assert back.missing_parts(back.packages()[0].id).names == ["my film.part1.rar"]
+}
+
 test "a package name from outside is made safe" {
     let g = Grabber.new()
     let batch = Batch { text: "https://files.test/a", source: .User, package_name: .Some("../../etc"), passwords: ["one", "", "one", "two"] }
@@ -67,12 +106,12 @@ test "many links are added without quadratic work" {
     let g = Grabber.new()
     let text = ""
     for i in 0..20000 {
-        text.push("https://files.test/big.part$i.rar\n")
+        text.push("https://files.test/big.part${i + 2}.rar\n")
     }
     let added = g.add(Batch { text, source: .User }, [])
     assert added.added.len() == 20000
     assert g.packages().len() == 1
-    assert g.is_incomplete(g.packages()[0].id)
+    assert g.missing_parts(g.packages()[0].id) == Missing { count: 1, names: ["big.part1.rar"] }
     assert !added.left_out
 }
 

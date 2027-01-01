@@ -25,7 +25,8 @@ pub fn load_settings(folder: str) -> LoadedSettings needs { std.sys.Fs } fails {
 
 /// Writes the settings, and keeps what was saved before as the previous copy.
 pub fn save_settings(folder: str, settings: bd.model.Settings) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
-    write_state(folder, "settings", settings.values(), SAVE_STEPS)?
+    let known = Known.nothing()
+    write_state(folder, "settings", settings.values(), SAVE_STEPS, mut known)?
 }
 
 /// What [[load_consents]] found, and what the user has to be told about it.
@@ -43,5 +44,6 @@ pub fn load_consents(folder: str) -> LoadedConsents needs { std.sys.Fs } fails {
 
 /// Writes what `bd.consent.Gate.saved` gives. The record is the gate's own, and is not read here.
 pub fn save_consents(folder: str, saved: str) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
-    write_state(folder, "consents", saved.clone(), SAVE_STEPS)?
+    let known = Known.nothing()
+    write_state(folder, "consents", saved.clone(), SAVE_STEPS, mut known)?
 }

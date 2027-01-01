@@ -310,3 +310,141 @@ fn find_online(mut w: bd.window.TestWindow, id: bd.model.DownloadId) {
     w.engine.for_grabber.checks.record(mut w.engine.grabber, bd.grabber.Checked { id, state: .Online })
     w.refresh()
 }
+
+const OUTSIDE: str = "/home/you/Documents/private/a very long name of a folder that says where the files would go/films"
+
+/// A window with two packages of the watch folder, `asking` for a folder outside the download folder and `plain`.
+fn asking() -> bd.window.TestWindow { asking_for(OUTSIDE) }
+
+fn asking_for(wanted: str) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    for (name, folder) in [("asking", Option<str>.Some(wanted.clone())), ("plain", .None)] {
+        let batch = bd.grabber.Batch { text: "https://files.test/$name.bin", source: .WatchFolder, package_name: .Some(name.clone()), asks_folder: folder.clone() }
+        let _ = engine.grabber.add(move batch, engine.queue.downloads())
+    }
+    let w = bd.window.TestWindow.open(move engine)
+    w.press("Link grabber, button") ?? ()
+    w
+}
+
+test "a package that asks for a folder says so, and starts only after the user has seen the whole folder and allowed it" {
+    let w = asking()
+    assert w.around("asking").contains("asks for a folder, text")
+    assert !w.around("plain").contains("asks for a folder, text")
+    w.press("Start package, button")?
+    assert w.says("$OUTSIDE, text")
+    assert w.engine.packages.is_empty()
+    assert w.focused() == "Cancel, button"
+    w.press("Allow and start, button")?
+    assert w.engine.packages.len() == 1
+    assert w.engine.packages[0].name == "asking" && w.engine.packages[0].folder == OUTSIDE
+    assert !w.says("asks for a folder")
+}
+
+test "instead of the folder that was asked for, the user can take their own download folder" {
+    for wanted in [OUTSIDE, "/home/you/\u{202E}smlif"] {
+        let w = asking_for(wanted)
+        w.press("Start package, button")?
+        w.press("Use download folder, button")?
+        assert w.engine.packages.len() == 1
+        assert w.engine.packages[0].name == "asking" && w.engine.packages[0].folder == "/downloads"
+        assert !w.says("Allow this folder?") && w.focused() == "Add links, button"
+    }
+}
+
+test "without the user's yes, such a package stays where it is" {
+    let w = asking()
+    w.press("Start package, button")?
+    w.press("Cancel, button")?
+    assert w.engine.packages.is_empty() && w.says("asks for a folder")
+    assert w.focused() == "Start package, button"
+}
+
+test "start all leaves a package that asks for a folder, and says so" {
+    let w = asking()
+    w.press("Start all, button")?
+    assert w.engine.packages.len() == 1 && w.engine.packages[0].name == "plain"
+    assert w.says("asks for a folder")
+}
+
+test "a folder that has changed since the user saw it is not agreed to" {
+    let w = asking()
+    let id = w.engine.grabber.packages()[0].id
+    serve(mut w.engine, .AgreeFolder { package: id, folder: "/another" })
+    assert w.engine.grabber.asks_folder(id) == .Some(OUTSIDE)
+}
+
+test "a folder that cannot be shown as it is cannot be allowed" {
+    let long = "/"
+    for _ in 0..WHOLE_CHARS { long.push("x") }
+    for folder in [long.clone(), "/home/you/\u{202E}smlif"] {
+        let w = asking_for(folder)
+        w.press("Start package, button")?
+        assert w.says("It is too long, or has characters that cannot be seen, so it cannot be allowed here.")
+        assert !w.says("Allow and start") && w.says("Cancel, button")
+        w.send(.Grabber { msg: .AllowFolder })
+        assert w.engine.packages.is_empty()
+    }
+}
+
+test "a package that lacks parts of an archive says so, and names them while it is picked" {
+    let w = open_with("https://files.test/a.part1.rar https://files.test/a.part3.rar https://files.test/b.bin")
+    assert w.around("a").contains("a.part2.rar is missing, text")
+    assert w.says("Missing: a.part2.rar, text")
+    w.paste("https://files.test/a.part6.rar")
+    assert w.around("a").contains("3 parts are missing, text")
+    assert w.says("Missing: a.part2.rar, a.part4.rar, a.part5.rar, text")
+    to_list(mut w)
+    for _ in 0..4 { w.key(.Down) }
+    assert !w.says("Missing:") && w.says("3 parts are missing")
+    w.paste("https://files.test/a.part2.rar https://files.test/a.part4.rar https://files.test/a.part5.rar")
+    assert !w.says("missing")
+}
+
+test "of many missing parts the first ones are named" {
+    let w = open_with("https://files.test/a.part1.rar https://files.test/a.part9.rar")
+    assert w.says("Missing: a.part2.rar, a.part3.rar, a.part4.rar, a.part5.rar and 3 more, text")
+}
+
+/// The links of each package, as `name: n n`.
+fn grouped(w: bd.window.TestWindow) -> Vec<str> {
+    ["${p.name}: ${std.text.join(["${id.n}" for id in p.downloads], " ")}" for p in w.engine.grabber.packages()]
+}
+
+test "the picked link is moved to another package with the keyboard alone" {
+    let w = open_with("https://files.test/one.bin https://files.test/two.bin https://files.test/three.bin")
+    to_list(mut w)
+    w.key(.Down)
+    assert w.tab_to("Move link, button")
+    w.key(.Enter)
+    assert w.says("Move this link, heading")
+    assert w.focused().starts_with("Packages")
+    // Its own package is not offered.
+    assert w.says("two, text") && w.says("three, text")
+    w.key(.Down)
+    w.key(.Enter)
+    assert grouped(w) == ["two: 2", "three: 3 1"]
+    assert !w.says("Move this link")
+    // It stays picked, and the keys are on the list.
+    assert w.state.grabber.picked == .Some(.Link { id: bd.model.DownloadId { n: 1 } })
+    assert w.focused().starts_with("Waiting links")
+}
+
+test "a link is moved with the button, and stays where it is after Cancel" {
+    let w = open_with(TWO)
+    to_list(mut w)
+    w.key(.Down)
+    w.press("Move link, button")?
+    w.press("Cancel, button")?
+    assert grouped(w) == ["holiday: 1", "manual: 2"]
+    w.press("Move link, button")?
+    w.press("Move here, button")?
+    assert grouped(w) == ["manual: 2 1"]
+}
+
+test "with one package there is nowhere to move a link to" {
+    let w = open_with("https://files.test/one.bin")
+    to_list(mut w)
+    w.key(.Down)
+    assert w.says("Move link, button, dimmed")
+}

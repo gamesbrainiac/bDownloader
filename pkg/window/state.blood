@@ -17,6 +17,8 @@ pub struct Shown {
 }
 
 pub struct State {
+    /// The window's name, from [[title_on]]. The desktop gets the same one.
+    pub title: str = "bDownloader"
     pub tab: Tab = .Downloads
     /// Who draws the title bar, as the desktop says.
     pub frame: ui.WaylandFrame = ui.WaylandFrame {}
@@ -79,6 +81,11 @@ pub enum Msg {
 /// The window as it is when the app starts.
 pub fn State.new() -> State { State {} }
 
+/// The window's name on this system. Windows is experimental, and the name says so.
+pub fn title_on(os: std.os.Os) -> str {
+    if os is .Windows { "bDownloader (experimental)" } else { "bDownloader" }
+}
+
 /// The colours that the user has set.
 pub fn State.theme(s: State) -> ui.tokens.Theme {
     match s.shown.settings.values.theme {
@@ -118,7 +125,6 @@ pub fn State.take_desktop(mut s: State) -> Vec<Desktop> {
     std.mem.take(mut s.desktop)
 }
 
-const TITLE: str = "bDownloader"
 const TABS_H: f32 = 44.0
 const STATUS_H: f32 = 30.0
 /// How long a message stays.
@@ -143,7 +149,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 
 fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     v.col("window", ui.Box { h: .Fill }) { mut v =>
-        title_bar(mut v, TITLE, s.frame, look)
+        title_bar(mut v, s.title, s.frame, look)
         tabs(s, look, mut v)
         v.col("view", ui.Box { h: .Fixed(room.h) }) { mut v => draw_tab(s, look, mut v) }
         if told_height(s) > 0.0 { told(s, look, mut v) }
@@ -328,7 +334,7 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Questions { msg } => {
             // The question goes away with its button, so the focus goes to the open tab.
-            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
+            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
             let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
             bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })

@@ -22,7 +22,7 @@ pub const FLUSH_EVERY_MS: u64 = 1_000
 
 /// Or as soon as this much was written. It limits what is requested again after a power cut on a fast line, and how
 /// long one flush can keep a slow disk busy.
-pub const FLUSH_BYTES: u64 = 67_108_864
+pub const FLUSH_BYTES: u64 = 33_554_432
 
 /// After this much progress, the count of retries starts again.
 pub const PROGRESS_FOR_RETRIES: u64 = 8_388_608

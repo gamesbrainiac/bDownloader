@@ -51,6 +51,14 @@ pub fn Unpacker.try_again(mut u: Unpacker, archive: str, limits: Option<Limits> 
     }
 }
 
+/// The limits that [[Unpacker.finished]] unpacks this archive with.
+pub fn Unpacker.limits_for(u: Unpacker, archive: str, settings: bd.model.SettingValues) -> Limits {
+    u.lifted.lookup(archive) ?? Limits {
+        max_bytes: settings.max_unpacked_bytes,
+        max_entries: settings.max_unpacked_files,
+    }
+}
+
 /// The user added a password to this package, or to their own list: then call it for every package. What only
 /// lacked a password is tried again at the next [[Unpacker.finished]].
 pub fn Unpacker.password_added(mut u: Unpacker, package: bd.model.Package, downloads: [bd.model.Download], download_folder: str) {
@@ -295,10 +303,7 @@ pub fn Unpacker.finished(
             continue
         }
         std.sys.Fs.make_dir_all(into)?
-        let limits = u.lifted.lookup(archive) ?? Limits {
-            max_bytes: settings.max_unpacked_bytes,
-            max_entries: settings.max_unpacked_files,
-        }
+        let limits = u.limits_for(archive, settings)
         let job = Job {
             archive: archive.clone(),
             into: into.clone(),

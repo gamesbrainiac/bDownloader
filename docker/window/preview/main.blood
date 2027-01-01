@@ -60,6 +60,7 @@ fn run(
     let pictures: Vec<bd.window.Picture> = []
     let watch = bd.window.desktop.Watch.new()
     let message = ""
+    state.title = bd.window.title_on(std.os.target())
     state.dialogs = bd.window.desktop.has_dialogs()
     state.notifications = bd.window.desktop.has_notifications()
     // What was asked before the window opened.
@@ -76,7 +77,7 @@ fn run(
         mut state,
         { s, mut sh =>
             let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
-            sh.window_with(.Main, "bDownloader", ui.app.WindowSpec { kind, theme: s.theme() })
+            sh.window_with(.Main, s.title, ui.app.WindowSpec { kind, theme: s.theme() })
             sh.on_close(.CloseAsked)
             sh.every("engine", std.time.millis(EVERY_MS.to_i64()), .Woken)
         },

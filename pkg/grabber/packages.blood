@@ -106,11 +106,15 @@ pub fn Grabber.learn(mut g: Grabber, id: bd.model.DownloadId, name: Option<str>,
         g.entries[id.n - 1].link.name = .Some(found.clone())
     }
     if size.is_some() { g.entries[id.n - 1].link.size = size }
-    if !renamed || e.placed { return }
+    if !renamed { return }
     let link = g.entries[id.n - 1].link.clone()
+    let file = file_name(link)
+    let part = part_of(file)
+    g.entries[id.n - 1].part = part.clone()
+    if e.placed { return }
     let old = g.packs[e.package.n - 1].package.clone()
     let asks = g.packs[e.package.n - 1].asks.clone()
-    let to = g.package_for(link, e.origin, .None, old.folder, asks)
+    let to = g.package_for(link, file, part, e.origin, .None, old.folder, asks)
     if to == e.package { return }
     let passwords = g.packs[e.package.n - 1].package.passwords.clone()
     g.packs[e.package.n - 1].drop_member(id)
@@ -118,97 +122,156 @@ pub fn Grabber.learn(mut g: Grabber, id: bd.model.DownloadId, name: Option<str>,
     g.entries[id.n - 1].package = to
 }
 
+/// How many missing parts are named.
+const MOST_NAMED: u64 = 20
+
+/// The parts of a package's archives that are missing.
+@derive(Eq)
+pub struct Missing {
+    pub count: u64 = 0
+    /// The names of the first ones, at most 20.
+    pub names: Vec<str> = []
+}
+
 /// Whether a part of one of the package's archives is missing. Parts after the last one cannot be
 /// known.
 pub fn Grabber.is_incomplete(g: Grabber, id: bd.model.PackageId) -> bool {
-    if id.n == 0 || id.n > g.packs.len() { return false }
-    let numbers: std.BTreeSet<str> = std.BTreeSet.new()
-    let sets: std.BTreeMap<str, ArchiveSet> = std.BTreeMap.new()
+    g.missing_parts(id).count > 0
+}
+
+/// The parts that are missing between those that are there. Parts after the last one cannot be known.
+pub fn Grabber.missing_parts(g: Grabber, id: bd.model.PackageId) -> Missing {
+    let missing = Missing {}
+    if id.n == 0 || id.n > g.packs.len() { return missing }
+    let sets: Vec<ArchiveSet> = []
+    let places: Map<str, u64> = Map.new()
     for member in g.packs[id.n - 1].package.downloads {
-        let part = part_of(file_name(g.entries[member.n - 1].link))
+        let .Some(part) = g.entries[member.n - 1].part else { continue }
+        let at = places.lookup(part.set) ?? sets.len()
+        if at == sets.len() {
+            places.insert(part.set.clone(), at)
+            sets.push(ArchiveSet { stem: part.stem.clone(), naming: part.naming, width: part.width, numbers: Set.new(), last: 0, zip: false })
+        }
         if part.number is .Some(n) {
-            let set = sets.get_cloned(part.set.clone()) ?? ArchiveSet { count: 0, first: part.first, last: 0, closed: part.first != .Zip }
-            if numbers.insert("$n ${part.set}") {
-                set.count += 1
-                if n > set.last { set.last = n }
-            }
-            sets.insert(part.set.clone(), move set)
-        } else if part.first == .Zip {
-            // The `.zip` that ends a split zip.
-            let set = sets.get_cloned(part.set.clone()) ?? ArchiveSet { count: 0, first: .Zip, last: 0, closed: false }
-            set.closed = true
-            sets.insert(part.set.clone(), move set)
+            // Only old `.rar` sets have a part 0.
+            if n == 0 && part.naming != .Rar { continue }
+            let _ = sets[at].numbers.insert(n)
+            sets[at].last = std.num.max(sets[at].last, n)
+            sets[at].width = std.num.min(sets[at].width, part.width)
+        } else {
+            sets[at].zip = true
         }
     }
-    let gap = false
-    for set in sets.into_values() {
-        if set.count == 0 { continue }
-        let expected = if set.first == .Zero { set.last + 1 } else { set.last }
-        if set.count != expected || !set.closed { gap = true }
-    }
-    gap
+    for set in sets { set.add_missing(mut missing) }
+    missing
 }
 
 /// What is known of one archive in a package.
-@derive(Copy)
 struct ArchiveSet {
-    count: u64
-    first: First
+    stem: str
+    naming: Naming
+    /// The fewest digits that a part's number has.
+    width: u64
+    numbers: Set<u64>
     last: u64
-    /// Whether the file that every set needs is there: the `.zip` of a split zip.
-    closed: bool
+    /// Whether the `.zip` that ends a split zip is there.
+    zip: bool
 }
 
-/// How the parts of an archive are counted.
+fn ArchiveSet.add_missing(set: ArchiveSet, mut missing: Missing) {
+    // A `.zip` alone is a whole archive.
+    if set.numbers.is_empty() { return }
+    if set.naming == .Zip && !set.zip {
+        missing.count += 1
+        if missing.names.len() < MOST_NAMED { missing.names.push("${set.stem}.zip") }
+    }
+    let first: u64 = if set.naming == .Rar { 0 } else { 1 }
+    missing.count += set.last + 1 - first - set.numbers.len()
+    for n in first..set.last {
+        if missing.names.len() == MOST_NAMED { return }
+        if !set.numbers.contains(n) { missing.names.push(set.name_of(n)) }
+    }
+}
+
+fn ArchiveSet.name_of(set: ArchiveSet, n: u64) -> str {
+    match set.naming {
+        .Rar => if n == 0 { "${set.stem}.rar" } else { "${set.stem}.r${digits(n - 1, set.width)}" },
+        .Part => "${set.stem}.part${digits(n, set.width)}.rar",
+        .Split => "${set.stem}.${digits(n, 3)}",
+        .Zip => "${set.stem}.z${digits(n, set.width)}",
+    }
+}
+
+fn digits(n: u64, width: u64) -> str {
+    let text = "$n"
+    while text.len() < width { text = "0$text" }
+    text
+}
+
+/// How the parts of an archive are named.
 @derive(Copy, Eq)
-enum First {
-    /// `.rar`, `.r00`, `.r01`.
-    Zero
-    /// `.part1.rar` or `.001`.
-    One
-    /// `.z01`, `.z02`, `.zip`.
+enum Naming {
+    /// `.rar`, `.r00`, `.r01`, counted from 0.
+    Rar
+    /// `.part1.rar`
+    Part
+    /// `.001`
+    Split
+    /// `.z01`, `.z02`, `.zip`
     Zip
 }
 
 /// What a file name says about the archive that it is a part of.
 struct Part {
-    /// The name that all files of the set share.
+    /// The name of the package for it.
     base: str
+    /// The name without what counts the parts.
+    stem: str
     /// Tells sets of one package apart.
     set: str
+    /// `.None` for the `.zip` that ends a split zip, or is a whole archive.
     number: Option<u64>
-    first: First
-    /// Whether the name is one of an archive part at all.
-    archive: bool
+    /// How many digits the number has.
+    width: u64
+    naming: Naming
 }
 
-fn part_of(name: str) -> Part {
+/// `.None` if the name is not one of an archive part.
+fn part_of(name: str) -> Option<Part> {
     let dot = last_dot(name)
     let stem = name[0..dot].clone()
     let ext = std.text.ascii_lower_str(name[dot..name.len()].clone())
     if ext == ".rar" || ext == ".exe" {
         let before = last_dot(stem)
         let middle = std.text.ascii_lower_str(stem[before..stem.len()].clone())
-        if middle.starts_with(".part") {
-            if number(middle, 5) is .Some(n) {
-                let base = stem[0..before].clone()
-                return Part { base, set: "part ${stem[0..before]}", number: .Some(n), first: .One, archive: true }
-            }
+        if middle.starts_with(".part") && number(middle, 5) is .Some(n) {
+            return .Some(part(stem[0..before].clone(), .Part, .Some(n), middle.len() - 5))
         }
-        if ext == ".rar" { return Part { base: stem.clone(), set: "r ${stem}", number: .Some(0), first: .Zero, archive: true } }
+        if ext == ".rar" { return .Some(part(stem, .Rar, .Some(0), 2)) }
     } else if ext == ".zip" {
-        return Part { base: stem.clone(), set: "z ${stem}", number: .None, first: .Zip, archive: true }
+        return .Some(part(stem, .Zip, .None, 2))
     } else if ext.len() >= 4 && ext.starts_with(".r") {
-        if number(ext, 2) is .Some(n) { return Part { base: stem.clone(), set: "r ${stem}", number: .Some(n + 1), first: .Zero, archive: true } }
+        if number(ext, 2) is .Some(n) { return .Some(part(stem, .Rar, .Some(n + 1), ext.len() - 2)) }
     } else if ext.len() >= 4 && ext.starts_with(".z") {
-        if number(ext, 2) is .Some(n) { return Part { base: stem.clone(), set: "z ${stem}", number: .Some(n), first: .Zip, archive: true } }
+        if number(ext, 2) is .Some(n) { return .Some(part(stem, .Zip, .Some(n), ext.len() - 2)) }
     } else if ext.len() == 4 && number(ext, 1) is .Some(n) {
+        let split = part(stem, .Split, .Some(n), 3)
         let inner = last_dot(stem)
         let kind = std.text.ascii_lower_str(stem[inner..stem.len()].clone())
-        let base = if kind == ".7z" || kind == ".zip" || kind == ".rar" { stem[0..inner].clone() } else { stem.clone() }
-        return Part { base, set: "split $stem", number: .Some(n), first: .One, archive: true }
+        if kind == ".7z" || kind == ".zip" || kind == ".rar" { split.base = stem[0..inner].clone() }
+        return .Some(split)
     }
-    Part { base: "", set: "", number: .None, first: .One, archive: false }
+    .None
+}
+
+fn part(stem: str, naming: Naming, number: Option<u64>, width: u64) -> Part {
+    let kind = match naming {
+        .Rar => "r",
+        .Part => "part",
+        .Split => "split",
+        .Zip => "z",
+    }
+    Part { base: stem.clone(), stem: stem.clone(), set: "$kind $stem", number, width, naming }
 }
 
 /// The number that the rest of `ext` is, from byte `from` on.
@@ -232,6 +295,18 @@ fn last_dot(name: str) -> u64 {
     dot
 }
 
+/// [[part_of]] for the name of a link. That name takes long to make, so it is only made if the last part of the
+/// address has a dot, or a question mark hides which part that is.
+fn part_of_link(link: bd.model.Link) -> Option<Part> {
+    let text = link.name ?? link.url
+    let i = text.len()
+    while i > 0 && text.byte(i - 1) != '.' {
+        i -= 1
+        if text.byte(i) == '/' && !text.contains("?") && !text.contains("#") { return .None }
+    }
+    part_of(file_name(link))
+}
+
 /// The name that the file would get, safe to use.
 fn file_name(link: bd.model.Link) -> str {
     bd.engine.choose_name(.None, link.name, link.url)
@@ -243,9 +318,8 @@ struct Auto {
     shared: bool
 }
 
-fn auto_name(file: str) -> Auto {
-    let part = part_of(file)
-    if part.archive { return Auto { name: part.base.clone(), shared: true } }
+fn auto_name(file: str, part: Option<Part>) -> Auto {
+    if part is .Some(p) { return Auto { name: p.base.clone(), shared: true } }
     let dot = last_dot(file)
     let stem = file[0..dot].clone()
     if dot == file.len() { return Auto { name: stem, shared: false } }
@@ -261,6 +335,8 @@ fn auto_name(file: str) -> Auto {
 fn Grabber.package_for(
     mut g: Grabber,
     link: bd.model.Link,
+    file: str,
+    part: Option<Part>,
     origin: str,
     given: Option<str>,
     folder: str,
@@ -269,7 +345,7 @@ fn Grabber.package_for(
     let wanted = if given is .Some(name) {
         Auto { name: name.clone(), shared: true }
     } else {
-        auto_name(file_name(link))
+        auto_name(file, part)
     }
     // A package name can become a folder, so it is made safe like a file name.
     let name = bd.engine.safe_name(wanted.name)

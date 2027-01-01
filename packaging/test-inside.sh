@@ -17,7 +17,7 @@ if command -v apt-get >/dev/null; then
     install_package() { pm install -y --no-install-recommends /pkg/*.deb; }
     remove_package() { pm remove -y bdownloader; }
     owned() { dpkg -L bdownloader; }
-    requirements="libgcc-s1 libwayland-client0 libxcb1 libxcb-randr0 libxkbcommon0 libfreetype6 libharfbuzz0b libfontconfig1 libvulkan1 mesa-vulkan-drivers fonts-dejavu-core"
+    requirements="ca-certificates libgcc-s1 libwayland-client0 libxcb1 libxcb-randr0 libxkbcommon0 libfreetype6 libharfbuzz0b libfontconfig1 libvulkan1 mesa-vulkan-drivers fonts-dejavu-core"
 else
     family=rpm
     opts=(--setopt=install_weak_deps=False)
@@ -29,7 +29,7 @@ else
     install_package() { pm --nogpgcheck install /pkg/*.rpm; }
     remove_package() { pm remove bdownloader; }
     owned() { rpm -ql bdownloader; }
-    requirements="libgcc libwayland-client libxcb libxkbcommon freetype harfbuzz fontconfig vulkan-loader mesa-vulkan-drivers dejavu-sans-fonts"
+    requirements="ca-certificates libgcc libwayland-client libxcb libxkbcommon freetype harfbuzz fontconfig vulkan-loader mesa-vulkan-drivers dejavu-sans-fonts"
 fi
 
 # Fedora's base image has no su. It is a tool of this test, not a dependency of ours.

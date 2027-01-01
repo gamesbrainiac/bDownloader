@@ -26,9 +26,10 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 copy_licences "$root" "$stage/licenses"
 cp "$program" "$stage/bdownloader"
-cp "$here/linux/inside.sh" "$here/linux/bdownloader.desktop" "$here/icon.svg" "$here/common.sh" "$stage/"
+cp "$here/linux/inside.sh" "$here/linux/bdownloader.desktop" "$here/linux/appimage-runtime.txt" "$here/icon.svg" \
+    "$here/common.sh" "$here/check.sh" "$stage/"
 chmod -R a+rX "$stage"
 
 docker run --rm --network none --user "$(id -u):$(id -g)" \
-    -e "BD_TEST=${BD_TEST:-}" -e "SOURCE_DATE_EPOCH=$epoch" -e HOME=/tmp \
+    -e "BD_TEST=${BD_TEST:-}" -e "BD_LICENSES=${BD_LICENSES:+/in/licenses}" -e "SOURCE_DATE_EPOCH=$epoch" -e HOME=/tmp \
     -v "$stage:/in:ro" -v "$out:/out" "$image" bash /in/inside.sh "$version"

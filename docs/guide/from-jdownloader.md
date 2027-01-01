@@ -48,7 +48,7 @@ bDownloader does not have these:
 - Torrents and streams
 
 **In the app**
-- Changing a package in the link grabber, or moving files between packages
+- Changing the name, folder or password of a package in the link grabber, or moving a link there to a new package
 - Priorities, other than **Move to top**
 - Downloading at set times, and getting a new internet address by itself (reconnect)
 - Control from a phone or a browser (MyJDownloader)
@@ -56,8 +56,7 @@ bDownloader does not have these:
 - Other languages than English, and other looks than light and dark
 
 **Your system**
-- Accounts on macOS and Windows: they cannot be saved yet
-- Plugin files on Windows, where bDownloader is experimental
+- A version for Windows. It is being made, as an experiment and at first without plugin files.
 
 ## Using both for a while
 

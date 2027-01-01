@@ -721,11 +721,11 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "0dba53c43c5ddc4b6b969928a99c650c829e08084c50e24b81838e4580fffa7b",
+      "key": "dcc331849a87ac56aefb182990f247272ac09beec53bf62aa81b75c4c6f5378f",
       "step": "another user of the device runs `bdownloader list`",
       "function": "acceptance.steps.command_line.other_user_lists",
       "keyword": "when",
-      "score": 0.83,
+      "score": 0.67,
       "model": "jev-1.14.0"
     },
     {
@@ -737,7 +737,7 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "1cc41356866008294abf0f22402d93a4644c5f2501d48180ef5f7a1e9cf4e750",
+      "key": "83d04696579538dca967960ee00634dbdbff18bb1bd3395271f54b4118236213",
       "step": "the user runs `bdownloader add https://files.test/a.zip`",
       "function": "acceptance.steps.command_line.runs_add",
       "keyword": "when",
@@ -745,15 +745,15 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "a93023be7c46dd291548d78378ce21f22b008c6c172207359362967e71425189",
+      "key": "336e9b01405a9005e5509266edc2876f937c9c2f3b5b62c65e813bb887b6f13a",
       "step": "the user runs `bdownloader fly`",
       "function": "acceptance.steps.command_line.runs_fly",
       "keyword": "when",
-      "score": 0.93,
+      "score": 0.87,
       "model": "jev-1.14.0"
     },
     {
-      "key": "1864713cba632d7752739415a5bff84cf11926eb924d92b7efb382d6aabea8c6",
+      "key": "ae517cc21a989416137a5f7c0e19d3d44e1756d60b984f083bb0fecdf865dcc5",
       "step": "the user runs `bdownloader list --json`",
       "function": "acceptance.steps.command_line.runs_list_json",
       "keyword": "when",
@@ -761,11 +761,11 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "89ddce6ed6329617569abf117fd2721d356bec6d36fc71eced8533eaf8296e9a",
+      "key": "2a175baadf9c28ce86a7d63e1979446aa08abb41307ba5f0928c7627f432a21c",
       "step": "the user runs `bdownloader pause`",
       "function": "acceptance.steps.command_line.runs_pause",
       "keyword": "when",
-      "score": 0.65,
+      "score": 0.89,
       "model": "jev-1.14.0"
     },
     {
@@ -830,6 +830,22 @@
       "function": "acceptance.steps.desktop_app.app_without_downloads",
       "keyword": "given",
       "score": 0.91,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "40be7df8ef1c3f1a5f1d2c6e6438d1c8acf970de2a580977419e3b7c5ce214f1",
+      "step": "an archive stops at the unpacking limit of 50 GiB",
+      "function": "acceptance.steps.desktop_app.archive_stops_at_limit",
+      "keyword": "when",
+      "score": 0.82,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c82fab1b9296f86ee36f8deaadc19ac43dd50f4f6ebaa47fc33a441f901a92cd",
+      "step": "the app is asked to unpack that archive anyway",
+      "function": "acceptance.steps.desktop_app.asked_to_unpack",
+      "keyword": "then",
+      "score": 0.69,
       "model": "jev-1.14.0"
     },
     {
@@ -921,6 +937,14 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "cb7ea1a1076457c9a86b33f23a49ce45f78a2324fac813f5a57de7462f1378b1",
+      "step": "the download is paused",
+      "function": "acceptance.steps.desktop_app.download_is_paused",
+      "keyword": "then",
+      "score": 0.68,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "85f2367d4235336a974b15edd13f5913a48c2befa381e38e045beffc6ecd96b3",
       "step": "the question is gone, and the download is still in the list",
       "function": "acceptance.steps.desktop_app.download_is_still_listed",
@@ -942,6 +966,14 @@
       "function": "acceptance.steps.desktop_app.download_needs_captcha",
       "keyword": "when",
       "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "12d77a639799c6da76f6d87cef8a28c094b22f11275d6fb81f152192ba47a700",
+      "step": "the download still runs",
+      "function": "acceptance.steps.desktop_app.download_still_runs",
+      "keyword": "then",
+      "score": 0.85,
       "model": "jev-1.14.0"
     },
     {
@@ -1073,11 +1105,27 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "189b680cb6705e342cbcae04c584156c86e81a3d52e70e36cf40cb09ab56c30d",
+      "step": "the user moves the first link to the package `two` with the keys Tab, Down and Enter",
+      "function": "acceptance.steps.desktop_app.moves_link_with_tab_down_and_enter",
+      "keyword": "when",
+      "score": 0.69,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "1a1bf041737136a5330f8b0e6e043759a9a060ac620d11960a620d76ed03b084",
       "step": "it has no button to clear finished ones",
       "function": "acceptance.steps.desktop_app.no_button_to_clear",
       "keyword": "then",
       "score": 0.75,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1bbefb5cb2d75eb831db7c1648284538908e18b5bcf61d8a70302307ac30642d",
+      "step": "nobody has asked to unpack the archive anyway",
+      "function": "acceptance.steps.desktop_app.nobody_asked_to_unpack",
+      "keyword": "then",
+      "score": 0.74,
       "model": "jev-1.14.0"
     },
     {
@@ -1113,6 +1161,14 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "157d3b540d0ab0350e001ba207d5e751a07d1ca1370f16dcc77c2e14ec622667",
+      "step": "a package from a job file that asks for the folder `/archive/films`, while the download folder is `/downloads`",
+      "function": "acceptance.steps.desktop_app.package_asks_for_folder",
+      "keyword": "given",
+      "score": 0.79,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "1d5feb8604facfe7c6d320c3ab87353b87782a47d6873d2d3352620d18c93e86",
       "step": "the new package has all three",
       "function": "acceptance.steps.desktop_app.package_has_all_three",
@@ -1121,11 +1177,43 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "63bd9075ee1ceb47a0c80732bac89ad6033fca158dc48ed2039a36f75e26abe0",
+      "step": "the package is still in the link grabber, and not in the download list",
+      "function": "acceptance.steps.desktop_app.package_is_still_in_link_grabber",
+      "keyword": "then",
+      "score": 0.68,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "bddaea64ac47c0923cad0015f0df58e9c9c614e60a3b03237d3ee4e6c545bf95",
       "step": "its row shows 75%",
       "function": "acceptance.steps.desktop_app.package_row_shows_75",
       "keyword": "then",
       "score": 0.6,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "492c9a9d03acff71d8486953de5994361e76d3d767f9cb77a7f1f6405b52648a",
+      "step": "the package starts, with the download folder as its folder",
+      "function": "acceptance.steps.desktop_app.package_starts_in_download_folder",
+      "keyword": "then",
+      "score": 0.65,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "35f9cf2c6c0bd8107a62b179f4ab77fa3f8deba10e4be259f4ce0b5f01be98ab",
+      "step": "the package starts, with `/archive/films` as its folder",
+      "function": "acceptance.steps.desktop_app.package_starts_in_wanted_folder",
+      "keyword": "then",
+      "score": 0.56,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "1312b8a9e47c59b1a69284d9e92006bb05fe176f2e295428143f64c5697c7d54",
+      "step": "only the package `two` is left, and it has both links",
+      "function": "acceptance.steps.desktop_app.package_two_has_both_links",
+      "keyword": "then",
+      "score": 0.63,
       "model": "jev-1.14.0"
     },
     {
@@ -1193,6 +1281,38 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "e2d7aa50f960152d8a567925c2bfd23e3cff19b820111c140c0c4c8149b00193",
+      "step": "the question whether a package may go to `/archive/films`",
+      "function": "acceptance.steps.desktop_app.question_about_folder",
+      "keyword": "given",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "f09f9a7914d06692a915fa606bd558bbfd1f50a6acc089b0605e458ae6cd4d05",
+      "step": "the question about an archive that stopped at a limit",
+      "function": "acceptance.steps.desktop_app.question_about_limit",
+      "keyword": "given",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "4767dfa90b834e5c30fc041322884831b78265adf1db6f84279a9cb96f44211e",
+      "step": "the question before a pause that loses data",
+      "function": "acceptance.steps.desktop_app.question_before_pause",
+      "keyword": "given",
+      "score": 0.8,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8077e88ed699d5ecf3dad64b75466298d25991d33567ddc2259a2f919c867267",
+      "step": "the question names the limit and how much was unpacked",
+      "function": "acceptance.steps.desktop_app.question_names_limit",
+      "keyword": "then",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "012376afd44b40679dedb3cc788b51982c3f8b383bbec689220f55f1e36da9d7",
       "step": "the question names the settings, the download list, the accounts, the plugins and the log",
       "function": "acceptance.steps.desktop_app.question_names_what_goes",
@@ -1238,6 +1358,14 @@
       "function": "acceptance.steps.desktop_app.running_downloads",
       "keyword": "given",
       "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "5b027b159cb6ab52488042f4d4dce72f5aa57f781ac42893c33687e5adb413ec",
+      "step": "a running download at 50 of 100 MiB, whose server cannot resume",
+      "function": "acceptance.steps.desktop_app.running_without_resume",
+      "keyword": "given",
+      "score": 0.86,
       "model": "jev-1.14.0"
     },
     {
@@ -1297,11 +1425,43 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "e4ed51fae950dd5e40d793b974adf427dde5ea64f3d20b40a856f03dd714bbb6",
+      "step": "the packages `one` and `two` with one link each",
+      "function": "acceptance.steps.desktop_app.two_packages",
+      "keyword": "given",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d39ace8781843f67b30d14829f5b9f93cb518f31e5f0e4c398476716a4f99c16",
+      "step": "the user allows the folder",
+      "function": "acceptance.steps.desktop_app.user_allows_folder",
+      "keyword": "when",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "f40ceb79ab0ceb48ca10a8ff76832cce5429ba875c8d3cd5afb03c7c39073948",
       "step": "the user answers the first",
       "function": "acceptance.steps.desktop_app.user_answers_first",
       "keyword": "when",
       "score": 0.86,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "8ed42c6040e5a0b3600a3ab4e86f1d88b71b61e6100dcf837f65e4eedc75c7b1",
+      "step": "the user chooses their download folder",
+      "function": "acceptance.steps.desktop_app.user_chooses_download_folder",
+      "keyword": "when",
+      "score": 0.88,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "b85e96d1b268b673a3c4dfc37c84a50a51f9c6953b7bee3feb30b0c3c416add7",
+      "step": "the user chooses to unpack the archive anyway",
+      "function": "acceptance.steps.desktop_app.user_chooses_to_unpack_anyway",
+      "keyword": "when",
+      "score": 0.85,
       "model": "jev-1.14.0"
     },
     {
@@ -1326,6 +1486,14 @@
       "function": "acceptance.steps.desktop_app.user_closes_window",
       "keyword": "when",
       "score": 0.77,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "77bd4e40cfe46606e50553c280046560baac967c147a6c37b2f5f8d6536a3301",
+      "step": "the user presses `Pause and throw away`",
+      "function": "acceptance.steps.desktop_app.user_confirms_pause",
+      "keyword": "when",
+      "score": 0.9,
       "model": "jev-1.14.0"
     },
     {
@@ -1361,6 +1529,14 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "f60f8a16b7a6528e4a07cd236c49a33d3971a0171c60aa55151d0bac56cec13b",
+      "step": "the user pauses it",
+      "function": "acceptance.steps.desktop_app.user_pauses",
+      "keyword": "when",
+      "score": 0.95,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "bb4bbcd2b246d54c5273a50f0d5b0a6305227f1cf619e2978366a5ce68c712f8",
       "step": "the user presses Delete",
       "function": "acceptance.steps.desktop_app.user_presses_delete",
@@ -1393,11 +1569,27 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "5fbd9022da2687218e0a2dcda89ad83ba0e645064ba2cd1d38a95e20e55c82a4",
+      "step": "the user starts the package",
+      "function": "acceptance.steps.desktop_app.user_starts_package",
+      "keyword": "when",
+      "score": 0.85,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "ae51912199b5831a4446e2aae179959f5fbb53c96fa363db32eec53ddcaaeff4",
       "step": "a waiting download",
       "function": "acceptance.steps.desktop_app.waiting_download",
       "keyword": "given",
       "score": 0.72,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d315a9e8650dc6f726df1b0715b2fce5b075281ce148a8f00d06a2b2c34466a9",
+      "step": "the window shows `/archive/films` and asks whether to allow it",
+      "function": "acceptance.steps.desktop_app.window_asks_about_folder",
+      "keyword": "then",
+      "score": 0.71,
       "model": "jev-1.14.0"
     },
     {
@@ -2833,11 +3025,75 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "de1d0fa039f13736ca98bd047078d2c5d02ee0885508fab677c09d3e5a242819",
+      "step": "an author runs `bdownloader plugin check` with it",
+      "function": "acceptance.steps.plugin_sdk.author_checks_the_file",
+      "keyword": "when",
+      "score": 0.81,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6caf80d329883937c442f0791b9d2747adf6311ba1a011a85e31da70fbcfc136",
+      "step": "an author runs `bdownloader plugin new videos`",
+      "function": "acceptance.steps.plugin_sdk.author_makes_a_plugin",
+      "keyword": "when",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "ca1d78bfe832dd2e8bd03133794037ebd4fe19c6e8c7c55edcde5fcd7fe43ddb",
+      "step": "the command fails, and the folder is unchanged",
+      "function": "acceptance.steps.plugin_sdk.fails_and_changes_nothing",
+      "keyword": "then",
+      "score": 0.64,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "c48927842f6415e500431288ef785b791c06d5ec62f7417943d6fb2388358fad",
       "step": "the test fails and shows the request that the plugin made",
       "function": "acceptance.steps.plugin_sdk.fails_and_shows_the_request",
       "keyword": "then",
       "score": 0.78,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "9ae768b66a43b17b5a6eb36b183456cb4d72b846f0fb52e073f40174e62eb5a1",
+      "step": "a folder `videos` with a file in it",
+      "function": "acceptance.steps.plugin_sdk.folder_with_a_file",
+      "keyword": "given",
+      "score": 0.8,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "08b27658dcce022e7764838fed827003d35c658ffb529c18329495a31f222c9b",
+      "step": "the command gives the same reason as the app, and exits with 1",
+      "function": "acceptance.steps.plugin_sdk.gives_the_apps_reason",
+      "keyword": "then",
+      "score": 0.93,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "5fba73252606012757561f7b91aa1ca1e2151a743ca502071268dea71e905ac7",
+      "step": "a plugin file that declares `*`",
+      "function": "acceptance.steps.plugin_sdk.plugin_file_declares",
+      "keyword": "given",
+      "score": 0.83,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "3fb459eb73e862ae4f1e1506cb845f68e265af33e6cb1378ec5ea2a45d124c19",
+      "step": "a plugin file that declares `videos.test`",
+      "function": "acceptance.steps.plugin_sdk.plugin_file_declares",
+      "keyword": "given",
+      "score": 0.9,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "a0c5ce5daccb20db7017567d13b2b6002d3fc52b8818fc3cd97b642163b69928",
+      "step": "the command shows its name, version, SDK version and hosts, and exits with 0",
+      "function": "acceptance.steps.plugin_sdk.shows_the_plugin",
+      "keyword": "then",
+      "score": 0.84,
       "model": "jev-1.14.0"
     },
     {

@@ -23,6 +23,7 @@ fn show_window(
     let r = ui.app.Runner.open<Win, bd.window.Msg>()
     defer r.close()
     let state = bd.window.State.new()
+    state.title = bd.window.title_on(std.os.target())
     state.dialogs = bd.window.desktop.has_dialogs()
     state.notifications = bd.window.desktop.has_notifications()
     let watch = bd.window.desktop.Watch.new()
@@ -40,7 +41,7 @@ fn show_window(
         mut state,
         { s, mut sh =>
             let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
-            sh.window_with(.Main, "bDownloader", ui.app.WindowSpec { kind, theme: s.theme() })
+            sh.window_with(.Main, s.title, ui.app.WindowSpec { kind, theme: s.theme() })
             sh.on_close(.CloseAsked)
             sh.fd(wake_fd, .Woken)
             if signal_fd is .Some(fd) { sh.fd(fd, .Woken) }

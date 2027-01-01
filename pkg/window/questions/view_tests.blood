@@ -182,3 +182,41 @@ test "while the question before closing is open, Tab reaches only its buttons" {
         assert w.focused() == "Keep downloading, button" || w.focused() == "Close anyway, button"
     }
 }
+
+/// A window with an archive that stopped at this limit, after 2 GiB.
+fn stopped_at(limit: bd.extract.Limit) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    let limits = bd.extract.Limits { max_bytes: 2147483648, max_entries: 10000 }
+    need_limit(mut engine, "Holiday", "photos.zip", limit, limits, 2147483648)
+    bd.window.TestWindow.open(move engine)
+}
+
+test "an archive that stopped at a limit says which one, and how much was unpacked" {
+    for (limit, words) in [
+        (bd.extract.Limit.Size, "2 GiB for one archive"),
+        (.Ratio, "200 times the size of the archive"),
+        (.Entries, "10000 files and folders"),
+        (.Time, "6 h 0 min"),
+    ] {
+        let w = stopped_at(limit)
+        assert w.says("Unpacking stopped at a limit")
+        assert w.says("photos.zip in the package Holiday reached the limit of $words. 2 GiB had been unpacked, and were deleted again.")
+    }
+}
+
+test "the user can unpack such an archive anyway, or leave it" {
+    let w = stopped_at(.Size)
+    w.press("Unpack anyway, button")?
+    assert !w.says("Unpacking stopped at a limit")
+    assert w.engine.for_questions.unpacked_anyway == ["photos.zip"]
+    let left = stopped_at(.Size)
+    left.press("Leave it, button")?
+    assert !left.says("Unpacking stopped at a limit")
+    assert left.engine.for_questions.unpacked_anyway.is_empty()
+}
+
+test "the question about a limit can be put off" {
+    let w = stopped_at(.Size)
+    w.press("Answer later, button")?
+    assert !w.says("Unpack anyway") && w.says("1 question put off")
+}

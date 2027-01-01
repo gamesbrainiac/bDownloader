@@ -339,7 +339,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
     match move msg {
         .Scrolled { offset } => s.offset = offset,
         .Add => out.go = .Some(.AddLinks),
-        .PauseAll => out.requests.push(.PauseAll),
+        .PauseAll => ask_or_stop(mut s, shown, .Pause, true, mut out),
         .StartAll => out.requests.push(.StartAll),
         .Pick { row, offset } => {
             let at = starts(shown, s.closed)
@@ -356,15 +356,9 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                     let ids = picked_ids(shown, s, { can => can.start })
                     out.requests.push(.Control { ids, action: .Start })
                 },
-                .Pause => {
-                    let ids = picked_ids(shown, s, { can => can.pause })
-                    out.requests.push(.Control { ids, action: .Pause })
-                },
+                .Pause => ask_or_stop(mut s, shown, .Pause, false, mut out),
                 .StartOver => start_over(mut s, shown, mut out),
-                .Disable => {
-                    let ids = picked_ids(shown, s, { can => can.disable })
-                    out.requests.push(.Control { ids, action: .Disable })
-                },
+                .Disable => ask_or_stop(mut s, shown, .Disable, false, mut out),
                 .Enable => {
                     let ids = picked_ids(shown, s, { can => can.enable })
                     out.requests.push(.Control { ids, action: .Enable })

@@ -30,14 +30,18 @@ layer StartApp(program: str): bd.cli.Launch needs { std.sys.Process } {
     fn start() fails { bd.cli.Refusal } {
         let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
         let child = std.sys.spawn_io(std.sys.command(program), options) catch { e => fail bd.cli.Refusal { words: "${e.kind}" } }
-        // It runs on by itself.
-        match child.detach() {
-            .Ok(_) => {},
-            .Err(e) => {
-                let std.sys.IoDetachError { child: same, .. } = move e
-                // It cannot be told to go on, so it is waited for. How it ended does not matter.
-                let _ = same.wait() catch { std.sys.IoError { .. } => std.sys.Exit.Unknown }
-            }
+        runs_on(move child)
+    }
+}
+
+/// Lets this process run on by itself.
+fn runs_on(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match child.detach() {
+        .Ok(_) => {},
+        .Err(e) => {
+            let std.sys.IoDetachError { child: same, .. } = move e
+            // It cannot be told to go on, so it is waited for. How it ended does not matter.
+            let _ = same.wait() catch { std.sys.IoError { .. } => std.sys.Exit.Unknown }
         }
     }
 }

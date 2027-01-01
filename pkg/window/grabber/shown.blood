@@ -5,6 +5,8 @@ namespace bd.window.grabber
 const LINK_NAME_CHARS: u64 = 30
 const PACKAGE_NAME_CHARS: u64 = 44
 const HOST_CHARS: u64 = 20
+/// How many missing parts are named.
+const MISSING_NAMED: u64 = 4
 
 pub struct Shown {
     pub packages: Vec<PackageRow> = []
@@ -19,6 +21,10 @@ pub struct PackageRow {
     pub name: str
     /// Of all links together, if each has a known size.
     pub size: Option<u64>
+    /// The folder that a job file wants it in, outside the download folder, until the user has allowed it.
+    pub asks_folder: Option<str>
+    /// The parts of its archives that are missing.
+    pub missing: bd.grabber.Missing
     pub links: Vec<LinkRow>
     /// How many links the packages before this one have.
     pub before: u64
@@ -40,6 +46,23 @@ pub struct LinkRow {
 
 /// The name, cut to fit its row.
 pub fn PackageRow.title(p: PackageRow) -> str { bd.window.parts.shorten(p.name, PACKAGE_NAME_CHARS) }
+
+/// What its row says about missing parts. Empty if there are none.
+pub fn PackageRow.missing_words(p: PackageRow) -> str {
+    match p.missing.count {
+        0 => "",
+        1 => "${p.missing.names[0]} is missing",
+        n => "$n parts are missing",
+    }
+}
+
+/// The names of the missing parts.
+fn PackageRow.missing_names(p: PackageRow) -> str {
+    let names = p.missing.names.slice(0, std.num.min(p.missing.names.len(), MISSING_NAMED))
+    let more = p.missing.count - names.len()
+    let all = bd.window.parts.plain(std.text.join(names, ", "))
+    if more == 0 { "Missing: $all" } else { "Missing: $all and $more more" }
+}
 
 /// Empty while it is not known.
 pub fn PackageRow.size_words(p: PackageRow) -> str { size_words(p.size) }
@@ -98,7 +121,7 @@ pub fn Shown.of(grabber: bd.grabber.Grabber, checks: bd.grabber.Checks, added: O
             links.push(move row)
         }
         let count = links.len()
-        packages.push(PackageRow { id: p.id, name: p.name.clone(), size: total, links: move links, before })
+        packages.push(PackageRow { id: p.id, name: p.name.clone(), size: total, asks_folder: grabber.asks_folder(p.id), missing: grabber.missing_parts(p.id), links: move links, before })
         before += count
     }
     let words = if added is .Some(a) { a.words() } else { "" }
