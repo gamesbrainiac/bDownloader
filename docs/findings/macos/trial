@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# The macOS trial: what of the workers, the plugin files and the deletion works on a Mac. macos-trial.yml runs it on
+# GitHub's runners, one part for each step. A part that fails does not stop the next one.
+#
+#   docs/findings/macos/trial PART OUT WORK
+#
+# install  Blood, from its release; and what the machine is
+# probe    what sandbox_init takes away, with our profile and with others
+# packages `blood check` and every unit test
+# plugins  hostile plugin files and the attempts to break out, in our engine; also with other ways to take its memory,
+#          and signed with the hardened runtime, as a release is
+# sdk      whether an author can build a plugin on a Mac
+# worker   built-in plugins that misbehave, and how long a start takes
+# erase    deleting all app data, with links, a second disk, kills, and names in another letter case
+# report   OUT/report.md, from the results of all parts. Exit 1 if an answer is "no" or is missing.
+#
+# It needs Clang, Git, Node.js and curl. OUT keeps the logs. It also runs on Linux x86-64, to try the script.
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+[ $# = 3 ] || { sed -n '2,/^set /s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+part=$1
+mkdir -p "$2/logs" "$3"
+out=$(cd "$2" && pwd -P)
+work=$(cd "$3" && pwd -P)
+parts="install probe packages plugins sdk worker erase"
+
+# Blood 0.0.30. The checksums are those in the release's SHA256SUMS.txt.
+version=0.0.30
+case "$(uname -sm)" in
+    "Darwin arm64") system=macos-arm64 sum=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed ;;
+    "Linux x86_64") system=linux-x86_64 sum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;;
+    *) echo "trial: not for $(uname -sm)" >&2; exit 2 ;;
+esac
+export PATH="$work/blood:$PATH" BLOOD_TOOLCHAIN=local BLOOD_TOOLCHAIN_AUTO=0 BLOOD_PKG_CACHE="$work/pkgs" BD_WAMR_CACHE="$work/wamr"
+export TMPDIR="$work/tmp"
+mkdir -p "$TMPDIR"
+
+# macOS has no `timeout`.
+within() { perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$@"; }
+# An answer: yes, no, or note, which is only a fact.
+answer() {
+    printf '%s\t%s\t%s\n' "$part" "$1" "$2" >>"$out/results.tsv"
+    printf '%-4s %s\n' "$1" "$2"
+}
+# Runs a command and keeps what it says. ask NAME SECONDS QUESTION COMMAND..
+ask() {
+    local log="$out/logs/$1.txt" seconds=$2 question=$3 code=0
+    shift 3
+    within "$seconds" "$@" >"$log" 2>&1 </dev/null || code=$?
+    if [ "$code" = 0 ]; then
+        answer yes "$question"
+        return 0
+    fi
+    answer no "$question (exit $code)"
+    # What failed, or else how it ended.
+    {
+        echo "$part: $question, logs/${log##*/}"
+        if grep -q '^FAIL' "$log"; then grep '^FAIL' "$log" | head -n 40; else tail -n 15 "$log"; fi
+    } | sed '2,$s/^/    /' | tee -a "$out/failed.txt"
+    return 1
+}
+# Replaces a text in a file that has it, on both systems.
+replace() { # FILE OLD NEW
+    sed "s/$2/$3/" "$1" >"$1.new" && ! cmp -s "$1" "$1.new" && mv "$1.new" "$1"
+}
+
+install() {
+    {
+        uname -a
+        sw_vers
+        sysctl -n hw.memsize machdep.cpu.brand_string
+        clang --version
+        xcode-select -p
+        node --version
+        git --version
+    } >"$out/logs/machine.txt" 2>&1 || :
+    answer note "$(sw_vers -productVersion 2>/dev/null || uname -r), $(clang --version 2>&1 | head -n 1)"
+    if curl -fsSL --proto '=https' --retry 3 -o "$work/blood.tar.gz" \
+        "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-$system.tar.gz" &&
+        node -e '
+            const hash = require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1]));
+            process.exit(hash.digest("hex") === process.argv[2] ? 0 : 1);' "$work/blood.tar.gz" "$sum"; then
+        mkdir -p "$work/blood"
+        tar -xzf "$work/blood.tar.gz" -C "$work/blood"
+        ask blood 120 "Blood starts" blood --version && cat "$out/logs/blood.txt"
+    else
+        answer no "Blood's archive can be downloaded and has the right checksum"
+    fi
+}
+
+probe() {
+    echo test >"$work/probe.txt"
+    ask probe-build 120 "the probe compiles" clang -Wall -Wno-deprecated-declarations -o "$work/probe" "$here/probe.c" || return
+    ask probe 300 "the probe ran: its table is below" "$work/probe" "$work/probe.txt"
+}
+
+packages() {
+    cd "$root" || return
+    ask fetch 300 "the packages of the workspace can be fetched" blood pkg fetch
+    ask check 600 "\`blood check\`" blood check
+    local folder
+    for folder in pkg/*/; do
+        folder=${folder%/}
+        [ -n "$(find "$folder" -name '*_tests.blood' | head -n 1)" ] || continue
+        ask "test-${folder#pkg/}" 300 "the tests of $folder" blood test "$folder"
+    done
+}
+
+plugins() {
+    # As docker/pluginfiles/build makes them. Apple's Clang has no WebAssembly, so the hostile ones are kept.
+    local files=$work/files kept=$root/docker/pluginfiles/kept/sdk-1.0.wasm
+    mkdir -p "$files"
+    cp "$root"/docker/pluginfiles/hostile/*.wasm "$files/"
+    cp "$kept" "$files/sample.wasm"
+    head -c 50000 "$kept" >"$files/cut.wasm"
+    echo hello >"$files/text.wasm"
+    : >"$files/empty.wasm"
+    # ours: as it ships. The others are for the case that our profile refuses the memory that WAMR takes, which on
+    # Apple's processors has the flag MAP_JIT although nothing in it is ever run.
+    local way dir
+    for way in ours plain_memory allow_dynamic_code; do
+        dir=$work/plugins-$way
+        "$root/docker/pluginfiles/workspace" "$dir" >"$out/logs/plugins-$way-workspace.txt" 2>&1 ||
+            { answer no "$way: the workspace can be made"; continue; }
+        case $way in
+            plain_memory) replace "$dir/pkg/wasm/wamr/core/shared/platform/common/posix/posix_memmap.c" ' | MAP_JIT;' ';' ;;
+            allow_dynamic_code) replace "$dir/pkg/wasm/rights.c" '(deny default)' '(deny default)(allow dynamic-code-generation)' ;;
+        esac || { answer no "$way: the source has the line to change"; continue; }
+        (cd "$dir" && blood pkg fetch) >>"$out/logs/plugins-$way-workspace.txt" 2>&1
+        ask "plugins-$way-build" 600 "$way: the engine builds" "$dir/check/build" program || continue
+        answer note "$way: the program has $(wc -c <"$dir/files_check" | tr -d ' ') bytes"
+        try_plugins "$way" "$dir/files_check"
+        if [ "$(uname)" = Darwin ]; then
+            cp "$dir/files_check" "$dir/signed"
+            ask "plugins-$way-sign" 60 "$way: it can be signed with the hardened runtime" \
+                codesign --force --sign - --options runtime "$dir/signed" && try_plugins "$way-signed" "$dir/signed"
+        fi
+    done
+}
+try_plugins() { # NAME PROGRAM
+    rm -rf /tmp/state
+    ask "plugins-$1" 240 "$1: every plugin file is refused, stopped or works as it should" "$2" "$2" "$work/files"
+    rm -rf /tmp/state
+    ask "plugins-$1-kept" 60 "$1: the plugin file of SDK 1.0 works" "$2" "$2" kept "$root/docker/pluginfiles/kept/sdk-1.0.wasm"
+    rm -rf /tmp/state
+    ask "plugins-$1-attempts" 120 "$1: nothing breaks out" "$root/docker/pluginfiles/attempts" "$2" "$work/files/sample.wasm"
+}
+
+sdk() {
+    # The linker for WebAssembly that the machine has: LLVM's own, or Rust's copy of it. None is downloaded.
+    local linker=
+    for linker in "$(command -v wasm-ld)" /opt/homebrew/opt/lld*/bin/wasm-ld /opt/homebrew/opt/llvm*/bin/wasm-ld \
+        "$(command -v wasm-ld-18)" "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin/rust-lld ""; do
+        [ ! -x "$linker" ] || break
+    done
+    if [ -z "$linker" ]; then
+        answer note "not tried: the machine has no wasm-ld"
+        return
+    fi
+    answer note "the linker is $linker"
+    case $linker in
+        # It takes its kind from the name that it is started with.
+        *rust-lld) ln -sf "$linker" "$work/wasm-ld"; linker=$work/wasm-ld ;;
+    esac
+    export BLOOD_WASM_LD=$linker
+    ask sdk-file 600 "the SDK from Git makes a plugin file" "$root/pkg/plugin/file_check.sh"
+    ask sdk-template 600 "the template makes a plugin file" "$root/templates/check.sh"
+}
+
+worker() {
+    if [ "$(uname)" = Darwin ]; then answer note "macOS has no limit on a worker's memory, so the case \`memory\` may end otherwise"; fi
+    ask worker 600 "workers that loop, crash and fill the memory are stopped" "$root/pkg/worker/worker_check.sh"
+    answer note "$(grep '^start and first call' "$out/logs/worker.txt" || echo 'no times')"
+}
+
+erase() {
+    if [ "$(uname)" != Darwin ]; then
+        ask erase 300 "deleting all app data" "$root/docker/erase/run"
+        return
+    fi
+    ask erase-build 300 "the program for it builds" "$root/docker/erase/build" "$work/erase" || return
+    local base=$work/erase-home
+    mkdir -p "$base/ann/disk/bdownloader/films"
+    ask erase-disk 120 "a second disk can be made" hdiutil create -size 16m -fs APFS -volname films "$work/films.dmg" &&
+        ask erase-mount 120 "and connected" hdiutil attach -nobrowse -mountpoint "$base/ann/disk/bdownloader/films" "$work/films.dmg"
+    ask erase 600 "deleting all app data" env ERASE_HOME="$base" ERASE="$work/erase" "$root/docker/erase/run-in-container"
+    grep '^note' "$out/logs/erase.txt" | while read -r _ note; do answer note "$note"; done
+    hdiutil detach "$base/ann/disk/bdownloader/films" >/dev/null 2>&1 || :
+}
+
+report() {
+    touch "$out/results.tsv"
+    local name missing=0
+    {
+        echo "# macOS trial"
+        for name in $parts; do
+            printf '\n## %s\n' "$name"
+            if grep -q "^$name	" "$out/results.tsv"; then
+                echo "| | |"
+                echo "|---|---|"
+                grep "^$name	" "$out/results.tsv" | while IFS='	' read -r _ kind what; do printf '| %s | %s |\n' "$kind" "${what//|/\\|}"; done
+            else
+                echo "No answer: the part did not run."
+            fi
+            [ "$name" != probe ] || [ ! -f "$out/logs/probe.txt" ] || { echo; cat "$out/logs/probe.txt"; }
+        done
+        printf '\n## What failed\n'
+        [ ! -f "$out/failed.txt" ] || { echo '```'; cat "$out/failed.txt"; echo '```'; }
+    } >"$out/report.md"
+    cat "$out/report.md"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$out/report.md" >>"$GITHUB_STEP_SUMMARY"
+    for name in $parts; do grep -q "^$name	" "$out/results.tsv" || missing=1; done
+    [ "$missing" = 0 ] && ! grep -q '	no	' "$out/results.tsv"
+}
+
+case " $parts report " in
+    *" $part "*) ;;
+    *) echo "trial: no part $part" >&2; exit 2 ;;
+esac
+"$part"
+code=$?
+[ "$part" = report ] || ! grep -q "^$part	no	" "$out/results.tsv" || code=1
+exit "$code"
