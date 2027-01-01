@@ -33,6 +33,7 @@ layers = ["std.sys.MemFs", "acceptance.steps.extraction.Runs.Memory", "acceptanc
 
 [suites.jdownloader_import]
 world = "acceptance.steps.jdownloader_import.World"
+layers = ["std.sys.MemFs", "acceptance.steps.jdownloader_import.Opened.Memory", "acceptance.steps.jdownloader_import.Pretend.Memory", "acceptance.steps.jdownloader_import.Recording"]
 
 [suites.accounts]
 world = "acceptance.steps.accounts.World"

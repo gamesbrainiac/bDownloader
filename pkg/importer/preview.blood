@@ -1,0 +1,438 @@
+// What an import would change, and the change itself. Nothing changes before [[Preview.agree]].
+namespace bd.importer
+
+/// One setting that would change, in words.
+@derive(Eq)
+pub struct SettingChange {
+    pub name: str
+    pub from: str
+    pub to: str
+}
+
+/// The words that the user sees.
+pub fn SettingChange.words(c: SettingChange) -> str {
+    "${c.name}: ${c.from} -> ${c.to}"
+}
+
+/// What [[Preview.agree]] would do to the state that [[preview]] was given, for a view to draw.
+pub struct Preview {
+    /// Packages that get new links, in the list and the link grabber.
+    pub packages: u64
+    /// Links that are added.
+    pub links: u64
+    /// Links that are there already, and are not added again.
+    pub already_there: u64
+    pub settings: Vec<SettingChange>
+    /// What is not taken over, and what the user should know.
+    pub notes: Vec<Note>
+    priv found: Found
+}
+
+/// The links of a list that are to be added, and what is left of each package.
+struct New {
+    downloads: Vec<FoundPackage>
+    grabbed: Vec<FoundPackage>
+    already_there: u64
+    notes: Vec<Note>
+}
+
+/// A link as bDownloader keeps it: http and https as the grabber writes them, and ftp as it is.
+/// `.None` for any other.
+fn kept_url(url: str) -> Option<str> {
+    if bd.grabber.clean_link(url) is .Some(clean) { return .Some(clean.clone()) }
+    if url.len() > bd.grabber.MAX_URL_BYTES { return .None }
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    if parsed.scheme != "ftp" || parsed.host.is_empty() { return .None }
+    .Some(parsed.text.clone())
+}
+
+/// Whether the grabber finds exactly this link in it.
+fn grabber_takes(url: str) -> bool {
+    let found = bd.grabber.find_links(url)
+    found.links.len() == 1 && found.links[0] == url
+}
+
+/// Leaves out what cannot be kept and what is there already. Links that the JDownloader list has
+/// twice stay twice, but none is added that bDownloader has.
+fn new_links(found: Found, downloads: Vec<bd.model.Download>, grabber: bd.grabber.Grabber) -> New {
+    let there: Set<str> = Set.new()
+    for d in downloads {
+        let _ = there.insert(kept_url(d.link.url) ?? d.link.url.clone())
+    }
+    for entry in grabber.links() {
+        let _ = there.insert(entry.link.url.clone())
+    }
+    let new = New { downloads: [], grabbed: [], already_there: 0, notes: [] }
+    let refused: u64 = 0
+    let ftp_kept: u64 = 0
+    let ftp_left: u64 = 0
+    let listed: Set<str> = Set.new()
+    for package in found.downloads {
+        let links: Vec<FoundLink> = []
+        for link in package.links {
+            let .Some(url) = kept_url(link.url) else {
+                refused += 1
+                continue
+            }
+            if there.contains(url) {
+                new.already_there += 1
+                continue
+            }
+            if url.starts_with("ftp:") { ftp_kept += 1 }
+            let _ = listed.insert(url.clone())
+            let copy = link.clone()
+            copy.url = url.clone()
+            links.push(move copy)
+        }
+        if !links.is_empty() { new.downloads.push(with_links(package, move links)) }
+    }
+    for package in found.grabbed {
+        let links: Vec<FoundLink> = []
+        for link in package.links {
+            let .Some(url) = kept_url(link.url) else {
+                refused += 1
+                continue
+            }
+            if there.contains(url) || listed.contains(url) {
+                new.already_there += 1
+                continue
+            }
+            if url.starts_with("ftp:") {
+                ftp_left += 1
+                continue
+            }
+            if !grabber_takes(url) {
+                refused += 1
+                continue
+            }
+            let _ = listed.insert(url.clone())
+            let copy = link.clone()
+            copy.url = url.clone()
+            links.push(move copy)
+        }
+        if !links.is_empty() { new.grabbed.push(with_links(package, move links)) }
+    }
+    if refused > 0 { new.notes.push(.LinksLeftOut { count: refused }) }
+    if ftp_left > 0 { new.notes.push(.FtpLeftOut { count: ftp_left }) }
+    if ftp_kept > 0 { new.notes.push(.FtpKept { count: ftp_kept }) }
+    new
+}
+
+/// The package with these links, and with its folder only if it can be used.
+fn with_links(package: FoundPackage, move links: Vec<FoundLink>) -> FoundPackage {
+    let folder: Option<str> = .None
+    if package.folder is .Some(path) {
+        if is_safe_folder(path) { folder = .Some(path.clone()) }
+    }
+    FoundPackage {
+        name: package.name.clone(),
+        folder,
+        links,
+        has_comment: package.has_comment,
+        has_priority: package.has_priority,
+    }
+}
+
+/// The notes about the links that are added.
+fn link_notes(found: Found, new: New, hold_grabbed: bool, mut notes: Vec<Note>) {
+    for package in found.downloads {
+        if package.folder is .Some(path) {
+            if !is_safe_folder(path) { notes.push(.UsualFolder { package: package.name.clone() }) }
+        } else {
+            notes.push(.UsualFolder { package: package.name.clone() })
+        }
+    }
+    // A grabber package added without a folder has a text that is not a path, which is no problem.
+    for package in found.grabbed {
+        if package.folder is .Some(path) {
+            if path.contains("..") { notes.push(.UsualFolder { package: package.name.clone() }) }
+        }
+    }
+    let half: u64 = 0
+    let comments: u64 = 0
+    let priorities: u64 = 0
+    let states: u64 = 0
+    let grabber_choices: u64 = 0
+    let passwords: u64 = 0
+    let held: u64 = 0
+    let grabber_held: u64 = 0
+    for package in new.downloads {
+        if package.has_comment { comments += 1 }
+        if package.has_priority { priorities += 1 }
+        for link in package.links {
+            if link.partly { half += 1 }
+            if !link.finished && !link.offline { held += 1 }
+            if link.password { passwords += 1 }
+            if link.comment { comments += 1 }
+            if link.other_priority { priorities += 1 }
+            if link.other_state { states += 1 }
+        }
+    }
+    for package in new.grabbed {
+        if package.has_comment { comments += 1 }
+        if package.has_priority { priorities += 1 }
+        for link in package.links {
+            if link.comment { comments += 1 }
+            if link.password { passwords += 1 }
+            if hold_grabbed {
+                grabber_held += 1
+                if !link.finished && !link.offline { held += 1 }
+                if link.other_priority { priorities += 1 }
+            } else if link.disabled || link.priority != .Normal || link.other_priority {
+                grabber_choices += 1
+            }
+        }
+    }
+    if half > 0 { notes.push(.HalfFinished { count: half }) }
+    if held > 0 { notes.push(.HeldUntilStarted { count: held }) }
+    if grabber_held > 0 { notes.push(.GrabberHeld { count: grabber_held }) }
+    if passwords > 0 { notes.push(.PasswordsNotImported { count: passwords }) }
+    if comments > 0 { notes.push(.CommentsNotImported { count: comments }) }
+    if priorities > 0 { notes.push(.PrioritiesNotImported { count: priorities }) }
+    if states > 0 { notes.push(.StatesNotImported { count: states }) }
+    if grabber_choices > 0 { notes.push(.GrabberChoicesNotImported { count: grabber_choices }) }
+}
+
+/// The name of a setting, and what its value in `values` reads as.
+fn shown(setting: Setting, values: bd.model.SettingValues) -> (str, str) {
+    match setting {
+        .DownloadFolder(_) => ("download folder", folder_words(values.download_folder)),
+        .DownloadsAtOnce(_) => ("downloads at once", "${values.downloads_at_once}"),
+        .DownloadsPerHost(_) => ("downloads per host", limit_words(values.downloads_per_host, "")),
+        .ConnectionsPerFile(_) => ("connections per file", "${values.connections_per_file}"),
+        .Retries(_) => ("retries", "${values.retries}"),
+        .SpeedLimit(_) => ("speed limit", limit_words(values.speed_limit, " bytes per second")),
+        .NameTaken(_) => ("a file that exists already", match values.name_taken {
+            .Number => "saved next to it",
+            .Replace => "replaced",
+            .Skip => "skipped",
+        }),
+        .StartAutomatically(_) => ("start downloads by themselves", on_off(values.start_automatically)),
+        .ClipboardWatching(_) => ("watch the clipboard", on_off(values.clipboard_watching)),
+        .ClickNLoadRefused => ("links from web pages", match values.click_n_load {
+            .NotAsked => "not asked yet",
+            .Allowed => "allowed",
+            .Refused => "refused",
+        }),
+    }
+}
+
+fn folder_words(folder: Option<str>) -> str {
+    match folder {
+        .Some(path) => path.clone(),
+        .None => "the usual folder",
+    }
+}
+
+fn limit_words(n: u64, unit: str) -> str {
+    if n == 0 { "no limit" } else { "$n$unit" }
+}
+
+fn on_off(on: bool) -> str {
+    if on { "on" } else { "off" }
+}
+
+fn set(setting: Setting, mut values: bd.model.SettingValues) {
+    match setting {
+        .DownloadFolder(folder) => values.download_folder = .Some(folder.clone()),
+        .DownloadsAtOnce(n) => values.downloads_at_once = n,
+        .DownloadsPerHost(n) => values.downloads_per_host = n,
+        .ConnectionsPerFile(n) => values.connections_per_file = n,
+        .Retries(n) => values.retries = n,
+        .SpeedLimit(n) => values.speed_limit = n,
+        .NameTaken(choice) => values.name_taken = choice,
+        .StartAutomatically(on) => values.start_automatically = on,
+        .ClipboardWatching(on) => values.clipboard_watching = on,
+        .ClickNLoadRefused => values.click_n_load = .Refused,
+    }
+}
+
+/// Puts the found settings into `settings`, one by one. One that bDownloader does not allow is
+/// noted and left as it was.
+fn take_settings(found: Found, mut settings: bd.model.Settings, mut changes: Vec<SettingChange>, mut notes: Vec<Note>) {
+    for setting in found.settings {
+        let values = settings.values()
+        let (name, before) = shown(setting, values)
+        set(setting, mut values)
+        let (_, after) = shown(setting, values)
+        try { settings.change(move values)? } catch {
+            bd.model.NotAllowed { setting: _, range } => {
+                notes.push(.SettingNotImported { name: name.clone(), why: "it must be $range" })
+                continue
+            },
+        }
+        if before != after { changes.push(SettingChange { name: name.clone(), from: before.clone(), to: after.clone() }) }
+    }
+}
+
+/// Says what an import would change in this state, and changes nothing.
+pub fn preview(
+    move found: Found,
+    downloads: Vec<bd.model.Download>,
+    settings: bd.model.Settings,
+    grabber: bd.grabber.Grabber,
+) -> Preview {
+    let new = new_links(found, downloads, grabber)
+    let notes = found.notes.clone()
+    for note in new.notes {
+        notes.push(note.clone())
+    }
+    let changes: Vec<SettingChange> = []
+    let refused: Vec<Note> = []
+    // The values are tried on a copy, to find what would be refused.
+    let after = bd.model.Settings.restore(settings.values())
+    take_settings(found, mut after.settings, mut changes, mut refused)
+    link_notes(found, new, after.settings.values().start_automatically, mut notes)
+    for note in refused {
+        notes.push(note.clone())
+    }
+    notes.push(.AccountsNotImported)
+    notes.push(.ArchivePasswordsNotImported)
+    notes.push(.ExtensionsNotImported)
+    notes.push(if settings.values().proxy.is_some() { .ProxyKept } else { .ProxyNotImported })
+    let links: u64 = 0
+    for package in new.downloads { links += package.links.len() }
+    for package in new.grabbed { links += package.links.len() }
+    Preview {
+        packages: new.downloads.len() + new.grabbed.len(),
+        links,
+        already_there: new.already_there,
+        settings: changes,
+        notes,
+        found,
+    }
+}
+
+/// The user does not want the import. Nothing was changed, and nothing will be.
+pub fn Preview.cancel(move _p: Preview) {}
+
+/// The user agrees. The state is what bDownloader has now: links that it got since the preview are
+/// not added again. The caller saves the state afterwards. `usual_folder` is where downloads go when
+/// no download folder is set.
+///
+/// Nothing that is imported starts by itself: an unfinished download is stopped until the user
+/// starts it. With automatic start on, the grabber would start its links, so they go into the
+/// download list, stopped, as well.
+///
+/// The links are the user's own, as if pasted: their source is `.User`, so `bd.consent` is told of
+/// them with `add_link`, which lets them reach the user's own network.
+pub fn Preview.agree(
+    move p: Preview,
+    mut packages: Vec<bd.model.Package>,
+    mut downloads: Vec<bd.model.Download>,
+    mut settings: bd.model.Settings,
+    mut grabber: bd.grabber.Grabber,
+    usual_folder: str,
+) {
+    let new = new_links(p.found, downloads, grabber)
+    let changes: Vec<SettingChange> = []
+    let notes: Vec<Note> = []
+    take_settings(p.found, mut settings, mut changes, mut notes)
+    let folder = settings.values().download_folder ?? usual_folder.clone()
+    let listed = new.downloads.clone()
+    let waiting = new.grabbed.clone()
+    if settings.values().start_automatically {
+        for package in waiting {
+            listed.push(package.clone())
+        }
+        waiting.clear()
+    }
+    add_downloads(listed, folder, mut packages, mut downloads)
+    add_grabbed(waiting, downloads, mut grabber)
+}
+
+fn add_downloads(
+    found: Vec<FoundPackage>,
+    usual_folder: str,
+    mut packages: Vec<bd.model.Package>,
+    mut downloads: Vec<bd.model.Download>,
+) {
+    let next_download: u64 = 1
+    for d in downloads { next_download = std.num.max(next_download, d.id.n + 1) }
+    let next_package: u64 = 1
+    for package in packages { next_package = std.num.max(next_package, package.id.n + 1) }
+    // Links join a package that was there before. Two of JDownloader's packages stay two.
+    let before = packages.len()
+    for from in found {
+        let folder = folder_or(from.folder, usual_folder)
+        let at: Option<u64> = .None
+        for i in 0..before {
+            if packages[i].name == from.name && packages[i].folder == folder { at = .Some(i) }
+        }
+        let index = at ?? packages.len()
+        if at.is_none() {
+            packages.push(bd.model.Package {
+                id: bd.model.PackageId { n: next_package },
+                name: from.name.clone(),
+                folder: folder.clone(),
+                downloads: [],
+            })
+            next_package += 1
+        }
+        for link in from.links {
+            let id = bd.model.DownloadId { n: next_download }
+            next_download += 1
+            packages[index].downloads.push(id)
+            downloads.push(download_of(id, link))
+        }
+    }
+}
+
+fn folder_or(folder: Option<str>, usual_folder: str) -> str {
+    match folder {
+        .Some(path) => path.clone(),
+        .None => usual_folder.clone(),
+    }
+}
+
+/// A finished link is finished here, and counts as unpacked. An offline one has failed as not
+/// found. Any other one is stopped, with nothing downloaded.
+fn download_of(id: bd.model.DownloadId, from: FoundLink) -> bd.model.Download {
+    let name: Option<str> = .None
+    if from.name is .Some(given) {
+        if is_file_name(given) { name = .Some(given.clone()) }
+    }
+    let link = bd.model.Link { url: from.url.clone(), name: name.clone(), size: from.size, source: .User }
+    let d = bd.model.Download.new(id, move link)
+    d.priority = from.priority
+    if from.finished {
+        apply(mut d, .Run)
+        if from.size is .Some(size) { d.progress.add(0, size) }
+        apply(mut d, .Finish { checked: false })
+        d.file_name = name.clone()
+        d.unpacked = true
+    } else if from.offline {
+        apply(mut d, .Run)
+        apply(mut d, .Fail { reason: .NotFound })
+    } else {
+        apply(mut d, .Pause { reason: .Stopped })
+    }
+    if from.disabled { apply(mut d, .Disable) }
+    d
+}
+
+fn apply(mut d: bd.model.Download, event: bd.model.Event) {
+    d.apply(event) catch {
+        bd.model.Refused { .. } => {
+            assert false
+        },
+    }
+}
+
+fn add_grabbed(found: Vec<FoundPackage>, downloads: Vec<bd.model.Download>, mut grabber: bd.grabber.Grabber) {
+    for package in found {
+        for link in package.links {
+            let name: Option<str> = .None
+            if link.name is .Some(given) {
+                if is_file_name(given) { name = .Some(given.clone()) }
+            }
+            let _ = grabber.add(bd.grabber.Batch {
+                text: link.url.clone(),
+                source: .User,
+                package_name: .Some(package.name.clone()),
+                folder: package.folder.clone(),
+                file_name: name,
+            }, downloads.view_of())
+        }
+    }
+}

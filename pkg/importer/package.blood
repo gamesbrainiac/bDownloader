@@ -1,4 +1,11 @@
 Package {
     name: "bd.importer"
+    // The file system is reached through the `std.sys.Fs` service, which the caller provides.
     caps: []
+    deps: [
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.grabber", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "zip", source: .Blood }
+    ]
 }

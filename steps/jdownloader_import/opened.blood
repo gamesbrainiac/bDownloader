@@ -1,0 +1,61 @@
+// Notes which files are opened, to show that the account file is not one of them.
+namespace acceptance.steps.jdownloader_import
+
+pub shareable service Opened {
+    fn note(path: str)
+    fn paths() -> Vec<str>
+}
+
+pub layer Opened.Memory: Opened {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn note(path: str) { std.sync.Shared.with_mutex(seen, |mut all: Vec<str>| { all.push(path.clone()) }) }
+    fn paths() -> Vec<str> { std.sync.Shared.with_mutex(seen, |mut all: Vec<str>| { all.clone() }) }
+}
+
+/// Whether a JDownloader is pretended to run.
+pub shareable service Pretend {
+    fn run_jdownloader()
+    fn runs() -> bool
+}
+
+pub layer Pretend.Memory: Pretend {
+    let running: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(false)
+    fn run_jdownloader() { std.sync.Shared.with_mutex(running, |mut on: bool| { on = true }) }
+    fn runs() -> bool { std.sync.Shared.with_mutex(running, |mut on: bool| { on }) }
+}
+
+/// The file system below, which notes every path whose content is asked for. While a JDownloader is
+/// pretended to run, a test for a lock finds one held.
+pub layer Recording: std.sys.Fs needs { std.sys.Fs, Opened, Pretend } {
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } {
+        if Pretend.runs() && how is .RangeTestExclusive {
+            fail std.sys.io_of(std.os.EAGAIN, "")
+        }
+        std.sys.Fs.lock(fd, how)?
+    }
+    fn read_into_os(path: std.path.OsPath, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        Opened.note(path.to_str_lossy())
+        std.sys.Fs.read_into_os(path, mut into)?
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        Opened.note(path)
+        std.sys.Fs.read(path)?
+    }
+    fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        Opened.note(path)
+        std.sys.Fs.read_into(path, mut into)?
+    }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        Opened.note(path)
+        std.sys.Fs.read_text(path)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        Opened.note(path)
+        std.sys.Fs.open(path, how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        Opened.note(path.to_str_lossy())
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    ..
+}

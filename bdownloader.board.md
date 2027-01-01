@@ -40,6 +40,7 @@ agents:
   sonnet-20: { model: sonnet, role: features }
   sonnet-21: { model: sonnet, role: features }
   sonnet-22: { model: sonnet, role: features }
+  sonnet-23: { model: sonnet, role: features }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R, phase-8-plugin-sdk: P8PS }
 ---
 
@@ -669,10 +670,10 @@ Log:
 ### P2E-601 Run engine, queue, backends and state together in a headless program for tests
 status: doing
 agent: opus-9
-lease: 2027-01-01T16:26:51Z
+lease: 2027-01-01T16:48:14Z
 depends: P2E-204, P2E-205, P2E-206, P2E-303, P2E-402, P2E-403, P2E-501, P2E-503
 group: phase-2-engine
-updated: 2027-01-01T15:41:51Z
+updated: 2027-01-01T16:03:14Z
 x-model: opus
 x-openspec: phase-2-engine#6.1
 
@@ -685,6 +686,9 @@ Log:
 - 2027-01-01T15:20:41Z opus-9: claimed
 - 2027-01-01T15:33:00Z opus-9: heartbeat
 - 2027-01-01T15:41:51Z opus-9: heartbeat
+- 2027-01-01T15:50:01Z opus-9: heartbeat
+- 2027-01-01T15:58:17Z opus-9: heartbeat
+- 2027-01-01T16:03:14Z opus-9: heartbeat
 
 ### P2E-602 Close the phase
 status: ready
@@ -1122,12 +1126,11 @@ Log:
 - 2027-01-01T15:18:54Z sonnet-14: done
 
 ### P4AP-501 Choose between services, show the notice and keep to limits
-status: doing
+status: done
 agent: sonnet-18
-lease: 2027-01-01T16:28:17Z
 depends: P4AP-102, P4AP-303
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:43:17Z
+updated: 2027-01-01T15:53:41Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.1
 
@@ -1137,14 +1140,15 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T15:43:17Z sonnet-18: claimed
+- 2027-01-01T15:53:36Z sonnet-18: heartbeat
+- 2027-01-01T15:53:41Z sonnet-18: done
 
 ### P4AP-502 Write the Real-Debrid plugin
-status: doing
+status: done
 agent: sonnet-20
-lease: 2027-01-01T16:27:58Z
 depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:42:58Z
+updated: 2027-01-01T15:54:25Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.2
 
@@ -1155,14 +1159,14 @@ verify: it passes with recorded answers
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:42:58Z sonnet-20: claimed
+- 2027-01-01T15:54:25Z sonnet-20: done
 
 ### P4AP-503 Write the TorBox plugin
-status: doing
+status: done
 agent: sonnet-21
-lease: 2027-01-01T16:27:55Z
 depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:42:55Z
+updated: 2027-01-01T15:53:59Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.3
 
@@ -1173,14 +1177,15 @@ verify: they pass with recorded answers
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:42:55Z sonnet-21: claimed
+- 2027-01-01T15:50:08Z sonnet-21: heartbeat
+- 2027-01-01T15:53:59Z sonnet-21: done
 
 ### P4AP-504 Write the Premiumize plugin
-status: doing
+status: done
 agent: sonnet-22
-lease: 2027-01-01T16:32:48Z
 depends: P4AP-102, P4AP-103
 group: phase-4-accounts-plugins
-updated: 2027-01-01T15:47:48Z
+updated: 2027-01-01T15:57:53Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.4
 
@@ -1194,6 +1199,9 @@ Log:
 - 2027-01-01T15:44:42Z sonnet-22: heartbeat
 - 2027-01-01T15:47:32Z sonnet-22: heartbeat
 - 2027-01-01T15:47:48Z sonnet-22: heartbeat
+- 2027-01-01T15:52:56Z sonnet-22: heartbeat
+- 2027-01-01T15:56:32Z sonnet-22: heartbeat
+- 2027-01-01T15:57:53Z sonnet-22: done
 
 ### P4AP-601 Review secrets, plugin limits and redirects for security, and fix what is found
 status: ready
@@ -1319,9 +1327,11 @@ Log:
 - 2027-01-01T14:57:33Z sonnet-10: done
 
 ### P5EI-301 Find and read a JDownloader folder
-status: ready
+status: done
+agent: sonnet-23
 depends: P5EI-101, P5EI-102
 group: phase-5-extraction-import
+updated: 2027-01-01T15:59:08Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#3.1
 
@@ -1329,10 +1339,16 @@ Find and read a JDownloader folder. Cover "Finding and reading"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T15:51:55Z sonnet-23: claimed
+- 2027-01-01T15:59:08Z sonnet-23: done
+
 ### P5EI-302 Turn its data into ours
-status: ready
+status: done
+agent: sonnet-23
 depends: P5EI-301
 group: phase-5-extraction-import
+updated: 2027-01-01T15:59:08Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#3.2
 
@@ -1340,16 +1356,26 @@ Turn its data into ours. Cover "What is imported"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T15:59:08Z sonnet-23: claimed
+- 2027-01-01T15:59:08Z sonnet-23: done
+
 ### P5EI-303 Add the preview and the import itself
-status: ready
+status: done
+agent: sonnet-23
 depends: P5EI-302
 group: phase-5-extraction-import
+updated: 2027-01-01T15:59:08Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#3.3
 
 Add the preview and the import itself. Cover "The user decides"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-01T15:59:08Z sonnet-23: claimed
+- 2027-01-01T15:59:08Z sonnet-23: done
 
 ### P5EI-401 Close the phase
 status: ready
@@ -1369,10 +1395,10 @@ Log:
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
 status: doing
 agent: opus-11
-lease: 2027-01-01T16:31:31Z
+lease: 2027-01-01T16:40:36Z
 depends: P6DA-303
 group: phase-6-desktop-app
-updated: 2027-01-01T15:46:31Z
+updated: 2027-01-01T15:55:36Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.1
 
@@ -1384,6 +1410,7 @@ Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:42:55Z opus-11: claimed
 - 2027-01-01T15:46:31Z opus-11: heartbeat
+- 2027-01-01T15:55:36Z opus-11: heartbeat
 
 ### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
 status: ready
@@ -1699,15 +1726,21 @@ Log:
 - 2027-01-01T14:10:20Z sonnet-5: done
 
 ### P4AP-505 Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md`…
-status: ready
+status: done
+agent: sonnet-21
 depends: P4AP-503
 group: phase-4-accounts-plugins
+updated: 2027-01-01T15:54:00Z
 x-model: sonnet
 x-openspec: phase-4-accounts-plugins#5.5
 
 Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission
 
 verify: a release build without that record has no TorBox plugin, and a test build has it
+
+Log:
+- 2027-01-01T15:53:59Z sonnet-21: claimed
+- 2027-01-01T15:54:00Z sonnet-21: done
 
 ### P6DA-303 Patch a pinned copy of Blood's `ui` so that the window has a title bar on…
 status: done
@@ -1808,10 +1841,10 @@ verify: that scenario passes, and the installed app downloads a file on the runn
 ### P8PS-101 Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare…
 status: doing
 agent: opus-10
-lease: 2027-01-01T16:31:31Z
+lease: 2027-01-01T16:40:36Z
 depends: P4AP-202
 group: phase-8-plugin-sdk
-updated: 2027-01-01T15:46:31Z
+updated: 2027-01-01T15:55:36Z
 x-model: opus
 x-openspec: phase-8-plugin-sdk#1.1
 
@@ -1822,6 +1855,7 @@ verify: a module that loops, one that fills memory and one that imports file acc
 Log:
 - 2027-01-01T15:42:56Z opus-10: claimed
 - 2027-01-01T15:46:31Z opus-10: heartbeat
+- 2027-01-01T15:55:36Z opus-10: heartbeat
 
 ### P8PS-102 Settle the SDK: what belongs to it and what stays private, its version, the…
 status: ready
@@ -1890,12 +1924,11 @@ Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a pl
 verify: those scenarios pass
 
 ### P8PS-303 Make the reference from the doc comments, and check that it is complete
-status: doing
+status: done
 agent: sonnet-19
-lease: 2027-01-01T16:27:52Z
 depends: P4AP-103
 group: phase-8-plugin-sdk
-updated: 2027-01-01T15:42:52Z
+updated: 2027-01-01T15:49:30Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.3
 
@@ -1906,6 +1939,7 @@ verify: those scenarios pass
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:42:52Z sonnet-19: claimed
+- 2027-01-01T15:49:30Z sonnet-19: done
 
 ### P8PS-304 Write the tutorial and the guide in `docs/plugins/`, with code from tested…
 status: ready

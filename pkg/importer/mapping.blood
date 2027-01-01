@@ -1,0 +1,233 @@
+// Every name that JDownloader writes, and what each becomes here. Only facts that
+// docs/protocols/jdownloader-files.md marks as run or inferred are used. This file is the place to
+// change when that document changes.
+namespace bd.importer
+
+/// The folder of the settings and lists, inside JDownloader's folder.
+const CFG: str = "cfg"
+
+const GENERAL: str = "org.jdownloader.settings.GeneralSettings.json"
+const GRABBER_SETTINGS: str = "org.jdownloader.gui.views.linkgrabber.addlinksdialog.LinkgrabberSettings.json"
+const INTERFACE_SETTINGS: str = "org.jdownloader.settings.GraphicalUserInterfaceSettings.json"
+const REMOTE_SETTINGS: str = "org.jdownloader.api.RemoteAPIConfig.json"
+
+/// The file in JDownloader's folder that it keeps locked while it runs.
+const LOCK_FILE: str = "JD2.lock"
+
+/// The only settings files that are opened. Account files (`*.ejs`) and the proxy list, which holds
+/// passwords, are never among them.
+const SETTINGS_FILES: [str; 4] = [GENERAL, GRABBER_SETTINGS, INTERFACE_SETTINGS, REMOTE_SETTINGS]
+
+/// The start of the names of the numbered list files.
+const DOWNLOAD_LIST: str = "downloadList"
+const GRABBER_LIST: str = "linkcollector"
+
+/// Where JDownloader is often installed, below the user's home folder or on the system. The
+/// document does not know them yet. A place is only suggested if JDownloader's files are there.
+fn usual_places(home: str) -> Vec<str> {
+    [
+        std.path.join(home, "jd2"),
+        std.path.join(home, "JDownloader 2.0"),
+        std.path.join(home, "JDownloader"),
+        std.path.join(home, "AppData/Local/JDownloader 2.0"),
+        "/Applications/JDownloader 2",
+        "/Applications/JDownloader2",
+    ]
+}
+
+/// The number of a list file named `<prefix>.zip` or `<prefix><number>.zip`. The one without a
+/// number counts as the lowest.
+fn list_number(name: str, prefix: str) -> Option<u64> {
+    if !name.starts_with(prefix) || !name.ends_with(".zip") { return .None }
+    let digits = name[prefix.len()..name.len() - 4].clone()
+    if digits.is_empty() { return .Some(0) }
+    if digits.len() > 12 || !all_digits(digits) { return .None }
+    let number: Option<u64> = try std.num.parse_u64(digits)
+    match number {
+        .Some(n) => .Some(n + 1),
+        .None => .None,
+    }
+}
+
+fn all_digits(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+/// Where an entry of a list stands: `03` is package 3, and `03_01` is its second link.
+@derive(Copy)
+struct Place {
+    package: u64
+    link: Option<u64>
+}
+
+/// The place that an entry's name gives, or `.None` for a name of another kind.
+fn place_of(name: str) -> Option<Place> {
+    let parts = name.split("_")
+    if parts.len() == 0 || parts.len() > 2 { return .None }
+    for part in parts {
+        if part.len() > 9 || !all_digits(part) { return .None }
+    }
+    let package: Option<u64> = try std.num.parse_u64(parts[0])
+    let .Some(package_number) = package else { return .None }
+    if parts.len() == 1 { return .Some(Place { package: package_number, link: .None }) }
+    let link: Option<u64> = try std.num.parse_u64(parts[1])
+    let .Some(link_number) = link else { return .None }
+    .Some(Place { package: package_number, link: .Some(link_number) })
+}
+
+/// The entry of a list that says nothing about packages or links.
+const EXTRA_ENTRY: str = "extraInfo"
+
+fn text_of(object: std.json.Value, key: str) -> Option<str> {
+    match object.get_view(key) {
+        .Some(value) => value.as_str(),
+        .None => .None,
+    }
+}
+
+fn number_of(object: std.json.Value, key: str) -> Option<u64> {
+    match object.get_view(key) {
+        .Some(value) => value.as_u64(),
+        .None => .None,
+    }
+}
+
+fn switch_of(object: std.json.Value, key: str) -> Option<bool> {
+    match object.get_view(key) {
+        .Some(value) => value.as_bool(),
+        .None => .None,
+    }
+}
+
+/// Whether something other than nothing is there.
+fn is_set(object: std.json.Value, key: str) -> bool {
+    match object.get_view(key) {
+        .Some(value) => !value.is_null(),
+        .None => false,
+    }
+}
+
+/// What one package entry says. The download list keeps the comment and the priority in
+/// `properties`, and the grabber in keys of their own. Neither is taken.
+fn package_of(entry: std.json.Value, grabber: bool) -> FoundPackage {
+    let comment = false
+    let priority = false
+    if grabber {
+        comment = is_set(entry, "comment")
+        priority = (text_of(entry, "priority") ?? "DEFAULT") != "DEFAULT"
+    } else if entry.get_view("properties") is .Some(properties) {
+        let all = properties.clone()
+        comment = is_set(all, "COMMENT")
+        priority = is_set(all, "PRIORITY")
+    }
+    FoundPackage {
+        name: text_of(entry, "name") ?? "",
+        folder: text_of(entry, "downloadFolder"),
+        links: [],
+        has_comment: comment,
+        has_priority: priority,
+    }
+}
+
+/// What one link says. A link of the grabber is wrapped: the link itself is in `downloadLink`.
+fn link_of(entry: std.json.Value, wrapped: bool) -> Option<FoundLink> {
+    if !wrapped { return plain_link(entry, switch_of(entry, "enabled") ?? true) }
+    let .Some(inner) = entry.get_view("downloadLink") else { return .None }
+    plain_link(inner.clone(), switch_of(entry, "enabled") ?? true)
+}
+
+fn plain_link(link: std.json.Value, enabled: bool) -> Option<FoundLink> {
+    let .Some(url) = text_of(link, "url") else { return .None }
+    let size: Option<u64> = match number_of(link, "size") {
+        .Some(n) => if n > 0 { .Some(n) } else { .None },
+        .None => .None,
+    }
+    let current = number_of(link, "current") ?? 0
+    let final_state = text_of(link, "finalLinkState")
+    let finished = final_state == .Some("FINISHED")
+    let partly = !finished && current > 0
+    let priority: bd.model.Priority = .Normal
+    let other_priority = false
+    let comment = false
+    let password = false
+    if link.get_view("properties") is .Some(properties) {
+        let all = properties.clone()
+        comment = is_set(all, "COMMENT")
+        // The download password is in clear text. Only that there is one is kept.
+        password = is_set(all, "pass")
+        if text_of(all, "PRIORITY2") is .Some(word) {
+            if word == "HIGH" { priority = .High } else { other_priority = true }
+        }
+    }
+    .Some(FoundLink {
+        url,
+        name: text_of(link, "name"),
+        size,
+        finished,
+        partly,
+        offline: final_state == .Some("OFFLINE"),
+        other_state: final_state.is_some() && !finished && final_state != .Some("OFFLINE"),
+        password,
+        disabled: !enabled,
+        priority,
+        other_priority,
+        comment,
+    })
+}
+
+/// The settings that one file holds. A missing key is JDownloader's default, and is left as it is
+/// here, except that a limit counts only while its switch is on.
+fn settings_of(file: str, object: std.json.Value, mut found: Found) {
+    if file == GENERAL {
+        if text_of(object, "defaultdownloadfolder") is .Some(folder) {
+            if is_safe_folder(folder) {
+                found.settings.push(.DownloadFolder(folder.clone()))
+            } else {
+                found.notes.push(.SettingNotImported { name: "download folder", why: "it is not a full path without `..`" })
+            }
+        }
+        if number_of(object, "maxsimultanedownloads") is .Some(n) { found.settings.push(.DownloadsAtOnce(n)) }
+        let per_host = number_of(object, "maxsimultanedownloadsperhost")
+        let per_host_on = switch_of(object, "maxdownloadsperhostenabled")
+        if per_host.is_some() || per_host_on.is_some() {
+            found.settings.push(.DownloadsPerHost(if per_host_on ?? false { per_host ?? 1 } else { 0 }))
+        }
+        if number_of(object, "maxchunksperfile") is .Some(n) { found.settings.push(.ConnectionsPerFile(n)) }
+        if number_of(object, "maxpluginretries") is .Some(n) { found.settings.push(.Retries(n)) }
+        let limit = number_of(object, "downloadspeedlimit")
+        let limit_on = switch_of(object, "downloadspeedlimitenabled")
+        if limit.is_some() || limit_on.is_some() {
+            found.settings.push(.SpeedLimit(if limit_on ?? false { limit ?? 51200 } else { 0 }))
+        }
+        if text_of(object, "iffileexistsaction") is .Some(action) {
+            let choice: Option<bd.model.NameTaken> = match action {
+                "SKIP_FILE" => .Some(.Skip),
+                "OVERWRITE_FILE" => .Some(.Replace),
+                "AUTO_RENAME" => .Some(.Number),
+                _ => .None,
+            }
+            match choice {
+                .Some(known) => found.settings.push(.NameTaken(known)),
+                .None => found.notes.push(.SettingNotImported { name: "what to do when a file exists", why: "bDownloader does not know this choice" }),
+            }
+        }
+    }
+    if file == GRABBER_SETTINGS {
+        if switch_of(object, "linkgrabberautoconfirmenabled") is .Some(on) { found.settings.push(.StartAutomatically(on)) }
+    }
+    if file == INTERFACE_SETTINGS {
+        if switch_of(object, "clipboardmonitored") is .Some(on) { found.settings.push(.ClipboardWatching(on)) }
+    }
+    if file == REMOTE_SETTINGS {
+        // Letting web pages send links is asked of the user by bDownloader itself. Only a refusal is
+        // taken over.
+        if switch_of(object, "externinterfaceenabled") is .Some(on) {
+            if on { found.notes.push(.ClickNLoadStillAsked) } else { found.settings.push(.ClickNLoadRefused) }
+        }
+    }
+}

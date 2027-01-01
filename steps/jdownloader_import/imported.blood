@@ -1,0 +1,155 @@
+namespace acceptance.steps.jdownloader_import
+
+/// How many entries of the zip are packages and how many are links, as the list files name them.
+fn packages_and_links(bytes: Vec<u8>) -> (u64, u64) fails { zip.Error } {
+    let archive = zip.Archive.from_bytes(bytes.view_of())?
+    let names = [entry.path.clone() for entry in archive.entries() if entry.path != "extraInfo"]
+    let links = [name.clone() for name in names if name.contains("_")]
+    (names.len() - links.len(), links.len())
+}
+
+/// The URLs of a package's downloads, in the order of the package.
+pub fn urls_of(package: bd.model.Package, downloads: Vec<bd.model.Download>) -> Vec<str> {
+    let urls: Vec<str> = []
+    for id in package.downloads {
+        for d in downloads {
+            if d.id == id { urls.push(d.link.url.clone()) }
+        }
+    }
+    urls
+}
+
+/// @given a list with {int} packages and {int} links
+pub fn a_list_with_packages_and_links(mut w: World, packages: u64, links: u64) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder(JD, cfg_files()?)?
+    let (in_list, links_in_list) = packages_and_links(std.sys.Fs.read("$JD/cfg/downloadList2.zip")?)?
+    haemo.equal("packages in the list", in_list, packages)?
+    haemo.equal("links in the list", links_in_list, links)?
+}
+
+/// The user reads the folder, is shown the preview and agrees.
+///
+/// @when it is imported
+pub fn it_is_imported(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    w.open(JD)?
+    w.agree()?
+}
+
+/// @then both packages have the same names, folders, order and links
+pub fn both_packages_are_the_same(mut w: World) fails { haemo.Mismatch } {
+    let names = [package.name.clone() for package in w.packages]
+    haemo.equal("the packages' names, in order", names, ["Made Up One", "Made Up Two"])?
+    let folders = [package.folder.clone() for package in w.packages]
+    haemo.equal("the packages' folders, in order", folders, ["/data/dl/Made Up One", "/data/other/Made Up Two"])?
+    haemo.equal("the first package's links, in order", urls_of(w.packages[0], w.downloads),
+        ["http://files.test/ok.zip", "http://files.test/slow.zip", "http://files.test/done.zip"])?
+    haemo.equal("the second package's links, in order", urls_of(w.packages[1], w.downloads),
+        ["http://files.test/later.zip", "http://files.test/off.zip"])?
+}
+
+/// @given a finished download in the list
+pub fn a_finished_download_in_the_list(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    let list = list_zip([("00", package_json("Done", "/data/dl/Done")), ("00_00", link_json("ok.zip", 4096, 4096))])?
+    put_folder(JD, [("downloadList.zip", list)])?
+    haemo.equal("the link's state in the list", link_json("ok.zip", 4096, 4096).contains("\"finalLinkState\":\"FINISHED\""), true)?
+}
+
+/// @then it is marked as finished and not downloaded again
+pub fn it_is_finished_and_not_downloaded_again(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("downloads", w.downloads.len(), 1)?
+    haemo.is_true("it is marked as finished", w.downloads[0].state.phase is .Finished)?
+    let next = bd.engine.next_to_run(w.downloads, bd.engine.Limits.at_once(3), Set.new())
+    haemo.equal("downloads that the queue would start", next.len(), 0)?
+}
+
+/// @given a half-finished download
+pub fn a_half_finished_download(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    let list = list_zip([("00", package_json("Half", "/data/dl/Half")), ("00_00", link_json("slow.zip", 3000000, 1500000))])?
+    put_folder(JD, [("downloadList.zip", list)])?
+    haemo.is_true("the list has the link without a final state", link_json("slow.zip", 3000000, 1500000).contains("\"finalLinkState\":null"))?
+}
+
+/// The preview that the user agreed to is kept from before the import.
+///
+/// @then it starts again from the beginning, and the app says so before the import
+pub fn it_starts_again_and_the_app_said_so(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("downloads", w.downloads.len(), 1)?
+    haemo.is_true("it is stopped, for the user to start", w.downloads[0].state.phase == (bd.model.Phase.Paused { reason: .Stopped }))?
+    haemo.equal("bytes that it keeps", w.downloads[0].progress.total(), 0)?
+    haemo.is_true("the preview said so", w.said.contains("1 half-finished download starts again from the beginning."))?
+}
+
+/// @given automatic start is on, and JDownloader has an unfinished download and a link in its link grabber
+pub fn automatic_start_and_unfinished(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    let values = w.settings.values()
+    values.start_automatically = true
+    w.settings.change(move values) catch { bd.model.NotAllowed { .. } => fail haemo.Mismatch { what: "automatic start", want: "on", got: "refused" } }
+    let unfinished = list_zip([("00", package_json("Half", "/data/dl/Half")), ("00_00", link_json("slow.zip", 3000000, 1500000))])?
+    let grabbed = list_zip([
+        ("00", package_json("Grabbed", "/data/dl/Grabbed")),
+        ("00_00", "{\"uid\":31,\"enabled\":true,\"downloadLink\":${link_json("grab.zip", 4096, 0)}}"),
+    ])?
+    put_folder(JD, [("downloadList.zip", unfinished), ("linkcollector.zip", grabbed)])?
+}
+
+/// The queue starts everything that may start by itself.
+///
+/// @then both wait in the list until the user starts them
+pub fn both_wait_until_started(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    haemo.equal("links in the link grabber, which would start by themselves", w.grabber.len(), 0)?
+    haemo.equal("links in the list", w.downloads.len(), 2)?
+    let queue = bd.engine.Queue.new(bd.engine.Limits.at_once(5))
+    for d in w.downloads { queue.add(d.clone()) }
+    haemo.equal("downloads that start by themselves", queue.fill().len(), 0)?
+    for d in w.downloads {
+        haemo.is_true("${d.link.url} starts when the user starts it", queue.apply(d.id, .Start)? == [d.id])?
+    }
+}
+
+/// @given a download folder, a speed limit and a limit of {int} downloads at once
+pub fn a_folder_a_speed_limit_and_downloads_at_once(mut w: World, at_once: u64) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error, std.Malformed } {
+    put_folder(JD, cfg_files()?)?
+    let text = std.sys.Fs.read_text("$JD/cfg/$GENERAL_SETTINGS")?
+    haemo.is_true("a download folder is set", text.contains("\"defaultdownloadfolder\":\"/data/dl\""))?
+    haemo.is_true("a speed limit is set and on", text.contains("\"downloadspeedlimit\":2048000,\"downloadspeedlimitenabled\":true"))?
+    haemo.is_true("the limit of downloads at once is set", text.contains("\"maxsimultanedownloads\":$at_once,"))?
+}
+
+/// @when they are imported
+pub fn they_are_imported(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    w.open(JD)?
+    w.agree()?
+}
+
+/// @then bDownloader has the same values
+pub fn bdownloader_has_the_same_values(mut w: World) fails { haemo.Mismatch } {
+    let values = w.settings.values()
+    haemo.equal("download folder", values.download_folder ?? "none", "/data/dl")?
+    haemo.equal("speed limit", values.speed_limit, 2048000)?
+    haemo.equal("downloads at once", values.downloads_at_once, 5)?
+}
+
+/// @given a JDownloader folder with an account file
+pub fn a_folder_with_an_account_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, zip.Error } {
+    put_folder(JD, cfg_files()?)?
+    haemo.is_true("the account file is there", std.sys.Fs.exists("$JD/cfg/$ACCOUNT_FILE")?)?
+}
+
+/// @when the import is shown
+pub fn the_import_is_shown(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.open(JD)?
+}
+
+/// @then it says that accounts are not imported and have to be added again
+pub fn it_says_that_accounts_are_not_imported(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the preview says so", w.said.contains("Accounts are not imported. Add them again."))?
+}
+
+/// The other files are read through the same file system, which shows that opening is noted.
+///
+/// @then the account file was not opened
+pub fn the_account_file_was_not_opened(mut w: World) needs { Opened } fails { haemo.Mismatch } {
+    let opened = Opened.paths()
+    haemo.is_true("the settings file was noted as opened", opened.contains("$JD/cfg/$GENERAL_SETTINGS"))?
+    haemo.is_false("the account file was opened", opened.contains("$JD/cfg/$ACCOUNT_FILE"))?
+}

@@ -1,0 +1,46 @@
+// The made-up folders in pkg/importer/fixtures are written from the document about JDownloader's
+// files, by a program of their own. They are read here from the disk, so that the import is also
+// checked against files that the steps did not make.
+namespace acceptance.steps.jdownloader_import
+
+const FIXTURES: str = "pkg/importer/fixtures"
+
+fn preview_of(folder: str) -> bd.importer.Preview needs { std.sys.Fs }
+    fails { bd.importer.CloseFirst, bd.importer.NotJDownloader, std.sys.IoError } {
+    let found = bd.importer.read_folder(folder)?
+    bd.importer.preview(found, [], bd.model.Settings.new(), bd.grabber.Grabber.new())
+}
+
+test "the fixture folder is read as the document describes it" {
+    provide { std.sys.SystemFs } {
+        let preview = preview_of("$FIXTURES/jd")?
+        assert preview.packages == 3
+        assert preview.links == 6
+        let said = [note.words() for note in preview.notes]
+        assert said.contains("1 half-finished download starts again from the beginning.")
+        assert said.contains("Comments that are not imported: 2.")
+        assert said.contains("Priorities that are not imported: 1.")
+        assert said.contains("Links with a download password, which is not imported: 1.")
+        assert !std.text.join(said, " ").contains("made-up-pass")
+        let changes = [change.words() for change in preview.settings]
+        assert changes == [
+            "download folder: the usual folder -> /data/dl",
+            "downloads at once: 3 -> 5",
+            "downloads per host: no limit -> 2",
+            "connections per file: 4 -> 3",
+            "retries: 5 -> 7",
+            "speed limit: no limit -> 2048000 bytes per second",
+            "a file that exists already: saved next to it -> skipped",
+            "start downloads by themselves: off -> on",
+        ]
+    }
+}
+
+test "the damaged fixture folder falls back to the older list" {
+    provide { std.sys.SystemFs } {
+        let preview = preview_of("$FIXTURES/damaged")?
+        assert preview.links == 5
+        let said = [note.words() for note in preview.notes]
+        assert said.contains("downloadList3.zip is damaged or too large, so downloadList2.zip is used.")
+    }
+}

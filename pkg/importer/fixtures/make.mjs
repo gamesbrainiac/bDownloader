@@ -54,8 +54,14 @@ function zip(entries) {
 
 const extraInfo = ['extraInfo', { rootPath: '/home/someone/jd', timeStamp: T }];
 
-const pack = (uid, name, folder) =>
-  ({ uid, name, downloadFolder: folder, created: T, modified: T, sorterId: '', properties: {}, links: [] });
+const pack = (uid, name, folder, properties = {}) =>
+  ({ uid, name, downloadFolder: folder, created: T, modified: T, sorterId: '', properties, links: [] });
+
+// A link whose address gave 404 when it was added: no size, no properties, and a final state.
+const offline = (uid, name) => ({
+  ...link(uid, name, { current: 0, finished: false }),
+  size: -1, availablestatus: 'FALSE', finalLinkState: 'OFFLINE', properties: null,
+});
 
 function link(uid, name, { size = 4096, current = size, finished = true, enabled = true, chunks = null, properties = {} } = {}) {
   return {
@@ -70,21 +76,22 @@ function link(uid, name, { size = 4096, current = size, finished = true, enabled
   };
 }
 
-// Two packages and five links: finished, half-finished, with a priority and a comment, disabled.
+// Two packages and five links: finished, half-finished, offline, with a priority, a comment and a
+// download password, and disabled before it started. The second package has a comment and a priority.
 const downloads = zip([
   ['00', pack(1, 'Made Up One', '/data/dl/Made Up One')],
   ['00_00', link(11, 'ok.zip')],
   ['00_01', link(12, 'slow.zip', { size: 3000000, current: 1500000, finished: false, chunks: [499999, 1499999, 2499999] })],
-  ['00_02', link(13, 'done.zip')],
-  ['01', pack(2, 'Made Up Two', '/data/other/Made Up Two')],
-  ['01_00', link(21, 'later.zip', { properties: { PRIORITY2: 'HIGH', COMMENT: 'a made-up comment' } })],
-  ['01_01', link(22, 'off.zip', { enabled: false })],
+  ['00_02', offline(13, 'gone.zip')],
+  ['01', pack(2, 'Made Up Two', '/data/other/Made Up Two', { COMMENT: 'a made-up comment', PRIORITY: 'HIGHEST' })],
+  ['01_00', link(21, 'later.zip', { properties: { PRIORITY2: 'HIGH', COMMENT: 'a made-up comment', pass: 'made-up-pass-3' } })],
+  ['01_01', link(22, 'off.zip', { enabled: false, current: 0, finished: false })],
   extraInfo,
 ]);
 
 const grabbed = zip([
   ['00', {
-    uid: 3, name: 'Made Up Grabber', downloadFolder: '/data/dl/Made Up Grabber', comment: null, priority: 'DEFAULT',
+    uid: 3, name: 'Made Up Grabber', downloadFolder: '<jd:packagename>', comment: null, priority: 'DEFAULT',
     type: 'NORMAL', packageID: '', sorterId: '', expanded: false, created: T, modified: T, links: [],
   }],
   ['00_00', {
