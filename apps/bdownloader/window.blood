@@ -1,0 +1,128 @@
+/// The window: it passes on what the user asks for, and shows the snapshots.
+namespace bd.app
+
+@derive(Copy, Eq)
+enum Win { Main }
+
+/// Wakes the window through a pair of sockets, so that it sleeps until there is something to show.
+layer Bell(ring: std.os.Fd): bd.control.Screen needs { std.sys.Net } {
+    fn wake() {
+        // If it is full, the window wakes anyway.
+        std.sys.Net.send(ring, [1]) ?? ()
+    }
+}
+
+/// Shows the window until the user closes it or the system asks the app to end. False if no window could be opened.
+fn show_window(
+    woken: std.os.Fd,
+    signals: std.sys.SignalWatcher,
+    inbox: std.sync.Channel<bd.control.Event>,
+    outside: std.sync.Channel<str>,
+    snapshots: std.sync.Channel<bd.window.Snapshot>,
+) -> bool needs { ui.WindowHost, ui.WaylandHost, ui.desktop.Host, bd.window.desktop.System, std.sys.Net, std.sys.Signals } {
+    let r = ui.app.Runner.open<Win, bd.window.Msg>()
+    defer r.close()
+    let state = bd.window.State.new()
+    state.dialogs = bd.window.desktop.has_dialogs()
+    let watch = bd.window.desktop.Watch.new()
+    let wake_fd = woken.borrow().raw_fd()
+    let signal_fd: Option<i32> = if std.sys.Signals.poll_fd(signals) is .Some(fd) { .Some(fd.raw_fd()) } else { .None }
+    let window: u64 = 0
+    let image = ui.ImageId.none()
+    let pictures: Vec<bd.window.Picture> = []
+    // What the clipboard had when it was last read. It is read only if the user has turned that on, and then as often as
+    // bd.control wakes the window, which is once a second.
+    let watching = false
+    let copied: Option<str> = .None
+    while r.next(
+        mut state,
+        { s, mut sh =>
+            let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
+            sh.window_with(.Main, "bDownloader", ui.app.WindowSpec { kind, theme: s.theme() })
+            sh.on_close(.CloseAsked)
+            sh.fd(wake_fd, .Woken)
+            if signal_fd is .Some(fd) { sh.fd(fd, .Woken) }
+        },
+        { _w, s, mut v => bd.window.draw(s, mut v) },
+        { mut s, move msg, mut cmds =>
+            if msg is .Woken {
+                quiet(woken)
+                while snapshots.try_recv() is .Ok(snapshot) {
+                    if snapshot.settings is .Some(now) { watching = now.values.clipboard_watching }
+                    // False: a notification can be read on a locked screen. The setting for names is not there yet.
+                    for m in move bd.window.desktop.notify(watch.see(snapshot).view_of(), false) { cmds.send(move m) }
+                    s.arrive(move snapshot)
+                }
+                // Folders that bd.control allows.
+                while outside.try_recv() is .Ok(path) {
+                    if bd.window.desktop.serve(.OpenFolder { path }) is .Send { msgs } { for m in msgs { cmds.send(m.clone()) } }
+                }
+                for m in move bd.window.desktop.ended() { cmds.send(move m) }
+                for m in move bd.window.desktop.clicked() { cmds.send(move m) }
+                if !watching { copied = .None } else if ui.engine.host_clipboard_read(window) is .Some(text) {
+                    // What was copied before the user turned it on is not taken.
+                    if copied is .Some(before) && before != text { let _ = inbox.send(.Copied { text: text.clone() }) }
+                    copied = .Some(text)
+                }
+                let asked: Option<std.sys.Signal> = std.sys.Signals.try_recv(signals) ?? .None
+                // The system or the user's terminal ends the app, so nobody is asked.
+                if asked is .Some(_) { cmds.quit() }
+            }
+            bd.window.on(mut s, move msg, mut cmds)
+            for request in move s.take_requests() { let _ = inbox.send(.Asked { request: move request }) }
+            for ask in move s.take_desktop() {
+                let allowed: Option<bd.window.Desktop> = match move ask {
+                    // bd.control knows the app's folders, and hands back those that are to be opened.
+                    .OpenFolder { path } => {
+                        let _ = inbox.send(.OpenFolder { path })
+                        .None
+                    }
+                    .OpenPage { url } => if url.starts_with("https://") { .Some(.OpenPage { url }) } else { .None },
+                    other => .Some(move other),
+                }
+                let .Some(asked) = move allowed else { continue }
+                match bd.window.desktop.serve(move asked) {
+                    .Send { msgs } => for m in move msgs { cmds.send(move m) },
+                    .Yours { ask: own } => match move own {
+                        .Bar { act } => {
+                            let _ = ui.WaylandFrame.ask(window, act)
+                        },
+                        .ReadClipboard => {
+                            for m in move bd.window.desktop.pasted(ui.engine.host_clipboard_read(window)) { cmds.send(move m) }
+                        },
+                        .LoadPicture { picture } => pictures.push(move picture),
+                        // The part has served these.
+                        .OpenPage { .. } | .OpenFolder { .. } | .Choose { .. } => {},
+                    },
+                }
+            }
+        },
+    ) {
+        if r.open_error_count() > 0 { return false }
+        window = r.window_handle(.Main)
+        let frame = ui.WaylandFrame.of(window)
+        if frame != state.frame {
+            state.frame = frame
+            r.invalidate(.Main)
+        }
+        for picture in move std.mem.take(mut pictures) {
+            let _ = r.with_window(.Main) { mut sh =>
+                image = sh.replace_image(image, picture.rgba, picture.width, picture.height)
+            }
+            let _ = r.send(mut state, .Main, .PictureLoaded { image }) { mut s, move msg, mut cmds =>
+                bd.window.on(mut s, move msg, mut cmds)
+            }
+        }
+    }
+    r.open_error_count() == 0
+}
+
+/// Takes the calls out of the socket, so that the window can sleep again.
+fn quiet(woken: std.os.Fd) needs { std.sys.Net } {
+    let calls = std.bytes.Bytes.with_capacity(64)
+    while true {
+        let n = std.sys.Net.recv_upto(woken, mut calls, 64) ?? 0
+        if n < 64 { return }
+        calls.clear()
+    }
+}

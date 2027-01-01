@@ -280,15 +280,22 @@ pub fn record_unpacking(step: bd.model.UnpackStep) -> bool needs { Runner, std.s
 }
 
 fn Desk.take_step(mut desk: Desk, step: bd.model.UnpackStep) {
-    let now = match step {
-        .Moving(now) | .Unpacked(now) | .NotMoved(now) => now.clone(),
-    }
-    desk.unpacking = [other.clone() for other in desk.unpacking if other.staging != now.staging]
     match step {
-        .Moving(_) => desk.unpacking.push(now),
-        .Unpacked(_) => desk.queue.mark_unpacked(now.parts),
-        .NotMoved(_) => {},
+        .Moving(now) => {
+            desk.end_move(now.staging)
+            desk.unpacking.push(now.clone())
+        },
+        .Unpacked(now) => {
+            desk.end_move(now.staging)
+            desk.queue.mark_unpacked(now.parts)
+        },
+        .NotMoved(now) => desk.end_move(now.staging),
+        .Failed { parts, problem } => desk.queue.mark_unpack_problem(parts, problem),
     }
+}
+
+fn Desk.end_move(mut desk: Desk, staging: str) {
+    desk.unpacking = [other.clone() for other in desk.unpacking if other.staging != staging]
 }
 
 /// Uses new settings at once. For the downloads that run, that is only the speed limit.

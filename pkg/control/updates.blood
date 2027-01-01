@@ -1,0 +1,47 @@
+/// The check for a newer version. Without the user's consent, or a click, no request goes out.
+namespace bd.control
+
+/// When the last check was, in the app's data folder.
+const UPDATES: str = "updates"
+const LOOK_FOR_UPDATES_MS: u64 = 3_600_000
+
+@derive(Copy, std.Json)
+struct LastCheck { at_ms: i64 }
+
+/// Asks at the start and then every hour whether a check is due.
+fn Control.look_for_update(mut c: Control) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    let now = now_ms()
+    if now < c.next_update_look_ms { return }
+    c.next_update_look_ms = now + LOOK_FOR_UPDATES_MS
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let request: Option<bd.engine.Transfer.Request> = std.sync.Shared.with_mutex(gate) { mut g => bd.update.daily(mut g, c.last_update_ms, wall_ms()) }
+    if request is .Some(due) { c.check_for_update(due, false) }
+}
+
+/// It is saved before the request, so that no answer, a kill or a crash makes the next start ask again.
+fn Control.check_for_update(mut c: Control, request: bd.engine.Transfer.Request, by_hand: bool) needs { std.sys.Fs, std.sys.Clock } {
+    c.last_update_ms = .Some(wall_ms())
+    bd.store.save_file<LastCheck>(c.places.state, UPDATES, LastCheck { at_ms: wall_ms() }) catch {
+        // Then it would ask at every start, which is not what the user agreed to.
+        std.sys.IoError { .. } | bd.store.Newer { .. } => if !by_hand { return },
+    }
+    c.orders.jobs.push(.CheckForUpdate { request: request.clone(), by_hand })
+}
+
+/// The button "Check now" of the window belongs here.
+fn Control.check_for_update_now(mut c: Control) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let request: Option<bd.engine.Transfer.Request> = std.sync.Shared.with_mutex(gate) { mut g => try bd.update.by_hand(mut g) }
+    if request is .Some(now) { c.check_for_update(now, true) }
+}
+
+fn ask_for_update(request: bd.engine.Transfer.Request, by_hand: bool) needs { Ways, bd.engine.Transfer } {
+    let found = bd.update.ask(request, Ways.version())
+    match found {
+        .Newer { link, .. } => Ways.tell(.Told { words: "${bd.update.found_words(found)} $link" }),
+        // The daily check is quiet then.
+        .Nothing | .NoAnswer => if by_hand { Ways.tell(.Told { words: bd.update.found_words(found) }) },
+    }
+}

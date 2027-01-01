@@ -1,0 +1,58 @@
+/// The tasks that wait for servers and for web pages.
+namespace bd.control
+
+/// Asks the servers about links until `links` is closed.
+fn check(links: std.sync.Channel<Vec<bd.grabber.Entry>>, inbox: std.sync.Channel<Event>)
+    needs { bd.runner.Runner, bd.engine.Transfer, std.tasks.Tasks } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    while true {
+        let some = links.recv() catch { std.sync.ChannelClosed {} => break }
+        let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
+        scope {
+            let work = fork {
+                bd.grabber.check_links(gate, some, .{}, results)
+                std.sync.Channel.close(results)
+            }
+            while true {
+                let found = results.recv() catch { std.sync.ChannelClosed {} => break }
+                let _ = inbox.send(.Checked { found })
+            }
+            work.join_ok()
+        }
+        std.sync.Channel.release(move results)
+    }
+}
+
+/// How long the listener can take to follow a change of the setting.
+const LISTEN_MS: u64 = 500
+
+/// Takes links from web pages while the setting allows it, until `settings` is closed.
+fn listen(settings: std.sync.Channel<bd.model.WebLinks>, inbox: std.sync.Channel<Event>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let server = bd.grabber.CnlServer.new()
+    defer server.close()
+    while true {
+        let next: Option<bd.model.WebLinks> = if server.is_on() {
+            match settings.try_recv() {
+                .Ok(setting) => .Some(setting),
+                .Err(.Empty) => .None,
+                .Err(.Closed) => break,
+            }
+        } else {
+            .Some(settings.recv() catch { std.sync.ChannelClosed {} => break })
+        }
+        if next is .Some(setting) {
+            server.follow(setting) catch { off => { let _ = inbox.send(.Told { words: off.words() }) } }
+        }
+        if !server.is_on() { continue }
+        let events = server.turn(LISTEN_MS * MS) catch {
+            std.sys.IoError { .. } => {
+                let _ = inbox.send(.Told { words: "Links from web pages stopped working. Turn them off and on again in the settings." })
+                server.follow(.Refused) ?? ()
+                continue
+            }
+        }
+        for event in events { let _ = inbox.send(.Page { event: event.clone() }) }
+    }
+}

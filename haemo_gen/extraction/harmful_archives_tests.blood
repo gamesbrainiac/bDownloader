@@ -6,7 +6,8 @@ priv fn check_runtime() { haemo.interface_1() }
 
 // acceptance.steps.extraction.unpacked needs bd.extract.SevenZip.
 // acceptance.steps.extraction.archive_with_outside_path needs std.sys.Fs.
-priv fn case_4() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.unpacked needs std.tasks.Tasks.
+priv fn case_4() needs { bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 5: Given an archive with the file `../../evil.sh`
     try { acceptance.steps.extraction.archive_with_outside_path(mut w)? } catch {
@@ -26,14 +27,15 @@ priv fn case_4() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFai
 
 @tag("extraction")
 test "Harmful archives > Path that leaves the folder" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/extraction/harmful_archives.feature:4")) }
     }
 }
 
 // acceptance.steps.extraction.unpacked needs bd.extract.SevenZip.
 // acceptance.steps.extraction.a_system_file needs std.sys.Fs.
-priv fn case_9() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.unpacked needs std.tasks.Tasks.
+priv fn case_9() needs { bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 10: Given a system file `/etc/passwd`
     try { acceptance.steps.extraction.a_system_file(mut w, "/etc/passwd")? } catch {
@@ -58,14 +60,15 @@ priv fn case_9() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFai
 
 @tag("extraction")
 test "Harmful archives > Link that leaves the folder" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/extraction/harmful_archives.feature:9")) }
     }
 }
 
 // acceptance.steps.extraction.unpacked needs bd.extract.SevenZip.
 // acceptance.steps.extraction.archive_that_grows needs std.sys.Fs.
-priv fn case_15() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.extraction.unpacked needs std.tasks.Tasks.
+priv fn case_15() needs { bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.extraction.World.new()
     // 16: Given a 1 MiB archive of a file of 100 GiB
     try { acceptance.steps.extraction.archive_that_grows(mut w)? } catch {
@@ -84,7 +87,7 @@ priv fn case_15() needs { bd.extract.SevenZip, std.sys.Fs } fails { haemo.StepFa
 
 @tag("extraction")
 test "Harmful archives > Archive that grows too much" {
-    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip } {
+    provide { std.sys.MemFs, acceptance.steps.extraction.Runs.Memory, acceptance.steps.extraction.PretendSevenZip, std.tasks.PoolTasks } {
         try { case_15()? } catch { e => std.test.fail_msg(e.report("features/extraction/harmful_archives.feature:15")) }
     }
 }

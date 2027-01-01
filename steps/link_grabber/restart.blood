@@ -15,7 +15,7 @@ pub struct RestartWorld {
 
 pub fn RestartWorld.new() -> RestartWorld { RestartWorld { links: [], entries: [], packages: [] } }
 
-/// @given a package of pasted links with a name, a folder and a password
+/// @given a package of two links in the link grabber, with a name, a folder and a password
 pub fn package_of_pasted_links(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
     w.restart.links = ["https://files.test/one.bin", "https://files.test/two.bin"]
     let list = bd.runner.read(RESTART_STATE)?.list
@@ -29,7 +29,10 @@ pub fn package_of_pasted_links(mut w: World) needs { std.sys.Fs } fails { haemo.
             passwords: ["s3cret"],
         })
         haemo.equal("the links in the link grabber", intake.links().len(), 2)?
-        haemo.equal("the package's password", intake.packages()[0].passwords, ["s3cret"])?
+        let package = intake.packages()[0].clone()
+        haemo.equal("the package's name", package.name, "Holiday")?
+        haemo.equal("the package's folder", package.folder, "/dl/holiday")?
+        haemo.equal("the package's password", package.passwords, ["s3cret"])?
         intake.look(0)?
     }
 }

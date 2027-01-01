@@ -1,0 +1,99 @@
+/// Unpacks archives after their downloads, one at a time, in a task of its own.
+namespace bd.control
+
+enum UnpackJob {
+    /// The start of the app: goes on with what a kill interrupted.
+    Begin
+    /// These downloads have ended.
+    Ended { ids: Vec<bd.model.DownloadId> }
+    /// The user's password for an archive.
+    Password { package: bd.model.PackageId, archive: str, password: std.Redacted<str> }
+    /// The user added a password to the settings.
+    MorePasswords
+}
+
+struct Unpacking {
+    unpacker: bd.extract.Unpacker
+    /// What the user typed for the archives of a package, by its number.
+    typed: Map<u64, Vec<str>>
+    /// What was said already.
+    told: Set<str>
+}
+
+/// Until `jobs` is closed. What is being unpacked stops then, and is unpacked at the next start.
+fn unpack(jobs: std.sync.Channel<UnpackJob>)
+    needs { Ways, bd.runner.Runner, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } {
+    let u = Unpacking { unpacker: bd.extract.Unpacker.new(), typed: Map.new(), told: Set.new() }
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        let (values, folder) = settings_now()
+        let now = bd.runner.Runner.snapshot()
+        let list = [row.download.clone() for row in now.rows]
+        let packages: Vec<bd.model.Package> = []
+        match job {
+            .Begin => {
+                let cleaned = bd.extract.recover(now.unpacking, now.packages, values, folder) { step => bd.runner.record_unpacking(step) }
+                for path in cleaned.kept { Ways.tell(.Told { words: "Unpacking was interrupted while it replaced files. The old ones are in $path." }) }
+                packages = now.packages.clone()
+                now = bd.runner.Runner.snapshot()
+                list = [row.download.clone() for row in now.rows]
+            }
+            .Ended { ids } => for package in now.packages {
+                let mine = [id for id in ids if package.downloads.contains(id)]
+                if mine.is_empty() { continue }
+                for d in list { if mine.contains(d.id) && d.state.phase is .Finished { .. } { u.unpacker.forget(package, d, folder) } }
+                packages.push(package.clone())
+            }
+            .Password { package, archive, password } => for p in now.packages {
+                if p.id != package { continue }
+                let all = u.typed.get_cloned(package.n) ?? []
+                all.push(password.expose().to_owned())
+                u.typed.insert(package.n, all)
+                u.unpacker.try_again(archive)
+                packages.push(p.clone())
+            }
+            .MorePasswords => for p in now.packages {
+                u.unpacker.password_added(p, list.view_of(), folder)
+                packages.push(p.clone())
+            }
+        }
+        for package in packages {
+            if std.sync.Channel.is_closed(jobs) { break }
+            u.unpack_package(package, list, values, folder, jobs)
+        }
+    }
+}
+
+fn settings_now() -> (bd.model.SettingValues, str) needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b => (b.settings.clone(), b.folder.clone()) }
+}
+
+fn Unpacking.unpack_package(
+    mut u: Unpacking,
+    package: bd.model.Package,
+    list: Vec<bd.model.Download>,
+    values: bd.model.SettingValues,
+    folder: str,
+    jobs: std.sync.Channel<UnpackJob>,
+) needs { Ways, bd.runner.Runner, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } {
+    let passwords = package.passwords.clone()
+    for more in u.typed.get_cloned(package.id.n) ?? [] { passwords.push(more.clone()) }
+    let reports = u.unpacker.finished(package, passwords, list.view_of(), values, folder, { _written => !std.sync.Channel.is_closed(jobs) }, { step => bd.runner.record_unpacking(step) }) catch {
+        e => {
+            Ways.tell(.Told { words: "${package.name}: an archive could not be unpacked, because ${e.path} cannot be used." })
+            return
+        }
+    }
+    for report in reports {
+        if report.happened is .Tried(.NeedsPassword) {
+            Ways.tell(.NeedsPassword { package: package.id, name: package.name.clone(), archive: report.archive.clone() })
+            continue
+        }
+        let .Some(words) = report.words() else { continue }
+        let name = std.path.file_name(report.archive) ?? report.archive.clone()
+        // A part that is missing is reported after each other download of the package.
+        if u.told.insert("${report.archive} $words") { Ways.tell(.Told { words: "$name: $words" }) }
+    }
+}

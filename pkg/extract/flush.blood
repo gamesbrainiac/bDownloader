@@ -1,0 +1,74 @@
+// What makes unpacked files last through a power cut. An archive can be deleted once it is unpacked, so until
+// its files are surely on the disk, it is the only copy.
+namespace bd.extract
+
+/// Flushes the files, several at a time: a disk takes about as long for many as for one.
+fn flush_files(paths: [str]) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    each_flushed(std.tasks.par_map(paths) { path => try flush_file(path) })?
+}
+
+fn flush_folders(paths: [str]) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    each_flushed(std.tasks.par_map(paths) { path => try flush_folder(path) })?
+}
+
+fn each_flushed(results: Vec<Result<(), std.sys.IoError>>) fails { std.sys.IoError } {
+    for result in results {
+        if result is .Err(error) { fail std.sys.IoError { kind: error.kind, path: error.path.clone() } }
+    }
+}
+
+/// The bytes and the length. What the drive itself still holds is for [[flush_drive]].
+fn flush_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Ordered)?
+}
+
+/// Makes the names in a folder last. A file system that cannot do that says `Invalid`, and nothing more can be
+/// done there.
+fn flush_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { kind, path: at } => {
+        if kind != .Invalid { fail std.sys.IoError { kind, path: at } }
+    } }
+}
+
+/// Flushes the folders that hold this one, because any of them can be new. One that the user may not read was
+/// not made by the app.
+fn flush_above(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = path.clone()
+    loop {
+        let parent = std.path.parent(at) ?? ""
+        if parent == "" || parent == at { break }
+        at = parent
+        flush_folder(at) catch { std.sys.IoError { kind, path: bad } => {
+            if kind != .Denied { fail std.sys.IoError { kind, path: bad } }
+        } }
+    }
+}
+
+/// Flushes one file the whole way, and with it the drive's own memory.
+fn flush_drive(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Flushes what was unpacked into the staging folder, and the folder itself.
+fn flush_staged(found: Vec<Staged>, staging: str) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    flush_files(["$staging/new/${item.path}" for item in found if !item.is_folder].view_of())?
+    let folders = ["$staging/new/${item.path}" for item in found if item.is_folder]
+    folders.push("$staging/new")
+    folders.push(staging.clone())
+    flush_folders(folders.view_of())?
+    flush_above(staging)?
+    flush_drive("$staging/$MARKER")?
+}
+
+/// Flushes the new names in the user's folder. Only then may the archive go.
+fn flush_moved(found: Vec<Staged>, staging: str, into: str) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let folders = ["$into/${item.path}" for item in found if item.is_folder]
+    folders.push(into.clone())
+    flush_folders(folders.view_of())?
+    flush_above(into)?
+    flush_drive("$staging/$MARKER")?
+}

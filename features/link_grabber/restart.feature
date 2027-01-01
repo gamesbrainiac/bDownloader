@@ -3,7 +3,7 @@ Feature: Links survive a restart
   The link grabber has the same packages and links after a restart as before it, whatever way they came in.
 
   Scenario: Links that wait
-    Given a package of pasted links with a name, a folder and a password
+    Given a package of two links in the link grabber, with a name, a folder and a password
     When the app is started again
     Then the link grabber has the package with the same links, name, folder and password
 

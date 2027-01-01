@@ -1,0 +1,34 @@
+Package {
+    name: "bd.app"
+    entry: "bd.app.main"
+    // The only package that reaches the host. bd.control decides what it does.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bd.accounts", caps: [] }
+        Dep { name: "bd.cli", caps: [] }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.control", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "bd.extract", caps: [] }
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.pluginstore", caps: [] }
+        Dep { name: "bd.registry", caps: [] }
+        Dep { name: "bd.runner", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+        Dep { name: "bd.window", caps: [] }
+        Dep { name: "bd.worker", caps: [] }
+        Dep { name: "bd.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // These and the window hold native code.
+        Dep { name: "bd.curl", caps: [], allow_ffi: true }
+        Dep { name: "bd.wasm", caps: [], allow_ffi: true }
+        Dep { name: "ui", caps: [], allow_ffi: true }
+        Dep { name: "ui.desktop", caps: [], allow_ffi: true }
+        Dep { name: "ui.app", caps: [], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "crypto", source: .Blood, caps: [] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+}

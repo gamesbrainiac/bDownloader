@@ -5,6 +5,27 @@ The app is a state, a `draw` function and an `on` function, as Blood's `ui` expe
 
 Long lists draw only the visible rows.
 
+`pkg/control` (`bd.control`) decides what a request does. It has no host access, so the tests give it a disk in memory, a fake network and a fake plugin. `apps/bdownloader` provides every real layer around it, and nothing else decides there. That package is also the only one that links native code (`ffi`): libcurl, AWS-LC, the window and the engine for plugin files.
+
+One task in `bd.control` holds the state and never waits. What waits for a server, a plugin or the disk is in other tasks, which send it an event when they are done:
+
+| Task | Does |
+|---|---|
+| runner | the transfers. Before each, `FindFiles` asks the plugins and accounts for the file |
+| check, listen | asks servers about links in the grabber; takes links from web pages |
+| one quick worker | changes of accounts, plugins and the proxy's password, in the user's order |
+| three slow workers | signing in, reading a plugin file or a JDownloader folder, the update check |
+| two for captchas | give the user's answers to the plugins |
+| unpack | one archive after the other |
+
+Accounts are locked while a service is asked. The window shows a copy, so it never waits for that lock. A service that is still fetching a file is asked again later if another task needs the accounts.
+
+Each part of the window has a mark that says whether it has changed. Only those parts are made and sent, and an app with nothing to do sends none.
+
+The same program runs plugins: with `--plugin-worker` or `--plugin-file-worker` as its first argument it is a worker, before it opens anything. A plugin file then runs without any rights.
+
+"Delete all app data" ends every task first, then deletes, and then only waits for the window to close. So nothing can be saved again.
+
 ## Limits of the platform
 From Blood's documentation and phase 1 spike 2.3:
 | Linux has no | What we do |

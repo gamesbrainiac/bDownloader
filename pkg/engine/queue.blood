@@ -114,7 +114,15 @@ pub fn Queue.mark_unpacked(mut q: Queue, ids: Vec<bd.model.DownloadId>) {
     for d in mut q.list {
         if ids.contains(d.id) && d.state.phase is .Finished {
             d.unpacked = true
+            d.unpack_problem = .None
         }
+    }
+}
+
+/// Records why the archive of these downloads was not unpacked, see [[bd.model.Download.unpack_problem]].
+pub fn Queue.mark_unpack_problem(mut q: Queue, ids: Vec<bd.model.DownloadId>, problem: bd.model.UnpackProblem) {
+    for d in mut q.list {
+        if ids.contains(d.id) && d.state.phase is .Finished { d.unpack_problem = .Some(problem) }
     }
 }
 

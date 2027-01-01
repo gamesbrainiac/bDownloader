@@ -12,6 +12,8 @@ pub struct Snapshot {
     pub privacy: Option<bd.window.privacy.Shown> = .None
     pub questions: Option<bd.window.questions.Shown> = .None
     pub importing: Option<bd.window.importing.Shown> = .None
+    /// What the user has to be told and has not closed yet, oldest first.
+    pub told: Option<Vec<str>> = .None
 }
 
 /// The line at the bottom of the window.
@@ -33,6 +35,8 @@ pub enum Request {
     Privacy { request: bd.window.privacy.Request }
     Questions { request: bd.window.questions.Request }
     Importing { request: bd.window.importing.Request }
+    /// The user has read the first of [[Snapshot.told]].
+    CloseTold
 }
 
 /// The shortest time between two snapshots.

@@ -110,6 +110,9 @@ fn Intake.take_back(mut i: Intake, saved: Saved) needs { bd.runner.Runner } {
     }
 }
 
+/// How many links wait.
+pub fn Intake.len(i: Intake) -> u64 { i.grabber.len() }
+
 /// The links that wait.
 pub fn Intake.links(i: Intake) -> Vec<bd.grabber.Entry> { i.grabber.links() }
 

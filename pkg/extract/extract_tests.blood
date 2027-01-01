@@ -29,7 +29,7 @@ fn zip_of(names: Vec<str>) -> Vec<u8> fails { zip.Error } {
 
 /// Writes the archive and unpacks it into a folder.
 fn run(name: str, bytes: Vec<u8>, limits: Limits = Limits {}, choice: OnExisting = .Ask) -> Outcome
-    needs { std.sys.Fs } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
     std.sys.Fs.write("$ARCHIVE_DIR/$name", bytes)?
     let job = Job {
@@ -70,7 +70,7 @@ fn two_files() -> Vec<u8> fails { tar.Error } {
     tar_of([file("a.txt", "first"), file("dir/b.txt", "second")])?
 }
 
-fn check_unpacked(name: str, bytes: Vec<u8>) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+fn check_unpacked(name: str, bytes: Vec<u8>) needs { std.sys.Fs, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError } {
     let outcome = run(name, bytes)?
     std.test.assert_eq("outcome", outcome, .Unpacked { files: ["a.txt", "dir/b.txt"] })
     assert std.sys.Fs.read("$INTO/a.txt")? == std.bytes.of_str("first")
@@ -79,15 +79,15 @@ fn check_unpacked(name: str, bytes: Vec<u8>) needs { std.sys.Fs, std.test.Assert
 }
 
 test "a tar unpacks" {
-    provide { std.sys.MemFs } { check_unpacked("x.tar", two_files()?)? }
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } { check_unpacked("x.tar", two_files()?)? }
 }
 
 test "a tar.gz unpacks" {
-    provide { std.sys.MemFs } { check_unpacked("x.tar.gz", std.compress.gzip.compress(two_files()?.view_of()))? }
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } { check_unpacked("x.tar.gz", std.compress.gzip.compress(two_files()?.view_of()))? }
 }
 
 test "a tar.xz unpacks" {
-    provide { std.sys.MemFs } { check_unpacked("x.tar.xz", xz.compress(two_files()?.view_of()))? }
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } { check_unpacked("x.tar.xz", xz.compress(two_files()?.view_of()))? }
 }
 
 fn zstd_of(bytes: [u8]) -> Vec<u8> fails { std.compress.zstd.EncodeError } {
@@ -99,11 +99,11 @@ fn zstd_of(bytes: [u8]) -> Vec<u8> fails { std.compress.zstd.EncodeError } {
 }
 
 test "a tar.zst unpacks" {
-    provide { std.sys.MemFs } { check_unpacked("x.tar.zst", zstd_of(two_files()?.view_of())?)? }
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } { check_unpacked("x.tar.zst", zstd_of(two_files()?.view_of())?)? }
 }
 
 test "a zip unpacks, stored and deflated" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let outcome = run("x.zip", zip_of(["folder/", "folder/deflated", "plain.files"])?)?
         assert outcome == .Unpacked { files: ["folder/deflated", "plain.files"] }
         assert std.sys.Fs.read("$INTO/folder/deflated")?.len() > 0
@@ -111,7 +111,7 @@ test "a zip unpacks, stored and deflated" {
 }
 
 test "single compressed files lose the ending" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let data = std.bytes.of_str("hello hello hello")
         assert run("one.txt.gz", std.compress.gzip.compress(data.view_of()))? == .Unpacked { files: ["one.txt"] }
         assert run("two.txt.xz", xz.compress(data.view_of()))? == .Unpacked { files: ["two.txt"] }
@@ -121,7 +121,7 @@ test "single compressed files lose the ending" {
 }
 
 test "names that leave the folder are refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         for name in ["../a", "a/../../b", "/etc/x", "a\\..\\b", "C:/x", "a\nb", "."] {
             assert safe_path(name).is_none()
         }
@@ -138,7 +138,7 @@ test "names that leave the folder are refused" {
 }
 
 test "links and devices are refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         refused_and_clean(run("x.tar", tar_of([(tar.Header.symlink("l", "inside"), "")])?)?)?
         refused_and_clean(run("x.tar", tar_of([file("a", "x"), (tar.Header.hardlink("l", "a"), "")])?)?)?
         let device = tar_of([file("a", "x")])?
@@ -168,7 +168,7 @@ fn retype(mut tar_file: Vec<u8>, flag: u8) {
 }
 
 test "the same name twice is refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         refused_and_clean(run("x.tar", tar_of([file("a", "1"), file("a", "2")])?)?)?
         refused_and_clean(run("x.tar", tar_of([file("a", "1"), file("./a", "2")])?)?)?
         refused_and_clean(run("x.tar", tar_of([file("a", "1"), file("a/b", "2")])?)?)?
@@ -177,7 +177,7 @@ test "the same name twice is refused" {
 }
 
 test "a name that is not text is refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let bytes = zip_of(["name"])?
         // Both headers hold the name.
         for i in 0..bytes.len() - 3 {
@@ -191,7 +191,7 @@ test "a name that is not text is refused" {
 }
 
 test "too many entries stop, and the user can go on" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         for name in ["x.zip", "x.tar"] {
             let bytes = if name == "x.zip" {
                 zip_of(["1", "2", "3"])?
@@ -209,7 +209,7 @@ test "too many entries stop, and the user can go on" {
 }
 
 test "folders that a deep name needs count as entries" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let outcome = run("x.tar", tar_of([file("a/b/c/d", "x")])?, Limits { max_entries: 3 })?
         assert outcome is .OverLimit { limit: .Entries, .. }
         assert all_below(INTO)?.is_empty()
@@ -217,7 +217,7 @@ test "folders that a deep name needs count as entries" {
 }
 
 test "size and ratio stop while writing, and the user can go on" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let zeros: Vec<u8> = Vec.filled(300_000, 0)
         let gz = std.compress.gzip.compress(zeros.view_of())
         let by_size = run("z.gz", gz, Limits { max_bytes: 100_000 })?
@@ -243,7 +243,7 @@ fn zeros_text() -> str {
 }
 
 test "a header that lies about a size does not help" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         let bytes = zip_of(["folder/deflated"])?
         // The declared size in the central directory and the local header.
         let real = "data of folder/deflated, data of folder/deflated, data of folder/deflated".len().to_u8()
@@ -258,7 +258,7 @@ test "a header that lies about a size does not help" {
 }
 
 test "a damaged or cut archive leaves nothing" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         for name in ["x.tar", "x.tar.gz", "x.tar.xz", "x.tar.zst", "x.zip"] {
             let bytes = match name {
                 "x.tar" => two_files()?,
@@ -275,7 +275,7 @@ test "a damaged or cut archive leaves nothing" {
 }
 
 test "cancel leaves nothing" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         std.sys.Fs.make_dir_all(ARCHIVE_DIR)?
         std.sys.Fs.write("/in/x.tar", two_files()?)?
         let job = Job { archive: "/in/x.tar", into: INTO.clone(), staging: "/staging" }
@@ -285,7 +285,7 @@ test "cancel leaves nothing" {
 }
 
 test "existing files are kept or replaced only as chosen" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         std.sys.Fs.make_dir_all(INTO)?
         std.sys.Fs.write("$INTO/a.txt", std.bytes.of_str("mine"))?
         assert run("x.tar", two_files()?)? == .Exists { names: ["a.txt"] }
@@ -299,7 +299,7 @@ test "existing files are kept or replaced only as chosen" {
 }
 
 test "a file is never put in the place of a folder, nor the other way round" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         std.sys.Fs.make_dir_all("$INTO/a.txt")?
         std.sys.Fs.write("$INTO/dir", std.bytes.of_str("mine"))?
         let outcome = run("x.tar", two_files()?, Limits {}, .Replace)?
@@ -309,7 +309,7 @@ test "a file is never put in the place of a folder, nor the other way round" {
 }
 
 test "an unknown ending" {
-    provide { std.sys.MemFs } { assert run("x.bin", Vec.filled(4, 1))? == .UnknownFormat }
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } { assert run("x.bin", Vec.filled(4, 1))? == .UnknownFormat }
 }
 
 /// A file system on which `b.txt` cannot be moved into the user's folder.
@@ -327,7 +327,7 @@ layer FailingMove: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a move that fails midway is taken back" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
         std.sys.Fs.make_dir_all(INTO)?
         std.sys.Fs.write("$INTO/a.txt", std.bytes.of_str("mine"))?
         provide { FailingMove } {

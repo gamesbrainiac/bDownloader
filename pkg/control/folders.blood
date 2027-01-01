@@ -1,0 +1,56 @@
+/// The folders of the settings, and which ones are in use.
+namespace bd.control
+
+/// Takes over the folders of `wanted` that can be used, and puts the old ones back for the others.
+fn check_folders(mut wanted: bd.model.SettingValues, old: bd.model.SettingValues, mut refused: Vec<bd.window.settings.Unusable>)
+    needs { std.sys.Fs } {
+    check_folder("download folder", mut wanted.download_folder, old.download_folder, mut refused)
+    check_folder("unpack folder", mut wanted.unpack_folder, old.unpack_folder, mut refused)
+    check_folder("watch folder", mut wanted.watch_folder, old.watch_folder, mut refused)
+}
+
+fn check_folder(setting: str, mut wanted: Option<str>, old: Option<str>, mut refused: Vec<bd.window.settings.Unusable>)
+    needs { std.sys.Fs } {
+    if wanted == old { return }
+    refused = [
+        bd.window.settings.Unusable { setting: r.setting.clone(), folder: r.folder.clone(), why: r.why.clone() }
+        for r in refused if r.setting != setting
+    ]
+    let .Some(folder) = wanted else { return }
+    let .Some(why) = unusable(folder) else { return }
+    refused.push(bd.window.settings.Unusable { setting: setting.clone(), folder: folder.clone(), why })
+    wanted = old.clone()
+}
+
+/// Why nothing can be written in this folder. It is made if it is not there yet.
+fn unusable(folder: str) -> Option<str> needs { std.sys.Fs } {
+    if !folder.starts_with("/") { return .Some("$folder is not a full path") }
+    let tried = std.path.join(folder, ".bdownloader-${std.sys.Fs.temp_seed("try").1}")
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.create_dir_mode(tried, 448)?
+        std.sys.Fs.remove(tried)?
+    } catch {
+        e => return .Some(match e.kind {
+            .Denied => "$folder cannot be written to",
+            _ => "$folder cannot be used: ${e.kind}",
+        }),
+    }
+    .None
+}
+
+/// The folders that the intake needs. It is opened anew when they change.
+@derive(Eq)
+struct InUse {
+    downloads: str
+    watch: Option<str>
+    unpack: Option<str>
+}
+
+fn in_use(places: Places, values: bd.model.SettingValues) -> InUse {
+    InUse {
+        downloads: values.download_folder.clone() ?? places.downloads.clone(),
+        watch: if values.watch_folder_on { .Some(values.watch_folder.clone() ?? places.watch.clone()) } else { .None },
+        unpack: if values.unpack { values.unpack_folder.clone() } else { .None },
+    }
+}

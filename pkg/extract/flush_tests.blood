@@ -1,0 +1,151 @@
+/// What a power cut could lose: files and folders that changed and were not flushed since.
+namespace bd.extract
+
+shareable service Unflushed {
+    fn file(inode: u64, dirty: bool)
+    fn folder(path: str, dirty: bool)
+    /// What is not flushed, for a test to compare. Files come as a count.
+    fn now() -> str
+    /// The archive is being deleted.
+    fn deleting()
+    /// What was not flushed when the first part of it was.
+    fn when_deleted() -> Option<str>
+}
+
+struct Dirty {
+    files: Set<u64>
+    folders: Set<str>
+    when_deleted: Option<str>
+}
+
+fn Dirty.words(d: Dirty) -> str {
+    let folders = d.folders.items_view().to_vec()
+    folders.sort()
+    "${d.files.len()} files; ${std.text.join(folders, " ")}"
+}
+
+layer Unflushed.Memory: Unflushed {
+    let all: std.sync.Mutex<Dirty> = std.sync.Mutex.new(Dirty { files: Set.new(), folders: Set.new(), when_deleted: .None })
+    fn file(inode: u64, dirty: bool) {
+        std.sync.Mutex.with(all, |mut d: Dirty| { let _ = if dirty { d.files.insert(inode) } else { d.files.remove(inode) } })
+    }
+    fn folder(path: str, dirty: bool) {
+        std.sync.Mutex.with(all, |mut d: Dirty| { let _ = if dirty { d.folders.insert(path.clone()) } else { d.folders.remove(path) } })
+    }
+    fn now() -> str { std.sync.Mutex.with(all, |mut d: Dirty| { d.words() }) }
+    fn deleting() {
+        std.sync.Mutex.with(all, |mut d: Dirty| { if d.when_deleted.is_none() { d.when_deleted = .Some(d.words()) } })
+    }
+    fn when_deleted() -> Option<str> { std.sync.Mutex.with(all, |mut d: Dirty| { d.when_deleted.clone() }) }
+}
+
+fn changed_in(path: str) needs { Unflushed } { Unflushed.folder(std.path.parent(path) ?? "/", true) }
+
+/// Notes what each call leaves unflushed. It tells [[Unflushed]] when `archive` is deleted.
+/// `links` is whether the disk has hard links.
+layer Watched(archive: str, links: bool): std.sys.Fs needs { std.sys.Fs, Unflushed } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let fd = std.sys.Fs.open(path, how)?
+        if how is .CreateNew { changed_in(path) }
+        fd
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd, bytes)?
+        Unflushed.file(std.sys.Fs.stat_fd(fd)?.inode, true)
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.sync(fd, how)?
+        Unflushed.file(std.sys.Fs.stat_fd(fd)?.inode, false)
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.sync_dir_os(dir)?
+        Unflushed.folder(dir.to_str() ?? "", false)
+    }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
+        std.sys.Fs.create_dir_mode(path, mode)?
+        changed_in(path)
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        let at = path.clone()
+        while !std.sys.Fs.exists(at)? {
+            changed_in(at)
+            at = std.path.parent(at) ?? "/"
+        }
+        std.sys.Fs.make_dir_all(path)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        changed_in(from)
+        changed_in(to)
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if !links { fail std.sys.io(.Invalid, "no hard links") }
+        std.sys.Fs.link_os(from, to)?
+        changed_in(to.to_str() ?? "")
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path == archive { Unflushed.deleting() }
+        std.sys.Fs.remove(path)?
+        changed_in(path)
+    }
+    ..
+}
+
+fn without_staging(words: str) -> str {
+    std.text.join([word.clone() for word in words.split(" ") if word != "" && !word.contains(PREFIX)], " ")
+}
+
+test "every file and folder is flushed before they move, and again before the archive is deleted" {
+    for links in [true, false] {
+        provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Unflushed.Memory } {
+            std.sys.Fs.make_dir_all("/p/dl")?
+            std.sys.Fs.write("/p/dl/a.tar", tar_of([file(name, content) for (name, content) in FILES])?)?
+            let moving = ""
+            let unpacked = ""
+            provide { Watched("/p/dl/a.tar", links), SevenZip.Absent } {
+                let u = Unpacker.new()
+                let d = download(1, "a.tar", DONE)?
+                // Two of the folders are new.
+                let settings = bd.model.SettingValues { delete_archives: true, unpack_folder: .Some("/p/new/er") }
+                let reports = u.finished(package_of(1), [], [d], settings, "/p/dl", { _ => true }) { step =>
+                    match step {
+                        .Moving(_) => moving = Unflushed.now(),
+                        .Unpacked(_) => unpacked = Unflushed.now(),
+                        .NotMoved(_) | .Failed { .. } => {},
+                    }
+                    true
+                }?
+                assert reports[0].happened is .Tried(.Unpacked { .. })
+            }
+            for (name, content) in FILES { assert std.sys.Fs.read_text("/p/new/er/$name")? == content }
+            assert !std.sys.Fs.exists("/p/dl/a.tar")?
+            assert moving == "0 files; "
+            // What is left in the staging folder is not needed any more.
+            assert without_staging(Unflushed.when_deleted() ?? "not deleted") == "0 files;"
+            // If the disk forgets that the archive is gone, it is only still there.
+            assert without_staging(unpacked) == "0 files; /p/dl"
+        }
+    }
+}
+
+test "a move that goes on after a power cut is flushed before the archive is deleted, into a folder that was lost" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Unflushed.Memory } {
+        let staging = staging_folder("/p", "1-0")
+        std.sys.Fs.make_dir_all("$staging/new")?
+        mark(staging)?
+        std.sys.write_text("$staging/new/a.txt", "first")?
+        std.sys.write_text("/p/a.tar", "archive")?
+        let plan = bd.model.Unpacking { parts: [.{ n: 1 }], staging, into: "/p/new/er", delete: ["/p/a.tar"] }
+        let steps: Vec<bd.model.UnpackStep> = []
+        provide { Watched("/p/a.tar", true) } {
+            let _ = recover([plan.clone()], [], .{}, "/p/dl") { step =>
+                steps.push(step.clone())
+                true
+            }
+        }
+        assert steps.len() == 1 && steps[0] is .Unpacked(_)
+        assert without_staging(Unflushed.when_deleted() ?? "not deleted") == "0 files;"
+        assert std.sys.Fs.read_text("/p/new/er/a.txt")? == "first"
+        assert !std.sys.Fs.exists("/p/a.tar")?
+    }
+}

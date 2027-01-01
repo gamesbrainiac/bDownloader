@@ -111,3 +111,17 @@ test "a removed download is gone, and the place it had is free" {
     assert [d.id.n for d in q.downloads()] == [2]
     assert q.downloads()[0].state.phase == .Running
 }
+
+test "why an archive was not unpacked is kept until it is unpacked or starts over" {
+    let q = Queue.new(Limits.at_once(2))
+    for n in 1u64..3 {
+        q.add(one(n))
+        let _ = q.fill()
+        let _ = q.apply(.{ n }, .Finish { checked: false })?
+    }
+    q.mark_unpack_problem([.{ n: 1 }, .{ n: 2 }], .Password)
+    assert [d.unpack_problem for d in q.downloads()] == [.Some(.Password), .Some(.Password)]
+    q.mark_unpacked([.{ n: 1 }])
+    let _ = q.reset([.{ n: 2 }], "/dl")
+    assert [d.unpack_problem for d in q.downloads()] == [.None, .None]
+}

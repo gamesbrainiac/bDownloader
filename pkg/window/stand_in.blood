@@ -20,6 +20,8 @@ pub struct StandIn {
     pub sizes: Map<str, u64>
     /// The time in milliseconds since the start.
     pub now_ms: i64 = 0
+    /// What the user has to be told.
+    pub told: Vec<str> = []
     pub for_downloads: bd.window.downloads.Made = bd.window.downloads.Made {}
     pub for_grabber: bd.window.grabber.Made = bd.window.grabber.Made {}
     pub for_accounts: bd.window.accounts.Made = bd.window.accounts.Made {}
@@ -209,6 +211,7 @@ pub fn StandIn.serve(mut e: StandIn, move asked: Request) {
         .Privacy { request } => bd.window.privacy.serve(mut e, move request),
         .Questions { request } => bd.window.questions.serve(mut e, move request),
         .Importing { request } => bd.window.importing.serve(mut e, move request),
+        .CloseTold => e.told = [e.told[i].clone() for i in 1..e.told.len()],
     }
     e.ask_gate()
 }
@@ -239,5 +242,6 @@ pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
         privacy: .Some(bd.window.privacy.show(e)),
         questions: .Some(bd.window.questions.show(mut e)),
         importing: .Some(bd.window.importing.show(e)),
+        told: .Some(e.told.clone()),
     }
 }

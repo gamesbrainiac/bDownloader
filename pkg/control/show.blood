@@ -1,0 +1,179 @@
+/// What the window is sent.
+namespace bd.control
+
+/// Sends what has changed, at most once in [[bd.window.SNAPSHOT_EVERY_MS]]. If the window has not taken the
+/// last ones yet, it waits for the next call.
+fn Control.show(mut c: Control, snapshots: std.sync.Channel<bd.window.Snapshot>) needs { Screen, Ways, bd.runner.Runner, std.sys.Clock } {
+    let now = now_ms()
+    if c.unsent.take() is .Some(waiting) {
+        if !c.send(move waiting, snapshots) { return }
+    }
+    let version = bd.runner.version()
+    let moved = version != c.list_version
+    // What has just ended is drawn once more, as it is then, and what comes next may start.
+    if moved || version.1 > 0 {
+        c.lively_until_ms = now + LIVELY_MS
+        c.changed.downloads = true
+    }
+    c.note_requests()
+    if !c.changed.any() || now < c.next_shown_ms { return }
+    let snapshot = bd.window.Snapshot {}
+    if c.changed.downloads || c.changed.questions {
+        // A change after this is seen the next time.
+        c.list_version = version
+        let list = bd.runner.Runner.snapshot()
+        if moved {
+            c.follow_list(list)
+            c.changed.questions = true
+        }
+        if c.changed.questions { snapshot.questions = .Some(c.questions(list)) }
+        if c.changed.downloads {
+            c.speeds.note(list.rows.view_of(), now)
+            snapshot.status = .Some(bd.window.Status { running: list.running, waiting: waiting(list), speed: c.speeds.sum() })
+            snapshot.downloads = .Some(list_of(move list, c.speeds.each()))
+        }
+    }
+    if c.changed.grabber {
+        let (grabber, checks, added) = c.intake.parts()
+        snapshot.grabber = c.feed.next(grabber, checks, added)
+    }
+    if c.changed.settings || c.changed.privacy { c.show_choices(mut snapshot) }
+    if c.changed.accounts { snapshot.accounts = .Some(show_accounts()) }
+    if c.changed.plugins { snapshot.plugins = .Some(show_plugins()) }
+    if c.changed.importing { snapshot.importing = .Some(bd.window.importing.Shown.of(c.suggested, c.import_reads, c.import_stage)) }
+    if c.changed.told { snapshot.told = .Some(c.notices.clone()) }
+    c.changed = Changed {
+        downloads: false, grabber: false, accounts: false, plugins: false, settings: false, privacy: false, questions: false,
+        importing: false, told: false,
+    }
+    // A long list takes time to put together, and the rest of the app needs as much.
+    let took = now_ms() - now
+    c.next_shown_ms = now + std.num.max(took * 2, bd.window.SNAPSHOT_EVERY_MS.to_u64())
+    let _ = c.send(move snapshot, snapshots)
+}
+
+/// The settings and the privacy view, which both show what is in the gate.
+fn Control.show_choices(c: Control, mut snapshot: bd.window.Snapshot) needs { Ways, bd.runner.Runner } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let stored = proxy_password_stored()
+    std.sync.Shared.with_mutex(gate) { mut g =>
+        if c.changed.settings { snapshot.settings = .Some(bd.window.settings.Shown.of(c.settings.values(), g, stored, c.refused.view_of())) }
+        if c.changed.privacy { snapshot.privacy = .Some(bd.window.privacy.Shown.of(g, .None)) }
+    }
+}
+
+fn Control.questions(c: Control, list: bd.runner.Snapshot) -> bd.window.questions.Shown needs { Ways } {
+    // Only these can be asked about.
+    let downloads = [r.download.clone() for r in list.rows if r.download.state.phase is .Running | .WaitingFor { need: .Captcha }]
+    let asked = [p.question.clone() for p in c.passwords]
+    bd.window.questions.Shown.of(c.turn, picture_of(c.turn), asked.view_of(), c.settings.values().click_n_load, downloads.view_of())
+}
+
+fn Changed.any(c: Changed) -> bool {
+    c.downloads || c.grabber || c.accounts || c.plugins || c.settings || c.privacy || c.questions || c.importing || c.told
+}
+
+fn list_of(move list: bd.runner.Snapshot, move speeds: Map<bd.model.DownloadId, u64>) -> bd.window.downloads.List needs { Ways, bd.runner.Runner } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let notes: Map<u64, str> = Map.new()
+    bd.runner.see_queue { q =>
+        std.sync.Shared.with_mutex(held.board) { mut b =>
+            for r in list.rows {
+                let id = r.download.id
+                // A note of the site says more than the time alone.
+                let words = b.holds.why(q, id) ?? b.notes.lookup(id.n) ?? ""
+                if !words.is_empty() { notes.insert(id.n, words) }
+            }
+        }
+    }
+    let bd.runner.Snapshot { rows, packages, hold, .. } = move list
+    let entries: Vec<bd.window.downloads.Entry> = Vec.with_capacity(rows.len())
+    Vec.drain_with(move rows) { move row =>
+        let bd.runner.Row { download, bytes, waiting, .. } = move row
+        let note = notes.lookup(download.id.n)
+        entries.push(.{ download: move download, bytes, waiting, note })
+    }
+    bd.window.downloads.List { entries: move entries, packages: move packages, speeds: move speeds, hold }
+}
+
+fn proxy_password_stored() -> bool needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b => b.proxy_password_stored }
+}
+
+fn picture_of(turn: bd.accounts.Captchas.Turn) -> Option<bd.window.Picture> needs { Ways } {
+    let .Ask { download, .. } = turn else { return .None }
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b => if b.asked.get_cloned(download.n) is .Some(asked) { asked.picture.clone() } else { .None } }
+}
+
+fn show_accounts() -> bd.window.accounts.Shown needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let all = manifests()
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        let adding: Option<bd.window.accounts.Adding> = if b.adding_account is .Some(now) {
+            .Some(bd.window.accounts.Adding { attempt: now.attempt, step: now.step.clone() })
+        } else {
+            .None
+        }
+        bd.window.accounts.Shown.of(b.accounts.accounts().view_of(), b.accounts.ordered(), all.view_of(), b.checking, b.last, adding)
+    }
+}
+
+fn show_plugins() -> bd.window.plugins.Shown needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let built_in = Ways.built_in()
+    let plugins: bd.pluginstore.Plugins = std.sync.Shared.with_mutex(held.plugins) { mut p => p.clone() }
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        let adding: Option<bd.window.plugins.Adding> = if b.adding_plugin is .Some(now) {
+            let step: bd.window.plugins.AddStep = match now.step {
+                .Reading | .Installing { .. } => .Working,
+                .Chosen { chosen, failed } => bd.window.plugins.AddStep.chosen(plugins, chosen, failed),
+                .Over { step } => step.clone(),
+            }
+            .Some(bd.window.plugins.Adding { attempt: now.attempt, step })
+        } else {
+            .None
+        }
+        bd.window.plugins.Shown.of("", plugins, built_in, b.plugin_notices.view_of(), b.plugin_failed, adding)
+    }
+}
+
+/// False if the window has too many already.
+fn Control.send(mut c: Control, move snapshot: bd.window.Snapshot, snapshots: std.sync.Channel<bd.window.Snapshot>) -> bool
+    needs { Screen } {
+    match move snapshots.try_send(move snapshot) {
+        .Ok(_) => {
+            Screen.wake()
+            true
+        }
+        .Err(.Full { item }) => {
+            c.unsent = .Some(move item)
+            false
+        }
+        .Err(.Closed { .. }) => true,
+    }
+}
+
+/// The privacy view lists every request.
+fn Control.note_requests(mut c: Control) needs { bd.runner.Runner } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let count = std.sync.Shared.with_mutex(gate) { mut g => g.activity().len() }
+    if count != c.requests {
+        c.requests = count
+        c.changed.privacy = true
+    }
+}
+
+fn waiting(list: bd.runner.Snapshot) -> u64 {
+    let n: u64 = 0
+    for r in list.rows { if r.download.state.phase is .Waiting && !r.download.state.disabled { n += 1 } }
+    n
+}

@@ -9,7 +9,7 @@ namespace bd.extracttest
 
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, bd.store.Newer } {
     provide { std.sys.Host } {
-        provide { bd.extract.SevenZip.Installed } {
+        provide { bd.extract.SevenZip.Installed, std.tasks.PoolTasks } {
             let args = std.os.args()
             if args[0] == "clean" {
                 say("${bd.extract.clean_up_staging(args[1])?}")?

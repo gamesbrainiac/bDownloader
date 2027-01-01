@@ -1,0 +1,53 @@
+/// "Delete all app data".
+namespace bd.control
+
+/// What the deletion has to know, from before everything was stopped.
+pub struct Leaving {
+    /// Every folder that downloads are saved to.
+    priv downloads: Vec<str>
+    /// The names of everything in the vault.
+    priv accounts: Vec<str>
+}
+
+fn leaving(c: Control) -> Leaving needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let accounts: Vec<str> = [PROXY_SECRET]
+    let ids: Vec<str> = std.sync.Shared.with_mutex(held.board) { mut b => [a.id.clone() for a in b.accounts.accounts()] }
+    for id in ids { accounts.push(id.clone()) }
+    Leaving { downloads: c.download_folders.clone(), accounts }
+}
+
+/// Every task has ended and nothing is saved any more. Says how it went, and waits until the user closes the window.
+pub fn delete_all(start: Start, what: Leaving, inbox: std.sync.Channel<Event>, snapshots: std.sync.Channel<bd.window.Snapshot>)
+    needs { Screen, bd.secrets.SystemStore, std.sys.Fs } {
+    let (deletion, words): (bd.window.privacy.Deletion, str) = match bd.erase.delete_all(erase_folders(start.places), what.downloads, start.system.vault, what.accounts) {
+        .Done => (.Done, "Your data was deleted. bDownloader does nothing any more until you close it and start it again."),
+        .Failed { why } => (.Failed { why: why.clone() }, "$why bDownloader does nothing any more until you close it and start it again."),
+    }
+    let snapshot = bd.window.Snapshot {
+        status: .Some(bd.window.Status {}),
+        downloads: .Some(bd.window.downloads.List {}),
+        grabber: .Some(bd.window.grabber.Shown {}),
+        accounts: .Some(bd.window.accounts.Shown {}),
+        plugins: .Some(bd.window.plugins.Shown {}),
+        questions: .Some(bd.window.questions.Shown {}),
+        privacy: .Some(bd.window.privacy.Shown.of(bd.consent.Gate.new(), .Some(move deletion))),
+        told: .Some([words]),
+    }
+    let waiting: Option<bd.window.Snapshot> = .Some(move snapshot)
+    while true {
+        if waiting.take() is .Some(unsent) {
+            match move snapshots.try_send(move unsent) {
+                .Ok(_) => Screen.wake(),
+                .Err(.Full { item }) => waiting = .Some(move item),
+                .Err(.Closed { .. }) => return,
+            }
+        }
+        match move inbox.recv_timeout(LOOK_EVERY_MS * MS) {
+            .Ok(.End) | .Err(.Closed) => return,
+            .Ok(.Asked { request: .CloseTold }) => waiting = .Some(bd.window.Snapshot { told: .Some([]) }),
+            .Ok(_) | .Err(.Timeout) => {},
+        }
+    }
+}
