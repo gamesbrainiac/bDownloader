@@ -6,13 +6,17 @@ priv fn check_runtime() { haemo.interface_1() }
 
 priv fn case_4() fails { haemo.StepFailure } {
     let w = acceptance.steps.settings.World.new()
-    // 5: When the user changes the limit for downloads at once from 3 to 5
-    try { acceptance.steps.settings.user_changes_the_limit(mut w)? } catch {
+    // 5: Given an app with 3 running and 3 waiting downloads
+    try { acceptance.steps.settings.app_with_six_downloads(mut w)? } catch {
         e => fail haemo.step_failure("features/settings/changing.feature:5", 0, "$e")
     }
-    // 6: Then two more waiting downloads start
-    try { acceptance.steps.settings.two_more_start(mut w)? } catch {
+    // 6: When the user changes the limit for downloads at once from 3 to 5
+    try { acceptance.steps.settings.user_changes_the_limit(mut w)? } catch {
         e => fail haemo.step_failure("features/settings/changing.feature:6", 1, "$e")
+    }
+    // 7: Then two more waiting downloads start
+    try { acceptance.steps.settings.two_more_start(mut w)? } catch {
+        e => fail haemo.step_failure("features/settings/changing.feature:7", 2, "$e")
     }
 }
 
@@ -23,78 +27,101 @@ test "Changing > Change applies at once" {
     }
 }
 
-priv fn case_8() fails { haemo.StepFailure } {
+priv fn case_9() fails { haemo.StepFailure } {
     let w = acceptance.steps.settings.World.new()
-    // 9: When the user enters 0 for downloads at once
+    // 10: When the user enters 0 for downloads at once
     try { acceptance.steps.settings.user_enters_zero(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:9", 0, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:10", 0, "$e")
     }
-    // 10: Then it is not accepted, and the allowed range is shown
+    // 11: Then it is not accepted, and the allowed range is shown
     try { acceptance.steps.settings.zero_is_refused_with_the_range(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:10", 1, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:11", 1, "$e")
     }
 }
 
 @tag("settings")
 test "Changing > Value out of range" {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
-        try { case_8()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:8")) }
+        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:9")) }
     }
 }
 
-priv fn case_12() fails { haemo.StepFailure } {
+priv fn case_13() fails { haemo.StepFailure } {
     let w = acceptance.steps.settings.World.new()
-    // 13: When the user enters a folder that cannot be written to
+    // 14: When the user enters a folder that cannot be written to
     try { acceptance.steps.settings.user_enters_an_unwritable_folder(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:13", 0, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:14", 0, "$e")
     }
-    // 14: Then it is not accepted, and the reason is shown
+    // 15: Then it is not accepted, and the reason is shown
     try { acceptance.steps.settings.folder_is_refused_with_the_reason(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:14", 1, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:15", 1, "$e")
     }
 }
 
 @tag("settings")
 test "Changing > Folder that cannot be used" {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
-        try { case_12()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:12")) }
+        try { case_13()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:13")) }
     }
 }
 
-priv fn case_16() fails { haemo.StepFailure } {
+priv fn case_17() fails { haemo.StepFailure } {
     let w = acceptance.steps.settings.World.new()
-    // 17: When the user resets a setting
-    try { acceptance.steps.settings.user_resets_connections_per_file(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:17", 0, "$e")
+    // 18: Given a user who has changed some settings
+    try { acceptance.steps.settings.user_has_changed_settings(mut w)? } catch {
+        e => fail haemo.step_failure("features/settings/changing.feature:18", 0, "$e")
     }
-    // 18: Then it has its first value, and other settings stay
+    // 19: When the user resets a setting
+    try { acceptance.steps.settings.user_resets_connections_per_file(mut w)? } catch {
+        e => fail haemo.step_failure("features/settings/changing.feature:19", 1, "$e")
+    }
+    // 20: Then it has its first value, and other settings stay
     try { acceptance.steps.settings.only_that_one_is_first_again(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:18", 1, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:20", 2, "$e")
     }
 }
 
 @tag("settings")
 test "Changing > Back to the default" {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
-        try { case_16()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:16")) }
+        try { case_17()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:17")) }
     }
 }
 
-priv fn case_20() fails { haemo.StepFailure } {
+priv fn case_22() fails { haemo.StepFailure } {
     let w = acceptance.steps.settings.World.new()
-    // 21: When the user enters a proxy with a password
+    // 23: When the user enters a proxy with a password
     try { acceptance.steps.settings.user_enters_a_proxy(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:21", 0, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:23", 0, "$e")
     }
-    // 22: Then the password is stored with the credentials and not with the settings
+    // 24: Then the password is stored with the credentials and not with the settings
     try { acceptance.steps.settings.password_is_only_with_the_credentials(mut w)? } catch {
-        e => fail haemo.step_failure("features/settings/changing.feature:22", 1, "$e")
+        e => fail haemo.step_failure("features/settings/changing.feature:24", 1, "$e")
     }
 }
 
 @tag("settings")
 test "Changing > Proxy password" {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
-        try { case_20()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:20")) }
+        try { case_22()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:22")) }
+    }
+}
+
+priv fn case_26() fails { haemo.StepFailure } {
+    let w = acceptance.steps.settings.World.new()
+    // 27: When the user opens the list of archive passwords
+    try { acceptance.steps.settings.opens_archive_passwords(mut w)? } catch {
+        e => fail haemo.step_failure("features/settings/changing.feature:27", 0, "$e")
+    }
+    // 28: Then it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
+    try { acceptance.steps.settings.list_says_it_is_not_encrypted(mut w)? } catch {
+        e => fail haemo.step_failure("features/settings/changing.feature:28", 1, "$e")
+    }
+}
+
+@tag("settings")
+test "Changing > Archive passwords are not encrypted" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_26()? } catch { e => std.test.fail_msg(e.report("features/settings/changing.feature:26")) }
     }
 }

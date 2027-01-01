@@ -2,6 +2,7 @@
 Feature: Changing
 
   Scenario: Change applies at once
+    Given an app with 3 running and 3 waiting downloads
     When the user changes the limit for downloads at once from 3 to 5
     Then two more waiting downloads start
 
@@ -14,9 +15,14 @@ Feature: Changing
     Then it is not accepted, and the reason is shown
 
   Scenario: Back to the default
+    Given a user who has changed some settings
     When the user resets a setting
     Then it has its first value, and other settings stay
 
   Scenario: Proxy password
     When the user enters a proxy with a password
     Then the password is stored with the credentials and not with the settings
+
+  Scenario: Archive passwords are not encrypted
+    When the user opens the list of archive passwords
+    Then it says `Saved on this computer without encryption. Do not use passwords of accounts here.`

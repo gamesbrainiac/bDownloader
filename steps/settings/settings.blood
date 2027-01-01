@@ -2,6 +2,39 @@ namespace acceptance.steps.settings
 
 const PROXY_PASSWORD: str = "not-a-real-password"
 
+/// The settings of a user who has changed three of them.
+fn changed_settings() -> bd.model.SettingValues {
+    bd.model.SettingValues { click_n_load: .Refused, connections_per_file: 2, retries: 9 }
+}
+
+/// How many downloads run, and how many wait.
+fn running_and_waiting(w: World) -> (u64, u64) {
+    let running: u64 = 0
+    let waiting: u64 = 0
+    for d in w.window.engine.queue.downloads() {
+        if d.state.phase == .Running { running += 1 }
+        if d.state.phase == .Waiting { waiting += 1 }
+    }
+    (running, waiting)
+}
+
+/// @given an app with 3 running and 3 waiting downloads
+pub fn app_with_six_downloads(mut w: World) fails { haemo.Mismatch } {
+    let urls = ["https://files.test/file-$i.bin" for i in 0..6]
+    let _ = w.window.engine.put("films", urls)
+    w.window.refresh()
+    haemo.is_true("3 run and 3 wait", running_and_waiting(w) == (3, 3))?
+}
+
+/// @given a user who has changed some settings
+pub fn user_has_changed_settings(mut w: World) fails { haemo.Mismatch } {
+    let engine = bd.window.StandIn.new()
+    let restored = bd.model.Settings.restore(changed_settings())
+    engine.settings = restored.settings
+    w.window = bd.window.TestWindow.open(move engine)
+    haemo.is_true("the app has these settings", w.window.engine.settings.values() == changed_settings())?
+}
+
 /// @when the user changes the limit for downloads at once from 3 to 5
 pub fn user_changes_the_limit(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Settings, button")?
@@ -12,12 +45,7 @@ pub fn user_changes_the_limit(mut w: World) fails { bd.window.NotShown } {
 
 /// @then two more waiting downloads start
 pub fn two_more_start(mut w: World) fails { haemo.Mismatch } {
-    let running: u64 = 0
-    let waiting: u64 = 0
-    for d in w.window.engine.queue.downloads() {
-        if d.state.phase == .Running { running += 1 }
-        if d.state.phase == .Waiting { waiting += 1 }
-    }
+    let (running, waiting) = running_and_waiting(w)
     haemo.equal("downloads that run", running, 5)?
     haemo.equal("downloads that wait", waiting, 1)?
     haemo.is_true("the window counts them", w.window.says("5 running, 1 waiting"))?
@@ -67,7 +95,7 @@ pub fn user_resets_connections_per_file(mut w: World) fails { bd.window.NotShown
 
 /// @then it has its first value, and other settings stay
 pub fn only_that_one_is_first_again(mut w: World) fails { haemo.Mismatch } {
-    let expected = in_use()
+    let expected = changed_settings()
     haemo.is_false("the setting had its first value before", expected.connections_per_file == 4)?
     expected.connections_per_file = 4
     haemo.is_true("all the settings are as expected", w.window.engine.settings.values() == expected)?
@@ -112,4 +140,17 @@ pub fn the_watchers_and_consents_are_off(mut w: World) fails { haemo.Mismatch } 
     haemo.is_true("the watch folder is off", w.window.words().contains("Watch a folder for link files, switch"))?
     for id in CONSENTS { haemo.is_false("$id is on", w.window.engine.gate.is_on(id))? }
     haemo.is_true("the settings say that none is on", w.window.says("Optional uses of data: 0 of 2 on"))?
+}
+
+/// @when the user opens the list of archive passwords
+pub fn opens_archive_passwords(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Passwords, button")?
+}
+
+/// @then it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
+pub fn list_says_it_is_not_encrypted(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the list is open", w.window.words().contains("New archive password, text field"))?
+    let text = "Saved on this computer without encryption. Do not use passwords of accounts here."
+    haemo.is_true("the window says: $text", w.window.words().contains("$text, text"))?
 }

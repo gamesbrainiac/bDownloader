@@ -4,6 +4,7 @@
 The user SHALL be able to change folders, limits, speed, proxy, file name rules, unpacking, Click'n'Load, the watch folder and clipboard watching.
 
 #### Scenario: Change applies at once
+- **GIVEN** an app with 3 running and 3 waiting downloads
 - **WHEN** the user changes the limit for downloads at once from 3 to 5
 - **THEN** two more waiting downloads start
 
@@ -16,12 +17,17 @@ The user SHALL be able to change folders, limits, speed, proxy, file name rules,
 - **THEN** it is not accepted, and the reason is shown
 
 #### Scenario: Back to the default
+- **GIVEN** a user who has changed some settings
 - **WHEN** the user resets a setting
 - **THEN** it has its first value, and other settings stay
 
 #### Scenario: Proxy password
 - **WHEN** the user enters a proxy with a password
 - **THEN** the password is stored with the credentials and not with the settings
+
+#### Scenario: Archive passwords are not encrypted
+- **WHEN** the user opens the list of archive passwords
+- **THEN** it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
 
 ### Requirement: Private defaults
 Settings that read or send more than a download needs SHALL be off at first.
