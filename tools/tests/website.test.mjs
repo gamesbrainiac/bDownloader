@@ -56,3 +56,19 @@ test('the font comes with its licence, and the site stays light', () => {
   const total = files.reduce((sum, s) => sum + s.size, 0);
   assert.ok(total <= 150_000, `${total} bytes`);
 });
+
+for (const name of ['tutorial', 'guide']) {
+  test(`the links of the plugin ${name} lead somewhere, and its policy is the one of the home page`, () => {
+    const text = readFileSync(join(site, 'plugins', `${name}.html`), 'utf8');
+    assert.equal(policy(text), policy(html));
+    assert.doesNotMatch(text, /<script|<iframe|<form|\son\w+=|\sstyle=/i);
+    const links = [...text.matchAll(/<(?:a|link|img)\b[^>]*?\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(links.length > 10);
+    for (const link of links.filter((l) => !l.startsWith('https://'))) {
+      const [file, part] = link.split('#');
+      const target = file ? join(site, 'plugins', file) : undefined;
+      if (target) assert.ok(existsSync(target), `${link} does not exist`);
+      if (part) assert.ok((target ? readFileSync(target, 'utf8') : text).includes(`id="${part}"`), `${link} does not exist`);
+    }
+  });
+}

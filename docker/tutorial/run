@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# The tutorial for authors of plugins (docs/plugins/tutorial.md) from start to end, as its reader does it: in a container
+# with Blood and bDownloader and nothing else of ours, every command in order, and all code of the page in the files. Then the
+# real app gets the finished plugin and downloads a file of the fake host with it.
+#
+#   docker/tutorial/run [PICTURES]     pictures of the app go to the folder PICTURES
+#
+# The network has no way out. github.com and fakehost.test are a container of ours, see host.mjs: the SDK comes from the
+# checkout as it is, by the same address as for an author.
+#
+# Needs Docker, Blood, Git and Node. Proxy: HTTPS_PROXY, and a CA bundle in BUILD_CA_FILE or SSL_CERT_FILE.
+# IMAGE         the development image (default bdownloader-dev)
+# FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+name=bd-tutorial-$$
+work=$(mktemp -d)
+clean() {
+    docker rm -f "$name-host" "$name" >/dev/null 2>&1 || :
+    docker network rm "$name" >/dev/null 2>&1 || :
+    rm -rf "$work"
+}
+trap clean EXIT
+mkdir -p "$work/host" "$work/page" "$work/app" "$work/out" "$work/home"
+prepare() {
+    docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build" || return
+    node "$here/page.mjs" "$root/docs/plugins/tutorial.md" "$work/page" || return
+    SDK_COMMIT=$(node "$root/tools/sdk-git.mjs" repository "$work/host") || return
+    export SDK_COMMIT
+    "$here/../app/build" "$work" || return
+    mv "$work/ws/bdownloader" "$work/app/" && mv "$work/ws/fakehost" "$work/host/" || return
+    cp "$here/host.mjs" "$root/tools/sdk-git.mjs" "$work/host/" || return
+    cp "$here/inside" "$work/page/" || return
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/host:/host" -v "$here/certs:/certs:ro" "$image" \
+        /certs /host || return
+    docker run --rm "$image" cat /etc/ssl/certs/ca-certificates.crt >"$work/page/ca.crt" || return
+    cat "$work/host/ca.pem" >>"$work/page/ca.crt"
+    local args=(-q --target author -t bd-window-author "$root/docker/window")
+    if [ -n "${HTTPS_PROXY:-}" ]; then args+=(--network host --build-arg HTTPS_PROXY --build-arg APT_HTTPS=1); fi
+    local ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+    if [ -n "$ca" ]; then args+=(--secret "id=ca,src=$ca"); fi
+    docker build "${args[@]}" || return
+    "$root/docker/public-network" "$name" || return
+    docker run -d --init --name "$name-host" --network "$name" --network-alias github.com --network-alias fakehost.test \
+        --user "$(id -u):$(id -g)" -v "$work/host:/host:ro" "$image" \
+        sh -c '/host/fakehost & exec node /host/host.mjs /host /host/cert.pem /host/key.pem'
+}
+if ! prepare >"$work/up.log" 2>&1; then
+    cat "$work/up.log" >&2
+    exit 2
+fi
+
+status=0
+timeout 900 docker run --rm --init --name "$name" --network "$name" --user "$(id -u):$(id -g)" -e HOME=/home/author \
+    -v "$work/home:/home/author" -v "$work/page/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro" -v "$work/page:/page:ro" \
+    -v "$work/app/bdownloader:/usr/local/bin/bdownloader:ro" -v "$work/out:/out" \
+    bd-window-author bash /page/inside || status=1
+if [ -n "${1:-}" ]; then mkdir -p "$1"; cp "$work"/out/* "$1/" 2>/dev/null || :; fi
+if [ "$status" = 0 ]; then echo "tutorial test: passed"; else echo "tutorial test: FAILED"; fi
+exit "$status"

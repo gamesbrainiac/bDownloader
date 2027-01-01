@@ -53,6 +53,7 @@ test "a free download" {
     assert played.sent[3].body == "ticket=t1&answer=4711"
     let .Ready { download } = played.outcome else { assert false; return }
     assert download.url.expose() == "https://fakehost.test/dl/k7/100000/file-1.bin"
+    assert download.name == .Some("file-1.bin")
 }
 
 test "a wrong answer brings another captcha" {
