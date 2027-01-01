@@ -87,7 +87,7 @@ test "the keys pick a row, and close and open its package" {
     assert w.says("a.mkv")
     // Enter does the same once the list has the focus.
     for _ in 0..20 {
-        if w.focused() == "Downloads, list" { break }
+        if w.focused() == "Download list, list" { break }
         w.key(.Tab)
     }
     w.key(.Enter)
@@ -326,7 +326,7 @@ test "a package without files in the list is left out" {
 test "a click on a row gives the list the focus, so that Enter closes the package" {
     let (w, _) = two_packages()
     click(mut w, "books")?
-    assert w.focused() == "Downloads, list"
+    assert w.focused() == "Download list, list"
     w.key(.Enter)
     assert !w.says("c.pdf")
 }

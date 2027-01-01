@@ -225,6 +225,11 @@ fn typed(f: ui.TextField) -> Option<str> {
     if text.is_empty() { .None } else { .Some(text.clone()) }
 }
 
+/// Puts the keys back on the button that opens the dialog, once it is closed.
+fn focus_add(mut out: bd.window.Out<Msg, Request>) {
+    out.cmds.focus(ui.key("layers").child("window").child("view").child("grabber").child("tools").child("add"))
+}
+
 /// Closes the dialog and asks for its links, unless it has none.
 fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
     let .Some(d) = std.mem.take(mut s.dialog) else { return }
@@ -233,6 +238,7 @@ fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
         s.dialog = .Some(move d)
         return
     }
+    focus_add(mut out)
     let passwords: Vec<std.Redacted<str>> = if d.password.value.is_empty() { [] } else { [std.Redacted.new(d.password.value.clone())] }
     out.requests.push(.Add { text: d.links.value.clone(), package_name: typed(d.name), passwords, folder: typed(d.folder) })
 }
@@ -310,7 +316,10 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             s.dialog = .Some(move d)
         },
         .AddDone => add(mut s, mut out),
-        .Cancel => s.dialog = .None,
+        .Cancel => {
+            s.dialog = .None
+            focus_add(mut out)
+        },
         .Scrolled { offset } => s.offset = offset,
         .Row { at, offset } => {
             let lines = Lines.of(shown, s.closed)

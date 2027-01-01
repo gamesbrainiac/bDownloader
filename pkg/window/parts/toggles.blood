@@ -14,6 +14,7 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, look: Lo
             color: .Some(look.paint(c.text)),
             radius: 6.0,
             pad: ui.Insets { left: MARK_W + 10.0, top: 5.0, right: 8.0, bottom: 5.0 },
+            focus_for: v.scope_id().child("action"),
         })
         v.button_box("action", label, .Hug, .Fill, action, move msg)
         v.describe_switch(on)
@@ -56,6 +57,7 @@ pub fn choice<Msg>(
                     color: .Some(look.paint(c.text)),
                     radius: 6.0,
                     pad: ui.Insets { left: 28.0, top: 5.0, right: 8.0, bottom: 5.0 },
+                    focus_for: v.scope_id().child("action"),
                 })
                 v.button_box("action", options[i], .Hug, .Fill, action, pick(i))
                 v.describe_radio(on)

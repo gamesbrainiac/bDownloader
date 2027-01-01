@@ -37,7 +37,7 @@ test "a package with both kinds says what is lost and what stays, and removes al
     assert w.says("Removed from the list. The file stays in /downloads.")
     // The next row is picked, and the keys are on the list.
     assert w.state.downloads.picked == .Some(.Package { id: w.engine.packages[0].id })
-    assert w.focused() == "Downloads, list"
+    assert w.focused() == "Download list, list"
     assert w.engine.queue.downloads().len() == 4
     for d in w.engine.queue.downloads() {
         assert d.state.disabled == (d.id != ids[3])
@@ -52,7 +52,7 @@ test "Escape and Cancel leave everything as it is" {
     assert !w.says("finished file")
     w.key(.Escape)
     assert !w.says(", dialog") && w.says("b.mkv") && left(w).len() == 4
-    assert w.focused() == "Downloads, list"
+    assert w.focused() == "Download list, list"
     // A Mac's delete key.
     w.key(.Backspace)
     w.press("Cancel, button")?

@@ -122,7 +122,7 @@ fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Ms
         v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
             bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
         }
-        status_line(s.shown.status, look, mut v)
+        status_line(s.shown.status, bd.window.questions.put_off(s.questions), look, mut v)
     }
 }
 
@@ -197,11 +197,16 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     }
 }
 
-fn status_line(status: Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn status_line(status: Status, put_off: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let strip = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(12.0, 0.0) })
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, style: strip }) { mut v =>
+    v.row("status", ui.Box { h: .Fixed(STATUS_H), gap: 16.0, align: .Center, style: strip }) { mut v =>
         v.text("counts", "${status.running} running, ${status.waiting} waiting", soft)
+        // Opening a view shows it again.
+        if put_off > 0 {
+            let words = if put_off == 1 { "1 question put off" } else { "$put_off questions put off" }
+            v.text("later", words, soft)
+        }
         v.space()
         v.text("speed", bd.window.parts.speed(status.speed), ui.StyleId.none())
     }
@@ -209,7 +214,10 @@ fn status_line(status: Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) 
 
 pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
     match move sent {
-        .Open { tab } => s.tab = tab,
+        .Open { tab } => {
+            s.tab = tab
+            bd.window.questions.bring_back(mut s.questions)
+        },
         .ChangeTheme => {
             let values = s.shown.settings.values.clone()
             values.theme = if values.theme == .Dark { .Light } else { .Dark }
@@ -259,6 +267,8 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pass_on(mut cmds, move out, { move msg => Msg.Privacy { msg } }, { move request => Request.Privacy { request } })
         },
         .Questions { msg } => {
+            // The question goes away with its button, so the focus goes to the open tab.
+            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
             let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
             bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })

@@ -9,6 +9,10 @@ pub struct World {
     pub frame: ui.WaylandFrame
     /// The download that the scenario is about.
     pub subject: Option<bd.model.DownloadId>
+    /// What Tab did in each view, by its name.
+    pub rounds: Vec<(str, bd.window.Round)> = []
+    /// The controls of each view, as it was drawn.
+    pub drawn: Vec<(str, Vec<bd.window.Spoken>)> = []
 }
 
 pub fn World.new() -> World {

@@ -204,3 +204,33 @@ test "data that cannot be deleted is said, and can be tried again" {
     w.press("Delete the data, button")?
     assert w.says("Note: All app data was deleted.") && !w.says("Problem:")
 }
+
+test "more consents than fit are on pages, each with its whole text in the window, also under a question" {
+    for asked in [false, true] {
+        let engine = bd.window.StandIn.new()
+        declare_consents(mut engine)
+        for id in ["usage-counts", "plugin-list", "captcha-help", "link-titles"] {
+            engine.gate.declare(bd.consent.Consent { id: id.clone(), purpose: "Sends what this needs.", recipient: "$id.test", version: 1 })
+        }
+        // A consent that has changed has a note below it.
+        engine.gate.answer("crash-report", .Yes, 0) catch { bd.consent.UnknownConsent { .. } => assert false }
+        let old = engine.gate.question("crash-report")?
+        engine.gate.declare(bd.consent.Consent { version: 2, ..old })
+        if asked { bd.window.questions.need_password(mut engine, "Manuals", "camera.rar") }
+        let w = bd.window.TestWindow.open(engine)
+        w.press("Privacy, button")?
+        // Under the view are the question, if any, and the status line.
+        let bottom = bd.window.SMALLEST.h - if asked { 178.0 } else { 30.0 }
+        let seen: Set<str> = Set.new()
+        for _ in 0..6 {
+            for words in w.words() {
+                if !words.starts_with("Sent to: ") { continue }
+                let _ = seen.insert(words.clone())
+                let at = w.place(words) ?? ui.Rect.zero()
+                assert at.h > 0.0 && at.y + at.h <= bottom
+            }
+            w.press("More consents, button")?
+        }
+        assert seen.len() == 6
+    }
+}
