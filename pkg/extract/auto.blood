@@ -59,7 +59,7 @@ pub fn Unpacker.forget(mut u: Unpacker, package: bd.model.Package, d: bd.model.D
     u.lifted.for_each() { path, _ => paths.push(path.clone()) }
     for path in paths {
         // An archive is remembered by its first part, which this may not be.
-        let file = std.path.file_name(path) catch { std.NotFound { .. } => continue }
+        let file = std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => continue }
         let .Some(first) = part_name(file) else { continue }
         if first.archive == part.archive && first.naming == part.naming && std.path.join(folder, file) == path {
             let _ = u.tried.remove(path)
@@ -195,7 +195,7 @@ fn joined(first: [str], then: [str]) -> Vec<str> {
 /// Where the staging folder goes: beside the folder, so that nothing shows up in it before the end,
 /// unless that is another file system.
 fn staging_parent(into: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let parent = std.path.parent(into) catch { std.NotFound { .. } => return into.clone() }
+    let parent = std.path.parent_in(std.path.host_flavor(), into) catch { std.NotFound { .. } => return into.clone() }
     if parent == "" || std.sys.Fs.stat(parent)?.dev != std.sys.Fs.stat(into)?.dev {
         return into.clone()
     }

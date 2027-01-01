@@ -1,0 +1,17 @@
+namespace bd.model
+
+/// Whether Windows would open a device instead of a file of this name, whatever the extension.
+pub fn is_device_name(name: str) -> bool {
+    let dot = name.find(".") catch { NotFound {} => name.len() }
+    let stem = std.text.ascii_lower_str(name[0..dot].trim())
+    match stem {
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" => true,
+        _ => {
+            if !(stem.starts_with("com") || stem.starts_with("lpt")) { return false }
+            match stem[3..stem.len()] {
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³" => true,
+                _ => false,
+            }
+        },
+    }
+}

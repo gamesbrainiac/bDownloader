@@ -1,19 +1,27 @@
 /* A pull interface over curl_multi: one transfer for each handle. Findings: docs/findings/curl.md.
  *
  * - Blood never gets a callback. curl's callbacks are C functions that fill two bounded buffers.
- * - Nothing here blocks or waits. Blood waits on the descriptors from bd_curl_fds.
+ * - Nothing here blocks or waits, but bd_curl_wait. Blood waits on the descriptors from bd_curl_fds. On Windows it
+ *   can only wait for sockets that it opened itself, so there bd_curl_wait does it.
  * - No caller pointer is kept after a call returns.
  * - One thread at a time for each handle. Different handles may run on different threads.
  */
 #define _POSIX_C_SOURCE 200809L
-#include <curl/curl.h>
+#ifdef _WIN32 /* before curl's own header, which includes them */
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#else
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#endif
+#include <curl/curl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/socket.h>
 
 enum { WAIT = 0, HEAD = 1, DATA = 2, DONE = 3, FAILED = 4 };
 enum { BODY_CAP = 256 * 1024, HEAD_CAP = 64 * 1024 };
@@ -36,9 +44,16 @@ typedef struct { uint64_t written; int64_t timeout_ms, sent; } bd_curl_out;
 typedef struct { int32_t fd; uint32_t events; } bd_curl_fd; /* events: 1 read, 2 write */
 typedef struct { int32_t code, tunnel_status; int64_t verify, proxy, private_address; } bd_curl_err;
 
-static pthread_once_t once = PTHREAD_ONCE_INIT;
 static CURLcode global_result;
 static void global_init(void) { global_result = curl_global_init(CURL_GLOBAL_DEFAULT); }
+#ifdef _WIN32
+static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK call_init(PINIT_ONCE o, PVOID a, PVOID *b) { (void)o, (void)a, (void)b; global_init(); return TRUE; }
+static void init_once(void) { InitOnceExecuteOnce(&once, call_init, NULL, NULL); }
+#else
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static void init_once(void) { pthread_once(&once, global_init); }
+#endif
 
 static size_t on_body(char *p, size_t size, size_t n, void *user) {
     bd_curl *t = user;
@@ -113,7 +128,11 @@ static curl_socket_t on_socket(void *user, curlsocktype purpose, struct curl_soc
 static char *text(const char *p, size_t n) { /* NULL if it has a NUL or a line break */
     for (size_t i = 0; i < n; i++)
         if (p[i] == 0 || p[i] == '\r' || p[i] == '\n') return NULL;
-    return strndup(n ? p : "", n);
+    char *copy = malloc(n + 1);
+    if (!copy) return NULL;
+    if (n) memcpy(copy, p, n);
+    copy[n] = 0;
+    return copy;
 }
 
 void bd_curl_close(bd_curl *t) {
@@ -133,7 +152,7 @@ bd_curl *bd_curl_open(const char *url, size_t url_n, const char *headers, size_t
                       const char *proxy, size_t proxy_n, const char *user, size_t user_n,
                       const char *password, size_t password_n, const char *ca, size_t ca_n,
                       const char *body, size_t body_n, int64_t connect_ms, int32_t allow_private, int32_t post) {
-    pthread_once(&once, global_init);
+    init_once();
     if (global_result != CURLE_OK) return NULL;
     bd_curl *t = calloc(1, sizeof *t);
     if (!t) return NULL;
@@ -278,6 +297,9 @@ int32_t bd_curl_fds(bd_curl *t, bd_curl_fd *out, size_t cap) {
 #endif
     return (int32_t)n;
 }
+
+/* Waits until one of curl's sockets is ready, or for `ms`. Blocks this thread. 0, or -1 if it cannot wait. */
+int32_t bd_curl_wait(bd_curl *t, int32_t ms) { return curl_multi_poll(t->multi, NULL, 0, ms, NULL) == CURLM_OK ? 0 : -1; }
 
 /* Status line and headers of the final response. Copies what fits and returns the full length. */
 size_t bd_curl_head(bd_curl *t, char *buf, size_t cap) {

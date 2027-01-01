@@ -1,0 +1,9 @@
+Package {
+    name: "trialtransfer"
+    entry: "trialtransfer.main"
+    deps: [
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.curl", caps: [], allow_ffi: true }
+        Dep { name: "bd.engine", caps: [] }
+    ]
+}

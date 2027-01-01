@@ -1,0 +1,17 @@
+Package {
+    name: "trialparts"
+    entry: "trialparts.main"
+    deps: [
+        Dep { name: "bd.cli", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "bd.erase", caps: [] }
+        Dep { name: "bd.extract", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "bd.store", caps: [] }
+        Dep { name: "bd.wasm", caps: [], allow_ffi: true }
+        Dep { name: "bd.windows", caps: [], allow_ffi: true }
+        Dep { name: "bd.worker", caps: [] }
+        Dep { name: "crypto", source: .Blood, caps: [] }
+    ]
+}

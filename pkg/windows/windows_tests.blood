@@ -1,0 +1,137 @@
+namespace bd.windows
+
+/// Stands in for DPAPI: what it gives opens only with the same `about`, and only if nothing was changed.
+layer OpenSeal: Seal {
+    fn seal(secret: [u8], about: str) -> Option<Vec<u8>> { .Some(sealed_as(secret.to_vec(), about)) }
+    fn open(sealed: [u8], about: str) -> Option<Vec<u8>> {
+        if sealed.len() < 64 { return .None }
+        let secret = sealed[64..sealed.len()].to_vec()
+        let same = sealed_as(secret, about)
+        if same.view_of() == sealed { .Some(secret) } else { .None }
+    }
+}
+
+fn sealed_as(secret: Vec<u8>, about: str) -> Vec<u8> {
+    let out = std.bytes.of_str(hash_of("$about:${std.enc.hex_32(std.crypto.sha256(secret))}"))
+    out.push_bytes(secret)
+    out
+}
+
+const FOLDER: str = "/home/ann/bdownloader/credentials"
+
+fn got(account: str) -> Result<Vec<u8>, bd.secrets.SystemStore.Error> needs { bd.secrets.SystemStore } {
+    try bd.secrets.SystemStore.get(account)
+}
+
+test "credentials are kept for each account, whatever its name holds" {
+    provide { std.sys.MemFs, OpenSeal } {
+        provide { SealedStore(FOLDER.clone()) } {
+            let names = ["sample/1", "Sample/1", "installed:sample/1", "..\\..\\x", "NUL"]
+            for name in names { assert got(name) == .Err(.NotFound) }
+            for name in names { bd.secrets.SystemStore.set(name, std.bytes.of_str("secret of $name"))? }
+            for name in names { assert got(name) == .Ok(std.bytes.of_str("secret of $name")) }
+            bd.secrets.SystemStore.set("NUL", std.bytes.of_str("new"))?
+            assert got("NUL") == .Ok(std.bytes.of_str("new"))
+            assert std.sys.Fs.list(FOLDER)?.len() == 5
+            bd.secrets.SystemStore.delete("NUL")?
+            assert got("NUL") == .Err(.NotFound)
+            let again: Result<(), bd.secrets.SystemStore.Error> = try bd.secrets.SystemStore.delete("NUL")
+            assert again == .Err(.NotFound)
+        }
+    }
+}
+
+test "a file that was changed or belongs to another account counts as not there, and can be replaced" {
+    provide { std.sys.MemFs, OpenSeal } {
+        provide { SealedStore(FOLDER.clone()) } {
+            bd.secrets.SystemStore.set("a", std.bytes.of_str("one"))?
+            bd.secrets.SystemStore.set("b", std.bytes.of_str("two"))?
+            std.sys.Fs.rename(sealed_path(FOLDER, "a"), sealed_path(FOLDER, "b"))?
+            assert got("b") == .Err(.NotFound)
+            bd.secrets.SystemStore.set("b", std.bytes.of_str("three"))?
+            assert got("b") == .Ok(std.bytes.of_str("three"))
+        }
+    }
+}
+
+/// How often a rename or deletion is refused, and why, before the disk does it.
+shareable service Held {
+    fn take() -> Option<std.sys.IoKind>
+    fn refuse(kind: std.sys.IoKind, times: u64)
+}
+
+struct Refusals { kind: std.sys.IoKind, left: u64 }
+
+layer Held.Memory: Held {
+    let now: std.sync.Mutex<Refusals> = begin()
+    defer end(move now)
+    fn take() -> Option<std.sys.IoKind> {
+        std.sync.Mutex.with(now) { mut r =>
+            if r.left == 0 { return .None }
+            r.left -= 1
+            .Some(r.kind.clone())
+        }
+    }
+    fn refuse(kind: std.sys.IoKind, times: u64) {
+        std.sync.Mutex.with(now) { mut r => r = Refusals { kind: kind.clone(), left: times } }
+    }
+}
+
+fn begin() -> std.sync.Mutex<Refusals> { std.sync.Mutex.new<Refusals>(Refusals { kind: .Denied, left: 0 }) }
+
+fn end(move refusals: std.sync.Mutex<Refusals>) { let _ = std.sync.Mutex.into_inner<Refusals>(move refusals) }
+
+layer HeldDisk: std.sys.Fs needs { std.sys.Fs, Held } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if Held.take() is .Some(kind) { fail std.sys.IoError { kind, path: from.clone() } }
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if Held.take() is .Some(kind) { fail std.sys.IoError { kind, path: path.clone() } }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// Whether a rename and then a deletion work, if the disk refuses `times` times for this reason, and for how many
+/// milliseconds the rename waited.
+fn tried(kind: std.sys.IoKind, times: u64) -> (bool, u64) needs { std.sys.Fs, std.sys.Clock, Held } {
+    std.sys.write_text("/a", "x") ?? ()
+    Held.refuse(kind, times)
+    let from = std.sys.Clock.now()
+    let renamed: Option<()> = try std.sys.Fs.rename("/a", "/b")
+    let took = (std.sys.Clock.now() - from) / 1_000_000
+    let removed: Option<()> = try std.sys.Fs.remove("/b")
+    (renamed.is_some() && removed.is_some(), took)
+}
+
+test "a file that is held for a moment is waited for, at most 2 seconds" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Held.Memory } {
+        provide { HeldDisk } {
+            provide { PatientDisk } {
+                assert tried(.Denied, 0) == (true, 0)
+                assert tried(.Denied, 3) == (true, 40 + 80 + 160)
+                assert tried(.Denied, 1_000) == (false, PATIENCE_MS)
+                // Waiting does not help here.
+                assert tried(.NotFound, 1) == (false, 0)
+            }
+        }
+    }
+}
+
+test "a message carries its length, the highest byte first" {
+    assert framed(std.bytes.of_str("ab")) == [0, 0, 0, 2, 'a', 'b']
+    assert framed_length(framed(Vec.filled<u8>(70_000, 0))) == 70_000
+    assert framed_length([255, 255, 255, 255]) == 4_294_967_295
+}
+
+test "the pipe of a data folder has one short name, and none without the folder" {
+    provide { std.sys.MemFs } {
+        assert (try pipe_name("/home/ann/data")) is .Err(.NotRunning)
+        std.sys.Fs.make_dir_all("/home/ann/data")?
+        let name = pipe_name("/home/ann/data")?
+        assert name.len() == 32 && name == pipe_name("/home/ann/../ann/data/")?
+        std.sys.Fs.make_dir_all("/home/ann/other")?
+        assert name != pipe_name("/home/ann/other")?
+    }
+}

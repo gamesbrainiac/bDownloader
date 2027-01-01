@@ -50,6 +50,7 @@ context: |
   - pkg/consent      bd.consent      []              consent records and the outbound request gate
   - pkg/update       bd.update       []              looks for a newer version, if the user agreed or asks
   - pkg/cli          bd.cli          []              the command line and the socket to the running app
+  - pkg/windows      bd.windows      FFI             only on Windows: the command's pipe, credentials, and patience with files in use
   - pkg/window       bd.window       []              the views, and the snapshot that they draw
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
   - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
