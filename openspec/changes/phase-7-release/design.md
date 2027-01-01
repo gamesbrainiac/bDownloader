@@ -12,5 +12,21 @@ A consent, off by default. It asks GitHub for the newest version once a day and 
 ## Releasing
 `scripts/prepare-release` checks everything and prints the commands. The owner runs them. Nothing publishes by itself.
 
+## Benchmark against JDownloader
+The question is whether bDownloader is as fast as JDownloader and how much it needs for that.
+
+| Measured | Cases |
+|---|---|
+| Time and speed | One 5 GB file, 1,000 files of 100 KB, and a mix. Each with a fast network, a slow one (50 ms delay, 100 Mbit/s), and one that loses 1% of packets |
+| Load | Processor time and peak memory during each case, and when idle with 0 and 10,000 links |
+| Start | Time until the first download can begin |
+| Resume | Bytes downloaded twice after the app is killed half way |
+
+**To keep it fair:** the same machine, server, container limits and number of connections for both, each app's newest release, runs in alternating order, at least 10 runs for each case, and the median with its spread. JDownloader runs without a window, and so does bDownloader, and the window is measured apart. Each app first does one run that does not count, because Java gets faster as it runs. We also report each app with its own first settings, as most people use it.
+
+The report says where JDownloader is better. The numbers hold for Linux in a container, and only for direct links. JDownloader is only run, and its code is not read.
+
+It needs JDownloader's own servers to install, so the environment has to allow them.
+
 ## Test layers
 `distribution` is tested with container tests that install the archive in an empty system.

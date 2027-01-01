@@ -1180,3 +1180,25 @@ Add the manifest rules for plugins to `tools/access.mjs`. Cover "Plugin that wid
 
 verify: a test breaks each rule once, with the cases from `docs/findings/plugins/run.sh`
 
+### P7R-108 Build the benchmark in `bench/`: the fake host with set delay, bandwidth and…
+status: ready
+depends: P7R-107
+group: phase-7-release
+x-model: sonnet
+x-openspec: phase-7-release#1.8
+
+Build the benchmark in `bench/`: the fake host with set delay, bandwidth and loss, both apps in containers with the same limits, and a script that runs each case in turn and saves raw results
+
+verify: a short run of every case finishes for both apps, and every file is identical to the server's
+
+### P7R-109 Run the benchmark in full, check the numbers for unfair setups, and write…
+status: ready
+depends: P7R-108
+group: phase-7-release
+x-model: opus
+x-openspec: phase-7-release#1.9
+
+Run the benchmark in full, check the numbers for unfair setups, and write `docs/benchmarks.md` with a chart for each case
+
+verify: a second full run gives medians within 10%, or the report says which do not
+

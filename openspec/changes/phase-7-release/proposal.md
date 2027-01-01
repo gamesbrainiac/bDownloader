@@ -8,6 +8,7 @@ People need a way to install bDownloader that they can trust, and a page that te
 - An optional update check
 - A user guide, and the list of bundled licences
 - A release that the owner starts by hand
+- A benchmark against JDownloader, run when everything else is finished
 
 ## Capabilities
 ### New capabilities
