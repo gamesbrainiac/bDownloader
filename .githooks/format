@@ -1,0 +1,48 @@
+#!/bin/sh
+# Whitespace format of .blood files, as .editorconfig sets it. Blood 0.0.30 has no formatter
+# (`blood fmt` is not implemented). Run from the repository root.
+#   .githooks/format --staged   the staged content (the pre-commit hook)
+#   .githooks/format --all      every file that Git does not ignore (scripts/verify), except the
+#                               vendored agent skills in .claude/ and .agents/
+set -eu
+mode=${1:-}
+case $mode in
+    --staged | --all) ;;
+    *) echo "usage: format --staged | --all" >&2; exit 2 ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+if [ "$mode" = --staged ]; then
+    git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AMT -- '*.blood' >"$tmp/list"
+elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -c core.quotePath=false ls-files --cached --others --exclude-standard -- \
+        '*.blood' ':(exclude).claude' ':(exclude).agents' >"$tmp/list"
+else
+    find . \( -name .git -o -name .claude -o -name .agents -o -name .blood -o -name .haemo -o -name node_modules \) -prune \
+        -o -type f -name '*.blood' -print | sed 's|^\./||' >"$tmp/list"
+fi
+
+bad=0
+while IFS= read -r file; do
+    if [ "$mode" = --staged ]; then
+        git cat-file blob ":$file" >"$tmp/content"
+        content=$tmp/content
+    else
+        [ -f "$file" ] || continue # deleted, but still in the index
+        content=$file
+    fi
+    LC_ALL=C awk -v file="$file" '
+        function report(line, what) { printf "%s:%d: %s\n", file, line, what; bad = 1 }
+        /\r$/ { report(NR, "CRLF line ending") }
+        /^ *\t/ { report(NR, "tab in indentation") }
+        /[ \t]+$/ { report(NR, "trailing whitespace") }
+        { last = $0 }
+        END { if (NR > 0 && last == "") report(NR, "blank line at end of file"); exit bad }
+    ' <"$content" >&2 || bad=1
+    if [ -n "$(tail -c 1 <"$content")" ]; then
+        echo "$file: no newline at end of file" >&2
+        bad=1
+    fi
+done <"$tmp/list"
+exit "$bad"
