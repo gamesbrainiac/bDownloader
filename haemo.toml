@@ -6,7 +6,7 @@ layers = ["std.sys.MemFs"]
 
 [suites.transfers]
 world = "acceptance.steps.transfers.World"
-layers = ["std.sys.MemFs", "acceptance.steps.transfers.DiskSpace.Memory", "acceptance.steps.transfers.LimitedDisk"]
+layers = ["std.sys.MemFs", "std.sys.Clock.Fixed", "std.tasks.PoolTasks", "acceptance.steps.transfers.DiskSpace.Memory", "acceptance.steps.transfers.LimitedDisk"]
 
 [suites.queue]
 world = "acceptance.steps.queue.World"
@@ -21,6 +21,7 @@ layers = ["std.sys.MemFs", "std.sys.Clock.Live", "bd.engine.Transfer.Fake"]
 
 [suites.click_n_load]
 world = "acceptance.steps.click_n_load.World"
+layers = ["std.sim.SimTapeStore", "std.sim.SimClockStore", "std.sim.SimNetStore", "std.sim.SimClock", "std.sim.SimNet", "std.sim.SimPoll", "acceptance.steps.click_n_load.Device.Test"]
 
 [suites.watch_folder]
 world = "acceptance.steps.watch_folder.World"

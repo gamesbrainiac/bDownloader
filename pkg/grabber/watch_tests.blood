@@ -1,0 +1,68 @@
+namespace bd.grabber
+
+priv fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w")?
+    std.sys.Fs.write("/w/$name", std.bytes.of_str(text))?
+}
+
+priv fn settled(mut watch: FolderWatch, saved: Set<str>) -> Look needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = watch.look(0, saved)?
+    watch.look(SETTLE_MS, saved)?
+}
+
+test "a file whose jobs were saved is moved and not given again, and its key becomes stale" {
+    provide { std.sys.MemFs } {
+        put("a.crawljob", "text=https://files.test/a")?
+        let first = FolderWatch.new("/w", "/dl")
+        let found = settled(mut first, Set.new())?
+        assert found.files.len() == 1
+        // Killed here: saved, not moved.
+        let saved: Set<str> = Set.new()
+        let _ = saved.insert(found.files[0].key.clone())
+        let again = FolderWatch.new("/w", "/dl")
+        let second = settled(mut again, saved)?
+        assert second.files.is_empty() && second.stale.is_empty()
+        assert std.sys.Fs.exists("/w/added/a.crawljob")?
+        assert again.look(SETTLE_MS + 1, saved)?.stale.len() == 1
+    }
+}
+
+test "a file that was not saved is given again, and the same name twice is not written over" {
+    provide { std.sys.MemFs } {
+        put("A.CrawlJob", "text=https://files.test/a")?
+        let first = FolderWatch.new("/w", "/dl")
+        assert settled(mut first, Set.new())?.files.len() == 1
+        let again = FolderWatch.new("/w", "/dl")
+        assert settled(mut again, Set.new())?.files.len() == 1
+        again.finish("A.CrawlJob")?
+        put("A.CrawlJob", "text=https://files.test/b")?
+        again.finish("A.CrawlJob")?
+        assert std.sys.Fs.read("/w/added/A.CrawlJob")? == std.bytes.of_str("text=https://files.test/a")
+        assert std.sys.Fs.read("/w/added/A.2.crawljob")? == std.bytes.of_str("text=https://files.test/b")
+    }
+}
+
+test "a broken file is told once until it changes, and other names are left alone" {
+    provide { std.sys.MemFs } {
+        put("bad.crawljob", "[")?
+        put("notes.txt", "text=https://files.test/a")?
+        let watch = FolderWatch.new("/w", "/dl")
+        assert settled(mut watch, Set.new())?.problems.len() == 1
+        let later = watch.look(9000, Set.new())?
+        assert later.problems.is_empty() && later.files.is_empty()
+        put("bad.crawljob", "[{\"text\": \"https://files.test/c\"}]")?
+        assert watch.look(10000, Set.new())?.files.is_empty()
+        assert watch.look(12000, Set.new())?.files.len() == 1
+    }
+}
+
+test "a folder that is not there is empty, and one look gives a limited number of files" {
+    provide { std.sys.MemFs } {
+        let watch = FolderWatch.new("/w", "/dl")
+        assert settled(mut watch, Set.new())?.files.is_empty()
+        for i in 0..101 {
+            put("$i.crawljob", "text=https://files.test/$i")?
+        }
+        assert settled(mut watch, Set.new())?.files.len() == 100
+    }
+}

@@ -1,0 +1,40 @@
+// Runs bd.grabber's Click'n'Load port, for docker/click_n_load/check.
+//   cnl SETTING [OFF_AFTER_MS]
+// SETTING is not-asked, allowed or refused. After OFF_AFTER_MS the user turns it off, and the program goes
+// on. It writes one line for each thing that the app would show or take.
+namespace bd.cnltest
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let setting: bd.model.WebLinks = match args[0] {
+            "allowed" => .Allowed,
+            "refused" => .Refused,
+            _ => .NotAsked,
+        }
+        let off_after = if args.len() > 1 { std.num.parse_u64(args[1])? } else { std.u64.MAX }
+        let timer = std.time.Timer.start()
+        let server = bd.grabber.CnlServer.new()
+        defer server.close()
+        server.follow(setting) catch { off => say(off.words())? }
+        say("started, listening: ${server.is_on()}")?
+        while true {
+            if server.is_on() && timer.elapsed_ms() >= off_after {
+                server.follow(.Refused) catch { off => say(off.words())? }
+                say("turned off")?
+            }
+            if !server.is_on() { std.time.sleep(std.time.millis(50)) }
+            for event in server.turn(100_000_000)? {
+                match event {
+                    .Links { page, batch } => say("links ${std.text.join(batch.links, " ")} package=${batch.details.package ?? ""} from $page")?,
+                    .Refused { page, why } => say("refused ${why.reason()} from $page")?,
+                }
+            }
+        }
+        0
+    }
+}

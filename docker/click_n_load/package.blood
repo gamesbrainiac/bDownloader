@@ -1,0 +1,9 @@
+Package {
+    name: "bd.cnltest"
+    entry: "bd.cnltest.main"
+    caps: [.Clock, .Env, .Net, .Stdio]
+    deps: [
+        Dep { name: "bd.grabber", caps: [] }
+        Dep { name: "bd.model", caps: [] }
+    ]
+}

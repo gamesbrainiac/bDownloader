@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Runs bd.grabber's watch folder on a real file system in a container, with a slow writer and kills.
+# Needs Blood 0.0.30, Clang and Docker. Takes about a minute and a half.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# The base of the project's image, by the same digest.
+image=$(sed -n 's/^FROM \(ubuntu:[^ ]*\) AS base$/\1/p' "$root/docker/Dockerfile")
+
+mkdir -p "$work/ws/pkg" "$work/ws/app"
+for name in consent engine grabber model; do cp -r "$root/pkg/$name" "$work/ws/pkg/"; done
+cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
+cp "$here/package.lock" "$work/ws/"
+cat > "$work/ws/workspace.blood" <<'BLOOD'
+Workspace {
+    toolchain: "0.0.30"
+    members: ["app", "pkg/*"]
+}
+BLOOD
+(cd "$work/ws" && blood pkg fetch && blood lint app && blood build --dev bd.watchtest.main -o "$work/watch")
+
+chmod -R a+rX "$work"
+docker run --rm --init --network none --read-only --user 65534:65534 --memory 1g \
+    --tmpfs /work:size=64m,mode=1777 \
+    -v "$work/watch:/watch:ro" -v "$here/run-in-container:/run-in-container:ro" \
+    "$image" sh /run-in-container

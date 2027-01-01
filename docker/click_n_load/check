@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Runs bd.grabber's Click'n'Load port in a container without a network, next to a real Chromium
+# whose pages send links to it. Needs Blood 0.0.30, Clang, Docker and npm. Takes under a minute.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# The browser of the website's tests: the same pinned image and library.
+image=$(sed -n 's/^image=\(mcr[^ ]*\)$/\1/p' "$root/scripts/website-test")
+
+mkdir -p "$work/ws/pkg" "$work/ws/app" "$work/browser"
+for name in consent engine grabber model; do cp -r "$root/pkg/$name" "$work/ws/pkg/"; done
+cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
+cp "$here/package.lock" "$work/ws/"
+cat > "$work/ws/workspace.blood" <<'BLOOD'
+Workspace {
+    toolchain: "0.0.30"
+    members: ["app", "pkg/*"]
+}
+BLOOD
+(cd "$work/ws" && blood pkg fetch && blood lint app && blood build --dev bd.cnltest.main -o "$work/cnl")
+
+cp "$root/tools/website/package.json" "$root/tools/website/package-lock.json" "$here/browser.test.mjs" "$work/browser/"
+npm ci --prefix "$work/browser" --ignore-scripts --no-audit --no-fund --silent
+
+chmod -R a+rX "$work"
+docker run --rm --init --network none --ipc=host --user pwuser \
+    -v "$work/cnl:/cnl:ro" -v "$work/browser:/browser:ro" \
+    "$image" node --test /browser/browser.test.mjs

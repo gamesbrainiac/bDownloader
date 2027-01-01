@@ -3,7 +3,7 @@ Package {
     // Nothing here uses these. Blood allows the packages that `http`, in bd.net, depends on no more
     // than what the root package has.
     caps: [.Clock, .Fs, .Net]
-    test_caps: [.Clock, .Fs]
+    test_caps: [.Clock, .Fs, .Scheduler]
     // This package is at the root, so it would also load sources that are only test data or examples.
     unloaded: ["tools/*"]
     deps: [

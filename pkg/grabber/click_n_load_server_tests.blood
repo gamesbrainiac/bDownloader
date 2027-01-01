@@ -1,0 +1,184 @@
+namespace bd.grabber
+
+const LOOPBACK: std.sys.SocketAddr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001 }, port: 9666 }
+const LOOPBACK_V6: std.sys.SocketAddr = std.sys.SocketAddr.V6 { ip: std.sys.Ipv6Addr { hi: 0, lo: 1 }, port: 9666 }
+const ADD: str = "POST /flash/add HTTP/1.1\r\nHost: 127.0.0.1:9666\r\nOrigin: https://a.test\r\nContent-Length: 33\r\n\r\nurls=https%3A%2F%2Ffiles.test%2Fa"
+
+priv fn is_open(addr: std.sys.SocketAddr) -> bool needs { std.sys.Net } { answers(addr) }
+
+priv fn running() -> CnlServer needs { std.sys.Net, std.sys.Poll } fails { CnlOff } {
+    let s = CnlServer.new()
+    errdefer s.close()
+    s.follow(.Allowed)?
+    s
+}
+
+priv fn connect() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(LOOPBACK, .None)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    fd
+}
+
+/// Runs the server for some rounds, which takes up to `wait` of its clock.
+priv fn run(mut s: CnlServer, rounds: u64, wait: u64) -> Vec<CnlEvent> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let all: Vec<CnlEvent> = []
+    for _ in 0..rounds {
+        for e in s.turn(wait)? { all.push(e.clone()) }
+    }
+    all
+}
+
+/// What has arrived, and whether the server has ended the connection.
+priv fn received(fd: std.os.Fd) -> (str, bool) needs { std.sys.Net } fails { std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut rx, 65536) catch {
+            e => return (rx.to_str()?, e.kind != .WouldBlock)
+        }
+        if n == 0 { return (rx.to_str()?, true) }
+    }
+}
+
+test "it listens on both loopback addresses while the user allows it, and never before or after" {
+    provide { std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll } {
+        let s = CnlServer.new()
+        defer s.close()
+        for setting in [bd.model.WebLinks.NotAsked, .Refused] {
+            s.follow(setting)?
+            assert !s.is_on() && !is_open(LOOPBACK) && !is_open(LOOPBACK_V6)
+        }
+        s.follow(.Allowed)?
+        assert s.is_on() && is_open(LOOPBACK) && is_open(LOOPBACK_V6)
+        let page = connect()?
+        defer std.sys.Net.close_quiet(move page)
+        let _ = run(mut s, 2, 0)?
+        s.follow(.Refused)?
+        assert !is_open(LOOPBACK) && !is_open(LOOPBACK_V6)
+        assert received(page)?.1
+        // And again.
+        s.follow(.Allowed)?
+        assert is_open(LOOPBACK)
+    }
+}
+
+test "a port that is taken on either address is named, and nothing listens" {
+    provide { std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll } {
+        for addr in [LOOPBACK, LOOPBACK_V6] {
+            let other = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+            defer std.sys.Net.close_quiet(move other)
+            let s = CnlServer.new()
+            defer s.close()
+            let off: Option<CnlOff> = .None
+            s.follow(.Allowed) catch { why => off = .Some(why) }
+            assert off == .Some(.PortTaken)
+            assert !s.is_on()
+        }
+        assert CnlOff.PortTaken.words().contains("port 9666")
+    }
+}
+
+test "links come with the page that sent them, also when the request arrives byte by byte" {
+    provide { std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll } {
+        let s = running()?
+        defer s.close()
+        let page = connect()?
+        defer std.sys.Net.close_quiet(move page)
+        let events: Vec<CnlEvent> = []
+        for i in 0..ADD.len() {
+            assert events.is_empty()
+            std.sys.Net.send(page, std.bytes.of_str(ADD[i..i + 1]))?
+            events = run(mut s, 2, 0)?
+        }
+        assert events.len() == 1
+        assert events[0] is .Links { page: from, batch } && from == "https://a.test" && batch.links == ["https://files.test/a"]
+        let (answer, _) = received(page)?
+        assert answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.ends_with("\r\n\r\nsuccess\r\n")
+    }
+}
+
+test "a page that sends nothing or stops halfway is ended, and holds up nobody" {
+    provide { std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll } {
+        let s = running()?
+        defer s.close()
+        let silent = connect()?
+        defer std.sys.Net.close_quiet(move silent)
+        let halfway = connect()?
+        defer std.sys.Net.close_quiet(move halfway)
+        std.sys.Net.send(halfway, std.bytes.of_str(ADD[0..ADD.len() - 1]))?
+        let quick = connect()?
+        defer std.sys.Net.close_quiet(move quick)
+        std.sys.Net.send(quick, std.bytes.of_str(ADD))?
+        let before = std.sys.Clock.now()
+        assert run(mut s, 3, 0)?.len() == 1
+        assert std.sys.Clock.now() == before
+        assert received(quick)?.0.ends_with("success\r\n")
+        let _ = run(mut s, 3, 5 * SECOND)?
+        assert received(silent)?.1
+        let _ = run(mut s, 6, 5 * SECOND)?
+        assert received(halfway)? == ("", true)
+        assert run(mut s, 1, 0)?.is_empty()
+    }
+}
+
+test "many open connections do not shut out a new one" {
+    provide { std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll } {
+        let s = running()?
+        defer s.close()
+        let held = Vec.new_linear<std.os.Fd>()
+        defer std.Vec.drain_with(move held, { move fd => std.sys.Net.close_quiet(move fd) })
+        let first = connect()?
+        defer std.sys.Net.close_quiet(move first)
+        for _ in 0..MAX_OPEN + 10 { held.push_linear(connect()?) }
+        let last = connect()?
+        defer std.sys.Net.close_quiet(move last)
+        let _ = run(mut s, 8, 0)?
+        let quick = connect()?
+        defer std.sys.Net.close_quiet(move quick)
+        std.sys.Net.send(quick, std.bytes.of_str(ADD))?
+        assert run(mut s, 3, 0)?.len() == 1
+        // The oldest were ended for the newer ones.
+        assert received(first)?.1
+        assert !received(last)?.1
+    }
+}
+
+test "a body that is too large is refused before it is read, and an endless head too" {
+    provide { std.sim.SimTapeStore(), std.sim.SimClockStore(), std.sim.SimNetStore(), std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll } {
+        let s = running()?
+        defer s.close()
+        let large = connect()?
+        defer std.sys.Net.close_quiet(move large)
+        std.sys.Net.send(large, std.bytes.of_str("POST /flash/add HTTP/1.1\r\nHost: localhost:9666\r\nContent-Length: 10485761\r\n\r\nurls="))?
+        let events = run(mut s, 4, 0)?
+        assert events.len() == 1 && events[0] is .Refused { page, why } && page == CNL_UNKNOWN_PAGE && why == .TooLarge
+        assert received(large)?.0.starts_with("HTTP/1.1 413 ")
+        let filler: Vec<u8> = Vec.filled(CNL_MAX_HEAD + 1, 'a')
+        let endless = connect()?
+        defer std.sys.Net.close_quiet(move endless)
+        std.sys.Net.send(endless, filler)?
+        let _ = run(mut s, 4, 0)?
+        assert received(endless)?.0.starts_with("HTTP/1.1 400 ")
+    }
+}
+
+test "a page that sends too often is refused for a minute, and other pages are not" {
+    let posts = Posts {}
+    for _ in 0..MAX_POSTS_OF_PAGE { assert posts.allow("a", 7) }
+    assert !posts.allow("a", 8)
+    assert posts.allow("b", 8)
+    for i in 0..MAX_POSTS - MAX_POSTS_OF_PAGE - 1 { assert posts.allow("page $i", 9) }
+    assert !posts.allow("c", 10)
+    assert posts.allow("a", 60 * SECOND)
+}
+
+test "a request for an icon is not told to the user, and an unknown request with data is" {
+    let events: Vec<CnlEvent> = []
+    let head = CnlHead { method: "GET", path: "/favicon.ico", length: 0, page: "p", asks_private: false }
+    assert act(head, [], mut events).status == 404
+    assert events.is_empty()
+    head.method = "POST"
+    head.path = "/flashgot"
+    assert act(head, [], mut events).status == 404
+    assert events.len() == 1
+}

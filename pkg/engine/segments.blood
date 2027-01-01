@@ -1,0 +1,123 @@
+/// Which connection fetches which part of a file. It only counts: [[Fetch]] makes the requests.
+namespace bd.engine
+
+/// How small a part may be, unless a caller wants something else.
+pub const MIN_PART_BYTES: u64 = 1_048_576
+
+/// A part that a connection is working on. The bytes before `at` are written.
+@derive(Copy, Eq, Show)
+struct TakenPart {
+    connection: u64
+    at: u64
+    end: u64
+}
+
+/// What is still missing of a file. Every missing byte is in exactly one part, and each part either
+/// waits or belongs to one connection.
+pub struct Segments {
+    /// Less than this is not worth a connection of its own.
+    priv smallest: u64
+    priv waiting: Vec<bd.model.Range>
+    priv taken: Vec<TakenPart>
+}
+
+/// Cuts the missing ranges into about `connections` parts of equal size. A part is less than
+/// `smallest`, which is more than 0, only if the range it comes from is. Separate ranges stay separate parts.
+pub fn plan_parts(missing: [bd.model.Range], connections: u64, smallest: u64) -> Vec<bd.model.Range> {
+    let total: u64 = 0
+    for range in missing {
+        total += range.end - range.start
+    }
+    let wanted = std.num.max(total / std.num.max(connections, 1), smallest)
+    let parts: Vec<bd.model.Range> = []
+    for range in missing {
+        let size = range.end - range.start
+        let nearest = size / wanted + (if size % wanted > wanted / 2 { 1 } else { 0 })
+        let count = std.num.max(std.num.min(nearest, size / smallest), 1)
+        // The first ones are a byte longer if it does not divide.
+        let start = range.start
+        for i in 0..count {
+            let end = start + size / count + (if i < size % count { 1 } else { 0 })
+            parts.push(bd.model.Range { start, end })
+            start = end
+        }
+    }
+    parts
+}
+
+/// Where to cut the rest of a part, so that another connection can take the second half. `.None` if
+/// a half would be less than `smallest`.
+pub fn split_point(at: u64, end: u64, smallest: u64) -> Option<u64> {
+    let rest = end - at
+    if rest < 2 * smallest { .None } else { .Some(end - rest / 2) }
+}
+
+/// The parts of [[plan_parts]], which all wait.
+pub fn Segments.new(missing: [bd.model.Range], connections: u64, smallest: u64) -> Segments {
+    Segments { smallest, waiting: plan_parts(missing, connections, smallest), taken: [] }
+}
+
+/// Gives the connection its next part: the first one that waits, or else half of the largest part
+/// that another connection still works on. `.None` if there is nothing worth taking.
+///
+/// A connection that has to lose half may go on reading up to `smallest` bytes before it hears of it.
+pub fn Segments.take(mut s: Segments, connection: u64) -> Option<bd.model.Range> {
+    let range: bd.model.Range = if s.waiting.is_empty() {
+        let i = s.largest()?
+        let end = s.taken[i].end
+        let middle = split_point(s.taken[i].at, end, s.smallest)?
+        s.taken[i].end = middle
+        bd.model.Range { start: middle, end }
+    } else {
+        s.waiting.remove(0) catch { NotFound {} => return .None }
+    }
+    s.taken.push(TakenPart { connection, at: range.start, end: range.end })
+    .Some(range)
+}
+
+/// What is left of the connection's part. `.None` if it has none.
+pub fn Segments.rest(s: Segments, connection: u64) -> Option<bd.model.Range> {
+    let i = s.position(connection)?
+    .Some(bd.model.Range { start: s.taken[i].at, end: s.taken[i].end })
+}
+
+/// The connection wrote this many bytes more, at most the rest of its part.
+pub fn Segments.advance(mut s: Segments, connection: u64, bytes: u64) {
+    if s.position(connection) is .Some(i) {
+        assert bytes <= s.taken[i].end - s.taken[i].at
+        s.taken[i].at += bytes
+    }
+}
+
+/// The connection ends its part. What is left of it waits for another connection.
+pub fn Segments.release(mut s: Segments, connection: u64) {
+    if s.position(connection) is .Some(i) {
+        let part = s.taken.remove(i) catch { NotFound {} => return }
+        if part.at < part.end {
+            s.waiting.push(bd.model.Range { start: part.at, end: part.end })
+        }
+    }
+}
+
+fn Segments.position(s: Segments, connection: u64) -> Option<u64> {
+    for i in 0..s.taken.len() {
+        if s.taken[i].connection == connection {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The taken part with the most left.
+fn Segments.largest(s: Segments) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for i in 0..s.taken.len() {
+        let rest = s.taken[i].end - s.taken[i].at
+        if rest > most {
+            best = .Some(i)
+            most = rest
+        }
+    }
+    best
+}

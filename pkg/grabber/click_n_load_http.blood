@@ -1,0 +1,186 @@
+// The HTTP of the Click'n'Load port: what a request's head says, and the bytes of an answer. Any
+// web page can send a request here, so what is not plainly right is refused.
+namespace bd.grabber
+
+/// The port that pages made for Click'n'Load use. It cannot be another one.
+pub const CNL_PORT: u16 = 9666
+
+/// Names the page to the user when the browser does not say which page it is.
+pub const CNL_UNKNOWN_PAGE: str = "unknown page"
+
+/// The most bytes of a request's head. Browsers send the cookies of every program on `localhost`.
+const CNL_MAX_HEAD: u64 = 32768
+
+const MAX_PAGE_LEN: u64 = 300
+
+/// What is used of a request's head.
+@derive(Eq, Show)
+struct CnlHead {
+    method: str
+    /// Without the query.
+    path: str
+    /// How many bytes of body follow.
+    length: u64
+    /// The page that sends the request, as its browser names it, or [[CNL_UNKNOWN_PAGE]].
+    page: str
+    /// The browser asks whether pages from the internet may send requests here.
+    asks_private: bool
+}
+
+/// Why a request is refused by its head alone.
+@derive(Copy, Eq, Show)
+enum CnlBadHead {
+    /// It is not for this device by name: another site's name leads here. That site could read
+    /// the answer, so the answer says nothing.
+    ForeignHost
+    Malformed
+    /// The length of the body is not given in a form that is read here.
+    NoLength
+}
+
+/// Reads a head, without the empty line that ends it.
+fn cnl_read_head(head: [u8]) -> CnlHead fails { CnlBadHead } {
+    let text = std.text.from_utf8_slice(head) catch { std.Malformed { .. } => fail .Malformed }
+    let lines = text.split("\r\n")
+    for line in lines {
+        for i in 0..line.len() {
+            let b = line.byte(i)
+            if (b < 0x20 && b != '\t') || b == 0x7f { fail .Malformed }
+        }
+    }
+    let host: Option<str> = .None
+    let length: Option<str> = .None
+    let origin: Option<str> = .None
+    let referer: Option<str> = .None
+    let chunked = false
+    let asks_private = false
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") catch { NotFound {} => fail .Malformed }
+        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
+        if !is_token(name) { fail .Malformed }
+        let value: str = lines[i][colon + 1..lines[i].len()].trim().clone()
+        match name {
+            "host" => set_once(mut host, value)?,
+            "content-length" => set_once(mut length, value)?,
+            "origin" => set_once(mut origin, value)?,
+            "referer" => set_once(mut referer, value)?,
+            "transfer-encoding" => chunked = true,
+            "access-control-request-private-network" => asks_private = value == "true",
+            _ => {},
+        }
+    }
+    // First of all, so that another site's name gets the same answer to everything.
+    if !is_own_name(host ?? "") { fail .ForeignHost }
+    let first = lines[0].split(" ")
+    if first.len() != 3 || !is_token(first[0]) || !first[1].starts_with("/") { fail .Malformed }
+    if first[2] != "HTTP/1.1" && first[2] != "HTTP/1.0" { fail .Malformed }
+    if chunked { fail .NoLength }
+    let size: u64 = 0
+    if length is .Some(digits) {
+        size = read_length(digits)?
+    } else if first[0] == "POST" {
+        fail .NoLength
+    }
+    let end = first[1].find("?") catch { NotFound {} => first[1].len() }
+    CnlHead { method: first[0].clone(), path: first[1][0..end].clone(), length: size, page: page_name(origin, referer), asks_private }
+}
+
+/// Two values for one of these could be read in two ways.
+fn set_once(mut slot: Option<str>, value: str) fails { CnlBadHead } {
+    if slot.is_some() { fail .Malformed }
+    slot = .Some(value.clone())
+}
+
+fn is_token(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !is_letter_or_digit(b) && b != '-' && b != '_' { return false }
+    }
+    !name.is_empty()
+}
+
+fn is_letter_or_digit(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+/// Whether a `Host` header names this device and port. A site that points its own name to this
+/// device (DNS rebinding) cannot change what the browser writes here.
+fn is_own_name(host: str) -> bool {
+    match std.text.ascii_lower_str(host) {
+        "127.0.0.1:9666" | "localhost:9666" | "[::1]:9666" => true,
+        _ => false,
+    }
+}
+
+/// A length that is too large to count is still a length, and more than is read.
+fn read_length(digits: str) -> u64 fails { CnlBadHead } {
+    if digits.is_empty() { fail .Malformed }
+    for i in 0..digits.len() {
+        if digits.byte(i) < '0' || digits.byte(i) > '9' { fail .Malformed }
+    }
+    std.num.parse_u64(digits) ?? std.u64.MAX
+}
+
+/// The page by its scheme and host. `Origin` is `null` for some pages, and `Referer` may be there
+/// then. A page cannot write either header itself.
+fn page_name(origin: Option<str>, referer: Option<str>) -> str {
+    site_of(origin ?? "") ?? site_of(referer ?? "") ?? CNL_UNKNOWN_PAGE
+}
+
+/// `https://site.test:8443` of an address that begins so.
+fn site_of(address: str) -> Option<str> {
+    let scheme_end = address.find("://") catch { NotFound {} => return .None }
+    let start = scheme_end + 3
+    let end = start
+    while end < address.len() && address.byte(end) != '/' && address.byte(end) != '?' && address.byte(end) != '#' {
+        end += 1
+    }
+    if scheme_end == 0 || end == start || end > MAX_PAGE_LEN { return .None }
+    for i in 0..end {
+        let b = address.byte(i)
+        let fits = is_letter_or_digit(b) || b == '-' || b == '.'
+            || (i < scheme_end && b == '+')
+            || (i >= start && (b == ':' || b == '[' || b == ']' || b == '_'))
+        if !fits && !(i >= scheme_end && i < start) { return .None }
+    }
+    .Some(std.text.ascii_lower_str(address[0..end].clone()))
+}
+
+/// The whole answer. Every page may read it: it depends on the page's own request alone.
+/// `private_network` answers what [[CnlHead.asks_private]] asks.
+fn CnlReply.bytes(r: CnlReply, private_network: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 ${r.status} ${status_words(r.status)}\r\nContent-Type: ${r.content_type}\r\nContent-Length: ${r.body.len()}\r\n")
+    // `cross-origin` is for pages that refuse scripts from elsewhere without it.
+    out.push_str("Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: cross-origin\r\n")
+    out.push_str("Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")
+    if private_network { out.push_str("Access-Control-Allow-Private-Network: true\r\n") }
+    out.push_str("\r\n")
+    out.push_str(r.body)
+    out
+}
+
+/// The answer to a head that is refused. Pages cannot read it.
+fn CnlBadHead.bytes(why: CnlBadHead) -> std.bytes.Bytes {
+    let status: u64 = match why {
+        .ForeignHost => 403,
+        .Malformed => 400,
+        .NoLength => 411,
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 $status ${status_words(status)}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    out
+}
+
+fn status_words(status: u64) -> str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        411 => "Length Required",
+        413 => "Content Too Large",
+        429 => "Too Many Requests",
+        _ => "Internal Server Error",
+    }
+}

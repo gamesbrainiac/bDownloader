@@ -1,0 +1,352 @@
+// Reads `.crawljob` files, in the properties form and the JSON form. A job file is untrusted:
+// anything that can write into the watch folder wrote it. The format is recorded in
+// docs/protocols/crawljob.md.
+namespace bd.grabber
+
+/// A larger job file is not read.
+pub const MAX_JOB_BYTES: u64 = 1048576
+
+priv const MAX_JOBS: u64 = 200
+priv const MAX_FIELDS: u64 = 64
+priv const MAX_NAME_BYTES: u64 = 200
+priv const MAX_FOLDER_BYTES: u64 = 1024
+priv const MAX_JOB_PASSWORDS: u64 = 100
+priv const MAX_JOB_PASSWORD_BYTES: u64 = 256
+
+/// Where a job wants its files.
+@derive(Eq, Show)
+pub enum JobFolder {
+    /// The job names none, so the user's settings say where.
+    Default
+    /// A folder that is the download folder or inside it.
+    Inside(str)
+    /// A folder outside the download folder, as the job means it. The job waits for the user.
+    Asks(str)
+    /// A folder outside the download folder that the user has agreed to.
+    Agreed(str)
+}
+
+/// One job: links for the grabber, with what the file says about them.
+@derive(Eq, Show)
+pub struct Job {
+    pub links: Vec<str>
+    /// The name of the package that the links go into.
+    pub package_name: Option<str>
+    pub folder: JobFolder
+    /// A suggested name, only for a job with one link. It is not safe to use as a path.
+    pub file_name: Option<str>
+    /// Passwords to try when unpacking.
+    pub passwords: Vec<str>
+    /// Move to the download list and start, without the user.
+    pub auto_start: bool
+    /// Move to the download list without the user.
+    pub auto_confirm: bool
+}
+
+/// The jobs of one file, and what has to be said about it.
+@derive(Eq, Show)
+pub struct JobBatch {
+    pub jobs: Vec<Job>
+    /// Fields that are not supported and jobs that are left out, in words for the user.
+    pub problems: Vec<str>
+}
+
+/// A file that gives no job at all.
+@derive(Eq, Show)
+pub struct Unreadable {
+    pub why: str
+}
+
+/// Whether the job must not start before the user agrees to its folder.
+pub fn Job.waits_for_folder(job: Job) -> bool {
+    job.folder is .Asks(_)
+}
+
+/// The user agrees to the folder that the job asks for.
+pub fn Job.agree_to_folder(mut job: Job) {
+    if job.folder is .Asks(path) {
+        job.folder = .Agreed(path.clone())
+    }
+}
+
+/// What the grabber gets from the job. A folder that the user has not agreed to is not handed
+/// over: the grabber then has the usual one.
+pub fn Job.batch(job: Job) -> Batch {
+    let folder: Option<str> = match job.folder {
+        .Inside(path) | .Agreed(path) => .Some(path.clone()),
+        .Default | .Asks(_) => .None,
+    }
+    Batch {
+        text: std.text.join(job.links, "\n"),
+        source: .User,
+        package_name: job.package_name.clone(),
+        passwords: job.passwords.clone(),
+        folder,
+        file_name: job.file_name.clone(),
+    }
+}
+
+/// To be called when the links of the job have been checked. A job with `autoStart` that does not
+/// wait for the user puts its links at the end of the queue, as downloads numbered from
+/// `first_id`, and the queue starts what its limits allow. Other jobs add nothing.
+pub fn Job.start_checked(job: Job, mut queue: bd.engine.Queue, first_id: u64) -> Vec<bd.model.DownloadId> {
+    let added: Vec<bd.model.DownloadId> = []
+    if !job.auto_start || job.waits_for_folder() { return added }
+    for link in job.links {
+        let id = bd.model.DownloadId { n: first_id + added.len() }
+        queue.add(bd.model.Download.new(
+            id,
+            bd.model.Link { url: link.clone(), name: job.file_name.clone(), source: .User },
+        ))
+        added.push(id)
+    }
+    let _ = queue.fill()
+    added
+}
+
+/// Reads the jobs of one file. `download_folder` is a full path: folders in jobs are measured
+/// against it. A job that cannot be used is left out and named, and the others are kept.
+pub fn read_jobs(bytes: [u8], download_folder: str) -> JobBatch fails { Unreadable } {
+    if bytes.len() > MAX_JOB_BYTES { fail Unreadable { why: "it is larger than 1 MiB" } }
+    let decoded = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => fail Unreadable { why: "it is not UTF-8 text" },
+    }
+    let text: str = decoded.clone()
+    // A byte order mark is not part of the first line.
+    if text.starts_with("\u{FEFF}") { text = text[3..text.len()].clone() }
+    let start = text.trim()
+    let batch = JobBatch { jobs: [], problems: [] }
+    let entries = if start.starts_with("[") || start.starts_with("{") {
+        json_entries(text)?
+    } else {
+        property_entries(text, mut batch.problems)
+    }
+    if entries.len() > MAX_JOBS { fail Unreadable { why: "it has more than $MAX_JOBS jobs" } }
+    for n in 0..entries.len() {
+        if entries[n].len() > MAX_FIELDS {
+            batch.problems.push("Job ${n + 1} has too many fields, so it is left out.")
+            continue
+        }
+        if read_job(entries[n], n + 1, download_folder, mut batch.problems) is .Some(job) {
+            batch.jobs.push(job.clone())
+        }
+    }
+    if batch.jobs.is_empty() {
+        let why = if batch.problems.is_empty() { "it has no job" } else { std.text.join(batch.problems, " ") }
+        fail Unreadable { why }
+    }
+    batch
+}
+
+/// The names and values of one job. Of a repeated name, the last counts.
+priv fn property_entries(text: str, mut problems: Vec<str>) -> Vec<Map<str, str>> {
+    let entries: Vec<Map<str, str>> = []
+    let fields: Map<str, str> = Map.new()
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line == "->NEW ENTRY<-" {
+            if fields.len() > 0 {
+                entries.push(std.mem.replace(mut fields, Map.new()))
+            }
+            continue
+        }
+        let equals = line.find("=") catch { NotFound { .. } => {
+            problems.push("Line ${i + 1} is not `name=value`.")
+            continue
+        } }
+        let name: str = line[0..equals].trim().clone()
+        let value: str = line[equals + 1..line.len()].trim().clone()
+        if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+            value = value[1..value.len() - 1].clone()
+        }
+        fields.insert(move name, move value)
+    }
+    if fields.len() > 0 { entries.push(move fields) }
+    entries
+}
+
+priv fn json_entries(text: str) -> Vec<Map<str, str>> fails { Unreadable } {
+    try {
+        // The whole text first: a file that stops early or goes on after the end gives no job.
+        let _ = std.json.Doc.parse(text)?
+        let bytes = std.bytes.of_str(text)
+        let top = std.json.Cursor.new(bytes)
+        let entries: Vec<Map<str, str>> = []
+        if top.kind()? is .Object {
+            entries.push(json_entry(mut top)?)
+        } else {
+            while top.next_elem()? is .Some(element) {
+                let object = element
+                if !(object.kind()? is .Object) {
+                    entries.push(Map.new())
+                    continue
+                }
+                entries.push(json_entry(mut object)?)
+                if entries.len() > MAX_JOBS { break }
+            }
+        }
+        entries
+    } catch {
+        std.json.Bad { .. } => fail Unreadable { why: "it is not complete, correct JSON" },
+    }
+}
+
+/// A string as it is, and any other value as it is written. `null` is not set.
+priv fn json_entry(mut object: std.json.Cursor) -> Map<str, str> fails { std.json.Bad } {
+    let fields: Map<str, str> = Map.new()
+    while object.next_field()? is .Some(field) {
+        let value = field.value
+        let kind = value.kind()?
+        if kind is .Null { continue }
+        let text: str = if kind is .Str {
+            value.as_str()?
+        } else {
+            let raw = value.raw()?
+            let written = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "not text" }
+            written.clone()
+        }
+        fields.insert(field.key_str()?.clone(), move text)
+        if fields.len() > MAX_FIELDS { break }
+    }
+    fields
+}
+
+priv fn is_supported(name: str) -> bool {
+    match name {
+        "text" | "packageName" | "downloadFolder" | "autoStart" | "autoConfirm" | "extractPasswords" | "filename" => true,
+        _ => false,
+    }
+}
+
+priv fn is_unset(value: str) -> bool {
+    value.is_empty() || std.text.eq_ignore_ascii_case(value, "null") || std.text.eq_ignore_ascii_case(value, "unset")
+}
+
+priv fn value_of(fields: Map<str, str>, name: str) -> Option<str> {
+    let value = fields.lookup(name) ?? return .None
+    if is_unset(value) { .None } else { .Some(value.clone()) }
+}
+
+priv fn read_job(fields: Map<str, str>, n: u64, download_folder: str, mut problems: Vec<str>) -> Option<Job> {
+    let text = value_of(fields, "text") ?? ""
+    let found = find_links(text)
+    if found.links.is_empty() {
+        problems.push("Job $n has no link, so it is left out.")
+        return .None
+    }
+    if found.left_out { problems.push("Job $n has too many links. Not all of them are taken.") }
+    for name in fields.keys_view() {
+        if !is_supported(name) && !is_unset(fields.lookup(name) ?? "") {
+            let shown = plain_line(name, 60)
+            problems.push("Job $n: the field `$shown` is not supported.")
+        }
+    }
+    let file_name: Option<str> = .None
+    if value_of(fields, "filename") is .Some(name) {
+        if found.links.len() == 1 && is_plain_name(name) {
+            file_name = .Some(name.clone())
+        } else {
+            problems.push("Job $n: `filename` needs one link and a name without folders, so it is not used.")
+        }
+    }
+    let package_name: Option<str> = .None
+    if value_of(fields, "packageName") is .Some(name) {
+        let shown = plain_line(name, MAX_NAME_BYTES).trim().clone()
+        if !shown.is_empty() { package_name = .Some(move shown) }
+    }
+    let folder: JobFolder = .Default
+    if value_of(fields, "downloadFolder") is .Some(wanted) {
+        folder = place(download_folder, wanted)
+    }
+    .Some(Job {
+        links: found.links.clone(),
+        package_name,
+        folder,
+        file_name,
+        passwords: read_passwords(fields, n, mut problems),
+        auto_start: read_flag(fields, "autoStart", n, mut problems),
+        auto_confirm: read_flag(fields, "autoConfirm", n, mut problems),
+    })
+}
+
+/// `TRUE` in any letter case. `FALSE`, and what is not set, are false.
+priv fn read_flag(fields: Map<str, str>, name: str, n: u64, mut problems: Vec<str>) -> bool {
+    let value = value_of(fields, name) ?? return false
+    if std.text.eq_ignore_ascii_case(value, "true") { return true }
+    if !std.text.eq_ignore_ascii_case(value, "false") {
+        problems.push("Job $n: `$name` is not TRUE, FALSE or UNSET, so it is not used.")
+    }
+    false
+}
+
+priv fn read_passwords(fields: Map<str, str>, n: u64, mut problems: Vec<str>) -> Vec<str> {
+    let value = value_of(fields, "extractPasswords") ?? return []
+    let list: Vec<str> = std.json.decode<Vec<str>>(value) catch { std.json.Bad { .. } => {
+        problems.push("Job $n: `extractPasswords` is not a list of texts, so it is not used.")
+        return []
+    } }
+    if list.len() > MAX_JOB_PASSWORDS || list.any({ p => p.len() > MAX_JOB_PASSWORD_BYTES }) {
+        problems.push("Job $n: `extractPasswords` is too long, so it is not used.")
+        return []
+    }
+    list
+}
+
+/// The text without control characters, cut to at most `max` bytes.
+priv fn plain_line(text: str, max: u64) -> str {
+    let out = ""
+    for c in text.chars() {
+        let code: u32 = c
+        if code < 32 || code == 127 { continue }
+        if out.len() + 4 > max { break }
+        out.push_char(c)
+    }
+    out
+}
+
+/// A file name with no folder in it.
+priv fn is_plain_name(name: str) -> bool {
+    name.len() <= MAX_NAME_BYTES && name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && plain_line(name, MAX_NAME_BYTES + 4) == name
+}
+
+/// Where a folder that a job asks for lies. A relative one is taken from the download folder. The
+/// text alone decides: `~` and names that a system could read as another folder ask the user.
+priv fn place(download_folder: str, wanted: str) -> JobFolder {
+    if wanted.len() > MAX_FOLDER_BYTES || plain_line(wanted, MAX_FOLDER_BYTES + 4) != wanted {
+        return .Asks(plain_line(wanted, MAX_FOLDER_BYTES))
+    }
+    if wanted.starts_with("~") || wanted.contains("<jd:") { return .Asks(wanted.clone()) }
+    let path = wanted.replace("\\", "/")
+    let root = download_folder.replace("\\", "/")
+    let full = path.starts_with("/") || (path.len() >= 2 && path.byte(1) == ':')
+    let joined: str = if full { path.clone() } else { "$root/$path" }
+    let parts = folder_parts(joined) ?? return .Asks(wanted.clone())
+    let base = folder_parts(root) ?? return .Asks(wanted.clone())
+    // Windows: `C:` is the only part that may hold a colon.
+    for i in base.len()..parts.len() {
+        if parts[i].contains(":") { return .Asks(joined) }
+    }
+    let lead = if joined.starts_with("//") { "//" } else if joined.starts_with("/") { "/" } else { "" }
+    let normal: str = "$lead${std.text.join(parts, "/")}"
+    let inside = !base.is_empty() && root.starts_with("//") == joined.starts_with("//") && root.starts_with("/") == joined.starts_with("/") && parts.len() >= base.len() && parts.slice(0, base.len()) == base
+    if inside { .Inside(normal) } else { .Asks(normal) }
+}
+
+/// The names of the folders of a path, with `.` and `..` followed. `.None` for a name that Windows
+/// would change, by dropping the dots or spaces at its end, and for `..` above the start.
+priv fn folder_parts(path: str) -> Option<Vec<str>> {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if parts.is_empty() { return .None }
+            let _ = parts.pop() catch { NotFound { .. } => return .None }
+            continue
+        }
+        if part.ends_with(".") || part.ends_with(" ") { return .None }
+        parts.push(part.clone())
+    }
+    .Some(parts)
+}

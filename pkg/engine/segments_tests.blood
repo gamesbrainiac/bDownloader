@@ -1,0 +1,95 @@
+namespace bd.engine
+
+const MIB: u64 = 1_048_576
+
+fn part(start: u64, end: u64) -> bd.model.Range { .{ start, end } }
+
+test "a file is cut into equal parts of at least 1 MiB" {
+    assert plan_parts([part(0, 100 * MIB)], 4, MIB) ==
+        [part(0, 25 * MIB), part(25 * MIB, 50 * MIB), part(50 * MIB, 75 * MIB), part(75 * MIB, 100 * MIB)]
+    assert plan_parts([part(0, 10 * MIB + 1)], 3, MIB).len() == 3
+    assert plan_parts([part(0, 2 * MIB + 5)], 4, MIB) == [part(0, MIB + 3), part(MIB + 3, 2 * MIB + 5)]
+    assert plan_parts([part(0, 2 * MIB - 1)], 4, MIB) == [part(0, 2 * MIB - 1)]
+    assert plan_parts([part(0, 9 * MIB)], 0, MIB) == [part(0, 9 * MIB)]
+    assert plan_parts([], 4, MIB).is_empty()
+}
+
+test "separate gaps stay separate parts" {
+    assert plan_parts([part(5, 10), part(20 * MIB, 24 * MIB)], 2, MIB) ==
+        [part(5, 10), part(20 * MIB, 22 * MIB), part(22 * MIB, 24 * MIB)]
+}
+
+test "a free connection takes half of the largest rest, but never less than 1 MiB" {
+    let s = Segments.new([part(0, 40 * MIB)], 2, MIB)
+    assert s.take(0) == .Some(part(0, 20 * MIB))
+    assert s.take(1) == .Some(part(20 * MIB, 40 * MIB))
+    s.advance(0, 4 * MIB)
+    s.advance(1, 20 * MIB)
+    s.release(1)
+    assert s.take(1) == .Some(part(12 * MIB, 20 * MIB))
+    assert s.rest(0) == .Some(part(4 * MIB, 12 * MIB))
+    s.release(1)
+    s.advance(0, 8 * MIB - 2 * MIB + 1)
+    // What was given back comes first.
+    assert s.take(1) == .Some(part(12 * MIB, 20 * MIB))
+    s.advance(1, 8 * MIB)
+    s.release(1)
+    assert s.take(1) == .None
+}
+
+/// Every byte of the file is in exactly one of these: written, waiting, or left of a taken part.
+fn fits(s: Segments, written: bd.model.Progress, size: u64) -> bool {
+    let all = written.ranges()
+    for range in s.waiting { all.push(range) }
+    for taken in s.taken {
+        if taken.at < taken.end { all.push(part(taken.at, taken.end)) }
+    }
+    all.sort_by() { a, b => a.start.cmp(b.start) }
+    let at: u64 = 0
+    for range in all {
+        if range.start != at || range.end <= range.start { return false }
+        at = range.end
+    }
+    at == size
+}
+
+// Connections write, finish, fail and come back in any order, and the download pauses and continues.
+test "segments never overlap or leave a gap" (seed: u64, mut t: std.Tape) {
+    let size = t.uint_span(0, 64 * MIB)
+    let connections = t.uint_span(1, 8)
+    let written = bd.model.Progress.new()
+    let s = Segments.new(written.gaps(size), connections, MIB)
+    assert fits(s, written, size)
+    for _ in 0..120 {
+        let c = t.pick(connections)
+        match t.pick(12) {
+            0 => s.release(c),
+            1 => s = Segments.new(written.gaps(size), connections, MIB),
+            _ => match s.rest(c) {
+                .None => {
+                    let _ = s.take(c)
+                },
+                .Some(rest) => {
+                    let left = rest.end - rest.start
+                    let bytes = if t.pick(3) == 0 { left } else { t.uint_span(0, left) }
+                    // Nobody writes what is written already.
+                    let before = written.total()
+                    written.add(rest.start, rest.start + bytes)
+                    assert written.total() == before + bytes
+                    s.advance(c, bytes)
+                    if bytes == left { s.release(c) }
+                },
+            },
+        }
+        assert fits(s, written, size)
+    }
+    // In the end one connection is enough to get all that is left.
+    for c in 0..connections { s.release(c) }
+    while s.take(0) is .Some(rest) {
+        written.add(rest.start, rest.end)
+        s.advance(0, rest.end - rest.start)
+        s.release(0)
+    }
+    assert written.is_complete(size)
+    assert written.total() == size
+}

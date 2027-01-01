@@ -1,0 +1,67 @@
+namespace bd.grabber
+
+const HOST: str = "Host: localhost:9666"
+
+priv fn head_of(lines: [str]) -> CnlHead fails { CnlBadHead } {
+    cnl_read_head(std.bytes.of_str(std.text.join(lines.to_vec(), "\r\n")))?
+}
+
+priv fn bad(lines: [str]) -> Option<CnlBadHead> {
+    try { let _ = head_of(lines)? } catch { why => return .Some(why) }
+    .None
+}
+
+priv fn page_with(headers: [str]) -> str fails { CnlBadHead } {
+    let lines: Vec<str> = ["GET / HTTP/1.1", "Host: localhost:9666"]
+    for h in headers { lines.push(h.clone()) }
+    head_of(lines)?.page
+}
+
+test "a head gives the method, the path without its query, the length and the page" {
+    let head = head_of(["POST /flash/add?x=1 HTTP/1.1", "HOST: LocalHost:9666", "content-length: 12", "Origin: https://Site.test:8443", "Access-Control-Request-Private-Network: true"])?
+    assert head == (CnlHead { method: "POST", path: "/flash/add", length: 12, page: "https://site.test:8443", asks_private: true })
+}
+
+test "only this device's own names with the port are accepted" {
+    for host in ["127.0.0.1:9666", "localhost:9666", "[::1]:9666"] {
+        assert bad(["GET / HTTP/1.1", "Host: $host"]).is_none()
+    }
+    for host in ["evil.test", "evil.test:9666", "localhost", "127.0.0.1", "localhost:80", "localhost.evil.test:9666", "127.0.0.1:9666.evil.test", "localhost:9666@evil.test", "0.0.0.0:9666", "192.168.1.10:9666", ""] {
+        assert bad(["GET / HTTP/1.1", "Host: $host"]) == .Some(.ForeignHost)
+    }
+    assert bad(["GET / HTTP/1.1"]) == .Some(.ForeignHost)
+    // The host is looked at before anything else of the request.
+    assert bad(["NONSENSE", "Host: evil.test"]) == .Some(.ForeignHost)
+}
+
+test "a head that could be read in two ways is refused" {
+    assert bad(["GET / HTTP/1.1", HOST, HOST]) == .Some(.Malformed)
+    assert bad(["POST / HTTP/1.1", HOST, "Content-Length: 1", "Content-Length: 2"]) == .Some(.Malformed)
+    assert bad(["POST / HTTP/1.1", HOST, "Content-Length: +1"]) == .Some(.Malformed)
+    assert bad(["POST / HTTP/1.1", HOST, "Content-Length: 1", "Transfer-Encoding: chunked"]) == .Some(.NoLength)
+    assert bad(["POST / HTTP/1.1", HOST]) == .Some(.NoLength)
+    assert bad(["GET / HTTP/1.1", HOST, " folded: x"]) == .Some(.Malformed)
+    assert bad(["GET / HTTP/1.1", "Host : localhost:9666"]) == .Some(.Malformed)
+    assert bad(["GET / HTTP/1.1", "$HOST\nOrigin: https://a.test"]) == .Some(.Malformed)
+    assert bad(["GET http://evil.test/ HTTP/1.1", HOST]) == .Some(.Malformed)
+    assert bad(["GET / HTTP/2", HOST]) == .Some(.Malformed)
+    assert head_of(["POST / HTTP/1.1", HOST, "Content-Length: 99999999999999999999999"])?.length == std.u64.MAX
+}
+
+test "the page is its origin, then its referer without the path, and else unknown" {
+    assert page_with(["Origin: https://a.test", "Referer: https://b.test/x"])? == "https://a.test"
+    assert page_with(["Origin: null", "Referer: https://b.test/secret?q#f"])? == "https://b.test"
+    assert page_with(["Referer: http://127.0.0.1:8080"])? == "http://127.0.0.1:8080"
+    assert page_with(["Origin: chrome-extension://abcdef"])? == "chrome-extension://abcdef"
+    for none in ["Origin: null", "Origin:", "Referer: about:blank", "Origin: file://", "Origin: https://bank.test@evil.test", "Origin: https://a.test b", "Origin: ://a", "Origin: https://\u{202E}a.test"] {
+        assert page_with([none.clone()])? == CNL_UNKNOWN_PAGE
+    }
+}
+
+test "the private network is allowed only to one who asks, and a foreign host learns nothing" {
+    let asked = cnl_reply(.Preflight).bytes(true).to_str()?
+    assert asked.contains("\r\nAccess-Control-Allow-Private-Network: true\r\n")
+    assert asked.contains("\r\nAccess-Control-Allow-Origin: *\r\n")
+    assert !cnl_reply(.Preflight).bytes(false).to_str()?.contains("Private-Network")
+    assert CnlBadHead.ForeignHost.bytes().to_str()? == "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+}

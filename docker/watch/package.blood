@@ -1,0 +1,8 @@
+Package {
+    name: "bd.watchtest"
+    entry: "bd.watchtest.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "bd.grabber", caps: [] }
+    ]
+}

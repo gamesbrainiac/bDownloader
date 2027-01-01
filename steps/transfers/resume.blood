@@ -1,0 +1,150 @@
+/// The steps of features/transfers/resume.feature. Downloads run as in files.blood, where the server and
+/// what happened are in [[FilesWorld]].
+namespace acceptance.steps.transfers
+
+pub struct ResumeWorld {
+    /// The bytes of the file that were saved when the download was paused.
+    pub saved: bd.model.Progress
+    /// The `.part` file as it was when the download continued.
+    pub part: Vec<u8>
+    /// What the app said when the user pressed pause, and the state of the download at that time.
+    pub said: Option<str>
+    pub state_then: Option<bd.model.Phase>
+}
+
+pub fn ResumeWorld.new() -> ResumeWorld {
+    ResumeWorld { saved: bd.model.Progress.new(), part: [], said: .None, state_then: .None }
+}
+
+fn change(mut download: bd.model.Download, event: bd.model.Event) fails { haemo.Mismatch } {
+    download.apply(event) catch { _ => fail haemo.Mismatch { what: "the change of state", want: "allowed", got: "refused" } }
+}
+
+/// Downloads the server's file on 4 connections until `bytes` are there, and then the user pauses it.
+fn pause_at(mut w: World, bytes: u64) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.files.connections = 4
+    download_while(mut w.files) { now => now.bytes < bytes }?
+    let download = downloaded(w.files)?
+    change(mut download, .Pause { reason: .User })?
+    haemo.equal("bytes in the saved progress", download.progress.total(), bytes)?
+    w.resume.saved = download.progress.clone()
+    w.files.download = .Some(download)
+}
+
+/// The user starts the paused download again, and it runs to its end.
+fn continue_download(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, std.sys.IoError } {
+    let download = downloaded(w.files)?
+    w.resume.part = std.sys.Fs.read("$FOLDER/$NAME.part")?
+    change(mut download, .Start)?
+    change(mut download, .Run)?
+    run_while(mut w.files, download) { _ => true }
+}
+
+/// All bytes that were asked for, each counted once. A range that one connection was asked for and another
+/// one took over half of is in two requests, but the server sends that half only once.
+fn requested(files: FilesWorld) -> bd.model.Progress {
+    let all = bd.model.Progress.new()
+    for request in files.seen {
+        let range = request.range ?? .{ start: 0 }
+        all.add(range.start, range.end ?? files.server.bytes.len())
+    }
+    all
+}
+
+/// @given a download that was paused at {int} MiB of {int} MiB
+pub fn paused_at(
+    mut w: World,
+    written: u64,
+    size: u64,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: numbered(size * MIB), validator: .Some(.ETag("\"first\"")) }
+    pause_at(mut w, written * MIB)?
+}
+
+/// @given a paused download
+pub fn paused(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.files.server = .{ bytes: numbered(10 * MIB), validator: .Some(.ETag("\"first\"")) }
+    pause_at(mut w, 5 * MIB)?
+}
+
+/// @given a paused download whose `.part` file is now shorter than its progress
+pub fn paused_with_short_part(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, std.sys.IoError } {
+    w.files.server = .{ bytes: numbered(10 * MIB), validator: .Some(.ETag("\"first\"")) }
+    pause_at(mut w, 5 * MIB)?
+    let part = std.sys.Fs.read("$FOLDER/$NAME.part")?
+    std.sys.Fs.write("$FOLDER/$NAME.part", part.slice(0, MIB))?
+    haemo.equal("bytes in the .part file", std.sys.Fs.read("$FOLDER/$NAME.part")?.len(), MIB)?
+    haemo.is_true("its progress has more", downloaded(w.files)?.progress.total() > MIB)?
+}
+
+/// @given a server without ranges
+pub fn server_without_ranges(mut w: World) fails { haemo.Mismatch, bd.consent.Refused, bd.engine.Transfer.Error } {
+    w.files.server = .{ bytes: numbered(2 * MIB), ranges: false }
+    let (status, _) = answer_to_range(w.files.server, .{ start: 100, end: .Some(200) })?
+    haemo.equal("status of the answer to a range request", status, 200u16)?
+}
+
+/// @when it continues
+pub fn it_continues(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, std.sys.IoError } {
+    continue_download(mut w)?
+}
+
+/// The server has another file of the same size by now, with another `ETag`.
+///
+/// @when it continues and the server's `ETag` is different
+pub fn it_continues_with_other_etag(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, std.sys.IoError } {
+    w.files.server = .{ bytes: Vec.filled(w.files.server.bytes.len(), 0xee), validator: .Some(.ETag("\"second\"")) }
+    continue_download(mut w)?
+}
+
+/// The user presses pause in the middle of a download.
+///
+/// @when the user pauses the download
+pub fn user_pauses(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    download_while(mut w.files) { now => now.bytes < MIB }?
+    let download = downloaded(w.files)?
+    match bd.engine.before_pause(download) {
+        .Warn { words } => w.resume.said = .Some(words.clone()),
+        .Pause => change(mut download, .Pause { reason: .User })?,
+    }
+    w.resume.state_then = .Some(download.state.phase)
+}
+
+/// @then at most {int} MiB more are requested, and the file is identical to the server's
+pub fn at_most_requested_and_identical(
+    mut w: World,
+    most: u64,
+) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let bytes = requested(w.files).total()
+    haemo.is_true("$bytes bytes requested are at most $most MiB", bytes <= most * MIB)?
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+}
+
+/// @then nothing old is mixed with new data, and the user is asked whether to start again
+pub fn not_mixed_and_asked(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the .part file has only the old data", only_file("$NAME.part")? == w.resume.part)?
+    let question = haemo.some("the question to the user", bd.engine.question(downloaded(w.files)?))?
+    haemo.is_true("it asks whether to start again: $question", question.ends_with("Start again from the beginning?"))?
+}
+
+/// @then the missing part is downloaded again
+pub fn missing_part_again(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let kept = w.resume.saved.clone()
+    kept.truncate(w.resume.part.len())
+    let missing = kept.gaps(w.files.server.bytes.len())
+    haemo.is_true("exactly what is missing was requested", requested(w.files).ranges() == missing)?
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+}
+
+/// @then the app first says that it will have to start again
+pub fn app_says_start_again(mut w: World) fails { haemo.Mismatch } {
+    let said = haemo.some("what the app said", w.resume.said.clone())?
+    haemo.is_true("it says so: $said", said.contains("it will have to start again from the beginning"))?
+    haemo.is_true("the download was still running then", w.resume.state_then == .Some(.Running))?
+}

@@ -1,0 +1,63 @@
+namespace bd.grabber
+
+priv fn jobs_of(text: str) -> JobBatch {
+    read_jobs(std.bytes.of_str(text), "/home/u/Downloads") catch { e => JobBatch { jobs: [], problems: [e.why.clone()] } }
+}
+
+priv fn folder_of(wanted: str) -> JobFolder {
+    let json = std.json.encode(wanted)
+    jobs_of("[{\"text\": \"https://files.test/a\", \"downloadFolder\": $json}]").jobs[0].folder.clone()
+}
+
+test "a properties file with comments, quotes, lower case and two entries" {
+    let batch = jobs_of("\u{FEFF}# made-up\r\n->NEW ENTRY<-\r\ntext=\"https://files.test/a.zip\"\r\nautoStart=true\r\npackageName=null\r\n->NEW ENTRY<-\r\ntext=https://files.test/b.zip\r\nextractPasswords=[\"one\",\"two\"]\r\npriority=DEFAULT\r\nenabled=UNSET\r\n")
+    assert batch.jobs.len() == 2
+    assert batch.jobs[0].links == ["https://files.test/a.zip"]
+    assert batch.jobs[0].auto_start
+    assert batch.jobs[0].package_name.is_none()
+    assert batch.jobs[1].passwords == ["one", "two"]
+    assert !batch.jobs[1].auto_start
+    assert batch.problems == ["Job 2: the field `priority` is not supported."]
+}
+
+test "JSON with booleans, a single object and one job without a link" {
+    let one = jobs_of("{\"text\": \"https://files.test/a\", \"autoStart\": true, \"chunks\": null}")
+    assert one.jobs.len() == 1 && one.jobs[0].auto_start && one.problems.is_empty()
+    let two = jobs_of("[{\"packageName\": \"x\"}, 3, {\"text\": \"https://files.test/b\", \"extractPasswords\": [\"p\"]}]")
+    assert two.jobs.len() == 1 && two.jobs[0].passwords == ["p"]
+    assert two.problems.len() == 2
+}
+
+test "what gives no job is unreadable" {
+    for text in ["", "hello", "[", "[{\"text\": \"https://files.test/a\"}] x", "text=nothing"] {
+        assert jobs_of(text).jobs.is_empty()
+    }
+    assert jobs_of("[[[[[[[[[[[[").jobs.is_empty()
+    let huge: Vec<u8> = Vec.filled(MAX_JOB_BYTES + 1, 'a')
+    let refused = false
+    try { let _ = read_jobs(huge, "/dl")? } catch { Unreadable { .. } => refused = true }
+    assert refused
+}
+
+test "a folder is inside the download folder, or the job asks" {
+    assert folder_of("sub") == .Inside("/home/u/Downloads/sub")
+    assert folder_of("/home/u/Downloads/a/../b") == .Inside("/home/u/Downloads/b")
+    assert folder_of("sub\\x") == .Inside("/home/u/Downloads/sub/x")
+    assert folder_of("/etc") == .Asks("/etc")
+    assert folder_of("../x") == .Asks("/home/u/x")
+    assert folder_of("..\\x") == .Asks("/home/u/x")
+    assert folder_of("/home/u/Downloadsevil") == .Asks("/home/u/Downloadsevil")
+    assert folder_of("~/x") == .Asks("~/x")
+    assert folder_of("a/.. /.. /x") == .Asks("a/.. /.. /x")
+    assert folder_of("C:x") == .Asks("C:x")
+    assert folder_of("sub/C:x") == .Asks("/home/u/Downloads/sub/C:x")
+    assert folder_of("/../../..") == .Asks("/../../..")
+    assert folder_of("a\nb") == .Asks("ab")
+}
+
+test "a file name is used only for one link and without folders" {
+    let good = jobs_of("text=https://files.test/a\nfilename=b.zip")
+    assert good.jobs[0].file_name == .Some("b.zip")
+    let bad = jobs_of("text=https://files.test/a\nfilename=../b.zip")
+    assert bad.jobs[0].file_name.is_none() && bad.problems.len() == 1
+}

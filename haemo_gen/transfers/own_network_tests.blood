@@ -4,8 +4,10 @@ namespace acceptance.haemo_gen.transfers.own_network
 // If this does not compile, the `haemo` package does not fit the command that wrote this file.
 priv fn check_runtime() { haemo.interface_1() }
 
+// acceptance.steps.transfers.private_file_is_downloaded needs std.sys.Clock.
 // acceptance.steps.transfers.private_file_is_downloaded needs std.sys.Fs.
-priv fn case_6() needs { std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.transfers.private_file_is_downloaded needs std.tasks.Tasks.
+priv fn case_6() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.transfers.World.new()
     // 7: When the user adds `https://192.168.1.20/film.bin`, a file in their own network
     acceptance.steps.transfers.adds_link_to_own_server(mut w, "https://192.168.1.20/film.bin")
@@ -18,13 +20,15 @@ priv fn case_6() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "The user's own network > Link to the user's own server" {
-    provide { std.sys.MemFs, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
         try { case_6()? } catch { e => std.test.fail_msg(e.report("features/transfers/own_network.feature:6")) }
     }
 }
 
+// acceptance.steps.transfers.redirects_into_own_network needs std.sys.Clock.
 // acceptance.steps.transfers.redirects_into_own_network needs std.sys.Fs.
-priv fn case_10() needs { std.sys.Fs } fails { haemo.StepFailure } {
+// acceptance.steps.transfers.redirects_into_own_network needs std.tasks.Tasks.
+priv fn case_10() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.transfers.World.new()
     // 11: When a server on the internet redirects a download to an address in the user's network
     try { acceptance.steps.transfers.redirects_into_own_network(mut w)? } catch {
@@ -38,7 +42,7 @@ priv fn case_10() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "The user's own network > Redirect into the user's network" {
-    provide { std.sys.MemFs, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/transfers/own_network.feature:10")) }
     }
 }

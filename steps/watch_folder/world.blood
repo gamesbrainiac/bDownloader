@@ -2,9 +2,76 @@ namespace acceptance.steps.watch_folder
 
 /// The state shared by the steps of the watch_folder suite.
 /// @world
-@derive(Copy)
-pub struct World {}
+pub struct World {
+    /// The time on the app's clock.
+    pub now_ms: u64
+    pub watch: bd.grabber.FolderWatch
+    pub grabber: bd.grabber.Grabber
+    /// The keys of the job files whose jobs the app has saved.
+    pub saved: Set<str>
+    /// The jobs that the app has taken, in order.
+    pub jobs: Vec<bd.grabber.Job>
+    /// What the user has been told, about files and about jobs.
+    pub messages: Vec<str>
+    /// The download list.
+    pub queue: bd.engine.Queue
+}
 
 pub fn World.new() -> World {
-    World {}
+    World {
+        now_ms: 0,
+        watch: bd.grabber.FolderWatch.new("/watch", "/downloads"),
+        grabber: bd.grabber.Grabber.new(),
+        saved: Set.new(),
+        jobs: [],
+        messages: [],
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(3)),
+    }
+}
+
+/// A file with this text is in the watch folder.
+pub fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/watch")?
+    std.sys.Fs.write("/watch/$name", std.bytes.of_str(text))?
+}
+
+/// What the app does each time it looks: takes what is ready into the grabber, saves the key with
+/// the jobs, and only then moves the file.
+pub fn World.look(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = w.watch.look(w.now_ms, w.saved)?
+    for problem in found.problems {
+        w.messages.push(problem.words())
+    }
+    for file in found.files {
+        for job in file.batch.jobs {
+            let _ = w.grabber.add(job.batch(), [])
+            w.jobs.push(job.clone())
+        }
+        for problem in file.batch.problems {
+            w.messages.push(problem.clone())
+        }
+        let _ = w.saved.insert(file.key.clone())
+        w.watch.finish(file.name)?
+    }
+}
+
+/// The app looks once a second for `seconds` seconds.
+pub fn World.run_for(mut w: World, seconds: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for _ in 0..seconds {
+        w.look()?
+        w.now_ms += 1000
+    }
+}
+
+/// The addresses in each package of the grabber, as `name: address address`.
+pub fn World.in_packages(w: World) -> Vec<str> {
+    let lines: Vec<str> = []
+    for package in w.grabber.packages() {
+        let urls: Vec<str> = []
+        for id in package.downloads {
+            if w.grabber.link(id) is .Some(entry) { urls.push(entry.link.url.clone()) }
+        }
+        lines.push("${package.name}: ${std.text.join(urls, " ")}")
+    }
+    lines
 }

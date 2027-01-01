@@ -20,16 +20,37 @@ pub struct FilesWorld {
     pub server: bd.engine.Transfer.File
     /// Where the server closes the connection too early, for every request. `.None` if it never does.
     pub closes_after: Option<u64>
+    /// What the server answers to the third request, if that is not the file.
+    pub third_answer: Option<bd.engine.Transfer.Head>
+    /// The checksum that the link has.
+    pub checksum: Option<bd.model.Checksum>
+    /// The most connections that the user allows for a file.
+    pub connections: u64
     /// The download after it ran.
     pub download: Option<bd.model.Download>
     /// What the user saw before each request and each read, and at the end.
     pub shown: Vec<bd.engine.Shown>
     /// How many requests the server got.
     pub requests: u64
+    /// Those requests.
+    pub seen: Vec<bd.engine.Transfer.Seen>
+    /// The most connections on which the server sent the file at the same time.
+    pub most_open: u64
 }
 
 pub fn FilesWorld.new() -> FilesWorld {
-    FilesWorld { server: .{ bytes: [] }, closes_after: .None, download: .None, shown: [], requests: 0 }
+    FilesWorld {
+        server: .{ bytes: [] },
+        closes_after: .None,
+        third_answer: .None,
+        checksum: .None,
+        connections: 1,
+        download: .None,
+        shown: [],
+        requests: 0,
+        seen: [],
+        most_open: 0,
+    }
 }
 
 /// `size` bytes, in which each block of 256 bytes differs from its neighbours.
@@ -43,14 +64,25 @@ fn content(size: u64) -> Vec<u8> {
 fn download_while(
     mut files: FilesWorld,
     go_on: |bd.engine.Shown| -> bool,
-) needs { std.sys.Fs } fails { haemo.Mismatch } {
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: URL, checksum: files.checksum.clone(), source: .User })
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
+    run_while(mut files, download, go_on)
+}
+
+/// Lets the engine work on this running download, while `go_on` allows it, and remembers what happened.
+fn run_while(
+    mut files: FilesWorld,
+    move download: bd.model.Download,
+    go_on: |bd.engine.Shown| -> bool,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let gate = bd.consent.Gate.new()
     gate.add_link(1, URL)
     let shared_gate = std.sync.Shared.new_mutex(gate)
     defer std.sync.Shared.release_mutex(move shared_gate)
-    let download = bd.model.Download.new(.{ n: 1 }, .{ url: URL, source: .User })
-    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
-    let fetch = bd.engine.Fetch.new(download, RETRIES)
+    let no_limit = std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move no_limit)
+    let fetch = bd.engine.Fetch.new(download, .{ connections: files.connections, retries: RETRIES })
     provide { bd.engine.Transfer.Fake } {
         bd.engine.Transfer.FakeControl.serve(URL, files.server.clone())
         if files.closes_after is .Some(after) {
@@ -58,12 +90,23 @@ fn download_while(
                 bd.engine.Transfer.FakeControl.plan(URL, .CutFile { after, error: .Incomplete })
             }
         }
-        fetch.run(shared_gate, .{ folder: FOLDER, if_taken: .Number }) { now =>
-            files.shown.push(now.shown())
-            go_on(now.shown())
+        if files.third_answer is .Some(head) {
+            bd.engine.Transfer.FakeControl.plan(URL, .File)
+            bd.engine.Transfer.FakeControl.plan(URL, .File)
+            bd.engine.Transfer.FakeControl.plan(URL, .Answer { head: head.clone() })
+        }
+        provide { OpenConnections.Memory } {
+            provide { Watched } {
+                fetch.run(shared_gate, no_limit, .{ folder: FOLDER, if_taken: .Number }) { now =>
+                    files.shown.push(now.shown())
+                    go_on(now.shown())
+                }
+            }
+            files.most_open = OpenConnections.most()
         }
         files.shown.push(fetch.shown())
-        files.requests = bd.engine.Transfer.FakeControl.seen().len()
+        files.seen = bd.engine.Transfer.FakeControl.seen()
+        files.requests = files.seen.len()
     }
     files.download = .Some(bd.engine.Fetch.into_download(move fetch))
 }
@@ -105,20 +148,25 @@ pub fn server_without_length(mut w: World) fails { haemo.Mismatch } {
     haemo.is_false("the server says the length", w.files.server.sized)?
 }
 
+/// It has finished once all bytes are there and it runs no more. What becomes of the file then, such as
+/// that it fails its checksum, is for the next step.
+///
 /// @when the download finishes
-pub fn download_finishes(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn download_finishes(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     download_while(mut w.files) { _ => true }?
-    haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+    let download = downloaded(w.files)?
+    haemo.equal("bytes of the file that are there", download.progress.total(), w.files.server.bytes.len())?
+    haemo.is_false("it still runs", download.state.phase == .Running)?
 }
 
 /// @when the file is downloaded
-pub fn file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn file_is_downloaded(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     download_while(mut w.files) { _ => true }?
     haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
 }
 
 /// @when a download is half done
-pub fn half_done(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn half_done(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     w.files.server = .{ bytes: content(2 * MIB) }
     download_while(mut w.files) { now => now.bytes < MIB }?
     haemo.equal("bytes written, of 2 MiB", downloaded(w.files)?.progress.total(), MIB)?
@@ -127,7 +175,7 @@ pub fn half_done(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
 /// The engine tries again by itself, and stops when it may not do so any more.
 ///
 /// @when all retries are used
-pub fn all_retries_used(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn all_retries_used(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     download_while(mut w.files) { _ => true }?
     haemo.equal("requests: the first and all retries", w.files.requests, 1 + RETRIES)?
 }
@@ -164,7 +212,7 @@ pub layer LimitedDisk: std.sys.Fs needs { std.sys.Fs, DiskSpace } {
 }
 
 /// @when a write fails because the disk is full
-pub fn disk_is_full(mut w: World) needs { std.sys.Fs, DiskSpace } fails { haemo.Mismatch } {
+pub fn disk_is_full(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, DiskSpace } fails { haemo.Mismatch } {
     w.files.server = .{ bytes: content(2 * MIB) }
     DiskSpace.limit_to(MIB)
     download_while(mut w.files) { _ => true }?

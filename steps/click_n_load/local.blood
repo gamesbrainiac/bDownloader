@@ -1,0 +1,135 @@
+namespace acceptance.steps.click_n_load
+
+/// What the scenarios about the port need.
+pub struct LocalWorld {
+    pub settings: bd.model.Settings
+    pub checks: bd.grabber.Checks
+    /// The download list.
+    pub queue: bd.engine.Queue
+    /// How the other device's connection ended.
+    pub connection: Option<Connection>
+    /// The answer on the wire.
+    pub answer: str
+    /// What bDownloader tells the user when it starts.
+    pub notice: Option<str>
+}
+
+pub fn LocalWorld.new() -> LocalWorld {
+    LocalWorld {
+        settings: bd.model.Settings.new(),
+        checks: bd.grabber.Checks.new(),
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(3)),
+        connection: .None,
+        answer: "",
+        notice: .None,
+    }
+}
+
+/// @when another device connects to port 9666
+pub fn another_device_connects(mut w: World) needs { Device } fails { haemo.Mismatch, bd.grabber.CnlOff, std.sys.IoError } {
+    Device.set_click_n_load(.Allowed)?
+    haemo.is_true("the app listens on this device", Device.connect(loopback())? == .Accepted)?
+    // Another device reaches this one only by its address in the local network.
+    let lan_address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([192, 168, 1, 10]), 9666)
+    w.local.connection = .Some(Device.connect(lan_address)?)
+}
+
+/// @then the connection is refused
+pub fn connection_refused(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the other device's connection", w.local.connection, .Some(Connection.Refused))?
+}
+
+/// @when a request has the header `Host: evil.test`
+pub fn request_for_foreign_host(mut w: World) needs { Device } fails { bd.grabber.CnlOff, std.sys.IoError, std.Malformed } {
+    Device.set_click_n_load(.Allowed)?
+    let body = "urls=https%3A%2F%2Ffiles.test%2Fa.zip"
+    let exchange = Device.send("POST /flash/add HTTP/1.1\r\nHost: evil.test\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
+    w.local.answer = exchange.answer.clone()
+    w.take(exchange.events)
+}
+
+/// @then it is refused
+pub fn request_refused(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the answer is 403 Forbidden", w.local.answer.starts_with("HTTP/1.1 403 Forbidden\r\n"))?
+    haemo.is_true("the answer has no body that the site could read", w.local.answer.ends_with("\r\n\r\n"))?
+    haemo.equal("links in the grabber", w.grabber.len(), 0)?
+}
+
+/// @given automatic start is on
+pub fn automatic_start_is_on(mut w: World) fails { haemo.Mismatch } {
+    let values = w.local.settings.values()
+    values.start_automatically = true
+    haemo.is_true("the setting is accepted", (try w.local.settings.change(move values)).is_ok())?
+    haemo.is_true("automatic start is on", w.local.settings.values().start_automatically)?
+}
+
+/// @when a page sends links
+pub fn page_sends_links(mut w: World) needs { Device } fails { bd.grabber.CnlOff, std.sys.IoError, std.Malformed } {
+    Device.set_click_n_load(.Allowed)?
+    w.sent = ["https://files.test/a.zip", "https://files.test/b.zip"]
+    let body = "urls=https%3A%2F%2Ffiles.test%2Fa.zip%0D%0Ahttps%3A%2F%2Ffiles.test%2Fb.zip"
+    let head = "POST /flash/add HTTP/1.1\r\nHost: 127.0.0.1:9666\r\nOrigin: https://page.test\r\nContent-Length: ${body.len()}"
+    let exchange = Device.send("$head\r\n\r\n$body")?
+    w.take(exchange.events)
+}
+
+/// @then they wait in the grabber, and the page's address is shown
+pub fn wait_with_page_shown(mut w: World) fails { haemo.Mismatch } {
+    // All links turn out to be online, which is when automatic start moves the links of the user.
+    for entry in w.grabber.links() {
+        w.local.checks.record(mut w.grabber, bd.grabber.Checked { id: entry.id, state: .Online, name: .None, size: .None })
+    }
+    let started = w.local.checks.start_automatically(mut w.grabber, w.local.settings.values(), mut w.local.queue, 1)
+    haemo.equal("packages that started", started.len(), 0)?
+    haemo.equal("downloads in the download list", w.local.queue.downloads().len(), 0)?
+    haemo.equal("links that wait in the grabber", w.grabbed(), w.sent)?
+    for entry in w.grabber.links() {
+        let shown = if entry.link.source is .Page { address } { address.clone() } else { "no page" }
+        haemo.equal("the page's address at the link", shown, "https://page.test")?
+    }
+}
+
+/// @given JDownloader is running and uses port 9666
+pub fn jdownloader_uses_port(mut w: World) needs { Device } fails { haemo.Mismatch, std.sys.IoError } {
+    Device.start_other_program(loopback())?
+    haemo.is_true("a program takes connections on port 9666", Device.connect(loopback())? == .Accepted)?
+    haemo.is_false("that program is bDownloader", Device.app_listens())?
+}
+
+/// @when bDownloader starts
+pub fn bdownloader_starts(mut w: World) needs { Device } {
+    Device.set_click_n_load(.Allowed) catch { off => w.local.notice = .Some(off.words()) }
+}
+
+/// @then it starts without Click'n'Load and says which port is taken
+pub fn starts_without_click_n_load(mut w: World) needs { Device } fails { haemo.Mismatch } {
+    haemo.is_false("bDownloader listens for pages", Device.app_listens())?
+    haemo.equal(
+        "what the user is told",
+        w.local.notice ?? "",
+        "Click'n'Load is off: another program, maybe JDownloader, uses port 9666. Close it, then turn Click'n'Load on again.",
+    )?
+}
+
+/// @when the user turns Click'n'Load off
+pub fn user_turns_off(mut w: World) needs { Device } fails { haemo.Mismatch, bd.grabber.CnlOff, std.sys.IoError } {
+    Device.set_click_n_load(.Allowed)?
+    haemo.is_true("it was on", Device.connect(loopback())? == .Accepted && Device.connect(loopback_v6())? == .Accepted)?
+    Device.set_click_n_load(.Refused)?
+}
+
+/// @then nothing listens on port 9666
+pub fn nothing_listens(mut w: World) needs { Device } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("a connection to 127.0.0.1:9666", Device.connect(loopback())?, .Refused)?
+    haemo.equal("a connection to [::1]:9666", Device.connect(loopback_v6())?, .Refused)?
+}
+
+/// Does what the app does with what the server tells it.
+fn World.take(mut w: World, events: Vec<bd.grabber.CnlEvent>) {
+    for event in events {
+        match event {
+            .Links { page, batch } => { let _ = w.grabber.add(batch.to_grabber(page), []) },
+            .Refused { why, .. } => w.refusal = .Some(why.reason()),
+        }
+    }
+}

@@ -20,8 +20,8 @@
 
 ## 4. Watch folder
 
-- [ ] 4.1 [model:sonnet] [after:1.1,1.2] Read both `.crawljob` forms. Cover "Problems with jobs"; verify: those scenarios pass
-- [ ] 4.2 [model:sonnet] [after:4.1] Watch the folder. Cover "Reading jobs"; verify: those scenarios pass, and a container test uses a real folder
+- [x] 4.1 [model:sonnet] [after:1.1,1.2] Read both `.crawljob` forms. Cover "Problems with jobs"; verify: those scenarios pass
+- [x] 4.2 [model:sonnet] [after:4.1] Watch the folder. Cover "Reading jobs"; verify: those scenarios pass, and a container test uses a real folder
 
 ## 5. Gate
 

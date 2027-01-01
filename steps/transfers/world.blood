@@ -5,10 +5,17 @@ namespace acceptance.steps.transfers
 pub struct World {
     pub names: NamesWorld
     pub files: FilesWorld
+    pub segments: SegmentsWorld
+    pub resume: ResumeWorld
     pub network: NetworkWorld
-    pub checksums: ChecksumsWorld
 }
 
 pub fn World.new() -> World {
-    World { names: NamesWorld.new(), files: FilesWorld.new(), network: NetworkWorld.new(), checksums: ChecksumsWorld.new() }
+    World {
+        names: NamesWorld.new(),
+        files: FilesWorld.new(),
+        segments: SegmentsWorld.new(),
+        resume: ResumeWorld.new(),
+        network: NetworkWorld.new(),
+    }
 }

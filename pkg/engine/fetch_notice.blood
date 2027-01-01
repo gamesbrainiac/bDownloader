@@ -1,0 +1,40 @@
+/// What the app has to tell or ask the user before a download loses what it has.
+namespace bd.engine
+
+/// What the app does when the user pauses a running download.
+@derive(Eq, Show)
+pub enum PauseStep {
+    /// Pause at once. It will continue from where it was.
+    Pause
+    /// Say this first, and pause only if the user still wants to.
+    Warn { words: str }
+}
+
+/// Call this before the download is paused or stopped.
+pub fn before_pause(download: bd.model.Download) -> PauseStep {
+    if download.state.phase == .Running && download.resumable == .Some(false) {
+        .Warn { words: "This server cannot continue a download. If you pause now, it will have to start again from the beginning." }
+    } else {
+        .Pause
+    }
+}
+
+/// What to ask the user about a download that ended. If the answer is yes, use [[Queue.reset]] and start
+/// it. Until then, the old data is kept as it is.
+pub fn question(download: bd.model.Download) -> Option<str> {
+    if download.state.phase == (bd.model.Phase.Paused { reason: .FileChanged }) {
+        .Some("The file on the server has changed, so this download cannot continue. Start again from the beginning?")
+    } else {
+        .None
+    }
+}
+
+/// What to tell the user about a finished download that has a checksum which could not be compared.
+/// `.None` if it was compared, or if there is none.
+pub fn not_checked(download: bd.model.Download) -> Option<str> {
+    if download.state.phase == (bd.model.Phase.Finished { checked: false }) && download.link.checksum.is_some() {
+        .Some("The checksum of this file could not be checked.")
+    } else {
+        .None
+    }
+}

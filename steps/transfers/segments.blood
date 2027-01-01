@@ -1,0 +1,255 @@
+/// The steps of features/transfers/segments.feature. Downloads run as in files.blood, where the server,
+/// the limit and what happened are in [[FilesWorld]].
+namespace acceptance.steps.transfers
+
+const KIB: u64 = 1_024
+
+pub struct SegmentsWorld {
+    /// A download whose events the scenario gives to the engine one by one.
+    pub fetch: Option<bd.engine.Fetch>
+    /// What the slow connection still had to go.
+    pub left: u64
+    /// What the engine wanted done when it heard that the free connection is done.
+    pub commands: Vec<bd.engine.Fetch.Command>
+}
+
+pub fn SegmentsWorld.new() -> SegmentsWorld {
+    SegmentsWorld { fetch: .None, left: 0, commands: [] }
+}
+
+/// `size` bytes, in which each KiB starts with its own number, so that no part can pass for another.
+fn numbered(size: u64) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(size + KIB)
+    let rest: Vec<u8> = Vec.filled(KIB - 8, 0x5a)
+    let n: u64 = 0
+    while bytes.len() < size {
+        bytes.push_u64_le(n)
+        bytes.push_bytes(rest)
+        n += 1
+    }
+    bytes.truncate(size)
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+/// Counts the connections on which the server sends the file.
+pub shareable service OpenConnections {
+    fn opened(id: u64)
+    fn closed(id: u64)
+    /// The most that were open at the same time.
+    fn most() -> u64
+}
+
+struct OpenNow {
+    ids: Set<u64>
+    most: u64
+}
+
+pub layer OpenConnections.Memory: OpenConnections {
+    let now: std.sync.Shared<std.sync.Mutex<OpenNow>> = std.sync.Shared.new_mutex<OpenNow>(OpenNow { ids: Set.new(), most: 0 })
+    fn opened(id: u64) {
+        std.sync.Shared.with_mutex(now, |mut n: OpenNow| {
+            n.ids.insert(id)
+            n.most = std.num.max(n.most, n.ids.len())
+        })
+    }
+    fn closed(id: u64) {
+        std.sync.Shared.with_mutex(now, |mut n: OpenNow| {
+            let _ = n.ids.remove(id)
+        })
+    }
+    fn most() -> u64 { std.sync.Shared.with_mutex(now, |mut n: OpenNow| { n.most }) }
+}
+
+/// Reports the connections of the [[Transfer]] around it. An answer that refuses, such as 429, sends no
+/// file and does not count.
+pub layer Watched: bd.engine.Transfer needs { bd.engine.Transfer, OpenConnections } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let (head, body) = bd.engine.Transfer.open(request)?
+        if head.status < 300 { OpenConnections.opened(body.id()) }
+        (head, move body)
+    }
+    fn close(move body: bd.engine.Transfer.Body) {
+        OpenConnections.closed(body.id())
+        bd.engine.Transfer.close(move body)
+    }
+    ..
+}
+
+/// @given a server that supports ranges, and a limit of {int} connections
+pub fn server_with_ranges_and_limit(mut w: World, limit: u64) fails { haemo.Mismatch, bd.consent.Refused, bd.engine.Transfer.Error } {
+    w.files.server = .{ bytes: numbered(KIB), ranges: true }
+    let (status, body) = answer_to_range(w.files.server, .{ start: 100, end: .Some(200) })?
+    haemo.equal("status of the answer to a range request", status, 206u16)?
+    haemo.is_true("it has that range", body == w.files.server.bytes.slice(100, 200))?
+    w.files.connections = limit
+}
+
+/// @given a limit of {int} connections
+pub fn connection_limit(mut w: World, limit: u64) {
+    w.files.connections = limit
+}
+
+/// The user allows more connections than one, so that it is the server that makes the difference.
+///
+/// @given a server that answers a range request with the whole file
+pub fn server_answers_with_whole_file(mut w: World) fails { haemo.Mismatch, bd.consent.Refused, bd.engine.Transfer.Error } {
+    w.files.server = .{ bytes: numbered(8 * MIB), ranges: false }
+    w.files.connections = 4
+    let (status, body) = answer_to_range(w.files.server, .{ start: 100, end: .Some(200) })?
+    haemo.equal("status of the answer to a range request", status, 200u16)?
+    haemo.is_true("it has the whole file", body == w.files.server.bytes)?
+}
+
+/// What the server answers to a request for a range of its file: the status and the body.
+fn answer_to_range(
+    server: bd.engine.Transfer.File,
+    range: bd.engine.Transfer.Range,
+) -> (u16, Vec<u8>) fails { bd.consent.Refused, bd.engine.Transfer.Error } {
+    provide { bd.engine.Transfer.Fake } {
+        bd.engine.Transfer.FakeControl.serve(URL, server.clone())
+        let gate = bd.consent.Gate.new()
+        gate.add_link(1, URL)
+        let request = bd.engine.Transfer.Request.new(gate.permit(.UserLink { link: 1, url: URL.clone() }, URL)?)
+        request.range = .Some(range)
+        let (head, body) = bd.engine.Transfer.open(request)?
+        defer bd.engine.Transfer.close(move body)
+        let bytes = bd.engine.Transfer.read(mut body, std.u64.MAX)?
+        (head.status, bytes ?? [])
+    }
+}
+
+/// The user allows 4 connections, so the download wants a third one.
+///
+/// @given a server that answers {int} to the third connection
+pub fn server_refuses_third(mut w: World, status: u16) {
+    w.files.server = .{ bytes: numbered(64 * MIB) }
+    w.files.connections = 4
+    w.files.third_answer = .Some(bd.engine.Transfer.Head { status })
+}
+
+/// @when a {int} MiB file is downloaded
+pub fn mib_file_downloaded(
+    mut w: World,
+    size: u64,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.files.server.bytes = numbered(size * MIB)
+    download_while(mut w.files) { _ => true }?
+    haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+}
+
+/// @when a {int} KiB file is downloaded
+pub fn kib_file_downloaded(
+    mut w: World,
+    size: u64,
+) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.files.server.bytes = numbered(size * KIB)
+    download_while(mut w.files) { _ => true }?
+    haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+}
+
+/// @then {int} connections are used, and the file is identical to the server's
+pub fn connections_used_and_identical(
+    mut w: World,
+    count: u64,
+) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("connections at the same time", w.files.most_open, count)?
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+}
+
+/// @then one connection is used, and the file is identical to the server's
+pub fn one_connection_and_identical(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("connections", w.files.requests, 1)?
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+}
+
+/// @then one connection is used
+pub fn one_connection(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("connections", w.files.requests, 1)?
+}
+
+/// @then the rest is downloaded with {int} connections, and the file is identical to the server's
+pub fn goes_on_with(mut w: World, count: u64) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("there are requests after the refused third one", w.files.requests > 3)?
+    haemo.equal("connections at the same time", w.files.most_open, count)?
+    haemo.is_true("the download has finished", downloaded(w.files)?.state.phase is .Finished { .. })?
+    haemo.is_true("the file has the server's bytes", only_file(NAME)? == w.files.server.bytes)?
+}
+
+/// Each of the two connections has a segment of this many bytes.
+const SEGMENT: u64 = 30 * MIB
+
+/// The answer to a request for the bytes from `start` up to `end` of the file with two segments.
+fn segment_answer(start: u64, end: u64) -> bd.engine.Transfer.Head {
+    .{ status: 206, headers: [.{ name: "Content-Range", value: "bytes $start-${end - 1}/${2 * SEGMENT}" }] }
+}
+
+/// Everything that the engine wants done now.
+fn commands_of(mut fetch: bd.engine.Fetch) -> Vec<bd.engine.Fetch.Command> {
+    let commands: Vec<bd.engine.Fetch.Command> = []
+    while fetch.next() is .Some(command) { commands.push(command) }
+    commands
+}
+
+/// Tells the engine that the connection received and wrote `bytes` more, and that they are flushed.
+/// Returns what the engine wants done then.
+fn bytes_arrive(mut fetch: bd.engine.Fetch, connection: u64, bytes: u64) -> Vec<bd.engine.Fetch.Command> {
+    fetch.on(.Received { connection, bytes })
+    let _ = commands_of(mut fetch)
+    fetch.on(.Written { connection, bytes })
+    let commands = commands_of(mut fetch)
+    fetch.on(.Flushed)
+    commands.append_move(commands_of(mut fetch))
+    commands
+}
+
+/// How many bytes the connection that finishes gets with its last read.
+const LAST_READ: u64 = 1_000
+
+/// Connection 1 has received all of its segment. The engine hears that the last bytes are written in the
+/// next step, once it is known how far the other connection is by then.
+///
+/// @given {int} connections, one of which has finished its segment
+pub fn one_has_finished(mut w: World, count: u64) fails { haemo.Mismatch } {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: URL, source: .User })
+    change(mut download, .Run)?
+    let fetch = bd.engine.Fetch.new(download, .{ connections: count, retries: 0 })
+    fetch.on(.Answered { connection: 0, head: segment_answer(0, 2 * SEGMENT) })
+    fetch.on(.Prepared { name: NAME })
+    fetch.on(.Answered { connection: 1, head: segment_answer(SEGMENT, 2 * SEGMENT) })
+    haemo.is_true("connection 1 asked for its segment", asked_for(commands_of(mut fetch), 1, SEGMENT, 2 * SEGMENT))?
+    let _ = bytes_arrive(mut fetch, 1, SEGMENT - LAST_READ)
+    fetch.on(.Received { connection: 1, bytes: LAST_READ })
+    let last = commands_of(mut fetch)
+    haemo.is_true("its last bytes are there", last == [.Write { connection: 1, at: 2 * SEGMENT - LAST_READ }])?
+    w.segments.fetch = .Some(fetch)
+}
+
+/// Whether one of the commands is that the connection asks for the bytes from `start` up to `end`.
+fn asked_for(commands: Vec<bd.engine.Fetch.Command>, connection: u64, start: u64, end: u64) -> bool {
+    let wanted: bd.engine.Fetch.Command =
+        .Request { connection, url: URL, sent_by: .None, range: .{ start, end: .Some(end) } }
+    commands.contains(wanted)
+}
+
+/// @when the other still has {int} MiB to go
+pub fn other_has_left(mut w: World, left: u64) fails { haemo.Mismatch } {
+    let fetch = haemo.some("the download", w.segments.fetch.clone())?
+    let _ = bytes_arrive(mut fetch, 0, SEGMENT - left * MIB)
+    w.segments.left = left * MIB
+    fetch.on(.Written { connection: 1, bytes: LAST_READ })
+    w.segments.commands = commands_of(mut fetch)
+    w.segments.fetch = .Some(fetch)
+}
+
+/// The second half, so that the slow connection can go on where it is.
+///
+/// @then the free connection takes half of it
+pub fn free_one_takes_half(mut w: World) fails { haemo.Mismatch } {
+    let half = w.segments.left / 2
+    haemo.is_true("the free one asks for the second half", asked_for(w.segments.commands, 1, SEGMENT - half, SEGMENT))?
+    let fetch = haemo.some("the download", w.segments.fetch.clone())?
+    for command in bytes_arrive(mut fetch, 0, half) {
+        haemo.is_false("the other one reads on after the first half", command is .Receive { connection: 0, .. })?
+    }
+}

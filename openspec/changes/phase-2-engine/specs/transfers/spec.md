@@ -57,7 +57,7 @@ A download SHALL use up to the set number of connections if the server supports 
 #### Scenario: Server refuses extra connections
 - **GIVEN** a server that answers 429 to the third connection
 - **WHEN** the file is downloaded
-- **THEN** the download goes on with 2 connections and does not fail
+- **THEN** the rest is downloaded with 2 connections, and the file is identical to the server's
 
 ### Requirement: Resume
 A paused or interrupted download SHALL continue from its saved progress if the file on the server is unchanged.

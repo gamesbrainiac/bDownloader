@@ -1,0 +1,55 @@
+namespace acceptance.steps.watch_folder
+
+/// @given a broken job file and a good one
+pub fn a_broken_and_a_good_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    put("broken.crawljob", "[{\"text\": \"https://files.test/b.zip\" ")?
+    put("good.crawljob", "text=https://files.test/a.zip\npackageName=Good\n")?
+    haemo.is_true("both are in the folder", std.sys.Fs.exists("/watch/broken.crawljob")? && std.sys.Fs.exists("/watch/good.crawljob")?)?
+}
+
+/// @when both are read
+pub fn both_are_read(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.run_for(5)?
+}
+
+/// @then the good one is added, and the broken one stays with a message
+pub fn the_good_one_is_added_and_the_broken_one_stays(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.equal("packages and their links", std.text.join(w.in_packages(), "\n"), "Good: https://files.test/a.zip")?
+    haemo.is_true("the good file is in added", std.sys.Fs.exists("/watch/added/good.crawljob")?)?
+    haemo.is_true("the broken file stays", std.sys.Fs.exists("/watch/broken.crawljob")?)?
+    haemo.equal("messages", std.text.join(w.messages, "\n"), "The job file broken.crawljob is not used: it is not complete, correct JSON.")?
+}
+
+/// @when a job has a field that bDownloader does not support
+pub fn a_job_with_an_unsupported_field(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("field.crawljob", "text=https://files.test/a.zip\npackageName=Work\nchunks=8\n")?
+    w.run_for(5)?
+}
+
+/// @then the job is added, and the message names the field
+pub fn the_job_is_added_and_the_field_is_named(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("packages and their links", std.text.join(w.in_packages(), "\n"), "Work: https://files.test/a.zip")?
+    haemo.equal("messages", std.text.join(w.messages, "\n"), "Job 1: the field `chunks` is not supported.")?
+}
+
+/// The job also asks to start by itself, so that only the folder can hold it back.
+///
+/// @when a job has a `downloadFolder` outside the download folder
+pub fn a_job_with_a_folder_outside(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("outside.crawljob", "text=https://files.test/a.zip\ndownloadFolder=/elsewhere\nautoStart=TRUE\n")?
+    w.run_for(5)?
+}
+
+/// @then the job waits in the grabber until the user agrees to the folder
+pub fn the_job_waits_until_the_user_agrees(mut w: World) fails { haemo.Mismatch, NotFound } {
+    haemo.equal("links in the grabber", w.grabber.len(), 1)?
+    let job = w.jobs.get_cloned(0) ?? fail NotFound {}
+    haemo.is_true("the job waits for the folder", job.waits_for_folder())?
+    haemo.is_true("the folder that it asks for", job.folder == .Asks("/elsewhere"))?
+    let _ = job.start_checked(mut w.queue, 1)
+    haemo.equal("downloads before the user agrees", w.queue.downloads().len(), 0)?
+    job.agree_to_folder()
+    haemo.is_true("the folder is used after that", job.folder == .Agreed("/elsewhere"))?
+    let _ = job.start_checked(mut w.queue, 1)
+    haemo.equal("downloads after the user agrees", w.queue.downloads().len(), 1)?
+}

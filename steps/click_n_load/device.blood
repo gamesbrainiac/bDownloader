@@ -1,0 +1,89 @@
+namespace acceptance.steps.click_n_load
+
+/// How a connection to a port of the device ends.
+@derive(Copy, Eq, Show)
+pub enum Connection { Accepted, Refused }
+
+/// The user's device on a simulated network, with the address [[LAN_ADDRESS]] in the local network.
+/// The app's own server and another program stay on it from one step to the next.
+pub service Device {
+    /// The app starts, or the user changes the setting: the server follows it.
+    fn set_click_n_load(setting: bd.model.WebLinks) fails { bd.grabber.CnlOff }
+    fn app_listens() -> bool
+    /// Another program listens at this address.
+    fn start_other_program(address: std.sys.SocketAddr) fails { std.sys.IoError }
+    /// Connects to this address of the device, and does no more.
+    fn connect(address: std.sys.SocketAddr) -> Connection fails { std.sys.IoError }
+    /// Sends the request to 127.0.0.1:9666, lets the app serve it, and gives the answer and what the app was told.
+    fn send(request: str) -> Exchange fails { std.sys.IoError, std.Malformed }
+}
+
+pub struct Exchange {
+    pub answer: str
+    pub events: Vec<bd.grabber.CnlEvent>
+}
+
+/// What listens on the device.
+linear struct Programs {
+    app: bd.grabber.CnlServer
+    others: Vec<std.os.Fd>
+}
+
+pub layer Device.Test: Device needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let programs: std.sync.Shared<std.sync.Mutex<Programs>> = std.sync.Shared.new_mutex(no_programs())
+    defer end_all(move programs)
+
+    fn set_click_n_load(setting: bd.model.WebLinks) fails { bd.grabber.CnlOff } {
+        programs.with_mutex { on => on.app.follow(setting)? }
+    }
+
+    fn app_listens() -> bool {
+        programs.with_mutex { on => on.app.is_on() }
+    }
+
+    fn start_other_program(address: std.sys.SocketAddr) fails { std.sys.IoError } {
+        let fd = std.sys.Net.listen(address, std.sys.ListenOptions {})?
+        programs.with_mutex { on => on.others.push_linear(move fd) }
+    }
+
+    fn connect(address: std.sys.SocketAddr) -> Connection fails { std.sys.IoError } {
+        let fd = std.sys.Net.connect(address, .None) catch {
+            e => if e.kind == (std.sys.IoKind.Other { code: std.os.ECONNREFUSED }) { return .Refused } else { fail e }
+        }
+        std.sys.Net.close_quiet(move fd)
+        .Accepted
+    }
+
+    fn send(request: str) -> Exchange fails { std.sys.IoError, std.Malformed } {
+        let fd = std.sys.Net.connect(loopback(), .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str(request))?
+        let events: Vec<bd.grabber.CnlEvent> = []
+        for _ in 0..4 {
+            let told = programs.with_mutex { on => on.app.turn(0)? }
+            for event in told { events.push(event.clone()) }
+        }
+        let answer = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(fd, mut answer, 65536)? > 0 {}
+        Exchange { answer: answer.to_str()?, events }
+    }
+}
+
+/// 127.0.0.1:9666.
+pub fn loopback() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 9666) }
+
+/// [::1]:9666.
+pub fn loopback_v6() -> std.sys.SocketAddr { std.sys.SocketAddr.v6(std.sys.Ipv6Addr.LOCALHOST, 9666) }
+
+fn no_programs() -> Programs {
+    Programs { app: bd.grabber.CnlServer.new(), others: Vec.new_linear<std.os.Fd>() }
+}
+
+/// Ends every program at the end of the scenario.
+fn end_all(move programs: std.sync.Shared<std.sync.Mutex<Programs>>) needs { std.sys.Net, std.sys.Poll } {
+    programs.release_mutex_with { move on =>
+        let Programs { app, others } = move on
+        app.close()
+        others.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+    }
+}

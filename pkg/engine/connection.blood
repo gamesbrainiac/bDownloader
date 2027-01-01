@@ -1,0 +1,109 @@
+/// One connection of a [[Fetch]]: a task that does what it is told and says what came of it.
+namespace bd.engine
+
+/// What a connection is told to do.
+enum Connection.Order {
+    /// Close what is open, and make this request.
+    Open { request: Transfer.Request }
+    /// Read the next bytes of the body.
+    Read { max_bytes: u64 }
+    Close
+}
+
+enum Connection.Arrived {
+    /// The server answered the request that had this permit.
+    Head { head: Transfer.Head, permit: bd.consent.Permit }
+    Data(Vec<u8>)
+    /// The whole promised body has been read.
+    End
+    /// The request or the body failed. There is nothing more to read.
+    Failed(Transfer.Error)
+}
+
+/// What came of an order of this connection. `Close` has no answer.
+struct Connection.News {
+    connection: u64
+    what: Connection.Arrived
+}
+
+/// Runs a connection for each channel in `orders`, until the scope is cancelled.
+fn Connection.run_all(
+    orders: Vec<std.sync.Channel<Connection.Order>>,
+    news: std.sync.Channel<Connection.News>,
+    limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
+    ticket: SpeedLimiter.Ticket,
+) needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for c in 0..Vec.len_linear(orders) {
+            tasks.push_linear(fork { Connection.run(c, orders[c], news, limiter, ticket) })
+        }
+        Vec.drain_with(move tasks) { move task => task.join_ok() }
+    }
+}
+
+fn Connection.run(
+    c: u64,
+    orders: std.sync.Channel<Connection.Order>,
+    news: std.sync.Channel<Connection.News>,
+    limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
+    ticket: SpeedLimiter.Ticket,
+) needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
+    let order = next_order(orders)
+    loop {
+        match move order {
+            .Some(.Open { request }) => order = exchange(c, request, orders, news, limiter, ticket),
+            // Nothing is open any more.
+            .Some(.Read { .. } | .Close) => order = next_order(orders),
+            .None => return,
+        }
+    }
+}
+
+/// The next order, or `.None` if the scope is cancelled.
+fn next_order(orders: std.sync.Channel<Connection.Order>) -> Option<Connection.Order> {
+    let order: Option<Connection.Order> = try orders.recv()
+    order
+}
+
+/// Makes one request and reads its body as it is told. Returns the first order that is not about it.
+fn exchange(
+    c: u64,
+    move request: Transfer.Request,
+    orders: std.sync.Channel<Connection.Order>,
+    news: std.sync.Channel<Connection.News>,
+    limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
+    ticket: SpeedLimiter.Ticket,
+) -> Option<Connection.Order> needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
+    let (head, body) = Transfer.open(request) catch { error => {
+        let _ = news.send(Connection.News { connection: c, what: .Failed(error) })
+        return next_order(orders)
+    } }
+    defer Transfer.close(move body)
+    let _ = news.send(Connection.News { connection: c, what: .Head { head, permit: request.permit } })
+    loop {
+        let order = next_order(orders)
+        let .Some(.Read { max_bytes }) = order else { return order }
+        let _ = news.send(Connection.News { connection: c, what: receive(mut body, max_bytes, limiter, ticket) })
+    }
+}
+
+/// Waits until the speed limit allows it, and reads.
+fn receive(
+    mut body: Transfer.Body,
+    max_bytes: u64,
+    limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
+    ticket: SpeedLimiter.Ticket,
+) -> Connection.Arrived needs { Transfer, std.sys.Clock, std.tasks.Tasks } {
+    let granted = SpeedLimiter.wait(limiter, ticket, max_bytes) catch { std.tasks.Cancelled {} => return .Failed(.Cancelled) }
+    let result: Result<Option<Vec<u8>>, Transfer.Error> = try Transfer.read(mut body, granted)
+    let (used, arrived): (u64, Connection.Arrived) = match move result {
+        .Ok(.Some(bytes)) => (bytes.len(), .Data(bytes)),
+        .Ok(.None) => (0, .End),
+        .Err(error) => (0, .Failed(error)),
+    }
+    if used < granted {
+        std.sync.Shared.with_mutex(limiter) { mut s => s.give_back(ticket, granted - used) }
+    }
+    arrived
+}

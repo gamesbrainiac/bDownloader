@@ -1,0 +1,79 @@
+#!/bin/sh
+# Drives /watch on a real file system in /work. Every job has to be taken once, whole.
+set -eu
+cd /work
+bad=0
+mkdir -p watch downloads state out
+check() {
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: wanted '$3', got '$2'"
+        bad=1
+    fi
+}
+app() { timeout 60 /watch /work/watch /work/downloads /work/state "$@"; }
+jobs_named() { grep -o "\"$1 [^\"]*\"" state/state.json 2>/dev/null | wc -l | tr -d ' '; }
+
+# A file that is written a line each second is not taken before it is complete.
+(
+    echo 'text=https://files.test/a.zip' > watch/slow.crawljob
+    sleep 1
+    echo 'packageName=Work' >> watch/slow.crawljob
+    sleep 1
+    echo 'downloadFolder=sub' >> watch/slow.crawljob
+) &
+app 7 0 > out/slow
+wait
+check "a growing file is taken once, whole" "$(grep '^took' out/slow)" \
+    "took slow.crawljob https://files.test/a.zip package=Work folder=inside /work/downloads/sub"
+check "it is moved into added" "$(ls watch watch/added | tr '\n' ' ')" "watch: added  watch/added: slow.crawljob "
+
+# Killed after the save and before the move.
+echo 'text=https://files.test/b.zip' > watch/crash.crawljob
+status=0
+app 6 0 die > out/die || status=$?
+check "the app stops between save and move" "$status" 99
+check "the file is still there" "$(ls watch/crash.crawljob)" watch/crash.crawljob
+app 5 0 > out/after
+check "it is not taken again" "$(grep -c '^took' out/after || true)" 0
+check "the job is saved once" "$(jobs_named crash.crawljob)" 1
+check "the file is moved then" "$(ls watch/added/crash.crawljob)" watch/added/crash.crawljob
+
+# Killed with SIGKILL again and again.
+for i in $(seq 1 20); do echo "text=https://files.test/k$i.zip" > watch/k$i.crawljob; done
+for t in 2.05 2.3 2.6 2.15 2.9 2.45 3.2 2.2 2.75 3.5; do
+    timeout -s KILL "$t" /watch /work/watch /work/downloads /work/state 30 120 > /dev/null || true
+done
+app 8 0 > /dev/null
+once=0
+for i in $(seq 1 20); do [ "$(jobs_named k$i.crawljob)" = 1 ] && once=$((once + 1)); done
+check "20 jobs are each saved once after 10 kills" "$once" 20
+check "none stays in the folder" "$(find watch -maxdepth 1 -name '*.crawljob' | wc -l | tr -d ' ')" 0
+
+# The same name again is a new job, and nothing in added is written over.
+echo 'text=https://files.test/b2.zip' > watch/crash.crawljob
+app 5 0 > /dev/null
+check "a new file of the same name is taken" "$(jobs_named crash.crawljob)" 2
+check "the earlier one is kept" "$(cat watch/added/crash.crawljob)" "text=https://files.test/b.zip"
+check "the new one has another name" "$(cat watch/added/crash.2.crawljob)" "text=https://files.test/b2.zip"
+
+# Links: a job file that is one, and a folder in the download folder that leads out of it.
+mkdir -p elsewhere
+echo 'text=https://files.test/secret.zip' > elsewhere/secret
+ln -s /work/elsewhere/secret watch/link.crawljob
+ln -s /work/elsewhere downloads/out
+printf 'text=https://files.test/c.zip\ndownloadFolder=out/deeper\n' > watch/through.crawljob
+app 5 0 > out/links
+check "a link is not read" "$(grep -c 'link.crawljob is not used: it is not a plain file' out/links)" 1
+check "a folder through a link asks" "$(grep '^took' out/links)" \
+    "took through.crawljob https://files.test/c.zip package= folder=asks /work/downloads/out/deeper"
+
+# A pipe and a file that is too large are refused without being waited for.
+rm watch/link.crawljob
+mkfifo watch/pipe.crawljob
+head -c 2000000 /dev/zero > watch/big.crawljob
+app 5 0 > out/odd
+check "a pipe is not read" "$(grep -c 'pipe.crawljob is not used: it is not a plain file' out/odd)" 1
+check "a large file is not read" "$(grep -c 'big.crawljob is not used: it is larger than 1 MiB' out/odd)" 1
+exit $bad

@@ -16,7 +16,9 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("click-n-load")
 test "Refused input > Key function with logic" {
-    try { case_4()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/refused.feature:4")) }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_4()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/refused.feature:4")) }
+    }
 }
 
 priv fn case_8() fails { haemo.StepFailure } {
@@ -32,7 +34,9 @@ priv fn case_8() fails { haemo.StepFailure } {
 
 @tag("click-n-load")
 test "Refused input > Request that is too large" {
-    try { case_8()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/refused.feature:8")) }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_8()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/refused.feature:8")) }
+    }
 }
 
 priv fn case_12() fails { haemo.StepFailure } {
@@ -47,5 +51,7 @@ priv fn case_12() fails { haemo.StepFailure } {
 
 @tag("click-n-load")
 test "Refused input > Wrong key" {
-    try { case_12()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/refused.feature:12")) }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_12()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/refused.feature:12")) }
+    }
 }

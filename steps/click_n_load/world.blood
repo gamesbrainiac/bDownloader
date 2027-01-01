@@ -15,10 +15,11 @@ pub struct World {
     pub reply: Option<bd.grabber.CnlReply>
     /// Why the last request was refused, as the user reads it.
     pub refusal: Option<str>
+    pub local: LocalWorld
 }
 
 pub fn World.new() -> World {
-    World { grabber: bd.grabber.Grabber.new(), sent: [], crypted: "", key: "", reply: .None, refusal: .None }
+    World { grabber: bd.grabber.Grabber.new(), sent: [], crypted: "", key: "", reply: .None, refusal: .None, local: LocalWorld.new() }
 }
 
 /// The addresses of the links that wait in the grabber.

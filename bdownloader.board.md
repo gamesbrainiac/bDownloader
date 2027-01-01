@@ -30,6 +30,8 @@ agents:
   sonnet-13: { model: sonnet, role: features }
   sonnet-14: { model: sonnet, role: features }
   sonnet-15: { model: sonnet, role: features }
+  sonnet-16: { model: sonnet, role: features }
+  sonnet-17: { model: sonnet, role: features }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -420,12 +422,11 @@ Log:
 - 2027-01-01T14:14:58Z opus-1: done
 
 ### P2E-202 Plan segments and split them while running
-status: doing
+status: done
 agent: opus-1
-lease: 2027-01-01T15:30:46Z
 depends: P2E-201
 group: phase-2-engine
-updated: 2027-01-01T14:45:46Z
+updated: 2027-01-01T15:02:33Z
 x-model: opus
 x-openspec: phase-2-engine#2.2
 
@@ -437,11 +438,14 @@ Log:
 - 2027-01-01T14:23:32Z opus-1: claimed
 - 2027-01-01T14:39:35Z opus-1: heartbeat
 - 2027-01-01T14:45:46Z opus-1: heartbeat
+- 2027-01-01T15:02:33Z opus-1: done
 
 ### P2E-203 Add resume and validators
-status: ready
+status: done
+agent: opus-1
 depends: P2E-202
 group: phase-2-engine
+updated: 2027-01-01T15:02:34Z
 x-model: sonnet
 x-openspec: phase-2-engine#2.3
 
@@ -449,16 +453,26 @@ Add resume and validators. Cover "Resume"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T15:02:34Z opus-1: claimed
+- 2027-01-01T15:02:34Z opus-1: done
+
 ### P2E-204 Add retries and waits
-status: ready
+status: doing
+agent: sonnet-17
+lease: 2027-01-01T15:49:08Z
 depends: P2E-203
 group: phase-2-engine
+updated: 2027-01-01T15:04:08Z
 x-model: sonnet
 x-openspec: phase-2-engine#2.4
 
 Add retries and waits. Cover "Retries"
 
 verify: those scenarios pass with a fixed clock
+
+Log:
+- 2027-01-01T15:04:08Z sonnet-17: claimed
 
 ### P2E-205 Choose file names in their own module
 status: done
@@ -479,12 +493,11 @@ Log:
 - 2027-01-01T13:55:45Z sonnet-3: done
 
 ### P2E-206 Check checksums
-status: doing
-agent: sonnet-2
-lease: 2027-01-01T15:24:22Z
+status: done
+agent: opus-1
 depends: P2E-201
 group: phase-2-engine
-updated: 2027-01-01T14:39:22Z
+updated: 2027-01-01T15:03:39Z
 x-model: haiku
 x-openspec: phase-2-engine#2.6
 
@@ -496,6 +509,9 @@ Log:
 - 2027-01-01T14:23:29Z sonnet-2: claimed
 - 2027-01-01T14:39:22Z sonnet-2: Checksum module and 2 scenarios done in pkg/engine/checksum.blood, features/transfers/checksums.feature, steps/transfers/checksums.blood. Scenarios fail: engine does not read the checksum (needs opus-1 wiring in fetch_run/fetch.blood before Place). MD5 has no streaming std form. Not marked done.
 - 2027-01-01T14:39:22Z sonnet-2: heartbeat
+- 2027-01-01T15:03:38Z sonnet-2: released
+- 2027-01-01T15:03:38Z opus-1: claimed
+- 2027-01-01T15:03:39Z opus-1: done
 
 ### P2E-301 Write the native layer over `http.Client.Reactor` and `tls.awslc`
 status: done
@@ -834,12 +850,11 @@ Log:
 - 2027-01-01T14:55:23Z opus-8: done
 
 ### P3LG-401 Read both `.crawljob` forms
-status: doing
+status: done
 agent: sonnet-6
-lease: 2027-01-01T15:40:18Z
 depends: P3LG-101, P3LG-102
 group: phase-3-link-grabber
-updated: 2027-01-01T14:55:18Z
+updated: 2027-01-01T15:01:11Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#4.1
 
@@ -850,17 +865,24 @@ verify: those scenarios pass
 Log:
 - 2027-01-01T14:25:13Z sonnet-6: claimed
 - 2027-01-01T14:55:18Z sonnet-6: heartbeat
+- 2027-01-01T15:01:11Z sonnet-6: done
 
 ### P3LG-402 Watch the folder
-status: ready
+status: done
+agent: sonnet-6
 depends: P3LG-401
 group: phase-3-link-grabber
+updated: 2027-01-01T15:01:12Z
 x-model: sonnet
 x-openspec: phase-3-link-grabber#4.2
 
 Watch the folder. Cover "Reading jobs"
 
 verify: those scenarios pass, and a container test uses a real folder
+
+Log:
+- 2027-01-01T15:01:11Z sonnet-6: claimed
+- 2027-01-01T15:01:12Z sonnet-6: done
 
 ### P3LG-501 Connect all three to the engine in the headless test program
 status: ready
@@ -954,10 +976,12 @@ Log:
 - 2027-01-01T14:53:53Z sonnet-12: done
 
 ### P4AP-202 Run plugins within their limits
-status: ready
+status: doing
+agent: opus-7
+lease: 2027-01-01T15:47:59Z
 depends: P4AP-201, P4AP-205
 group: phase-4-accounts-plugins
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T15:02:59Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#2.2
 
@@ -967,6 +991,8 @@ verify: those scenarios pass
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T14:56:05Z opus-7: claimed
+- 2027-01-01T15:02:59Z opus-7: heartbeat
 
 ### P4AP-203 Extend `apps/fakehost` with pages, waits, limits, accounts and captchas
 status: done
@@ -1200,12 +1226,11 @@ Log:
 - 2027-01-01T14:45:26Z sonnet-10: done
 
 ### P5EI-203 Start unpacking when packages are complete
-status: doing
+status: done
 agent: sonnet-10
-lease: 2027-01-01T15:39:56Z
 depends: P5EI-202
 group: phase-5-extraction-import
-updated: 2027-01-01T14:54:56Z
+updated: 2027-01-01T14:57:33Z
 x-model: sonnet
 x-openspec: phase-5-extraction-import#2.3
 
@@ -1219,6 +1244,7 @@ Log:
 - 2027-01-01T14:50:56Z sonnet-10: heartbeat
 - 2027-01-01T14:53:54Z sonnet-10: heartbeat
 - 2027-01-01T14:54:56Z sonnet-10: heartbeat
+- 2027-01-01T14:57:33Z sonnet-10: done
 
 ### P5EI-301 Find and read a JDownloader folder
 status: ready

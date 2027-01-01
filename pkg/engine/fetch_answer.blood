@@ -1,0 +1,56 @@
+/// Judges the answers to a request for part of a file.
+namespace bd.engine
+
+/// What a server answered to a request for the bytes from some place on.
+@derive(Copy)
+enum PartAnswer {
+    /// The bytes of the same file, up to `end`, which may be before or after what was asked for.
+    Fits { end: u64 }
+    /// The file on the server is another one now.
+    Changed
+    /// The whole file from its first byte: the server does not answer ranges, or not any more.
+    Whole
+    /// Nothing that can be used.
+    Bad { reason: bd.model.FailReason }
+}
+
+/// Compares the answer with what is known of the file. Its bytes may be written next to those that are
+/// there already only if it `Fits`.
+///
+/// Without a validator only the size can show that the file has changed.
+fn judge_part(head: Transfer.Head, start: u64, size: u64, validator: Option<bd.model.Validator>) -> PartAnswer {
+    match head.status {
+        200 | 206 => {
+            if (head.size() ?? size) != size || !same_version(head, validator) {
+                return .Changed
+            }
+            if head.status == 200 {
+                return .Whole
+            }
+            match head.range() {
+                .Some(range) if range.start == start => .Fits { end: range.end },
+                _ => .Bad { reason: .Connection },
+            }
+        },
+        416 if (head.size() ?? size) != size => .Changed,
+        _ => .Bad { reason: status_reason(head.status) },
+    }
+}
+
+/// Whether the answer is about the version of the file with this validator. An answer without the
+/// validator does not show that, so it counts as another version.
+fn same_version(head: Transfer.Head, validator: Option<bd.model.Validator>) -> bool {
+    match validator {
+        .Some(.ETag(tag)) => head.header("ETag") == .Some(tag.clone()),
+        .Some(.LastModified(date)) => head.header("Last-Modified") == .Some(date.clone()),
+        .None => true,
+    }
+}
+
+/// Why a download fails with this HTTP status.
+fn status_reason(status: u16) -> bd.model.FailReason {
+    match status {
+        404 | 410 => .NotFound,
+        _ => .Server { status: status.to_u64() },
+    }
+}

@@ -1,0 +1,384 @@
+// The Click'n'Load port. One loop serves it: whoever calls [[CnlServer.turn]] again and again. No
+// socket waits for another one.
+//
+// It listens on 127.0.0.1 and ::1 and nowhere else, and only while the user's setting allows it.
+// What pages can use up is limited: bytes, time, open connections and requests.
+namespace bd.grabber
+
+/// The most open connections. One more ends the oldest, so that pages which keep connections open
+/// without using them cannot shut others out.
+const MAX_OPEN: u64 = 32
+
+/// New connections for each round, so that a newer one cannot end them before they are read.
+const MAX_ACCEPTS: u64 = 8
+
+/// The most bytes of unfinished requests in memory. More ends the oldest connection.
+const MAX_HELD: u64 = 48 * 1024 * 1024
+
+priv const CHUNK: u64 = 65536
+
+const SECOND: u64 = 1_000_000_000
+
+/// From the connection to the end of the head. Browsers also connect without sending anything.
+priv const HEAD_NS: u64 = 5 * SECOND
+
+/// From the end of the head to the end of the body.
+priv const BODY_NS: u64 = 30 * SECOND
+
+/// For the page to read the answer and to stop sending.
+priv const END_NS: u64 = 5 * SECOND
+
+/// Requests that send links, in each minute, from one page and from all.
+const MAX_POSTS_OF_PAGE: u64 = 60
+const MAX_POSTS: u64 = 240
+
+/// Something that a page did, for the app to act on and for the user to see. `page` is the page's
+/// scheme and host as the browser gives them, or [[CNL_UNKNOWN_PAGE]].
+pub enum CnlEvent {
+    /// For the grabber, by [[CnlBatch.to_grabber]] with `page`.
+    Links { page: str, batch: CnlBatch }
+    /// Nothing of the request is used.
+    Refused { page: str, why: CnlRefusal }
+}
+
+/// Why Click'n'Load is off although the user allows it.
+@derive(Eq, Show)
+pub enum CnlOff {
+    /// Another program uses the port.
+    PortTaken
+    Unusable { why: str }
+}
+
+/// The words that the user sees.
+pub fn CnlOff.words(off: CnlOff) -> str {
+    match off {
+        .PortTaken => "Click'n'Load is off: another program, maybe JDownloader, uses port $CNL_PORT. Close it, then turn Click'n'Load on again.",
+        .Unusable { why } => "Click'n'Load is off: port $CNL_PORT cannot be used ($why).",
+    }
+}
+
+priv enum Phase {
+    Head
+    /// The body begins at `at` of what was received.
+    Body { head: CnlHead, at: u64 }
+    Answer { sent: u64 }
+    /// The answer is out. What the page still sends is thrown away: closing at once could destroy
+    /// the answer before the page has read it.
+    Ending
+}
+
+priv struct Conn {
+    phase: Phase = .Head
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Tells which connection is older.
+    number: u64 = 0
+    deadline: u64 = 0
+    writing: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum Step { Idle, Moved, Closed }
+
+/// The requests with links in the current minute.
+struct Posts {
+    since: u64 = 0
+    all: u64 = 0
+    by_page: std.BTreeMap<str, u64> = std.BTreeMap.new()
+}
+
+/// The server. It is off until [[CnlServer.follow]] turns it on. Close it with [[CnlServer.close]].
+pub linear struct CnlServer {
+    priv listeners: Vec<std.os.Fd>
+    /// The socket of `conns` at the same index. There are always [[MAX_OPEN]].
+    priv fds: Vec<Option<std.os.Fd>>
+    priv conns: Vec<Conn>
+    /// One while it listens, and none otherwise.
+    priv poller: Vec<std.sys.Poller>
+    priv accepted: u64
+    priv posts: Posts
+}
+
+pub fn CnlServer.new() -> CnlServer {
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    let conns: Vec<Conn> = []
+    for _ in 0..MAX_OPEN {
+        fds.push_linear(.None)
+        conns.push(Conn {})
+    }
+    CnlServer { listeners: Vec.new_linear<std.os.Fd>(), fds: move fds, conns, poller: [], accepted: 0, posts: Posts {} }
+}
+
+/// Whether it listens.
+pub fn CnlServer.is_on(s: CnlServer) -> bool {
+    s.listeners.len_linear() > 0
+}
+
+/// Listens if the user's setting says so, and otherwise stops and ends every connection. The app calls
+/// it when it starts and when the setting changes. If it fails, nothing listens.
+pub fn CnlServer.follow(mut s: CnlServer, setting: bd.model.WebLinks) needs { std.sys.Net, std.sys.Poll } fails { CnlOff } {
+    if setting != .Allowed {
+        s.stop()
+        return
+    }
+    if s.is_on() { return }
+    errdefer s.stop()
+    let v4 = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, CNL_PORT)
+    let v6 = std.sys.SocketAddr.v6(std.sys.Ipv6Addr.LOCALHOST, CNL_PORT)
+    // macOS lets two programs share a port when one of them listens on all addresses. So look first.
+    if answers(v4) || answers(v6) { fail .PortTaken }
+    let poller = std.sys.Poll.open() catch { e => fail unusable(e) }
+    s.poller.push(move poller)
+    s.listen(v4, .None) catch { e => fail unusable(e) }
+    s.listen(v6, .Some(true)) catch {
+        // A device without IPv6 is fine. A port that another program took there is not.
+        e => if unusable(e) == .PortTaken { fail .PortTaken },
+    }
+}
+
+/// Stops listening and ends every connection.
+pub fn CnlServer.close(move s: CnlServer) needs { std.sys.Net, std.sys.Poll } {
+    s.stop()
+    let CnlServer { listeners, fds, .. } = move s
+    std.Vec.drain_with(move listeners, { move fd => std.sys.Net.close_quiet(move fd) })
+    std.Vec.drain_with(move fds, { move slot => if move slot is .Some(fd) { std.sys.Net.close_quiet(move fd) } })
+}
+
+/// Serves what is ready, or waits for it for at most `wait_ns`. It gives the links that pages sent,
+/// each once, and what was refused. It returns at once while it does not listen.
+pub fn CnlServer.turn(mut s: CnlServer, wait_ns: u64) -> Vec<CnlEvent>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let events: Vec<CnlEvent> = []
+    if !s.is_on() || s.round(mut events)? { return events }
+    let now = std.sys.Clock.now()
+    let until = now + wait_ns
+    for i in 0..MAX_OPEN {
+        if s.fds[i] is .Some { until = std.num.min(until, s.conns[i].deadline) }
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut s.poller[0], mut ready, .Some(until.saturating_sub(now)))?
+    let _ = s.round(mut events)?
+    events
+}
+
+/// Takes new connections and gives each connection one turn. Whether anything moved.
+priv fn CnlServer.round(mut s: CnlServer, mut events: Vec<CnlEvent>) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    let moved = false
+    for i in 0..s.listeners.len_linear() {
+        for _ in 0..MAX_ACCEPTS {
+            let fd = std.sys.Net.accept_nonblocking(s.listeners[i]) catch {
+                e => {
+                    // The device has no room for another connection, and this one stays ready.
+                    if e.kind != .WouldBlock { std.sys.Clock.sleep(std.time.millis(10)) }
+                    break
+                }
+            }
+            s.take(move fd, now)?
+            moved = true
+        }
+    }
+    for i in 0..MAX_OPEN {
+        match s.step(i, now, mut events)? {
+            .Idle => {},
+            .Moved => moved = true,
+            .Closed => {
+                s.end(i)
+                moved = true
+            },
+        }
+    }
+    while s.held() > MAX_HELD { s.end(s.oldest()) }
+    moved
+}
+
+priv fn CnlServer.held(s: CnlServer) -> u64 {
+    let n: u64 = 0
+    for c in s.conns { n += c.rx.len() }
+    n
+}
+
+/// The index of the connection that is open the longest.
+priv fn CnlServer.oldest(s: CnlServer) -> u64 {
+    let found: u64 = 0
+    let number = std.u64.MAX
+    for i in 0..MAX_OPEN {
+        if s.fds[i] is .Some && s.conns[i].number < number {
+            found = i
+            number = s.conns[i].number
+        }
+    }
+    found
+}
+
+priv fn CnlServer.take(mut s: CnlServer, move fd: std.os.Fd, now: u64) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let slot: u64 = 0
+    while slot < MAX_OPEN && s.fds[slot] is .Some { slot += 1 }
+    if slot == MAX_OPEN {
+        slot = s.oldest()
+        s.end(slot)
+    }
+    s.accepted += 1
+    s.conns[slot] = Conn { number: s.accepted, deadline: now + HEAD_NS }
+    std.sys.Poll.register_fd(mut s.poller[0], fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail e
+        }
+    }
+    let empty = std.mem.replace<Option<std.os.Fd>>(mut s.fds[slot], .Some(move fd))
+    if move empty is .Some(old) { std.sys.Net.close_quiet(move old) }
+}
+
+/// Moves one connection on by one read or one write.
+priv fn CnlServer.step(mut s: CnlServer, i: u64, now: u64, mut events: Vec<CnlEvent>) -> Step
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let step: Step = .Idle
+    if s.fds[i] is .Some(fd) {
+        if now >= s.conns[i].deadline { return .Closed }
+        step = s.conns[i].advance(fd, now, mut s.posts, mut events)
+        let writing = s.conns[i].phase is .Answer
+        if step != .Closed && writing != s.conns[i].writing {
+            s.conns[i].writing = writing
+            let want: std.sys.InterestFlag = if writing { .Writable } else { .Readable }
+            std.sys.Poll.modify_fd(mut s.poller[0], fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(want))?
+        }
+    }
+    step
+}
+
+priv fn Conn.advance(mut c: Conn, fd: std.os.Fd, now: u64, mut posts: Posts, mut events: Vec<CnlEvent>) -> Step needs { std.sys.Net } {
+    if c.phase is .Answer { sent } {
+        let wrote = std.sys.Net.send_from(fd, c.tx, sent) catch {
+            e => return if e.kind == .WouldBlock { .Idle } else { .Closed }
+        }
+        c.phase = .Answer { sent: sent + wrote }
+        if sent + wrote == c.tx.len() {
+            std.sys.Net.shutdown_write(fd) catch { std.sys.IoError { .. } => return .Closed }
+            c.phase = .Ending
+        }
+        return .Moved
+    }
+    let got = std.sys.Net.recv_upto(fd, mut c.rx, CHUNK) catch {
+        e => return if e.kind == .WouldBlock { .Idle } else { .Closed }
+    }
+    if got == 0 { return .Closed }
+    if c.phase is .Ending {
+        c.rx.clear()
+        return .Moved
+    }
+    if c.phase is .Head { c.read_head(got, now, mut posts, mut events) }
+    if c.phase is .Body { head, at } {
+        if c.rx.len() - at >= head.length {
+            let reply = act(head, c.rx.view_of()[at..at + head.length], mut events)
+            c.answer(reply.bytes(head.asks_private), now)
+        }
+    }
+    .Moved
+}
+
+/// Looks for the end of the head in the `got` bytes that are new.
+priv fn Conn.read_head(mut c: Conn, got: u64, now: u64, mut posts: Posts, mut events: Vec<CnlEvent>) {
+    let end = head_end(c.rx.view_of(), (c.rx.len() - got).saturating_sub(3)) ?? std.u64.MAX
+    if std.num.min(end, c.rx.len()) > CNL_MAX_HEAD { return c.answer(CnlBadHead.Malformed.bytes(), now) }
+    if end == std.u64.MAX { return }
+    let head = cnl_read_head(c.rx.view_of()[0..end]) catch { why => return c.answer(why.bytes(), now) }
+    if head.method == "POST" && !posts.allow(head.page, now) {
+        let reply = CnlReply { status: 429, content_type: "text/plain", body: "failed The page sends too often.\r\n" }
+        return c.answer(reply.bytes(false), now)
+    }
+    // Refused before the body is read.
+    if head.length > CNL_MAX_BODY {
+        events.push(.Refused { page: head.page.clone(), why: .TooLarge })
+        return c.answer(cnl_refusal_reply(.TooLarge).bytes(false), now)
+    }
+    c.deadline = now + BODY_NS
+    c.phase = .Body { head, at: end + 4 }
+}
+
+priv fn Conn.answer(mut c: Conn, move bytes: std.bytes.Bytes, now: u64) {
+    c.rx = std.bytes.Bytes.new()
+    c.tx = bytes
+    c.deadline = now + END_NS
+    c.phase = .Answer { sent: 0 }
+}
+
+/// Where the empty line that ends the head begins.
+fn head_end(rx: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + 4 <= rx.len() {
+        if rx[i] == '\r' && rx[i + 1] == '\n' && rx[i + 2] == '\r' && rx[i + 3] == '\n' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Does what a whole request asks for, and gives the answer.
+fn act(head: CnlHead, body: [u8], mut events: Vec<CnlEvent>) -> CnlReply {
+    try {
+        let action = cnl_read(head.method, head.path, body)?
+        let reply = cnl_reply(action)
+        if action is .Add(batch) { events.push(.Links { page: head.page.clone(), batch: batch.clone() }) }
+        reply
+    } catch {
+        why => {
+            // Browsers ask for more than the page does, such as an icon. Only links are of interest.
+            if head.method == "POST" { events.push(.Refused { page: head.page.clone(), why: why.clone() }) }
+            cnl_refusal_reply(why)
+        },
+    }
+}
+
+/// Counts a request with links, if the page and all pages together have not sent too many.
+fn Posts.allow(mut p: Posts, page: str, now: u64) -> bool {
+    if now >= p.since + 60 * SECOND { p = Posts { since: now } }
+    let sent = p.by_page.get_cloned(page.clone()) ?? 0
+    if p.all == MAX_POSTS || sent == MAX_POSTS_OF_PAGE { return false }
+    p.all += 1
+    p.by_page.insert(page.clone(), sent + 1)
+    true
+}
+
+/// Ends the connection at `i`, if there is one.
+priv fn CnlServer.end(mut s: CnlServer, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    let slot = std.mem.replace<Option<std.os.Fd>>(mut s.fds[i], .None)
+    s.conns[i] = Conn {}
+    if move slot is .Some(fd) {
+        // If either fails, there is nothing left to undo.
+        std.sys.Poll.deregister_fd(mut s.poller[0], fd.borrow()) ?? ()
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+priv fn CnlServer.stop(mut s: CnlServer) needs { std.sys.Net, std.sys.Poll } {
+    for i in 0..MAX_OPEN { s.end(i) }
+    while s.is_on() {
+        let fd = s.listeners.pop_linear() catch { NotFound {} => break }
+        std.sys.Net.close_quiet(move fd)
+    }
+    for poller in mut s.poller { std.sys.Poll.close(mut poller) ?? () }
+    s.poller.clear()
+}
+
+priv fn CnlServer.listen(mut s: CnlServer, addr: std.sys.SocketAddr, v6_only: Option<bool>) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(addr, std.sys.ListenOptions { v6_only })?
+    s.listeners.push_linear(move fd)
+    let at = s.listeners.len_linear() - 1
+    std.sys.Net.set_nonblocking(s.listeners[at], true)?
+    std.sys.Poll.register_fd(mut s.poller[0], s.listeners[at].borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+}
+
+/// Whether a program of this device takes connections there.
+priv fn answers(addr: std.sys.SocketAddr) -> bool needs { std.sys.Net } {
+    let fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 0, nsec: 300_000_000 })) catch { std.sys.IoError { .. } => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+priv fn unusable(e: std.sys.IoError) -> CnlOff {
+    if e.kind is .Other { code } {
+        if code == std.os.EADDRINUSE { return .PortTaken }
+    }
+    .Unusable { why: e.kind.message() }
+}

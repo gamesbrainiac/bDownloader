@@ -17,7 +17,9 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("click-n-load")
 test "Compatible with existing pages > Page looks for the app" {
-    try { case_4()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:4")) }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_4()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:4")) }
+    }
 }
 
 priv fn case_8() fails { haemo.StepFailure } {
@@ -32,7 +34,9 @@ priv fn case_8() fails { haemo.StepFailure } {
 
 @tag("click-n-load")
 test "Compatible with existing pages > Plain links" {
-    try { case_8()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:8")) }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_8()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:8")) }
+    }
 }
 
 priv fn case_12() fails { haemo.StepFailure } {
@@ -52,5 +56,7 @@ priv fn case_12() fails { haemo.StepFailure } {
 
 @tag("click-n-load")
 test "Compatible with existing pages > Encrypted links" {
-    try { case_12()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:12")) }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimNet, std.sim.SimPoll, acceptance.steps.click_n_load.Device.Test } {
+        try { case_12()? } catch { e => std.test.fail_msg(e.report("features/click_n_load/compatible.feature:12")) }
+    }
 }

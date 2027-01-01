@@ -141,12 +141,14 @@ fn add_link(mut net: NetworkWorld, url: str) {
 
 /// Downloads the link that was added, with the engine and both backends, and remembers what happened on
 /// the network.
-fn run_download(mut net: NetworkWorld) needs { std.sys.Fs } fails { haemo.Mismatch } {
+fn run_download(mut net: NetworkWorld) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     let download = haemo.some("the added link", net.download.clone())?
     download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
-    let fetch = bd.engine.Fetch.new(download, 0)
+    let fetch = bd.engine.Fetch.new(download, .{ connections: 1, retries: 0 })
     let gate = std.sync.Shared.new_mutex(net.gate.clone())
     defer std.sync.Shared.release_mutex(move gate)
+    let no_limit = std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move no_limit)
     provide { NetLog.Memory } {
         provide { bd.engine.Transfer.Fake } {
             fill_server(net)
@@ -157,7 +159,7 @@ fn run_download(mut net: NetworkWorld) needs { std.sys.Fs } fails { haemo.Mismat
                         provide { Simulated(.Native, net.security, net.proxy_refuses) } {
                             provide { bd.engine.Transfer.Routed } {
                                 provide { bd.engine.Transfer.Through(net.proxy.clone()) } {
-                                    fetch.run(gate, .{ folder: NET_FOLDER, if_taken: .Number }) { _ => true }
+                                    fetch.run(gate, no_limit, .{ folder: NET_FOLDER, if_taken: .Number }) { _ => true }
                                 }
                             }
                         }
@@ -222,14 +224,14 @@ pub fn proxy_that_refuses(mut w: World) {
 }
 
 /// @when a file is downloaded
-pub fn a_file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn a_file_is_downloaded(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     add_link(mut w.network, NET_URL)
     run_download(mut w.network)?
     haemo.is_true("the download has finished", phase(w.network)? is .Finished { .. })?
 }
 
 /// @when a file is requested
-pub fn a_file_is_requested(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn a_file_is_requested(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     add_link(mut w.network, NET_URL)
     run_download(mut w.network)?
     haemo.is_true("a connection was tried", !w.network.connections.is_empty())?
@@ -277,7 +279,7 @@ pub fn adds_link_to_own_server(mut w: World, url: str) {
 }
 
 /// @then the file from that private address is downloaded
-pub fn private_file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+pub fn private_file_is_downloaded(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, std.sys.IoError } {
     run_download(mut w.network)?
     haemo.equal("connections", w.network.connections, [Connection { backend: .Native, to: "192.168.1.20" }])?
     haemo.is_true("that address is private", bd.consent.is_private_host("192.168.1.20"))?
@@ -285,7 +287,7 @@ pub fn private_file_is_downloaded(mut w: World) needs { std.sys.Fs } fails { hae
 }
 
 /// @when a server on the internet redirects a download to an address in the user's network
-pub fn redirects_into_own_network(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch } {
+pub fn redirects_into_own_network(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
     w.network.redirects = true
     add_link(mut w.network, NET_URL)
     run_download(mut w.network)?

@@ -12,8 +12,29 @@ fn running(name: Option<str>) -> bd.model.Download fails { bd.model.Refused } {
     d
 }
 
+/// A download of `size` bytes that was paused with these written, and runs again.
+fn continued(size: u64, written: [bd.model.Range]) -> bd.model.Download fails { bd.model.Refused } {
+    let d = running(.None)?
+    d.link.size = .Some(size)
+    d.file_name = .Some("a.bin")
+    d.resumable = .Some(true)
+    d.validator = .Some(.ETag("\"v1\""))
+    for range in written { d.progress.add(range.start, range.end) }
+    d
+}
+
 fn ok_head(size: u64) -> Transfer.Head {
     .{ status: 200, headers: [.{ name: "Content-Length", value: "$size" }] }
+}
+
+fn part_head(start: u64, end: u64, size: u64, tag: str) -> Transfer.Head {
+    .{
+        status: 206,
+        headers: [
+            .{ name: "Content-Range", value: "bytes $start-${end - 1}/$size" },
+            .{ name: "ETag", value: "\"$tag\"" },
+        ],
+    }
 }
 
 fn redirect_to(url: str) -> Transfer.Head {
@@ -22,45 +43,64 @@ fn redirect_to(url: str) -> Transfer.Head {
 
 fn phase(f: Fetch) -> bd.model.Phase { f.download().state.phase }
 
-/// A fetch of `size` bytes whose `.part` file is open.
+/// All commands that follow from `event`.
+fn after(mut f: Fetch, event: Fetch.Event) -> Vec<Fetch.Command> {
+    f.on(event)
+    to_do(mut f)
+}
+
+fn to_do(mut f: Fetch) -> Vec<Fetch.Command> {
+    let commands: Vec<Fetch.Command> = []
+    while f.next() is .Some(command) { commands.push(command) }
+    commands
+}
+
+/// The commands after the only connection has closed.
+fn closed(move then: Vec<Fetch.Command>) -> Vec<Fetch.Command> {
+    let all: Vec<Fetch.Command> = [.Close { connection: 0 }]
+    all.append_move(then)
+    all
+}
+
+/// A fetch of `size` bytes as one body, whose `.part` file is open.
 fn prepared(size: u64, retries: u64) -> Fetch fails { bd.model.Refused } {
-    let f = Fetch.new(running(.None)?, retries)
-    let _ = f.start()
-    let _ = f.on(.Answered { head: ok_head(size) })
-    let _ = f.on(.Prepared { name: "a.bin" })
+    let f = Fetch.new(running(.None)?, .{ connections: 4, retries })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Answered { connection: 0, head: ok_head(size) })
+    let _ = after(mut f, .Prepared { name: "a.bin" })
     f
 }
 
-fn take(mut f: Fetch, bytes: u64) -> Fetch.Command {
-    let _ = f.on(.Received { bytes })
-    f.on(.Written { bytes })
+fn take(mut f: Fetch, c: u64, bytes: u64) -> Vec<Fetch.Command> {
+    let _ = after(mut f, .Received { connection: c, bytes })
+    after(mut f, .Written { connection: c, bytes })
 }
+
+const READ: Fetch.Command = .Receive { connection: 0, max_bytes: READ_BYTES }
 
 test "progress has only what was flushed" {
     let f = prepared(3 * FLUSH_BYTES, 0)?
-    let command = take(mut f, FLUSH_BYTES - 1)
-    assert command == .Receive { max_bytes: READ_BYTES }
+    assert take(mut f, 0, FLUSH_BYTES - 1) == [READ]
     assert f.download().progress.total() == 0
     assert f.shown() == .{ bytes: FLUSH_BYTES - 1, percent: .Some(33) }
-    command = take(mut f, 1)
-    assert command == .Flush
+    assert take(mut f, 0, 1) == [.Flush, READ]
     assert f.download().progress.total() == 0
-    assert f.on(.Flushed) == .Receive { max_bytes: READ_BYTES }
+    assert after(mut f, .Flushed).is_empty()
     assert f.download().progress.total() == FLUSH_BYTES
 }
 
 test "bytes that could not be flushed do not count" {
     let f = prepared(100, 3)?
-    let _ = take(mut f, 60)
-    assert f.on(.Halted) == .Flush
-    assert f.on(.FlushFailed { full: false }) == .Stop
+    let _ = take(mut f, 0, 60)
+    assert after(mut f, .Halted) == [.Flush]
+    assert after(mut f, .FlushFailed { full: false }) == [.Stop]
     assert f.download().progress.total() == 0
     assert phase(f) == .Running
 
     f = prepared(60, 3)?
-    let _ = take(mut f, 60)
-    assert f.on(.Ended) == .Flush
-    assert f.on(.FlushFailed { full: true }) == .Stop
+    let _ = take(mut f, 0, 60)
+    assert after(mut f, .Ended { connection: 0 }) == closed([.Flush])
+    assert after(mut f, .FlushFailed { full: true }) == [.Stop]
     assert f.download().progress.total() == 0
     assert phase(f) == .Paused { reason: .DiskFull }
 }
@@ -68,10 +108,10 @@ test "bytes that could not be flushed do not count" {
 test "a failed write keeps what was written before it" {
     for full in [true, false] {
         let f = prepared(100, 3)?
-        let _ = take(mut f, 60)
-        let _ = f.on(.Received { bytes: 40 })
-        assert f.on(.DiskFailed { full }) == .Flush
-        assert f.on(.Flushed) == .Stop
+        let _ = take(mut f, 0, 60)
+        let _ = after(mut f, .Received { connection: 0, bytes: 40 })
+        assert after(mut f, .DiskFailed { full }) == [.Flush]
+        assert after(mut f, .Flushed) == [.Stop]
         assert f.download().progress.total() == 60
         let want: bd.model.Phase = if full { .Paused { reason: .DiskFull } } else { .Failed { reason: .CannotWrite } }
         assert phase(f) == want
@@ -80,22 +120,28 @@ test "a failed write keeps what was written before it" {
 
 test "a body of another length than promised is not a finished file" {
     let f = prepared(100, 0)?
-    let _ = take(mut f, 60)
-    assert f.on(.Ended) == .Flush
-    assert f.on(.Flushed) == .Stop
+    let _ = take(mut f, 0, 60)
+    assert after(mut f, .Ended { connection: 0 }) == [.Flush]
+    assert after(mut f, .Flushed) == [.Stop]
     assert phase(f) == .Failed { reason: .Incomplete }
 
     f = prepared(100, 3)?
-    assert f.on(.Received { bytes: 101 }) == .Stop
+    assert after(mut f, .Received { connection: 0, bytes: 101 }) == [.Stop]
     assert phase(f) == .Failed { reason: .Connection }
 }
 
 test "an answer with another part of the file is refused" {
-    let f = Fetch.new(running(.None)?, 0)
-    let _ = f.start()
-    let head = Transfer.Head { status: 206, headers: [.{ name: "Content-Range", value: "bytes 5-9/10" }] }
-    assert f.on(.Answered { head }) == .Stop
+    let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 0 })
+    let _ = to_do(mut f)
+    assert after(mut f, .Answered { connection: 0, head: part_head(5, 10, 10, "v1") }) == [.Stop]
     assert phase(f) == .Failed { reason: .Connection }
+
+    f = Fetch.new(continued(10, [.{ start: 0, end: 4 }])?, .{ connections: 1, retries: 0 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Reopened { bytes: 4 })
+    assert after(mut f, .Answered { connection: 0, head: part_head(5, 10, 10, "v1") }) == [.Stop]
+    assert phase(f) == .Failed { reason: .Connection }
+    assert f.download().progress.total() == 4
 }
 
 test "only temporary failures are tried again" {
@@ -112,55 +158,186 @@ test "only temporary failures are tried again" {
         (.Tls { detail: "" }, false, .Connection),
     ]
     for (error, temporary, reason) in cases {
-        let f = Fetch.new(running(.None)?, 1)
-        let first = f.start()
-        let command = f.on(.Lost { error: error.clone() })
+        let f = Fetch.new(running(.None)?, .{ connections: 4, retries: 1 })
+        let first = to_do(mut f)
+        let commands = after(mut f, .Lost { connection: 0, error: error.clone() })
         if temporary {
-            assert command == first
-            command = f.on(.Lost { error: error.clone() })
+            assert commands == closed(first)
+            commands = after(mut f, .Lost { connection: 0, error: error.clone() })
         }
-        assert command == .Stop
+        assert commands == [.Stop]
         assert phase(f) == .Failed { reason }
     }
 }
 
 test "an HTTP error fails at once" {
     for (status, reason) in [(404u16, bd.model.FailReason.NotFound), (403u16, bd.model.FailReason.Server { status: 403 })] {
-        let f = Fetch.new(running(.None)?, 3)
-        let _ = f.start()
-        assert f.on(.Answered { head: .{ status } }) == .Stop
+        let f = Fetch.new(running(.None)?, .{ connections: 4, retries: 3 })
+        let _ = to_do(mut f)
+        assert after(mut f, .Answered { connection: 0, head: .{ status } }) == [.Stop]
         assert phase(f) == .Failed { reason }
     }
 }
 
 test "redirects are limited, and never lead from https to http" {
-    let f = Fetch.new(running(.None)?, 3)
-    let _ = f.start()
+    let f = Fetch.new(running(.None)?, .{ connections: 4, retries: 3 })
+    let _ = to_do(mut f)
     for n in 0..MAX_REDIRECTS {
         let url = "https://mirror.test/$n"
-        assert f.on(.Answered { head: redirect_to(url) }) == .Request { url, redirected: true, range: .{ start: 0 } }
+        assert after(mut f, .Answered { connection: 0, head: redirect_to(url) }) ==
+            [.Request { connection: 0, url, sent_by: .Some(0), range: .{ start: 0 } }]
     }
-    assert f.on(.Answered { head: redirect_to("https://mirror.test/last") }) == .Stop
+    assert after(mut f, .Answered { connection: 0, head: redirect_to("https://mirror.test/last") }) == [.Stop]
     assert phase(f) == .Failed { reason: .Server { status: 302 } }
 
-    f = Fetch.new(running(.None)?, 3)
-    let _ = f.start()
-    assert f.on(.Answered { head: redirect_to("http://files.test/a.bin") }) == .Stop
+    f = Fetch.new(running(.None)?, .{ connections: 4, retries: 3 })
+    let _ = to_do(mut f)
+    assert after(mut f, .Answered { connection: 0, head: redirect_to("http://files.test/a.bin") }) == [.Stop]
     assert phase(f) == .Failed { reason: .NotSecure }
+}
+
+fn ask(c: u64, start: u64, end: u64) -> Fetch.Command {
+    .Request { connection: c, url: SOURCE, sent_by: .None, range: .{ start, end: .Some(end) } }
+}
+
+fn read(c: u64) -> Fetch.Command { .Receive { connection: c, max_bytes: READ_BYTES } }
+
+/// A file of 8 MiB on two connections, which both have their answer.
+fn two_connections(connections: u64) -> Fetch fails { bd.model.Refused } {
+    let f = Fetch.new(running(.None)?, .{ connections, retries: 0 })
+    let _ = to_do(mut f)
+    f.on(.Answered { connection: 0, head: part_head(0, 8 * MIB, 8 * MIB, "v1") })
+    f.on(.Prepared { name: "a.bin" })
+    f.on(.Answered { connection: 1, head: part_head(8 * MIB / connections, 8 * MIB / connections * 2, 8 * MIB, "v1") })
+    let _ = to_do(mut f)
+    f
+}
+
+test "connections start one after the other, each with its own part" {
+    let f = Fetch.new(running(.None)?, .{ connections: 3, retries: 0 })
+    assert to_do(mut f) == [.Request { connection: 0, url: SOURCE, sent_by: .None, range: .{ start: 0 } }]
+    assert after(mut f, .Answered { connection: 0, head: part_head(0, 9 * MIB, 9 * MIB, "v1") }) == [.Prepare { wanted: "a.bin" }]
+    assert after(mut f, .Prepared { name: "a.bin" }) == [read(0), ask(1, 3 * MIB, 6 * MIB)]
+    assert after(mut f, .Answered { connection: 1, head: part_head(3 * MIB, 6 * MIB, 9 * MIB, "v1") }) ==
+        [read(1), ask(2, 6 * MIB, 9 * MIB)]
+    assert after(mut f, .Answered { connection: 2, head: part_head(6 * MIB, 9 * MIB, 9 * MIB, "v1") }) == [read(2)]
+}
+
+test "a refused connection is not replaced, and another one does its part" {
+    for status in [429u16, 503u16, 403u16, 404u16] {
+        let f = two_connections(4)?
+        assert after(mut f, .Answered { connection: 2, head: .{ status } }) == [.Close { connection: 2 }]
+        assert take(mut f, 1, MIB) == [read(1)]
+        // The part that was refused, then the one that nobody asked for.
+        assert take(mut f, 1, MIB) == [ask(1, 6 * MIB, 8 * MIB)]
+        assert take(mut f, 0, 2 * MIB) == [ask(0, 4 * MIB, 6 * MIB)]
+    }
+}
+
+test "a lost connection leaves the rest of its part to the others" {
+    let f = two_connections(2)?
+    let _ = take(mut f, 1, MIB)
+    assert after(mut f, .Lost { connection: 1, error: .Lost { detail: "" } }) == [.Close { connection: 1 }]
+    assert take(mut f, 0, 4 * MIB) == [ask(0, 5 * MIB, 8 * MIB)]
+    // Now it is the last one, so the download fails with it.
+    assert after(mut f, .Lost { connection: 0, error: .TimedOut }) == [.Flush]
+    assert after(mut f, .Flushed) == [.Stop]
+    assert phase(f) == .Failed { reason: .Connection }
+    assert f.download().progress.ranges() == [.{ start: 0, end: 5 * MIB }]
+}
+
+test "a server may give less than it was asked for" {
+    let f = Fetch.new(continued(10, [.{ start: 0, end: 4 }])?, .{ connections: 1, retries: 0 })
+    let _ = to_do(mut f)
+    assert after(mut f, .Reopened { bytes: 4 }) == [ask(0, 4, 10)]
+    assert after(mut f, .Answered { connection: 0, head: part_head(4, 7, 10, "v1") }) ==
+        [.Receive { connection: 0, max_bytes: 3 }]
+    assert take(mut f, 0, 3) == [ask(0, 7, 10)]
+}
+
+test "an answer from another version of the file ends the download, whatever connection gets it" {
+    let whole = ok_head(8 * MIB)
+    whole.headers.push(.{ name: "ETag", value: "\"v2\"" })
+    for head in [
+        part_head(4 * MIB, 8 * MIB, 8 * MIB, "v2"),
+        part_head(4 * MIB, 8 * MIB, 9 * MIB, "v1"),
+        whole,
+        .{ status: 206, headers: [.{ name: "Content-Range", value: "bytes 4194304-8388607/8388608" }] },
+        .{ status: 416, headers: [.{ name: "Content-Range", value: "bytes */100" }] },
+    ] {
+        let f = Fetch.new(running(.None)?, .{ connections: 2, retries: 3 })
+        let _ = to_do(mut f)
+        let _ = after(mut f, .Answered { connection: 0, head: part_head(0, 8 * MIB, 8 * MIB, "v1") })
+        let _ = after(mut f, .Prepared { name: "a.bin" })
+        let _ = take(mut f, 0, 10)
+        assert after(mut f, .Answered { connection: 1, head: head.clone() }) == [.Flush]
+        assert after(mut f, .Flushed) == [.Stop]
+        assert phase(f) == .Paused { reason: .FileChanged }
+        assert f.download().progress.total() == 10
+    }
+}
+
+test "a server that no longer answers ranges starts the file over when it continues" {
+    let f = Fetch.new(continued(10, [.{ start: 0, end: 4 }])?, .{ connections: 2, retries: 0 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Reopened { bytes: 4 })
+    let head = ok_head(10)
+    head.headers.push(.{ name: "ETag", value: "\"v1\"" })
+    assert after(mut f, .Answered { connection: 0, head }) == [.Prepare { wanted: "a.bin" }]
+    assert f.download().progress.total() == 0
+    assert f.download().resumable == .Some(false)
+    assert after(mut f, .Prepared { name: "a.bin" }) == [READ]
+}
+
+test "a complete .part file needs no request" {
+    let f = Fetch.new(continued(10, [.{ start: 0, end: 10 }])?, .{ connections: 2, retries: 0 })
+    assert to_do(mut f) == [.Reopen { size: 10 }]
+    assert after(mut f, .Reopened { bytes: 10 }) == [.Place]
+}
+
+test "a .part file that is gone is downloaded from the start" {
+    let f = Fetch.new(continued(10, [.{ start: 0, end: 4 }])?, .{ connections: 2, retries: 0 })
+    let _ = to_do(mut f)
+    assert after(mut f, .Reopened { bytes: 0 }) ==
+        [.Request { connection: 0, url: SOURCE, sent_by: .None, range: .{ start: 0 } }]
+}
+
+test "without a validator, the size decides" {
+    let d = continued(10, [.{ start: 0, end: 4 }])?
+    d.validator = .None
+    let f = Fetch.new(d, .{ connections: 1, retries: 0 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Reopened { bytes: 4 })
+    assert after(mut f, .Answered { connection: 0, head: part_head(4, 10, 10, "v3") }) ==
+        [.Receive { connection: 0, max_bytes: 6 }]
+    // From here on, it does have one.
+    assert f.download().validator is .Some(.ETag(tag)) && tag == "\"v3\""
 }
 
 /// Runs a download in the fake world until it ends, and returns it and the gate's activity list.
 fn run_all(
     move download: bd.model.Download,
-    retries: u64,
+    limits: Fetch.Limits,
     if_taken: IfTaken,
-) -> (bd.model.Download, Vec<bd.consent.Activity>) needs { Transfer, std.sys.Fs } {
+) -> (bd.model.Download, Vec<bd.consent.Activity>) needs { Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    run_while(download, limits, if_taken) { _ => true }
+}
+
+/// The same, while `go_on` says yes.
+fn run_while(
+    move download: bd.model.Download,
+    limits: Fetch.Limits,
+    if_taken: IfTaken,
+    go_on: |Fetch| -> bool,
+) -> (bd.model.Download, Vec<bd.consent.Activity>) needs { Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let gate = bd.consent.Gate.new()
     gate.add_link(7, SOURCE)
     let shared = std.sync.Shared.new_mutex(gate)
     defer std.sync.Shared.release_mutex(move shared)
-    let f = Fetch.new(download, retries)
-    f.run(shared, .{ folder: "/dl", if_taken }) { _ => true }
+    let limiter = std.sync.Shared.new_mutex(SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move limiter)
+    let f = Fetch.new(download, limits)
+    f.run(shared, limiter, .{ folder: "/dl", if_taken }, go_on)
     let activity = std.sync.Shared.with_mutex(shared, |mut g: bd.consent.Gate| { g.activity().to_vec() })
     (Fetch.into_download(move f), activity)
 }
@@ -175,13 +352,24 @@ fn serve_source() needs { Transfer.FakeControl } {
     Transfer.FakeControl.serve(SOURCE, .{ bytes: std.bytes.of_str(SOURCE_BYTES) })
 }
 
+/// A file of several parts, in which no two blocks are alike.
+fn large(size: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(size)
+    let block: u64 = 0
+    while bytes.len() < size {
+        bytes.append_copy(Vec.filled(std.num.min(size - bytes.len(), 4_096), (block % 251).to_u8()))
+        block += 1
+    }
+    bytes
+}
+
 test "each request and redirect has its own permit" {
-    provide { Transfer.Fake, std.sys.MemFs } {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         Transfer.FakeControl.serve(MIRROR, .{ bytes: std.bytes.of_str(SOURCE_BYTES) })
         Transfer.FakeControl.plan(SOURCE, .Answer { head: redirect_to(MIRROR) })
         Transfer.FakeControl.plan(SOURCE, .Answer { head: redirect_to(MIRROR) })
         Transfer.FakeControl.plan(MIRROR, .Fail { error: .TimedOut })
-        let (download, activity) = run_all(running(.None)?, 1, .Number)
+        let (download, activity) = run_all(running(.None)?, .{ connections: 4, retries: 1 }, .Number)
         assert download.state.phase == .Finished { checked: false }
         // The retry starts at the link's own address again.
         assert [seen.url.clone() for seen in Transfer.FakeControl.seen()] == [SOURCE, MIRROR, SOURCE, MIRROR]
@@ -191,22 +379,36 @@ test "each request and redirect has its own permit" {
     }
 }
 
+test "other connections go straight to the address that had the file, with their own permits" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let bytes = large(3 * READ_BYTES)
+        Transfer.FakeControl.serve(MIRROR, .{ bytes: bytes.clone() })
+        Transfer.FakeControl.plan(SOURCE, .Answer { head: redirect_to(MIRROR) })
+        let (download, activity) = run_all(running(.None)?, .{ connections: 3, retries: 0, smallest_part: READ_BYTES }, .Number)
+        assert download.state.phase == .Finished { checked: false }
+        assert [seen.url.clone() for seen in Transfer.FakeControl.seen()] == [SOURCE, MIRROR, MIRROR, MIRROR]
+        assert [entry.host.clone() for entry in activity] == ["files.test", "mirror.test", "mirror.test", "mirror.test"]
+        assert std.sys.Fs.read("/dl/b.bin")? == bytes
+        assert Transfer.FakeControl.open_bodies() == 0
+    }
+}
+
 test "without a permit there is no request" {
-    provide { Transfer.Fake, std.sys.MemFs } {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         serve_source()
         let d = bd.model.Download.new(.{ n: 8 }, .{ url: SOURCE, source: .User })
         d.apply(.Run)?
-        let (download, _) = run_all(d, 3, .Number)
+        let (download, _) = run_all(d, .{ connections: 4, retries: 3 }, .Number)
         assert download.state.phase == .Failed { reason: .Connection }
         assert Transfer.FakeControl.seen().is_empty()
     }
 }
 
 test "a retry leaves one whole file" {
-    provide { Transfer.Fake, std.sys.MemFs } {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         serve_source()
         Transfer.FakeControl.plan(SOURCE, .CutFile { after: 6, error: .Incomplete })
-        let (download, _) = run_all(running(.Some("x.bin"))?, 1, .Number)
+        let (download, _) = run_all(running(.Some("x.bin"))?, .{ connections: 4, retries: 1 }, .Number)
         assert download.state.phase == .Finished { checked: false }
         assert download.file_name == .Some("x.bin")
         assert download.progress.is_complete(10)
@@ -222,11 +424,11 @@ test "a file with the same name is replaced only if the user chose that" {
         (IfTaken.Skip, "a.bin", "old"),
         (IfTaken.Replace, "a.bin", SOURCE_BYTES),
     ] {
-        provide { Transfer.Fake, std.sys.MemFs } {
+        provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
             serve_source()
             std.sys.Fs.make_dir_all("/dl")?
             std.sys.write_text("/dl/a.bin", "old")?
-            let (download, _) = run_all(running(.None)?, 0, if_taken)
+            let (download, _) = run_all(running(.None)?, .{ connections: 4, retries: 0 }, if_taken)
             assert listing()? == files
             assert std.sys.Fs.read_text("/dl/a.bin")? == old
             let skipped = download.state.phase == .Paused { reason: .Skipped }
@@ -237,32 +439,231 @@ test "a file with the same name is replaced only if the user chose that" {
 }
 
 test "a file that gets the name during the download is not replaced" {
-    provide { Transfer.Fake, std.sys.MemFs } {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         serve_source()
-        let gate = bd.consent.Gate.new()
-        gate.add_link(7, SOURCE)
-        let shared = std.sync.Shared.new_mutex(gate)
-        defer std.sync.Shared.release_mutex(move shared)
-        let f = Fetch.new(running(.None)?, 0)
-        f.run(shared, .{ folder: "/dl", if_taken: .Number }) { now =>
-            if now.shown().bytes == 10 { std.sys.write_text("/dl/a.bin", "another")? }
+        let written = false
+        let (download, _) = run_while(running(.None)?, .{ connections: 1, retries: 0 }, .Number) { now =>
+            // The name is known before the first read.
+            if now.download().file_name.is_some() && !written {
+                written = true
+                let _ = try std.sys.write_text("/dl/a.bin", "another")
+            }
             true
-        }?
+        }
         assert listing()? == "a (2).bin, a.bin"
         assert std.sys.Fs.read_text("/dl/a.bin")? == "another"
         assert std.sys.Fs.read_text("/dl/a (2).bin")? == SOURCE_BYTES
-        assert f.download().file_name == .Some("a (2).bin")
+        assert download.file_name == .Some("a (2).bin")
     }
 }
 
 test "a cancelled download is still running, and nothing stays open" {
-    provide { Transfer.Fake, std.sys.MemFs } {
-        serve_source()
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        Transfer.FakeControl.serve(SOURCE, .{ bytes: std.bytes.of_str(SOURCE_BYTES), ranges: false })
         Transfer.FakeControl.plan(SOURCE, .CutFile { after: 6, error: .Cancelled })
-        let (download, _) = run_all(running(.None)?, 3, .Number)
+        let (download, _) = run_all(running(.None)?, .{ connections: 4, retries: 3 }, .Number)
         assert download.state.phase == .Running
         assert download.progress.total() == 6
         assert listing()? == "a.bin.part"
         assert Transfer.FakeControl.open_bodies() == 0
     }
+}
+
+/// Downloads a file on several connections, of which the third request gets `reply`. Afterwards nothing may
+/// be open, and the file has to be right if the download `finishes`.
+fn with_third_reply(reply: Transfer.Reply, finishes: bool)
+    needs { Transfer, Transfer.FakeControl, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.test.Asserts }
+    fails { bd.model.Refused, std.sys.IoError } {
+    let bytes = large(4 * READ_BYTES + 77)
+    Transfer.FakeControl.serve(SOURCE, .{ bytes: bytes.clone() })
+    Transfer.FakeControl.plan(SOURCE, .File)
+    Transfer.FakeControl.plan(SOURCE, .File)
+    Transfer.FakeControl.plan(SOURCE, reply.clone())
+    let limits = Fetch.Limits { connections: 4, retries: 0, smallest_part: READ_BYTES }
+    let (download, _) = run_all(running(.None)?, limits, .Number)
+    assert Transfer.FakeControl.open_bodies() == 0
+    assert Transfer.FakeControl.seen().len() >= 3
+    if finishes {
+        assert download.state.phase == .Finished { checked: false }
+        assert std.sys.Fs.read("/dl/a.bin")? == bytes
+    } else {
+        assert download.state.phase == .Running
+        assert listing()? == "a.bin.part"
+    }
+}
+
+test "a refused connection leaves nothing open" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        with_third_reply(.Answer { head: .{ status: 429 } }, true)?
+    }
+}
+
+test "a connection that cannot be made leaves nothing open" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        with_third_reply(.Fail { error: .Connect { detail: "" } }, true)?
+    }
+}
+
+test "a connection that breaks leaves nothing open" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        with_third_reply(.CutFile { after: 40_000, error: .Lost { detail: "" } }, true)?
+    }
+}
+
+test "a cancelled connection ends the others and leaves nothing open" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        with_third_reply(.CutFile { after: 40_000, error: .Cancelled }, false)?
+    }
+}
+
+test "a download that stops and continues again and again gets every byte once" (seed: u64, mut t: std.Tape) {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let size = t.uint_span(1, 6 * READ_BYTES)
+        let bytes = large(size)
+        Transfer.FakeControl.serve(SOURCE, .{ bytes: bytes.clone(), validator: .Some(.ETag("\"v1\"")) })
+        let download = running(.None)?
+        for _ in 0..6 {
+            let reads = t.uint_span(1, 8)
+            let (stopped, _) = run_while(download, .{ connections: t.uint_span(1, 5), retries: 0, smallest_part: READ_BYTES }, .Number) { _ =>
+                reads = if reads == 0 { 0 } else { reads - 1 }
+                reads > 0
+            }
+            assert Transfer.FakeControl.open_bodies() == 0
+            download = stopped
+            if download.state.phase is .Finished { .. } { break }
+            // Every byte that the progress has is really there.
+            if download.file_name is .Some(name) {
+                let part = std.sys.Fs.read("/dl/$name.part")?
+                for range in download.progress.ranges() {
+                    assert part.slice(range.start, range.end) == bytes.slice(range.start, range.end)
+                }
+            }
+        }
+        if download.state.phase == .Running {
+            let (finished, _) = run_all(download, .{ connections: 4, retries: 0, smallest_part: READ_BYTES }, .Number)
+            download = finished
+        }
+        assert download.state.phase == .Finished { checked: false }
+        assert std.sys.Fs.read("/dl/a.bin")? == bytes
+    }
+}
+
+test "a download is no faster than the speed limit, and leaves the limiter when it ends" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        Transfer.FakeControl.serve(SOURCE, .{ bytes: large(MIB / 2) })
+        let gate = bd.consent.Gate.new()
+        gate.add_link(7, SOURCE)
+        let shared = std.sync.Shared.new_mutex(gate)
+        defer std.sync.Shared.release_mutex(move shared)
+        let limiter = std.sync.Shared.new_mutex(SpeedLimiter.new(MIB / 4))
+        defer std.sync.Shared.release_mutex(move limiter)
+        let f = Fetch.new(running(.None)?, .{ connections: 2, retries: 0 })
+        let start = std.sys.Clock.now()
+        f.run(shared, limiter, .{ folder: "/dl", if_taken: .Number }) { _ => true }
+        let millis = (std.sys.Clock.now() - start) / 1_000_000
+        assert phase(f) == .Finished { checked: false }
+        assert millis >= 1_900 && millis <= 2_200
+        assert std.sync.Shared.with_mutex(limiter, |mut l: SpeedLimiter| { l.shares.is_empty() })
+    }
+}
+
+test "cancelling the scope ends a download whose connections all wait" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        Transfer.FakeControl.serve(SOURCE, .{ bytes: large(MIB / 2) })
+        let gate = bd.consent.Gate.new()
+        gate.add_link(7, SOURCE)
+        let shared = std.sync.Shared.new_mutex(gate)
+        defer std.sync.Shared.release_mutex(move shared)
+        // At this speed it would take a day.
+        let limiter = std.sync.Shared.new_mutex(SpeedLimiter.new(6))
+        defer std.sync.Shared.release_mutex(move limiter)
+        let f = Fetch.new(running(.None)?, .{ connections: 4, retries: 0 })
+        scope {
+            let stop = std.tasks.scope_token()
+            let timer = fork {
+                let _ = try std.tasks.sleep(std.time.seconds(5))
+                stop.cancel()
+            }
+            f.run(shared, limiter, .{ folder: "/dl", if_taken: .Number }) { _ => true }
+            let _ = timer.join()
+        }
+        assert phase(f) == .Running
+        assert f.download().progress.total() == f.shown().bytes
+        assert Transfer.FakeControl.open_bodies() == 0
+        assert listing()? == "a.bin.part"
+    }
+}
+
+test "the user is warned only if something would be lost" {
+    let d = running(.None)?
+    assert before_pause(d) == .Pause
+    d.resumable = .Some(true)
+    assert before_pause(d) == .Pause
+    d.resumable = .Some(false)
+    assert before_pause(d) is .Warn { .. }
+    assert question(d).is_none()
+    d.apply(.Pause { reason: .User })?
+    assert before_pause(d) == .Pause
+    assert question(d).is_none()
+    d = running(.None)?
+    d.apply(.Pause { reason: .FileChanged })?
+    assert question(d).is_some()
+}
+
+/// A download of [[SOURCE_BYTES]] with this checksum.
+fn with_checksum(algorithm: bd.model.Algorithm, hex: str) -> bd.model.Download fails { bd.model.Refused } {
+    let d = running(.None)?
+    d.link.checksum = .Some(.{ algorithm, hex: hex.clone() })
+    d
+}
+
+const SOURCE_SHA256: str = "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882"
+
+test "a file is compared with its checksum before it gets its name" {
+    let other = SOURCE_SHA256.replace("8", "9")
+    let cases: Vec<(bd.model.Algorithm, str, bd.model.Phase, str)> = [
+        (.Sha256, SOURCE_SHA256, .Finished { checked: true }, "a.bin"),
+        (.Sha256, other, .Failed { reason: .ChecksumFailed }, "a.bin.part"),
+        (.Md5, "781e5e245d69b566979b86e28d23f2c7", .Finished { checked: false }, "a.bin"),
+        (.Sha256, "no checksum", .Finished { checked: false }, "a.bin"),
+    ]
+    for (algorithm, hex, want, files) in cases {
+        provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+            serve_source()
+            let (download, _) = run_all(with_checksum(algorithm, hex)?, .{ connections: 1, retries: 3 }, .Number)
+            assert download.state.phase == want
+            assert listing()? == files
+            assert not_checked(download).is_some() == (want == .Finished { checked: false })
+            assert Transfer.FakeControl.seen().len() == 1
+        }
+    }
+}
+
+test "a check can be stopped, and is made when the download continues" {
+    provide { Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        serve_source()
+        let (stopped, _) = run_while(with_checksum(.Sha256, SOURCE_SHA256)?, .{ connections: 1, retries: 0 }, .Number) { now =>
+            now.download().progress.total() < 10
+        }
+        assert stopped.state.phase == .Running
+        assert stopped.progress.total() == 10
+        assert listing()? == "a.bin.part"
+        let (download, _) = run_all(stopped, .{ connections: 1, retries: 0 }, .Number)
+        assert download.state.phase == .Finished { checked: true }
+        assert listing()? == "a.bin"
+        // All bytes were there already.
+        assert Transfer.FakeControl.seen().len() == 1
+    }
+}
+
+test "without a checksum nothing is compared" {
+    let f = Fetch.new(running(.None)?, .{ connections: 1, retries: 0 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Answered { connection: 0, head: ok_head(0) })
+    assert after(mut f, .Prepared { name: "a.bin" }) == closed([.Place])
+    let d = with_checksum(.Sha256, SOURCE_SHA256)?
+    f = Fetch.new(d, .{ connections: 1, retries: 0 })
+    let _ = to_do(mut f)
+    let _ = after(mut f, .Answered { connection: 0, head: ok_head(0) })
+    assert after(mut f, .Prepared { name: "a.bin" }) == closed([.Check])
 }

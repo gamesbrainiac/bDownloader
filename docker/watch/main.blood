@@ -1,0 +1,69 @@
+// Watches a real folder with bd.grabber, for docker/watch/check. What the app would keep in its
+// own saved state is one file here, STATE/state.json, written in one go.
+//   watch FOLDER DOWNLOADS STATE SECONDS PAUSE_MS [die]
+// PAUSE_MS is how long it waits between saving and moving a job file. With `die` it stops there.
+namespace bd.watchtest
+
+@derive(std.Json)
+struct State {
+    keys: Vec<str>
+    /// One line for each job that was taken.
+    jobs: Vec<str>
+}
+
+fn load(path: str) -> State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists(path)? { return State { keys: [], jobs: [] } }
+    std.json.decode<State>(std.sys.Fs.read_text(path)?)?
+}
+
+fn save(path: str, state: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(state)).view_of())?
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n").view_of())?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let path = std.path.join(args[2], "state.json")
+        let seconds = std.num.parse_u64(args[3])?
+        let pause = std.num.parse_u64(args[4])?
+        let die = args.len() > 5
+        let watch = bd.grabber.FolderWatch.new(args[0], args[1])
+        let state = load(path)?
+        let timer = std.time.Timer.start()
+        while timer.elapsed_ms() < seconds * 1000 {
+            let saved: Set<str> = Set.new()
+            for key in state.keys {
+                let _ = saved.insert(key.clone())
+            }
+            let found = watch.look(timer.elapsed_ms(), saved)?
+            state.keys = [key.clone() for key in state.keys if !found.stale.contains(key)]
+            for problem in found.problems {
+                say(problem.words())?
+            }
+            for file in found.files {
+                for job in file.batch.jobs {
+                    let folder = match job.folder {
+                        .Default => "default",
+                        .Inside(p) => "inside $p",
+                        .Asks(p) => "asks $p",
+                        .Agreed(p) => "agreed $p",
+                    }
+                    let line = "${file.name} ${std.text.join(job.links, " ")} package=${job.package_name ?? ""} folder=$folder"
+                    say("took $line")?
+                    state.jobs.push(move line)
+                }
+                state.keys.push(file.key.clone())
+                save(path, state)?
+                if die { return 99 }
+                std.time.sleep(std.time.millis(pause.to_i64()))
+                watch.finish(file.name)?
+            }
+            std.time.sleep(std.time.millis(100))
+        }
+        0
+    }
+}

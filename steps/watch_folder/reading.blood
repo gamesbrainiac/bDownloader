@@ -1,0 +1,95 @@
+namespace acceptance.steps.watch_folder
+
+/// @when a file with `{word}` and `{word}` appears
+pub fn a_file_with_two_lines_appears(mut w: World, first: str, second: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("job.crawljob", "$first\n$second\n")?
+    w.run_for(5)?
+}
+
+/// @then the grabber has the link in a package called `{word}`
+pub fn the_link_is_in_the_package(mut w: World, name: str) fails { haemo.Mismatch } {
+    haemo.equal("packages and their links", std.text.join(w.in_packages(), "\n"), "$name: https://files.test/a.zip")?
+}
+
+/// @when a file with a JSON list of two jobs appears
+pub fn a_json_list_of_two_jobs_appears(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("two.crawljob", "[{\"text\": \"https://files.test/a.zip\", \"packageName\": \"One\"}, {\"text\": \"https://files.test/b.zip\", \"packageName\": \"Two\"}]")?
+    w.run_for(5)?
+}
+
+/// @then both jobs are in the grabber
+pub fn both_jobs_are_in_the_grabber(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("packages and their links", std.text.join(w.in_packages(), "\n"), "One: https://files.test/a.zip\nTwo: https://files.test/b.zip")?
+}
+
+/// @when a job has `autoStart=TRUE`
+pub fn a_job_with_auto_start(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("auto.crawljob", "text=https://files.test/a.zip https://files.test/b.zip\nautoStart=TRUE\n")?
+    w.run_for(5)?
+}
+
+/// Nothing is in the download list before the check. `start_checked` is what the app calls when the
+/// check of a job's links is done.
+///
+/// @then its downloads start after the check
+pub fn its_downloads_start_after_the_check(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("jobs taken", w.jobs.len(), 1)?
+    haemo.equal("downloads before the check", w.queue.downloads().len(), 0)?
+    for job in w.jobs {
+        let _ = job.start_checked(mut w.queue, 1)
+    }
+    let running = [d.link.url.clone() for d in w.queue.downloads() if d.state.phase == .Running]
+    haemo.equal("running downloads after the check", std.text.join(running, " "), "https://files.test/a.zip https://files.test/b.zip")?
+}
+
+/// @when a job was read
+pub fn a_job_was_read(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    put("once.crawljob", "text=https://files.test/a.zip\n")?
+    w.run_for(5)?
+    haemo.equal("jobs taken", w.jobs.len(), 1)?
+}
+
+/// The app starts again with what it saved, and looks for longer than a file takes to be ready.
+///
+/// @then its file is in the `added` folder and is not read again after a restart
+pub fn the_file_is_in_added_and_not_read_again(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    haemo.is_true("the file is in the added folder", std.sys.Fs.exists("/watch/added/once.crawljob")?)?
+    haemo.is_false("the file is still in the watch folder", std.sys.Fs.exists("/watch/once.crawljob")?)?
+    w.watch = bd.grabber.FolderWatch.new("/watch", "/downloads")
+    w.run_for(10)?
+    haemo.equal("jobs taken, before and after the restart", w.jobs.len(), 1)?
+}
+
+/// The first lines are a job of their own, so reading them early would give less than the file has.
+///
+/// @given a job file that is still growing
+pub fn a_growing_job_file(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    put("slow.crawljob", "text=https://files.test/a.zip\n")?
+    haemo.is_true("the file has its first line only", std.sys.Fs.read("/watch/slow.crawljob")? == std.bytes.of_str("text=https://files.test/a.zip\n"))?
+}
+
+/// @when the app sees it
+pub fn the_app_sees_it(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.look()?
+}
+
+/// The writer adds to the file each second and a half, and then stops.
+///
+/// @then it waits until the file is complete
+pub fn it_waits_until_the_file_is_complete(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let text = "text=https://files.test/a.zip\n"
+    for more in ["packageName=Work\n", "filename=named.zip\n"] {
+        w.now_ms += 1500
+        text.push(more)
+        put("slow.crawljob", text)?
+        w.look()?
+        haemo.equal("jobs taken while the file grows", w.jobs.len(), 0)?
+    }
+    w.now_ms += 1900
+    w.look()?
+    haemo.equal("jobs taken before it stayed the same for 2 seconds", w.jobs.len(), 0)?
+    w.now_ms += 100
+    w.look()?
+    haemo.equal("jobs taken after that", w.jobs.len(), 1)?
+    haemo.equal("the complete file's package", std.text.join(w.in_packages(), "\n"), "Work: https://files.test/a.zip")?
+}

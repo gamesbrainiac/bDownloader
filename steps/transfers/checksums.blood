@@ -1,57 +1,45 @@
-/// The steps of features/transfers/checksums.feature. The file that the server sends is "abc", and
-/// the download runs with the files steps' server and engine, in the suite's in-memory file system.
+/// The steps of features/transfers/checksums.feature. Downloads run as in files.blood, where the server,
+/// the link's checksum and what happened are in [[FilesWorld]].
 namespace acceptance.steps.transfers
 
-/// The SHA-256 of "abc", which is the file that the server sends.
-const RIGHT_SHA256: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-
-/// A SHA-256 that is not the one of "abc".
-const OTHER_SHA256: str = "0000000000000000000000000000000000000000000000000000000000000000"
-
-/// The folder that the files steps download to, and the name of the file on the server.
-const CHECKED_FOLDER: str = "/downloads"
-const CHECKED_NAME: str = "film.bin"
-
-pub struct ChecksumsWorld {
-    /// The checksum that the link was given, if it was given one.
-    pub expected: Option<bd.model.Checksum>
+/// The server's file, and the checksum that the link has for it.
+fn link_with(mut w: World, checksum: str) {
+    w.files.server = .{ bytes: std.bytes.of_str("abc") }
+    w.files.checksum = .Some(bd.model.Checksum { algorithm: .Sha256, hex: checksum.clone() })
 }
 
-pub fn ChecksumsWorld.new() -> ChecksumsWorld {
-    ChecksumsWorld { expected: .None }
-}
-
-/// The download after it ran.
-fn checked_download(files: FilesWorld) -> bd.model.Download fails { haemo.Mismatch } {
-    haemo.some("the download", files.download.clone())?
+/// Whether the link's checksum is the SHA-256 of the server's file.
+fn checksum_is_right(files: FilesWorld) -> bool fails { haemo.Mismatch } {
+    let expected = haemo.some("the link's checksum", files.checksum.clone())?
+    let sha256 = std.crypto.Sha256.new()
+    sha256.update(files.server.bytes)
+    expected.algorithm == .Sha256 && expected.hex == std.enc.hex_str(sha256.finish())
 }
 
 /// @given a link with the right SHA-256
 pub fn link_with_right_sha256(mut w: World) fails { haemo.Mismatch } {
-    w.checksums.expected = .Some(bd.model.Checksum { algorithm: .Sha256, hex: RIGHT_SHA256 })
-    w.files.server = .{ bytes: std.bytes.of_str("abc") }
-    haemo.equal("the file the server sends", w.files.server.bytes.len(), 3)?
+    link_with(mut w, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    haemo.is_true("it is the SHA-256 of the server's file", checksum_is_right(w.files)?)?
 }
 
 /// @given a link with another SHA-256
 pub fn link_with_other_sha256(mut w: World) fails { haemo.Mismatch } {
-    w.checksums.expected = .Some(bd.model.Checksum { algorithm: .Sha256, hex: OTHER_SHA256 })
-    w.files.server = .{ bytes: std.bytes.of_str("abc") }
-    haemo.equal("the file the server sends", w.files.server.bytes.len(), 3)?
+    link_with(mut w, "0000000000000000000000000000000000000000000000000000000000000000")
+    haemo.is_false("it is the SHA-256 of the server's file", checksum_is_right(w.files)?)?
 }
 
 /// @then it is marked as checked
 pub fn marked_as_checked(mut w: World) fails { haemo.Mismatch } {
-    let d = checked_download(w.files)?
-    haemo.is_true("the download is checked", d.state.phase == (bd.model.Phase.Finished { checked: true }))?
+    haemo.is_true("it is checked", downloaded(w.files)?.state.phase == (bd.model.Phase.Finished { checked: true }))?
 }
 
-/// @then it is marked `checksum failed`, and is not unpacked
-pub fn marked_checksum_failed(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
-    let d = checked_download(w.files)?
-    haemo.is_true(
-        "the download failed with a checksum",
-        d.state.phase == (bd.model.Phase.Failed { reason: .ChecksumFailed }),
-    )?
-    haemo.is_false("the file is not in its final place", std.sys.Fs.exists("$CHECKED_FOLDER/$CHECKED_NAME")?)?
+/// Only finished files are unpacked, and they have their final name.
+///
+/// @then it is marked `{}`, and is not unpacked
+pub fn marked_and_not_unpacked(mut w: World, words: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let .Failed { reason } = downloaded(w.files)?.state.phase else {
+        fail haemo.Mismatch { what: "the download", want: "failed", got: "another state" }
+    }
+    haemo.equal("the mark", reason.words(), words)?
+    haemo.equal("files in the folder", entries(FOLDER)?, ["$NAME.part"])?
 }

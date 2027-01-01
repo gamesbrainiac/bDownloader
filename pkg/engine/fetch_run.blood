@@ -10,121 +10,225 @@ pub struct Fetch.Target {
 /// Runs the download until it has ended or `go_on` says no.
 ///
 /// `go_on` is asked before each request and each read, and before the `.part` file is emptied. That
-/// is the time to save the download, if its progress has changed. If it says no, or the task scope
-/// is cancelled, what was written is flushed and the download is still `Running` at the end.
+/// is the time to save the download, if its progress has changed. It is also asked before each part of the
+/// file that is read for a checksum. If it says no, or the task scope
+/// is cancelled, what was written is flushed and the download is still `Running` at the end. It is
+/// not asked while all connections wait for the server: to stop then, cancel the scope.
 ///
-/// Every request and every redirect gets its own permit from `gate`.
+/// Every request and every redirect gets its own permit from `gate`. All connections together are one
+/// transfer for `limiter`, so a download gets no larger share of the speed by having more of them.
+///
+/// The connections are tasks, which only move bytes. The task that calls this decides, writes and asks
+/// `go_on`. When it returns, whatever the reason, the other tasks have ended and nothing is open.
 pub fn Fetch.run(
     mut f: Fetch,
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    limiter: std.sync.Shared<std.sync.Mutex<SpeedLimiter>>,
     target: Fetch.Target,
-    go_on: |Fetch| -> bool fails E,
-) needs { Transfer, std.sys.Fs } fails E {
-    let command = f.start()
-    let last: Option<Transfer.Request> = .None
+    go_on: |Fetch| -> bool,
+) needs { Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let ticket = std.sync.Shared.with_mutex(limiter) { mut s => s.join() }
+    defer std.sync.Shared.with_mutex(limiter) { mut s => s.leave(ticket) }
+    let news: std.sync.Channel<Connection.News> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move news)
+    let orders = Vec.new_linear<std.sync.Channel<Connection.Order>>()
+    defer release_all(move orders)
+    for _ in 0..f.lines.len() { orders.push_linear(std.sync.Channel.unbounded<Connection.Order>()) }
+    scope {
+        let connections = fork { Connection.run_all(orders, news, limiter, ticket) }
+        defer connections.cancel()
+        f.lead(gate, orders, news, target, go_on)
+    }
+}
+
+fn release_all(move orders: Vec<std.sync.Channel<Connection.Order>>) {
+    Vec.drain_with(move orders) { move order => std.sync.Channel.release(move order) }
+}
+
+/// Carries out the commands, and waits for news from the connections when there are none.
+fn Fetch.lead(
+    mut f: Fetch,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    orders: Vec<std.sync.Channel<Connection.Order>>,
+    news: std.sync.Channel<Connection.News>,
+    target: Fetch.Target,
+    go_on: |Fetch| -> bool,
+) needs { std.sys.Fs } {
+    let part: Option<std.os.Fd> = .None
+    defer close_part(move part)
+    // What was received last. It is written before there is other news.
+    let data: Vec<u8> = []
+    // Of the last answer that each connection got.
+    let permits: Vec<Option<bd.consent.Permit>> = []
+    for _ in 0..Vec.len_linear(orders) { permits.push(.None) }
     loop {
+        let .Some(command) = f.next() else {
+            // The channel only ends if the scope is cancelled.
+            let arrived = news.recv() catch { std.sync.ChannelClosed {} => {
+                f.on(.Halted)
+                continue
+            } }
+            let connection = arrived.connection
+            match move arrived.what {
+                .Head { head, permit } => {
+                    permits[connection] = .Some(permit)
+                    f.on(.Answered { connection, head })
+                },
+                .Data(bytes) => {
+                    data = bytes
+                    f.on(.Received { connection, bytes: data.len() })
+                },
+                .End => f.on(.Ended { connection }),
+                .Failed(error) => f.on(.Lost { connection, error }),
+            }
+            continue
+        }
         match command {
-            .Request { url, redirected, range } => {
-                if !go_on(f)? {
-                    command = f.on(.Halted)
+            .Request { connection, url, sent_by, range } => {
+                if !go_on(f) {
+                    f.on(.Halted)
                     continue
                 }
-                let request = permitted(gate, f.download, last, url, redirected) catch { why => {
-                    command = f.on(.Refused { why })
+                let permit = try {
+                    if sent_by is .Some(other) {
+                        permit_redirect(gate, permits[other], url)?
+                    } else {
+                        permit_link(gate, f.download, url)?
+                    }
+                } catch { why => {
+                    f.on(.Refused { connection, why })
                     continue
                 } }
+                let request = Transfer.Request.new(permit)
                 request.range = .Some(range)
-                command = f.exchange(request, target, go_on)?
-                last = .Some(request)
+                let _ = orders[connection].send(.Open { request })
             },
-            .Place => command = f.on(place_file(f.download, target)),
+            .Receive { connection, max_bytes } => {
+                if go_on(f) {
+                    let _ = orders[connection].send(.Read { max_bytes })
+                } else {
+                    f.on(.Halted)
+                }
+            },
+            .Close { connection } => {
+                let _ = orders[connection].send(.Close)
+            },
+            .Reopen { size } => f.on(reopen(mut part, f.download, target, size)),
+            .Prepare { wanted } => {
+                if go_on(f) { f.on(prepare(mut part, f.download, target, wanted)) } else { f.on(.Halted) }
+            },
+            .Write { connection, at } => f.on(write(part, connection, at, data)),
+            .Flush => f.on(flush(part)),
+            .Check => f.on(compare(f, target, go_on)),
+            .Place => {
+                // Windows does not rename an open file.
+                close_part(std.mem.replace(mut part, .None))
+                f.on(place_file(f.download, target))
+            },
             .Stop => return,
-            // Only asked for while there is a response.
-            .Prepare { .. } | .Receive { .. } | .Write { .. } | .Flush => {
-                assert false
-                return
-            },
         }
     }
 }
 
-/// A request with a permit of its own. A redirect's permit comes from that of the request before it.
-fn permitted(
+/// A permit for a request to the link's own address.
+fn permit_link(
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
     download: bd.model.Download,
-    last: Option<Transfer.Request>,
     url: str,
-    redirected: bool,
-) -> Transfer.Request fails { bd.consent.Refused } {
+) -> bd.consent.Permit fails { bd.consent.Refused } {
     let answer: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g =>
-        if redirected && last is .Some(before) {
-            try g.redirect(before.permit, url)
-        } else {
-            try g.permit(.UserLink { link: download.id.n, url: download.link.url.clone() }, url)
-        }
+        try g.permit(.UserLink { link: download.id.n, url: download.link.url.clone() }, url)
     }
-    let permit = answer?
-    Transfer.Request.new(permit)
+    answer?
 }
 
-/// One request and its response. Returns the first command that is not about them.
-fn Fetch.exchange(
-    mut f: Fetch,
-    request: Transfer.Request,
+/// A permit for a request to where a server sent us, from the permit of the request that it answered.
+fn permit_redirect(
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    before: Option<bd.consent.Permit>,
+    url: str,
+) -> bd.consent.Permit fails { bd.consent.Refused } {
+    let .Some(permit) = before else { fail .LinkNotAdded }
+    let answer: Result<bd.consent.Permit, bd.consent.Refused> = std.sync.Shared.with_mutex(gate) { mut g => try g.redirect(permit, url) }
+    answer?
+}
+
+/// Closes the `.part` file, if it is open.
+fn close_part(move part: Option<std.os.Fd>) needs { std.sys.Fs } {
+    match move part {
+        .Some(fd) => std.sys.Fs.close_quiet(move fd),
+        .None => {},
+    }
+}
+
+/// Opens the `.part` file that is there from before, and puts it in `part`.
+fn reopen(
+    mut part: Option<std.os.Fd>,
+    download: bd.model.Download,
     target: Fetch.Target,
-    go_on: |Fetch| -> bool fails E,
-) -> Fetch.Command needs { Transfer, std.sys.Fs } fails E {
-    let (head, body) = Transfer.open(request) catch { error => return f.on(.Lost { error }) }
-    defer Transfer.close(move body)
-    let command = f.on(.Answered { head })
-    let .Prepare { wanted } = command else { return command }
-    if !go_on(f)? { return f.on(.Halted) }
-    let opened = open_part(f.download, target, wanted) catch { error => return f.on(.DiskFailed { full: is_full(error) }) }
-    let .Some((part, name)) = opened else { return f.on(.Skipped) }
-    defer std.sys.Fs.close_quiet(move part)
-    f.stream(mut body, part, name, go_on)?
-}
-
-/// Moves the body to the `.part` file, one bounded part at a time.
-fn Fetch.stream(
-    mut f: Fetch,
-    mut body: Transfer.Body,
-    part: std.os.Fd,
-    name: str,
-    go_on: |Fetch| -> bool fails E,
-) -> Fetch.Command needs { Transfer, std.sys.Fs } fails E {
-    let command = f.on(.Prepared { name: name.clone() })
-    let data: Vec<u8> = []
-    loop {
-        let event: Fetch.Event = match command {
-            .Receive { max_bytes } => if go_on(f)? { receive(mut body, max_bytes, mut data) } else { .Halted },
-            .Write { at } => write(part, at, data),
-            .Flush => flush(part),
-            .Request { .. } | .Prepare { .. } | .Place | .Stop => return command,
-        }
-        command = f.on(event)
+    size: u64,
+) -> Fetch.Event needs { std.sys.Fs } {
+    try {
+        let path = part_of(target.folder, download.file_name ?? FALLBACK_NAME)
+        if !std.sys.Fs.exists(path)? { return .Reopened { bytes: 0 } }
+        let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+        errdefer std.sys.Fs.close_quiet(move fd)
+        let bytes = std.sys.Fs.size(fd)?
+        if bytes > size { std.sys.Fs.truncate(fd, size)? }
+        close_part(std.mem.replace(mut part, .Some(move fd)))
+        .Reopened { bytes: std.num.min(bytes, size) }
+    } catch {
+        error => .DiskFailed { full: is_full(error) },
     }
 }
 
-fn receive(mut body: Transfer.Body, max_bytes: u64, mut data: Vec<u8>) -> Fetch.Event needs { Transfer } {
-    let next = Transfer.read(mut body, max_bytes) catch { error => return .Lost { error } }
-    match move next {
-        .Some(bytes) => {
-            data = bytes
-            .Received { bytes: data.len() }
+/// Makes an empty `.part` file, and puts it in `part`.
+fn prepare(
+    mut part: Option<std.os.Fd>,
+    download: bd.model.Download,
+    target: Fetch.Target,
+    wanted: str,
+) -> Fetch.Event needs { std.sys.Fs } {
+    let opened = open_part(download, target, wanted) catch { error => return .DiskFailed { full: is_full(error) } }
+    match move opened {
+        .Some((fd, name)) => {
+            close_part(std.mem.replace(mut part, .Some(move fd)))
+            .Prepared { name }
         },
-        .None => .Ended,
+        .None => .Skipped,
     }
 }
 
-fn write(part: std.os.Fd, at: u64, data: Vec<u8>) -> Fetch.Event needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.write_at(part, at, data) catch { error => return .DiskFailed { full: is_full(error) } }
-    .Written { bytes }
+fn write(part: Option<std.os.Fd>, connection: u64, at: u64, data: Vec<u8>) -> Fetch.Event needs { std.sys.Fs } {
+    // Nothing is received before the file is open.
+    let .Some(fd) = part else { return .DiskFailed { full: false } }
+    let bytes = std.sys.Fs.write_at(fd, at, data) catch { error => return .DiskFailed { full: is_full(error) } }
+    .Written { connection, bytes }
 }
 
-fn flush(part: std.os.Fd) -> Fetch.Event needs { std.sys.Fs } {
-    std.sys.Fs.sync(part, .Stable) catch { error => return .FlushFailed { full: is_full(error) } }
+fn flush(part: Option<std.os.Fd>) -> Fetch.Event needs { std.sys.Fs } {
+    let .Some(fd) = part else { return .FlushFailed { full: false } }
+    std.sys.Fs.sync(fd, .Stable) catch { error => return .FlushFailed { full: is_full(error) } }
     .Flushed
+}
+
+/// Compares the complete `.part` file with the checksum, unless `go_on` says no or the scope is cancelled.
+fn compare(
+    f: Fetch,
+    target: Fetch.Target,
+    go_on: |Fetch| -> bool,
+) -> Fetch.Event needs { std.sys.Fs } {
+    let .Some(expected) = f.download.link.checksum else { return .Uncheckable }
+    let path = part_of(target.folder, f.download.file_name ?? FALLBACK_NAME)
+    let result = check_file(path, expected) { _ => !std.tasks.scope_cancelled() && go_on(f) } catch {
+        CheckError.Read => return .DiskFailed { full: false },
+        CheckError.Unsupported { .. } | CheckError.WrongLength { .. } | CheckError.NotHex => return .Uncheckable,
+    }
+    match result {
+        .Fits => .Checked { fits: true },
+        .Differs => .Checked { fits: false },
+        .Stopped => .Halted,
+    }
 }
 
 fn is_full(error: std.sys.IoError) -> bool {
