@@ -55,6 +55,7 @@ world = "acceptance.steps.desktop_app.World"
 
 [suites.settings]
 world = "acceptance.steps.settings.World"
+layers = ["std.sim.SimTapeStore", "std.sim.SimClockStore", "std.sim.SimNetStore", "std.sim.SimClock", "std.sim.SimNet", "std.sim.SimPoll", "acceptance.steps.click_n_load.Device.Test"]
 
 [suites.command_line]
 world = "acceptance.steps.command_line.World"

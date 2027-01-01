@@ -6,8 +6,8 @@ test "a pasted link goes through the grabber and the download list, and finishes
     let w = TestWindow.open(StandIn.new())
     w.paste("have a look: $LINK")
     assert w.state.tab == .Grabber
-    assert w.says("big, 1 links")
-    w.press("Start big, button")?
+    assert w.around("big").contains("1 link, text")
+    w.press("Start package, button")?
     w.press("Downloads, button")?
     assert w.around("big.bin").contains("downloading, text")
     assert w.says("1 running, 0 waiting")
@@ -71,7 +71,7 @@ test "the sample for pictures has something in the download list and the grabber
     let w = TestWindow.open(StandIn.sample(""))
     assert w.says("Holiday films, text") && w.says("not found, text")
     w.press("Link grabber, button")?
-    assert w.says("Start photos, button")
+    assert w.says("photos, text") && w.says("Start package, button")
 }
 
 test "the colours that the user picks are a setting" {

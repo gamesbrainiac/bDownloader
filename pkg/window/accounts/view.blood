@@ -1,21 +1,433 @@
+/// The accounts: a list in the order in which they are tried, and a dialog to add one.
 namespace bd.window.accounts
 
-/// What the engine shows here.
-@derive(Copy)
-pub struct Shown {}
+/// The open dialog. It holds ids, so that a new snapshot cannot put another service or account in its place.
+@derive(Eq)
+pub enum Dialog {
+    /// The choice of the service.
+    Choose
+    Notice { service: str }
+    /// The service's way to sign in. `sent` once something has gone to the engine.
+    SignIn { service: str, sent: bool }
+    Remove { id: str }
+}
 
-@derive(Copy)
-pub struct State {}
+pub struct State {
+    /// The id of the account that the actions are for. Without one, the first in the list.
+    pub picked: str = ""
+    pub offset: f32 = 0.0
+    pub dialog: Option<Dialog> = .None
+    /// One for each field of the form that is open.
+    pub fields: Vec<ui.TextField> = []
+    /// The number of the last [[Request.Add]].
+    pub attempt: u64 = 0
+}
 
-@derive(Copy, Eq)
-pub enum Msg { None }
+pub enum Msg {
+    Scrolled { offset: f32 }
+    Picked { at: u64, offset: f32 }
+    Check
+    Enable { enabled: bool }
+    Move { up: bool }
+    AskRemove
+    Remove
+    /// `Add account`.
+    Add
+    Chosen { service: str }
+    Agreed
+    Typed { field: u64, change: ui.FieldChange }
+    /// Send what was typed.
+    SignIn
+    /// Show a new code.
+    Again
+    OpenPage
+    /// Cancel, Done or Escape.
+    Close
+}
 
-@derive(Copy, Eq)
-pub enum Request { None }
+pub enum Request {
+    /// Sign in to a new account of `service` with what the user typed, which is nothing for a code. A service
+    /// account is only asked for after the user agreed to its notice.
+    Add { attempt: u64, service: str, secrets: Vec<bd.plugin.Secret> }
+    /// The user gave up on [[Request.Add]]: nothing is to be saved if it has not finished.
+    Stop { attempt: u64 }
+    Check { id: str }
+    Enable { id: str, enabled: bool }
+    /// The accounts in the order to try them.
+    Order { ids: Vec<str> }
+    Remove { id: str }
+}
 
-pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+const TOOLS_H: f32 = 46.0
+const DETAIL_H: f32 = 56.0
+const ROW_H: f32 = 36.0
+const NAME_W: f32 = 210.0
+const KIND_W: f32 = 120.0
+const PREMIUM_W: f32 = 70.0
+const UNTIL_W: f32 = 130.0
+
+/// Where in the list the picked account is.
+fn picked_at(shown: Shown, s: State) -> Option<u64> {
+    if shown.accounts.is_empty() { return .None }
+    for i in 0..shown.accounts.len() {
+        if shown.accounts[i].id == s.picked { return .Some(i) }
+    }
+    .Some(0)
+}
+
+fn Shown.service(shown: Shown, id: str) -> Option<Service> {
+    for service in shown.services {
+        if service.id == id { return .Some(service.clone()) }
+    }
+    .None
+}
+
+fn Standing.mark(standing: Standing) -> (bd.window.parts.Mark, str) {
+    match standing {
+        .Works => (.Finished, "works"),
+        .Checking => (.Running, "being checked"),
+        .Disabled => (.Off, "disabled"),
+        .Expired => (.NeedsUser, "expired"),
+        .Paused => (.Paused, "paused after failed sign-ins"),
+        .Refused => (.Failed, "not accepted"),
+    }
+}
+
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let picked = picked_at(shown, s)
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("tools", ui.Box { h: .Fixed(TOOLS_H), gap: 8.0, align: .Center, style: bar }) { mut v =>
+        bd.window.parts.button(mut v, "add", "Add account", .Main, look, .Add)
+        v.space()
+        if picked is .Some(at) {
+            let row = shown.accounts[at].clone()
+            let last = shown.accounts.len() - 1
+            bd.window.parts.button_if(mut v, "check", "Check", .Plain, row.state != .Checking, look, .Check)
+            let turn = if row.out_of_use { "Enable" } else { "Disable" }
+            bd.window.parts.button(mut v, "enable", turn, .Plain, look, .Enable { enabled: row.out_of_use })
+            bd.window.parts.button_if(mut v, "up", "Move up", .Plain, at > 0, look, .Move { up: true })
+            bd.window.parts.button_if(mut v, "down", "Move down", .Plain, at < last, look, .Move { up: false })
+            bd.window.parts.button(mut v, "remove", "Remove", .Quiet, look, .AskRemove)
+        }
+    }
+    let text = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.col("detail", ui.Box { h: .Fixed(DETAIL_H), gap: 2.0, style: text }) { mut v =>
+        if picked is .Some(at) {
+            bd.window.parts.soft(mut v, "order", "Downloads try the accounts from the top.", look)
+            if shown.accounts[at].last is .Some(words) { v.text("last", "Last check: $words", ui.StyleId.none()) }
+        } else {
+            bd.window.parts.soft(mut v, "none", "No accounts yet. Add one to download with what you pay for.", look)
+        }
+    }
+    if picked.is_none() { return }
+    let rows = bd.window.parts.Rows {
+        count: shown.accounts.len(),
+        row_h: ROW_H,
+        h: std.num.max<f32>(look.room.h - TOOLS_H - DETAIL_H, ROW_H),
+        offset: s.offset,
+    }
+    bd.window.parts.pick_list(
+        mut v, "list", "Accounts", rows, picked, look,
+        { offset => .Scrolled { offset } },
+        { at, offset => .Picked { at, offset } },
+    ) { i, mut v => account_row(shown.accounts[i], look, mut v) }
+}
+
+fn account_row(row: Row, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    v.text_box("name", row.name, .Fixed(NAME_W), .Hug, bold)
+    v.text_box("kind", row.kind, .Fixed(KIND_W), .Hug, soft)
+    v.text_box("premium", if row.premium { "premium" } else { "free" }, .Fixed(PREMIUM_W), .Hug, ui.StyleId.none())
+    let until = if row.until is .Some(day) { "until $day" } else { "" }
+    v.text_box("until", until, .Fixed(UNTIL_W), .Hug, soft)
+    let (mark, word) = row.state.mark()
+    bd.window.parts.mark(mut v, "state", mark, word, look)
+}
 
 /// The dialogs of this view, over the whole window.
-pub fn draw_over(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let .Some(dialog) = s.dialog.clone() else { return }
+    match dialog {
+        .Choose => choose_dialog(shown, look, mut v),
+        .Notice { service } => {
+            let .Some(it) = shown.service(service) else { return }
+            let .Some(notice) = it.notice else { return }
+            bd.window.parts.dialog(
+                mut v, "add", "Add ${it.name}", look, .Close,
+                { mut v => bd.window.parts.notice(mut v, "notice", .Info, notice.words, look) },
+                { mut v =>
+                    bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close)
+                    bd.window.parts.button(mut v, "go", "Agree and continue", .Main, look, .Agreed)
+                },
+            )
+        },
+        .SignIn { service, sent } => {
+            let .Some(it) = shown.service(service) else { return }
+            sign_in_dialog(it, progress(shown, s, sent), s, look, mut v)
+        },
+        .Remove { id } => {
+            for row in shown.accounts {
+                if row.id != id { continue }
+                bd.window.parts.dialog(
+                    mut v, "remove", "Remove ${row.name}?", look, .Close,
+                    { mut v =>
+                        bd.window.parts.soft(mut v, "what", "What you signed in with is deleted from this computer.", look)
+                    },
+                    { mut v =>
+                        bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close)
+                        bd.window.parts.button(mut v, "go", "Remove account", .Main, look, .Remove)
+                    },
+                )
+            }
+        },
+    }
+}
 
-pub fn on(mut _s: State, move _msg: Msg, _shown: Shown, mut _out: bd.window.Out<Msg, Request>) {}
+fn choose_dialog(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.dialog(
+        mut v, "add", "Add account", look, .Close,
+        { mut v =>
+            bd.window.parts.soft(mut v, "what", "Choose the service.", look)
+            // In two columns when one would not fit into the smallest window.
+            let cols: Vec<ui.GridTrack> = if shown.services.len() > 8 {
+                [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+            } else {
+                [.Fr { n: 1.0 }]
+            }
+            v.grid("services", ui.Box { gap: 6.0 }, cols) { mut v =>
+                for i in 0..shown.services.len() {
+                    let it = shown.services[i].clone()
+                    bd.window.parts.button(mut v, it.id, it.name, .Plain, look, .Chosen { service: it.id.clone() })
+                }
+            }
+        },
+        { mut v => bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close) },
+    )
+}
+
+/// How far the adding has come that the open dialog sent, and `.None` before anything was sent.
+fn progress(shown: Shown, s: State, sent: bool) -> Option<AddStep> {
+    if !sent { return .None }
+    if shown.adding is .Some(adding) {
+        if adding.attempt == s.attempt { return .Some(adding.step.clone()) }
+    }
+    .Some(.Working)
+}
+
+/// Whether the form can be sent: every field has something, and nothing is on its way.
+fn can_send(s: State, step: Option<AddStep>) -> bool {
+    if step is .Some(.Working | .Added { .. }) { return false }
+    for field in s.fields {
+        if field.value.is_empty() { return false }
+    }
+    true
+}
+
+fn sign_in_dialog(it: Service, step: Option<AddStep>, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let done = step is .Some(.Added { .. })
+    let failed = step is .Some(.Failed { .. })
+    let title = if done { "Account added" } else { "Sign in to ${it.name}" }
+    bd.window.parts.dialog(
+        mut v, "add", title, look, .Close,
+        { mut v =>
+            if step is .Some(.Added { words, .. }) {
+                bd.window.parts.mark(mut v, "state", .Finished, words, look)
+                return
+            }
+            match it.way {
+                .Form { fields } => {
+                    for i in 0..std.num.min(fields.len(), s.fields.len()) {
+                        let f = fields[i].clone()
+                        let typed = s.fields[i]
+                        if f.hidden {
+                            bd.window.parts.password_field(mut v, f.secret, f.label, typed, .None, look, .Some(.SignIn)) { move change =>
+                                .Typed { field: i, change }
+                            }
+                        } else {
+                            bd.window.parts.field(mut v, f.secret, f.label, typed, .None, look, .Some(.SignIn)) { move change =>
+                                .Typed { field: i, change }
+                            }
+                        }
+                    }
+                    if step is .Some(.Working) { bd.window.parts.mark(mut v, "state", .Running, "being checked", look) }
+                },
+                .Code => {
+                    match step {
+                        .Some(.Code { page, code }) => {
+                            bd.window.parts.soft(mut v, "what", "Open this page and enter the code:", look)
+                            v.text("page", page, ui.StyleId.none())
+                            let large = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD) })
+                            v.text("code", code, large)
+                            bd.window.parts.mark(mut v, "state", .NeedsUser, "Waiting for you to enter the code", look)
+                        },
+                        .Some(.Working) | .None => bd.window.parts.mark(mut v, "state", .Running, "Asking for a code", look),
+                        _ => {},
+                    }
+                },
+            }
+            if step is .Some(.Failed { words }) { bd.window.parts.notice(mut v, "failed", .Problem, words, look) }
+        },
+        { mut v =>
+            if done {
+                bd.window.parts.button(mut v, "close", "Done", .Main, look, .Close)
+                return
+            }
+            bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close)
+            match it.way {
+                .Form { .. } => {
+                    bd.window.parts.button_if(mut v, "go", "Sign in", .Main, can_send(s, step), look, .SignIn)
+                },
+                .Code => {
+                    if step is .Some(.Code { .. }) {
+                        bd.window.parts.button(mut v, "go", "Open the page", .Main, look, .OpenPage)
+                    }
+                    if failed { bd.window.parts.button(mut v, "again", "Try again", .Main, look, .Again) }
+                },
+            }
+        },
+    )
+}
+
+/// The id of a control in a dialog, as `ui` derives it from the scopes and keys down to it.
+fn dialog_id(dialog: str, path: [str]) -> ui.Id {
+    let id = ui.Id.root().child("layers").child("accounts-over").child(dialog).child("panel")
+    for key in path { id = id.child(key) }
+    id
+}
+
+/// The id of a button above the list.
+fn tool_id(key: str) -> ui.Id {
+    ui.Id.root().child("layers").child("window").child("view").child("accounts").child("tools").child(key)
+}
+
+/// Opens the way to sign in of a service. A code is asked for at once, which is why this comes after the
+/// notice.
+fn start_sign_in(mut s: State, service: str, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let .Some(it) = shown.service(service) else { return }
+    s.fields = []
+    match it.way {
+        .Form { fields } => {
+            for _ in fields { s.fields.push(ui.TextField {}) }
+            s.dialog = .Some(.SignIn { service: it.id.clone(), sent: false })
+            if !fields.is_empty() { out.cmds.focus(dialog_id("add", [fields[0].secret.clone(), "input"])) }
+        },
+        .Code => {
+            send(mut s, it.id, [], mut out)
+            // Opening the page has to wait for the code, and the focus cannot be on what is dimmed.
+            out.cmds.focus(dialog_id("add", ["buttons", "close"]))
+        },
+    }
+}
+
+fn send(mut s: State, service: str, move secrets: Vec<bd.plugin.Secret>, mut out: bd.window.Out<Msg, Request>) {
+    s.attempt += 1
+    s.dialog = .Some(.SignIn { service: service.clone(), sent: true })
+    out.requests.push(.Add { attempt: s.attempt, service: service.clone(), secrets })
+}
+
+/// Closes the dialog, and stops an adding that has not finished.
+fn close(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let .Some(dialog) = s.dialog.clone() else { return }
+    let back = if dialog is .Remove { .. } { "remove" } else { "add" }
+    if dialog is .SignIn { sent, .. } {
+        match progress(shown, s, sent) {
+            .Some(.Added { id, .. }) => s.picked = id.clone(),
+            .Some(.Working | .Code { .. }) => out.requests.push(.Stop { attempt: s.attempt }),
+            _ => {},
+        }
+    }
+    s.dialog = .None
+    s.fields = []
+    out.cmds.focus(tool_id(back))
+}
+
+pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let at = picked_at(shown, s)
+    match move msg {
+        .Scrolled { offset } => s.offset = offset,
+        .Picked { at, offset } => {
+            if at < shown.accounts.len() { s.picked = shown.accounts[at].id.clone() }
+            s.offset = offset
+        },
+        .Check => {
+            let .Some(at) = at else { return }
+            out.requests.push(.Check { id: shown.accounts[at].id.clone() })
+        },
+        .Enable { enabled } => {
+            let .Some(at) = at else { return }
+            out.requests.push(.Enable { id: shown.accounts[at].id.clone(), enabled })
+        },
+        .Move { up } => {
+            let .Some(at) = at else { return }
+            if (up && at == 0) || (!up && at + 1 >= shown.accounts.len()) { return }
+            let other = if up { at - 1 } else { at + 1 }
+            let ids: Vec<str> = []
+            for i in 0..shown.accounts.len() {
+                let from = if i == at { other } else if i == other { at } else { i }
+                ids.push(shown.accounts[from].id.clone())
+            }
+            s.picked = shown.accounts[at].id.clone()
+            out.requests.push(.Order { ids })
+        },
+        .AskRemove => {
+            let .Some(at) = at else { return }
+            s.dialog = .Some(.Remove { id: shown.accounts[at].id.clone() })
+            // Not on removing, so that a second Enter does not remove.
+            out.cmds.focus(dialog_id("remove", ["buttons", "close"]))
+        },
+        .Remove => {
+            let .Some(.Remove { id }) = s.dialog.clone() else { return }
+            out.requests.push(.Remove { id: id.clone() })
+            s.picked = ""
+            s.dialog = .None
+            out.cmds.focus(tool_id("add"))
+        },
+        .Add => {
+            s.dialog = .Some(.Choose)
+            if !shown.services.is_empty() {
+                out.cmds.focus(dialog_id("add", ["services", shown.services[0].id.clone()]))
+            }
+        },
+        .Chosen { service } => {
+            let .Some(it) = shown.service(service) else { return }
+            if it.notice.is_some() {
+                s.dialog = .Some(.Notice { service: it.id.clone() })
+                // Not on agreeing, so that a second Enter does not agree.
+                out.cmds.focus(dialog_id("add", ["buttons", "close"]))
+            } else {
+                start_sign_in(mut s, it.id, shown, mut out)
+            }
+        },
+        .Agreed => {
+            if s.dialog.clone() is .Some(.Notice { service }) { start_sign_in(mut s, service, shown, mut out) }
+        },
+        .Typed { field, change } => {
+            if field < s.fields.len() {
+                let _ = s.fields[field].apply_change(change)
+            }
+        },
+        .SignIn => {
+            let .Some(.SignIn { service, sent }) = s.dialog.clone() else { return }
+            if !can_send(s, progress(shown, s, sent)) { return }
+            let .Some(it) = shown.service(service) else { return }
+            let .Form { fields } = it.way else { return }
+            let secrets: Vec<bd.plugin.Secret> = []
+            for i in 0..std.num.min(fields.len(), s.fields.len()) {
+                let f = fields[i].clone()
+                let value = std.Redacted.new(s.fields[i].value.clone())
+                secrets.push(bd.plugin.Secret { name: f.secret.clone(), value, hidden: f.hidden })
+                if f.hidden { s.fields[i].set("") }
+            }
+            send(mut s, it.id, move secrets, mut out)
+        },
+        .Again => {
+            if s.dialog.clone() is .Some(.SignIn { service, .. }) { start_sign_in(mut s, service, shown, mut out) }
+        },
+        .OpenPage => {
+            let .Some(.SignIn { sent, .. }) = s.dialog.clone() else { return }
+            if progress(shown, s, sent) is .Some(.Code { page, .. }) { out.desktop.push(.OpenPage { url: page.clone() }) }
+        },
+        .Close => close(mut s, shown, mut out),
+    }
+}

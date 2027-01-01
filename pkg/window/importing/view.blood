@@ -1,18 +1,164 @@
+/// Taking over from JDownloader: choose its folder, see what would change, and import.
 namespace bd.window.importing
 
-/// What the engine shows here.
-@derive(Copy)
-pub struct Shown {}
+/// What only the window knows.
+pub struct State {
+    pub folder: ui.TextField = ui.TextField {}
+    /// Whether the user has changed the folder. Until then the field shows the suggested one.
+    pub typed: bool = false
+    /// `Shown.reads` when the folder was asked for. While they are equal, it is being read.
+    pub asked: Option<u64> = .None
+    /// How far the preview's list is scrolled.
+    pub offset: f32 = 0.0
+}
 
-@derive(Copy)
-pub struct State {}
+pub enum Msg {
+    Typed { change: ui.FieldChange }
+    Read
+    Scrolled { offset: f32 }
+    Import
+    Cancel
+    /// The user wants to import from another folder.
+    Again
+    ToDownloads
+}
 
-@derive(Copy, Eq)
-pub enum Msg { None }
+pub enum Request {
+    /// Read this JDownloader folder, and change nothing yet.
+    Read { folder: str }
+    /// Import what the preview shows.
+    Agree
+    /// Drop what was read, or leave the result, and go back to the folder.
+    Cancel
+}
 
-@derive(Copy, Eq)
-pub enum Request { None }
+const HEAD_H: f32 = 88.0
+const FOOT_H: f32 = 56.0
+const ROW_H: f32 = 36.0
 
-pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+/// The field as it is shown.
+fn field_now(shown: Shown, s: State) -> ui.TextField {
+    if s.typed || s.folder.value == shown.suggested { return s.folder.clone() }
+    let field = s.folder.clone()
+    field.set(shown.suggested)
+    field
+}
 
-pub fn on(mut _s: State, move _msg: Msg, _shown: Shown, mut _out: bd.window.Out<Msg, Request>) {}
+fn reading(shown: Shown, s: State) -> bool {
+    s.asked == .Some(shown.reads)
+}
+
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    match shown.stage {
+        .Folder { wrong } => folder_step(wrong, shown, s, look, mut v),
+        .Preview { preview } => preview_step(preview, s, look, mut v),
+        .Imported { packages, links, settings } => imported_step(packages, links, settings, look, mut v),
+    }
+}
+
+fn folder_step(wrong: str, shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.page(mut v, "folder-step", look) { mut v =>
+        bd.window.parts.heading(mut v, "heading", "Import from JDownloader", look)
+        v.text("what", "bDownloader takes over the packages, links and settings of JDownloader. It only reads the folder and changes nothing in it.", ui.StyleId.none())
+        let field = field_now(shown, s)
+        let busy = reading(shown, s)
+        field.read_only = busy
+        let note: bd.window.parts.Note = if wrong.is_empty() || busy {
+            .Hint { text: "The folder in which JDownloader is installed" }
+        } else {
+            .Wrong { text: wrong.clone() }
+        }
+        let enter: Option<Msg> = if busy { .None } else { .Some(.Read) }
+        bd.window.parts.field(mut v, "folder", "JDownloader folder", field, note, look, move enter) { move change => .Typed { change } }
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            let usable = !busy && !field.value.trim().is_empty()
+            bd.window.parts.button_if(mut v, "read", "Read folder", .Main, usable, look, .Read)
+        }
+        if busy {
+            v.text("reading", "Reading the folder…", ui.StyleId.none())
+            bd.window.parts.progress_unknown(mut v, "progress", "Reading the folder", look)
+        }
+    }
+}
+
+/// `1 link` or `3 links`.
+fn counted(n: u64, one: str) -> str {
+    if n == 1 { "1 $one" } else { "$n ${one}s" }
+}
+
+fn summary(p: PreviewShown) -> str {
+    let there = match p.already_there {
+        0 => "",
+        1 => " 1 link is there already and is not added again.",
+        _ => " ${p.already_there} links are there already and are not added again.",
+    }
+    if p.links == 0 { return "No new links.$there" }
+    "${counted(p.packages, "package")} with ${counted(p.links, "new link")}.$there"
+}
+
+fn preview_step(p: PreviewShown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
+    v.col("head", ui.Box { h: .Fixed(HEAD_H), gap: 6.0, style: pad }) { mut v =>
+        bd.window.parts.heading(mut v, "heading", "Ready to import", look)
+        v.text("summary", summary(p), ui.StyleId.none())
+        bd.window.parts.soft(mut v, "from", "From ${p.folder}. Nothing changes until you choose Import now.", look)
+    }
+    let rows = bd.window.parts.Rows { count: p.lines.len(), row_h: ROW_H, h: std.num.max<f32>(look.room.h - HEAD_H - FOOT_H, ROW_H), offset: s.offset }
+    bd.window.parts.long_list(mut v, "list", "What the import does", rows, look, { offset => .Scrolled { offset } }) { i, mut v =>
+        let l = p.lines[i]
+        let font = if l.heading { ui.Font.sized(13.0, ui.FACE_SEMIBOLD) } else { ui.Font.sized(13.0, ui.FACE_REGULAR) }
+        let style = v.style(ui.Style { font })
+        v.text_box("line", l.title, .Fill, .Hug, style)
+        if l.title != l.text { v.describe_label(l.text) }
+    }
+    let foot = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("foot", ui.Box { h: .Fixed(FOOT_H), gap: 8.0, align: .Center, style: foot }) { mut v =>
+        let anything = p.links > 0 || p.settings > 0
+        v.space()
+        bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
+        // Not "Import", which is the name of this view's tab.
+        bd.window.parts.button_if(mut v, "import", "Import now", .Main, anything, look, .Import)
+    }
+}
+
+fn imported_step(packages: u64, links: u64, settings: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.page(mut v, "done-step", look) { mut v =>
+        bd.window.parts.heading(mut v, "heading", "Import finished", look)
+        let what = if links == 0 { "No new links were imported." } else { "Imported ${counted(links, "link")} in ${counted(packages, "package")}." }
+        v.text("links", what, ui.StyleId.none())
+        let changed = match settings {
+            0 => "No settings changed.",
+            1 => "1 setting changed.",
+            _ => "$settings settings changed.",
+        }
+        v.text("settings", changed, ui.StyleId.none())
+        bd.window.parts.soft(mut v, "starts", "Nothing that was imported starts by itself.", look)
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            bd.window.parts.button(mut v, "downloads", "Go to downloads", .Main, look, .ToDownloads)
+            bd.window.parts.button(mut v, "again", "Import another folder", .Plain, look, .Again)
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .Typed { change } => {
+            let field = field_now(shown, s)
+            let before = field.value.clone()
+            let _ = field.apply_change(change)
+            if field.value != before { s.typed = true }
+            s.folder = move field
+        },
+        .Read => {
+            let folder = field_now(shown, s).value.trim().clone()
+            if reading(shown, s) || folder.is_empty() { return }
+            s.asked = .Some(shown.reads)
+            s.offset = 0.0
+            out.requests.push(.Read { folder: move folder })
+        },
+        .Scrolled { offset } => s.offset = offset,
+        .Import => out.requests.push(.Agree),
+        .Cancel | .Again => out.requests.push(.Cancel),
+        .ToDownloads => out.go = .Some(.Tab { tab: .Downloads }),
+    }
+}

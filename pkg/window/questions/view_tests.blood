@@ -1,0 +1,184 @@
+namespace bd.window.questions
+
+/// A window with a download for each name, and these captchas and archives waiting.
+fn asking(captchas: [str], kind: bd.plugin.CaptchaKind, archives: [str]) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    let urls: Vec<str> = []
+    for i in 0..captchas.len() { urls.push("https://files.test/file-$i.bin") }
+    let ids = engine.put("Holiday films", urls.view_of())
+    for i in 0..captchas.len() { need_captcha(mut engine, ids[i], captchas[i], kind) }
+    for archive in archives { need_password(mut engine, "Manuals", archive) }
+    bd.window.TestWindow.open(engine)
+}
+
+test "nothing is asked without a question" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    assert height(w.state.shown.questions, w.state.questions) == 0.0
+    assert !w.says("heading")
+}
+
+test "every captcha that waits is counted, and the next one comes after the answer" {
+    let w = asking(["1111", "2222", "3333"], .Text, ["a.rar"])
+    assert w.says("3 captchas waiting, text")
+    assert w.says("1 more question waits, text")
+    assert w.says("Send answer, button, dimmed")
+    w.fill("Characters in the picture", "1111")?
+    w.key(.Enter)
+    assert w.engine.for_questions.answers.contains("typed 1111")
+    assert w.says("2 captchas waiting, text")
+    assert w.state.questions.answer.value == ""
+    assert w.desktop.contains(.LoadPicture { picture: made_picture("2222", .Text) })
+}
+
+test "a wrong answer brings a new captcha and empties the field" {
+    let w = asking(["1234"], .Text, [])
+    w.fill("Characters in the picture", "0000")?
+    w.press("Send answer, button")?
+    assert w.says("1 captcha waiting, text")
+    assert w.state.questions.answer.value == ""
+    assert w.desktop == [
+        .LoadPicture { picture: made_picture("1234", .Text) },
+        .LoadPicture { picture: made_picture("4567", .Text) },
+    ]
+}
+
+test "what is typed stays when snapshots arrive, and the picture is asked for once" {
+    let w = asking(["1234"], .Text, [])
+    w.fill("Characters in the picture", "12")?
+    w.pass(2000)
+    assert w.state.questions.answer.value == "12"
+    assert w.desktop.len() == 1
+}
+
+test "a captcha that is no longer valid is said to be on its way, and can be skipped" {
+    let w = asking([], .Text, [])
+    let ids = w.engine.put("old", ["https://files.test/old.bin"])
+    let _ = w.engine.captchas.ask(mut w.engine.queue, ids[0], std.bytes.of_str("1"), .Text, .Some(1), 0)?
+    w.refresh()
+    w.pass(2000)
+    assert w.says("A new captcha is on its way.")
+    assert !w.says("Characters in the picture")
+    w.press("Skip captcha, button")?
+    assert !w.says("Captcha from")
+    assert w.engine.queue.get(ids[0])?.state.phase != (bd.model.Phase.WaitingFor { need: .Captcha })
+}
+
+test "a click on the picture sends the pixel under it, once" {
+    let w = asking(["ring"], .Click, [])
+    let place = w.place("Place in the picture from files.test").unwrap_or(ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    assert place.w == 260.0 && place.h == 100.0
+    w.input([.Down { x: place.x + 50.0, y: place.y + 25.0 }, .Up { x: place.x + 50.0, y: place.y + 25.0 }])
+    assert w.engine.for_questions.answers == ["clicked 30, 15"]
+}
+
+test "the arrow keys move the cross and Enter sends its pixel" {
+    let w = asking(["ring"], .Click, [])
+    assert w.says("cross at 78, 30")
+    let place = w.place("Place in the picture").unwrap_or(ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    for _ in 0..40 {
+        if w.focused().starts_with("Place in the picture") { break }
+        w.key(.Tab)
+    }
+    assert w.focused().starts_with("Place in the picture")
+    w.key(.Right)
+    w.key(.Down)
+    w.input([.Key { key: .Left, mods: ui.Mods { shift: true } }])
+    assert w.says("cross at 80, 33")
+    for _ in 0..100 { w.key(.Left) }
+    assert w.says("cross at 0, 33")
+    w.key(.Enter)
+    assert w.engine.for_questions.answers == ["clicked 0, 33"]
+    assert place.w > 0.0
+}
+
+test "a password is masked, goes to the engine redacted and is emptied from the field" {
+    let w = asking([], .Text, ["film.rar", "other.rar"])
+    assert w.says("No known password opens film.rar in the package Manuals.")
+    assert w.says("1 more question waits, text")
+    w.fill("Password", "opensesame")?
+    assert !w.says("opensesame")
+    assert w.says("**********")
+    w.press("Try password, button")?
+    assert w.state.questions.password.value == ""
+    assert w.engine.for_questions.given.len() == 1
+    assert w.engine.for_questions.given[0].eq_str("opensesame")
+    assert w.says("opens other.rar")
+    w.press("Skip archive, button")?
+    assert !w.says("Password needed")
+}
+
+test "a question that arrives leaves the focus and the typing where they are" {
+    let w = asking([], .Text, ["film.rar"])
+    w.fill("Password", "half")?
+    let focused = w.focused()
+    assert focused.starts_with("Password")
+    let ids = w.engine.put("new", ["https://files.test/new.bin"])
+    need_captcha(mut w.engine, ids[0], "5555", .Text)
+    w.refresh()
+    assert w.says("1 more question waits, text")
+    assert w.focused() == focused
+    w.input([.Commit { text: "way" }])
+    assert w.state.questions.password.value == "halfway"
+}
+
+test "web pages are allowed or refused, and asking later leaves the setting open" {
+    for (words, setting) in [("Allow, button", bd.model.WebLinks.Allowed), ("Do not allow, button", .Refused), ("Ask me later, button", .NotAsked)] {
+        let w = bd.window.TestWindow.open(bd.window.StandIn.first_start())
+        w.press(words)?
+        w.refresh()
+        assert !w.says("May web pages send links?")
+        assert w.engine.settings.values().click_n_load == setting
+    }
+}
+
+test "without running downloads the window closes at once" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.send(.CloseAsked)
+    assert w.closed
+}
+
+/// A window whose running downloads all would start over.
+fn downloading(names: [str]) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    engine.queue = bd.engine.Queue.new(bd.engine.Limits.at_once(20))
+    let urls = ["https://files.test/$name" for name in names]
+    for id in engine.put("all", urls.view_of()) { engine.cannot_resume(id) }
+    bd.window.TestWindow.open(engine)
+}
+
+test "the question before closing names five downloads and counts the rest" {
+    let w = downloading(["a.bin", "b.bin", "c.bin", "d.bin", "e.bin", "f.bin", "g.bin", "h.bin"])
+    w.send(.CloseAsked)
+    assert w.says("8 downloads are running., text")
+    assert w.says("and 3 more, text")
+    assert w.says("e.bin, text")
+    assert !w.says("f.bin, text")
+}
+
+test "closing asked twice keeps the question, which Escape and Keep downloading close" {
+    let w = downloading(["a.bin"])
+    w.send(.CloseAsked)
+    w.send(.CloseAsked)
+    assert w.says("1 download is running.")
+    assert !w.closed
+    w.key(.Escape)
+    assert !w.says("Close bDownloader?")
+    w.send(.CloseAsked)
+    w.press("Keep downloading, button")?
+    assert !w.says("Close bDownloader?") && !w.closed
+    w.send(.CloseAsked)
+    w.press("Close anyway, button")?
+    assert w.closed
+}
+
+test "while the question before closing is open, Tab reaches only its buttons" {
+    let w = asking([], .Text, ["film.rar"])
+    let _ = w.engine.put("more", ["https://files.test/more.bin"])
+    w.refresh()
+    w.fill("Password", "x")?
+    w.send(.CloseAsked)
+    for _ in 0..6 {
+        w.key(.Tab)
+        assert w.focused() == "Keep downloading, button" || w.focused() == "Close anyway, button"
+    }
+}

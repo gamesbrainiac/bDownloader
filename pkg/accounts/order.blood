@@ -17,6 +17,11 @@ pub fn List.set_order(mut list: List, ids: Vec<str>) {
     list.ordered = true
 }
 
+/// Whether the user has set an order. Until then, [[List.candidates]] tries a host's own accounts first.
+pub fn List.ordered(list: List) -> bool {
+    list.ordered
+}
+
 /// The accounts to try for a link, first first: the usable ones of the plugin of the link's host, `own`, and of
 /// `services`. Until the user sets an order, the host's own accounts come before those of services.
 pub fn List.candidates(list: List, own: str, services: Vec<str>) -> Vec<str> {

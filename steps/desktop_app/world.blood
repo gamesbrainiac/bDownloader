@@ -12,8 +12,10 @@ pub struct World {
 }
 
 pub fn World.new() -> World {
+    let engine = bd.window.StandIn.new()
+    bd.window.privacy.declare_consents(mut engine)
     World {
-        window: bd.window.TestWindow.open(bd.window.StandIn.new()),
+        window: bd.window.TestWindow.open(move engine),
         frame: ui.WaylandFrame {},
         subject: .None,
     }

@@ -1,0 +1,178 @@
+/// What the engine shows of the accounts.
+namespace bd.window.accounts
+
+pub struct Shown {
+    /// The services that an account can be added for, as the engine lists them.
+    pub services: Vec<Service> = []
+    /// In the order in which they are tried.
+    pub accounts: Vec<Row> = []
+    /// How far the adding that the window asked for has come.
+    pub adding: Option<Adding> = .None
+}
+
+pub struct Service {
+    pub id: str
+    pub name: str
+    /// What to agree to first, if it is a service that will see links.
+    pub notice: Option<bd.accounts.Notice>
+    pub way: bd.plugin.SignInWay
+}
+
+pub struct Row {
+    pub id: str
+    /// The service's name, with a number if there are several accounts of it.
+    pub name: str
+    /// What the service calls the account's type.
+    pub kind: str
+    pub premium: bool
+    /// The day it ends, such as `30 Jun 2027`.
+    pub until: Option<str>
+    pub state: Standing
+    /// The account is not used, and enabling it is what brings it back.
+    pub out_of_use: bool
+    /// The result of the last check, in words.
+    pub last: Option<str>
+}
+
+@derive(Copy, Eq)
+pub enum Standing {
+    Works
+    Checking
+    Disabled
+    Expired
+    Paused
+    /// The service refused it at the last check.
+    Refused
+}
+
+/// An account that is being added. `attempt` is the number from [[Request.Add]].
+pub struct Adding {
+    pub attempt: u64
+    pub step: AddStep
+}
+
+pub enum AddStep {
+    /// The engine is talking to the service.
+    Working
+    /// The user has to enter `code` on `page`.
+    Code { page: str, code: str }
+    /// The account with this id is now listed.
+    Added { id: str, words: str }
+    /// Nothing was saved, and `words` say why.
+    Failed { words: str }
+}
+
+/// What a finished sign-in shows.
+pub fn AddStep.of(result: Result<bd.accounts.Verdict, bd.accounts.Error>) -> AddStep {
+    match result {
+        .Ok(verdict) => match verdict {
+            .Valid { account } => .Added { id: account.id.clone(), words: verdict.words() },
+            _ => .Failed { words: verdict.words() },
+        },
+        .Err(e) => .Failed { words: e.words() },
+    }
+}
+
+/// What is shown of `accounts`, which are in the list's order. `ordered` says whether the user has set that
+/// order. `checking` has the ids of those that are being checked, and `last` what the last check of one found.
+pub fn Shown.of(
+    accounts: [bd.accounts.Account],
+    ordered: bool,
+    manifests: [bd.plugin.Manifest],
+    checking: Set<str>,
+    last: Map<str, Result<bd.accounts.Verdict, bd.accounts.Error>>,
+    move adding: Option<Adding>,
+) -> Shown {
+    let services: Vec<Service> = []
+    let names: Map<str, str> = Map.new()
+    let own: Set<str> = Set.new()
+    for m in manifests {
+        names.insert(m.id.clone(), m.name.clone())
+        if !m.links.is_empty() { let _ = own.insert(m.id.clone()) }
+        if m.sign_in.is_empty() { continue }
+        let start = bd.accounts.start_adding(m.clone())
+        services.push(Service { id: m.id.clone(), name: m.name.clone(), notice: start.notice.clone(), way: m.sign_in[0].clone() })
+    }
+    // Until the user sets an order, the hosts' own accounts are tried before those of services.
+    let order: Vec<u64> = []
+    for first in [true, false] {
+        for i in 0..accounts.len() {
+            if (ordered || own.contains(accounts[i].service)) == first { order.push(i) }
+        }
+    }
+    let rows: Vec<Row> = []
+    for i in order {
+        let a = accounts[i].clone()
+        let found: Option<str> = .None
+        let refused = false
+        if !checking.contains(a.id) {
+            if last.lookup(a.id) is .Some(result) {
+                match result {
+                    .Ok(verdict) => {
+                        refused = verdict is .Rejected { .. }
+                        found = .Some(verdict.words())
+                    },
+                    .Err(e) => found = .Some(e.words()),
+                }
+            }
+        }
+        let state: Standing = if checking.contains(a.id) {
+            .Checking
+        } else if !a.enabled {
+            .Disabled
+        } else if a.paused {
+            .Paused
+        } else if a.expired {
+            .Expired
+        } else if refused {
+            .Refused
+        } else {
+            .Works
+        }
+        rows.push(Row {
+            id: a.id.clone(),
+            name: name_of(a, accounts, names.lookup(a.service) ?? a.service.clone()),
+            kind: a.kind.clone(),
+            premium: a.premium,
+            until: if a.until is .Some(seconds) { .Some(date(seconds)) } else { .None },
+            state,
+            out_of_use: !a.enabled || a.paused || a.expired,
+            last: found,
+        })
+    }
+    Shown { services, accounts: rows, adding }
+}
+
+/// The service's name, and if it has several accounts also the place of this one among them, by age.
+fn name_of(account: bd.accounts.Account, all: [bd.accounts.Account], service: str) -> str {
+    let count: u64 = 0
+    let place: u64 = 1
+    for other in all {
+        if other.service != account.service { continue }
+        count += 1
+        if number(other.id) < number(account.id) { place += 1 }
+    }
+    if count > 1 { "$service $place" } else { service.clone() }
+}
+
+/// The number at the end of an account's id, which grows with each account that is added.
+fn number(id: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(id) {
+        // 48 to 57 are the digits.
+        n = if b >= 48 && b <= 57 { n * 10 + (b - 48).to_u64() } else { 0 }
+    }
+    n
+}
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const DAY_S: i64 = 86400
+
+/// The day of a time in seconds since 1970, in UTC.
+fn date(seconds: i64) -> str {
+    // Rounded down, also before 1970.
+    let day = if seconds < 0 { (seconds + 1) / DAY_S - 1 } else { seconds / DAY_S }
+    let days = std.num.clamp<i64>(day, std.time.CIVIL_MIN_DAY, std.time.CIVIL_MAX_DAY)
+    let d = std.time.civil_from_days(days)
+    "${d.day.to_u64()} ${MONTHS[d.month.to_u64() - 1]} ${d.year}"
+}

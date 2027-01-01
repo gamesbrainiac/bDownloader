@@ -1,0 +1,244 @@
+namespace bd.window.grabber
+
+const TWO: str = "https://files.test/holiday.mkv https://other.test/manual.pdf"
+
+fn urls(n: u64, url: |u64| -> str) -> str {
+    let all: Vec<str> = []
+    for i in 0..n { all.push(url(i)) }
+    std.text.join(all, " ")
+}
+
+fn open_with(text: str) -> bd.window.TestWindow {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.paste(text)
+    w
+}
+
+/// Puts the focus of the keyboard on the list, with Tab.
+fn to_list(mut w: bd.window.TestWindow) {
+    for _ in 0..20 {
+        if w.focused().starts_with("Waiting links") { return }
+        w.key(.Tab)
+    }
+    assert false
+}
+
+test "an empty grabber says how to add links, and offers nothing to start" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Link grabber, button")?
+    assert w.says("No links are waiting.")
+    assert w.says("paste them anywhere")
+    assert w.says("Start all, button, dimmed")
+    assert !w.says("Remove")
+}
+
+test "an add says in the package's words what it did" {
+    let w = open_with(TWO)
+    assert w.says("2 links found, 2 added")
+    w.paste("$TWO https://files.test/third.bin")
+    assert w.says("3 links found, 1 added")
+    w.paste("nothing here")
+    assert w.says("no links found")
+}
+
+test "a link shows its host, its size and whether it is online and already downloaded" {
+    let engine = bd.window.StandIn.new()
+    let old = engine.put("old", ["https://files.test/holiday.mkv"])
+    engine.write(old[0], 104857600)
+    let w = bd.window.TestWindow.open(engine)
+    w.paste(TWO)
+    assert w.around("holiday.mkv").contains("files.test, text")
+    assert w.around("holiday.mkv").contains("already downloaded, text")
+    assert !w.around("manual.pdf").contains("already downloaded, text")
+    let links = w.engine.grabber.links()
+    w.engine.for_grabber.checks.record(mut w.engine.grabber, bd.grabber.Checked { id: links[0].id, state: .Online, size: .Some(1536) })
+    w.engine.for_grabber.checks.record(mut w.engine.grabber, bd.grabber.Checked { id: links[1].id, state: .Offline })
+    w.refresh()
+    assert w.says("1.5 KiB, text")
+    assert w.says("online, text") && w.says("offline, text")
+}
+
+test "a package opens and closes with its button and with the keys" {
+    let w = open_with(TWO)
+    assert w.says("holiday.mkv, text")
+    w.press("Hide links, button")?
+    assert !w.says("holiday.mkv, text") && w.says("closed, text")
+    assert w.says("manual.pdf, text")
+    w.press("Show links, button")?
+    assert w.says("holiday.mkv, text")
+    to_list(mut w)
+    w.key(.Enter)
+    assert !w.says("holiday.mkv, text")
+    w.key(.Right)
+    assert w.says("holiday.mkv, text")
+    w.key(.Down)
+    assert w.says("Remove link, button")
+    // Left on a link closes its package and picks it.
+    w.key(.Left)
+    assert !w.says("holiday.mkv, text") && w.says("Show links, button")
+}
+
+test "Enter on a button presses the button, not the list" {
+    let w = open_with(TWO)
+    for _ in 0..20 {
+        if w.focused().starts_with("Add links") { break }
+        w.key(.Tab)
+    }
+    w.key(.Enter)
+    assert w.says("Links, Paste one or more links")
+    w.key(.Escape)
+    assert w.says("holiday.mkv, text")
+}
+
+test "the picked link or package is removed, and the one below is picked next" {
+    let w = open_with("$TWO https://files.test/holiday.nfo https://files.test/photos.part1.rar https://files.test/photos.part2.rar")
+    let before = w.engine.grabber.len()
+    to_list(mut w)
+    w.key(.Down)
+    w.press("Remove link, button")?
+    assert w.engine.grabber.len() == before - 1
+    assert !w.says("holiday.mkv, text")
+    assert w.around("holiday.nfo").contains("files.test, text")
+    assert w.says("Remove link, button")
+    w.press("Remove link, button")?
+    assert w.engine.grabber.len() == before - 2
+    w.press("Remove package, button")?
+    assert w.engine.grabber.len() == before - 3
+    assert !w.says("manual, text") && w.says("photos, text")
+}
+
+test "start moves the picked package to the downloads, and start all moves the rest" {
+    let w = open_with("https://files.test/a.bin https://files.test/b.bin https://files.test/c.bin")
+    w.press("Start package, button")?
+    assert w.engine.packages.len() == 1 && w.engine.packages[0].name == "a"
+    assert w.engine.grabber.len() == 2
+    w.press("Start all, button")?
+    assert w.engine.packages.len() == 3
+    assert w.engine.grabber.len() == 0
+    assert w.says("No links are waiting.")
+}
+
+test "the dialog opens with the focus in the links, from this tab and from the downloads" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    assert w.state.tab == .Grabber
+    assert w.focused().starts_with("Links, ")
+    w.key(.Escape)
+    assert !w.says("Package name, ")
+    w.press("Add links, button")?
+    assert w.focused().starts_with("Links, ")
+}
+
+test "text without a link is said in the dialog, and what was typed stays" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Links", "just words")?
+    w.fill("Package name", "Weekend")?
+    w.press("Add, button")?
+    assert w.says("Links, Problem: no links found")
+    assert w.state.grabber.dialog.map({ move d => "${d.links.value}/${d.name.value}" }) == .Some("just words/Weekend")
+    assert w.engine.grabber.len() == 0
+}
+
+test "Enter in a field adds, with empty fields left to the grabber" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Links", TWO)?
+    w.key(.Enter)
+    assert w.state.grabber.dialog.is_none()
+    let packages = w.engine.grabber.packages()
+    assert packages.len() == 2 && packages[0].folder == ""
+    assert w.engine.grabber.passwords(packages[0].id).is_empty()
+}
+
+test "the password is masked, and closing the dialog drops all that was typed" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Password for unpacking", "sesame")?
+    assert !w.says("sesame") && w.says("******")
+    w.press("Cancel, button")?
+    w.press("Add links, button")?
+    assert !w.says("******")
+    assert w.state.grabber.dialog.map({ move d => d.password.value.clone() }) == .Some("")
+}
+
+test "pasting in the dialog's field goes into the field and adds nothing by itself" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    // Without a screen the field's clipboard is the window's own, so copy the text first.
+    w.fill("Package name", "https://files.test/copied.bin")?
+    w.input([.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }])
+    for _ in 0..10 {
+        if w.focused().starts_with("Links, ") { break }
+        w.input([.Key { key: .Tab, mods: ui.Mods { shift: true } }])
+    }
+    w.paste("not used")
+    assert w.state.grabber.dialog.map({ move d => d.links.value.clone() }) == .Some("https://files.test/copied.bin")
+    assert w.desktop.is_empty()
+    assert w.engine.grabber.len() == 0
+}
+
+test "typing stays when a new snapshot arrives" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Folder", "/media/films")?
+    w.pass(500)
+    assert w.state.grabber.dialog.map({ move d => d.folder.value.clone() }) == .Some("/media/films")
+}
+
+test "a long name is cut in the middle, and said in full" {
+    let w = open_with("https://files.test/a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv")
+    assert w.says("a-very-long-name-of-a-recording-from-the-whole-summer-holiday-2026.mkv, text")
+    let row = Shown.of(w.engine.grabber, w.engine.for_grabber.checks, .None).packages[0].links[0].title.clone()
+    assert row.len() == 32 && row.contains("…") && row.ends_with(".mkv")
+    assert bd.window.parts.shorten("ää", 30) == "ää"
+}
+
+test "lines are found past closed packages" {
+    let engine = bd.window.StandIn.new()
+    let text = urls(30, { i => "https://files.test/set${i / 3}.part${i % 3 + 1}.rar" })
+    let _ = engine.grabber.add(bd.grabber.Batch { text, source: .User }, [])
+    let shown = bd.window.grabber.show(engine)
+    assert shown.packages.len() == 10
+    let lines = Lines.of(shown, [shown.packages[1].id, shown.packages[9].id, bd.model.PackageId { n: 999 }])
+    assert lines.count(shown) == 10 + 24
+    let i: u64 = 0
+    for p in 0..10 {
+        assert lines.of_package(shown, p) == i
+        assert lines.at(shown, i) == .Package { at: p }
+        i += 1
+        if p == 1 || p == 9 { continue }
+        for l in 0..3 {
+            assert lines.at(shown, i) == .Link { package: p, at: l }
+            i += 1
+        }
+    }
+}
+
+test "only the visible rows of 100,000 links are drawn" {
+    let engine = bd.window.StandIn.new()
+    for batch in 0..5 {
+        let text = urls(20000, { i => "https://files.test/big.part${batch * 20000 + i + 1}.rar" })
+        let _ = engine.grabber.add(bd.grabber.Batch { text, source: .User }, [])
+    }
+    assert engine.grabber.len() == 100000
+    let w = bd.window.TestWindow.open(engine)
+    w.press("Link grabber, button")?
+    assert w.says("100000 links, text")
+    assert w.drawn() < 400
+    to_list(mut w)
+    w.key(.End)
+    assert w.says("big.part100000.rar, text")
+    assert w.drawn() < 400
+}
+
+test "lines without spaces around them give the same links in the field as with their line breaks" {
+    let lines = "https://files.test/one.bin\nhttps://files.test/two.bin\r\nhttps://files.test/three.bin\n"
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Links", lines)?
+    w.press("Add, button")?
+    let added = [entry.link.url.clone() for entry in w.engine.grabber.links()]
+    assert added.len() == 3
+    assert added == bd.grabber.find_links(lines).links
+}

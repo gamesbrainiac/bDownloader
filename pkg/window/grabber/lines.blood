@@ -1,0 +1,60 @@
+/// The lines of the list: each package, followed by its links if it is open. A line is found from the
+/// closed packages alone, so that a long list costs no more than a short one.
+namespace bd.window.grabber
+
+/// A line: a package by its place, or one of its links.
+@derive(Copy, Eq)
+pub enum Line {
+    Package { at: u64 }
+    Link { package: u64, at: u64 }
+}
+
+/// The packages that are there and closed, by place in rising order, with their numbers of links.
+pub struct Lines {
+    priv closed: Vec<(u64, u64)>
+}
+
+pub fn Lines.of(shown: Shown, closed: [bd.model.PackageId]) -> Lines {
+    let places: Vec<u64> = []
+    for id in closed {
+        if shown.package_at(id) is .Some(at) { places.push(at) }
+    }
+    places.sort()
+    Lines { closed: [(at, shown.packages[at].links.len()) for at in places] }
+}
+
+/// The line of the package at `at`.
+pub fn Lines.of_package(l: Lines, shown: Shown, at: u64) -> u64 {
+    let hidden: u64 = 0
+    for (place, links) in l.closed {
+        if place < at { hidden += links }
+    }
+    at + shown.packages[at].before - hidden
+}
+
+pub fn Lines.is_closed(l: Lines, at: u64) -> bool {
+    for (place, _) in l.closed {
+        if place == at { return true }
+    }
+    false
+}
+
+pub fn Lines.count(l: Lines, shown: Shown) -> u64 {
+    let n = shown.packages.len()
+    if n == 0 { return 0 }
+    let last = n - 1
+    let own = if l.is_closed(last) { 0 } else { shown.packages[last].links.len() }
+    l.of_package(shown, last) + 1 + own
+}
+
+/// What is on line `i`, which must be less than [[Lines.count]].
+pub fn Lines.at(l: Lines, shown: Shown, i: u64) -> Line {
+    // The last package that starts at or before the line.
+    let (low, high): (u64, u64) = (0, shown.packages.len())
+    while high - low > 1 {
+        let mid = low + (high - low) / 2
+        if l.of_package(shown, mid) <= i { low = mid } else { high = mid }
+    }
+    let first = l.of_package(shown, low)
+    if i == first { .Package { at: low } } else { .Link { package: low, at: i - first - 1 } }
+}

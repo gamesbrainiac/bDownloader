@@ -1,0 +1,271 @@
+namespace bd.window.settings
+
+fn opened(group: str) -> bd.window.TestWindow fails { bd.window.NotShown } {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Settings, button")?
+    w.press("$group, button")?
+    w
+}
+
+fn values(w: bd.window.TestWindow) -> bd.model.SettingValues {
+    w.engine.settings.values()
+}
+
+/// A press with the pointer on what starts with these words.
+fn click(mut w: bd.window.TestWindow, words: str) {
+    let at = w.place(words) ?? ui.Rect.zero()
+    w.input([.Down { x: at.x + 5.0, y: at.y + 5.0 }, .Up { x: at.x + 5.0, y: at.y + 5.0 }])
+}
+
+test "a field is not applied while the user types, only when it loses the focus" {
+    let w = opened("Limits")?
+    w.fill("Retries", "12")?
+    assert values(w).retries == 5
+    w.fill("Connections per file", "4")?
+    assert values(w).retries == 12
+    // By Tab too.
+    w.fill("Retries", "13")?
+    w.key(.Tab)
+    assert values(w).retries == 13
+}
+
+test "a typed text applies when the user opens another group" {
+    let w = opened("Limits")?
+    w.fill("Retries", "7")?
+    w.press("Folders, button")?
+    assert values(w).retries == 7
+}
+
+test "what is typed stays when a snapshot arrives" {
+    let w = opened("Limits")?
+    w.fill("Retries", "12")?
+    w.refresh()
+    w.refresh()
+    assert w.says("text field, 12")
+    assert values(w).retries == 5
+}
+
+test "a text that is no number is refused with what is allowed" {
+    let w = opened("Limits")?
+    for text in ["many", "", "-1", "99999999999999999999999"] {
+        w.fill("Downloads at once", text)?
+        w.key(.Enter)
+        assert w.says("Problem: downloads at once must be from 1 to 20")
+        assert values(w).downloads_at_once == 3
+    }
+    // The next good value takes the message away.
+    w.fill("Downloads at once", "20")?
+    w.key(.Enter)
+    assert !w.says("Problem")
+    assert values(w).downloads_at_once == 20
+}
+
+test "an empty limit is no limit" {
+    let w = opened("Limits")?
+    w.fill("Downloads per host", "2")?
+    w.key(.Enter)
+    assert values(w).downloads_per_host == 2
+    w.fill("Downloads per host", "")?
+    w.key(.Enter)
+    assert values(w).downloads_per_host == 0
+    assert w.says("Downloads per host, 0 or empty is no limit, text field, 0")
+}
+
+test "the speed is typed in KiB per second, and refused in friendly units" {
+    let w = opened("Connection")?
+    w.fill("Speed limit", "2048")?
+    w.key(.Enter)
+    assert values(w).speed_limit == 2097152
+    w.fill("Speed limit", "999999999999")?
+    w.key(.Enter)
+    assert w.says("Problem: speed limit must be 0 for no limit, or from 1 KiB to 10 GiB per second")
+    assert values(w).speed_limit == 2097152
+    w.fill("Speed limit", "")?
+    w.key(.Enter)
+    assert values(w).speed_limit == 0
+}
+
+test "sizes are typed in GiB" {
+    let w = opened("Unpacking")?
+    assert w.says("text field, 50")
+    w.fill("Largest unpacked size", "1.5")?
+    w.key(.Enter)
+    assert values(w).max_unpacked_bytes == 1610612736
+    assert w.says("text field, 1.5")
+    w.fill("Largest unpacked size", "0")?
+    w.key(.Enter)
+    assert w.says("Problem: unpacked size must be from 1 MiB to 16 TiB")
+    assert values(w).max_unpacked_bytes == 1610612736
+}
+
+test "a folder that is no full path is refused before the engine is asked" {
+    let w = opened("Folders")?
+    w.fill("Download folder", "films")?
+    w.key(.Enter)
+    assert w.says("Problem: download folder must be a full path, or none")
+    assert values(w).download_folder == .None
+}
+
+test "a refused folder stays in the field, and does not stop other changes" {
+    let w = opened("Folders")?
+    w.fill("Download folder", "/read-only")?
+    // The focus leaves the field with the same press that changes the other setting.
+    click(mut w, "Replace the file, radio button")
+    assert values(w).name_taken == .Replace
+    assert values(w).download_folder == .None
+    assert w.says("Problem: /read-only cannot be written to, text field, /read-only")
+    w.fill("Download folder", "/home/ana/films")?
+    w.key(.Enter)
+    assert values(w).download_folder == .Some("/home/ana/films")
+    assert !w.says("Problem")
+    assert w.engine.for_settings.refused.is_empty()
+}
+
+test "switches apply at once, and can be reset" {
+    let w = opened("Links")?
+    w.press("Watch the clipboard, switch")?
+    assert values(w).clipboard_watching
+    assert w.says("Watch the clipboard, switch, checked")
+    w.press("Reset clipboard watching, button")?
+    assert !values(w).clipboard_watching
+    w.press("Take links from web pages (Click'n'Load), switch")?
+    assert values(w).click_n_load == .Allowed
+}
+
+test "a proxy is used only when it is complete, and its password is sent once" {
+    let w = opened("Connection")?
+    w.press("SOCKS5, radio button")?
+    w.fill("Proxy host", "proxy.test")?
+    assert values(w).proxy.is_none()
+    w.press("Use this proxy, button")?
+    assert w.says("Problem: proxy port must be from 1 to 65535")
+    w.fill("Proxy port", "1080")?
+    w.fill("Proxy password", "secret")?
+    assert w.says("******") && !w.says("secret")
+    w.key(.Enter)
+    assert w.says("Problem: A password needs a user name")
+    assert values(w).proxy.is_none()
+    w.fill("Proxy user name", "ana")?
+    w.press("Use this proxy, button")?
+    assert values(w).proxy.is_some()
+    assert w.engine.for_settings.credentials.contains(PROXY_CREDENTIAL)
+    // The field is emptied, and says that there is one.
+    assert !w.says("******")
+    assert w.says("Proxy password, Stored. Empty keeps it.")
+}
+
+test "a password is forgotten when the proxy is another one" {
+    let w = opened("Connection")?
+    w.press("HTTP, radio button")?
+    w.fill("Proxy host", "proxy.test")?
+    w.fill("Proxy port", "8080")?
+    w.fill("Proxy user name", "ana")?
+    w.fill("Proxy password", "secret")?
+    w.press("Use this proxy, button")?
+    // Another kind keeps it.
+    w.press("SOCKS5, radio button")?
+    assert w.engine.for_settings.credentials.contains(PROXY_CREDENTIAL)
+    w.fill("Proxy host", "other.test")?
+    w.press("Use this proxy, button")?
+    assert !w.engine.for_settings.credentials.contains(PROXY_CREDENTIAL)
+    w.press("No proxy, radio button")?
+    assert values(w).proxy.is_none()
+    assert !w.says("Proxy host")
+}
+
+test "a typed password does not stay behind another group" {
+    let w = opened("Connection")?
+    w.press("HTTP, radio button")?
+    w.fill("Proxy password", "secret")?
+    w.press("Links, button")?
+    w.press("Connection, button")?
+    assert !w.says("******")
+}
+
+test "archive passwords are added, hidden until asked for, and removed" {
+    let w = opened("Passwords")?
+    assert w.says("There are no passwords in the list.")
+    w.fill("New archive password", "films")?
+    assert !w.says("films")
+    w.key(.Enter)
+    w.fill("New archive password", "music")?
+    w.press("Add password, button")?
+    assert values(w).archive_passwords == ["films", "music"]
+    assert !w.says("films") && !w.says("music")
+    w.press("Show passwords, switch")?
+    assert w.says("films, text") && w.says("music, text")
+    w.fill("New archive password", "films")?
+    w.key(.Enter)
+    assert w.says("Problem: That password is in the list already")
+    click(mut w, "Password 2, text")
+    w.press("Remove password, button")?
+    assert values(w).archive_passwords == ["films"]
+    w.press("Reset archive passwords, button")?
+    assert values(w).archive_passwords.is_empty()
+}
+
+test "the settings say how many consents are on" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    for id in ["one", "two"] {
+        w.engine.gate.declare(bd.consent.Consent { id: id.clone(), purpose: "Why", recipient: "stats.test", version: 1 })
+    }
+    w.engine.gate.answer("two", .Yes, 1)?
+    w.refresh()
+    w.press("Settings, button")?
+    assert w.says("Optional uses of data: 1 of 2 on. See the Privacy view.")
+}
+
+/// Every control of the open group can be seen in the smallest window, with our title bar too.
+fn assert_all_fits(w: bd.window.TestWindow) {
+    let seen: u64 = 0
+    for words in w.words() {
+        let control = words.contains(", button") || words.contains("text field") || words.contains(", switch") ||
+            words.contains("radio button")
+        if !control { continue }
+        let at = w.place(words) ?? ui.Rect.zero()
+        seen += 1
+        let inside = at.h > 0.0 && at.y + at.h <= bd.window.SMALLEST.h - 30.0 && at.x + at.w <= bd.window.SMALLEST.w
+        if !inside { let _ = dbg(words.clone()) }
+        assert inside
+    }
+    assert seen > 8
+}
+
+test "every group fits into the smallest window, with all that it can show" {
+    let engine = bd.window.StandIn.new()
+    let all = engine.settings.values()
+    all.download_folder = .Some("/a/very/long/folder/name/that/goes/on/and/on/and/on/and/on/and/on/until/it/ends")
+    all.unpack_folder = .Some("/unpacked")
+    all.watch_folder = .Some("/watched")
+    all.watch_folder_on = true
+    all.clipboard_watching = true
+    all.start_automatically = true
+    all.downloads_at_once = 5
+    all.downloads_per_host = 1
+    all.connections_per_file = 5
+    all.connections_per_host = 1
+    all.retries = 1
+    all.speed_limit = 1024
+    all.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 8080 })
+    all.name_taken = .Skip
+    all.unpack = false
+    all.delete_archives = true
+    all.max_unpacked_bytes = 1073741824
+    all.max_unpacked_files = 5
+    for i in 0..50 { all.archive_passwords.push("password $i") }
+    engine.settings.change(move all)?
+    let w = bd.window.TestWindow.open_framed(move engine, ui.WaylandFrame { app_draws: true })
+    w.press("Settings, button")?
+    for group in GROUPS {
+        w.press("${group.title()}, button")?
+        assert_all_fits(w)
+    }
+    // With the longest messages.
+    w.press("Connection, button")?
+    w.fill("Proxy host", "a b")?
+    w.fill("Speed limit", "999999999999")?
+    w.key(.Enter)
+    w.press("Use this proxy, button")?
+    assert w.says("Problem: proxy host") && w.says("Problem: speed limit")
+    assert_all_fits(w)
+}

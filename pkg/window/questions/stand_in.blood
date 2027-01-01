@@ -1,11 +1,183 @@
 namespace bd.window.questions
 
 /// What the stand-in makes up for this view, or holds for it.
-@derive(Copy)
-pub struct Made {}
+pub struct Made {
+    /// The archives that wait for a password, the oldest first.
+    pub passwords: Vec<PasswordAsked> = []
+    /// The passwords that the user gave.
+    pub given: Vec<std.Redacted<str>> = []
+    /// The captcha answers that the user gave, such as `typed 4821` or `clicked 12, 30`.
+    pub answers: Vec<str> = []
+    last_password: u64 = 0
+    /// What the right typed answer of each download is.
+    codes: Map<bd.model.DownloadId, str> = Map.new()
+}
 
-pub fn show(_engine: bd.window.StandIn) -> Shown { Shown {} }
+/// Has a download wait for a captcha that shows `code`, of the digits 0 to 9. A click captcha shows rings
+/// of which one is open.
+pub fn need_captcha(mut e: bd.window.StandIn, id: bd.model.DownloadId, code: str, kind: bd.plugin.CaptchaKind) {
+    let _ = e.captchas.ask(mut e.queue, id, std.bytes.of_str(code), kind, .None, e.now_ms) catch {
+        NotFound {} | bd.model.Refused { .. } => return
+    }
+    e.for_questions.codes.insert(id, code.clone())
+    e.start_waiting()
+}
 
-pub fn serve(mut _engine: bd.window.StandIn, move _request: Request) {}
+/// Has no known password open an archive.
+pub fn need_password(mut e: bd.window.StandIn, package: str, archive: str) {
+    e.for_questions.last_password += 1
+    let id = e.for_questions.last_password
+    e.for_questions.passwords.push(PasswordAsked { id, package: package.clone(), archive: archive.clone() })
+}
 
-pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}
+pub fn show(mut engine: bd.window.StandIn) -> Shown {
+    let turn = engine.captchas.show(engine.queue, engine.now_ms)
+    let picture: Option<bd.window.Picture> = match turn {
+        .Ask { download, kind, .. } => .Some(made_picture(engine.for_questions.codes.lookup(download) ?? "", kind)),
+        _ => .None,
+    }
+    let settings = engine.settings.values()
+    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), settings.click_n_load, engine.downloads().view_of())
+}
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .Typed { download, answer } => {
+            engine.for_questions.answers.push("typed $answer")
+            if !engine.captchas.answer(engine.queue, download, engine.now_ms) { return }
+            let right = engine.for_questions.codes.lookup(download) ?? ""
+            if answer == right {
+                engine.apply(download, .Unblock)
+                engine.start_waiting()
+            } else {
+                // The site shows another one.
+                need_captcha(mut engine, download, next_code(right), .Text)
+            }
+        },
+        .Clicked { download, x, y } => {
+            engine.for_questions.answers.push("clicked $x, $y")
+            if !engine.captchas.answer(engine.queue, download, engine.now_ms) { return }
+            engine.apply(download, .Unblock)
+            engine.start_waiting()
+        },
+        .SkipCaptcha { download } => {
+            let _ = engine.captchas.skip(mut engine.queue, download)
+            engine.start_waiting()
+        },
+        .Password { id, password } => {
+            engine.for_questions.given.push(move password)
+            close_archive(mut engine, id)
+        },
+        .SkipArchive { id } => close_archive(mut engine, id),
+        .WebLinks { allow } => {
+            let values = engine.settings.values()
+            values.click_n_load = if allow { .Allowed } else { .Refused }
+            // Only the values that are already in use go back with it, so they are allowed.
+            engine.settings.change(move values) ?? ()
+        },
+    }
+}
+
+fn close_archive(mut engine: bd.window.StandIn, id: u64) {
+    engine.for_questions.passwords = [p.clone() for p in engine.for_questions.passwords if p.id != id]
+}
+
+/// The code of the captcha after a wrong answer.
+fn next_code(code: str) -> str {
+    let next = ""
+    for i in 0..code.len() {
+        let digit = (code.byte(i) - '0').to_u64()
+        next.push("${(digit + 3) % 10}")
+    }
+    next
+}
+
+/// The dots of the digits 0 to 9, 3 wide and 5 high, row by row.
+const DIGITS: [str; 10] = [
+    "111101101101111", "010110010010111", "111001111100111", "111001111001111", "101101111001001",
+    "111100111001111", "111100111101111", "111001010010010", "111101111101111", "111101111001111",
+]
+
+const W: u64 = 156
+const H: u64 = 60
+
+/// The pixels that the stand-in shows for a captcha of `code`: the digits as blocks, a little uneven, or
+/// five rings of which one is open.
+pub fn made_picture(code: str, kind: bd.plugin.CaptchaKind) -> bd.window.Picture {
+    let rgba = Vec.filled<u8>(W * H * 4, 255)
+    for y in 0..H {
+        for x in 0..W {
+            // A dull background with speckles.
+            let shade: u64 = 214 + (x * 7 + y * 13 + x * y) % 29
+            paint(mut rgba, x, y, shade, shade, shade - 12)
+        }
+    }
+    // Lines across, as such pictures have.
+    for x in 0..W {
+        paint(mut rgba, x, (x / 4 + 11) % H, 120, 120, 150)
+        paint(mut rgba, x, (H - 8 - x / 5) % H, 150, 130, 120)
+    }
+    if kind == .Text {
+        for i in 0..std.num.min(code.len(), 6) {
+            let n = (code.byte(i) - '0').to_u64() % 10
+            let left = 12 + i * 34
+            let top: u64 = if i % 2 == 0 { 10 } else { 16 }
+            for row in 0..5 {
+                for col in 0..3 {
+                    if DIGITS[n].byte(row * 3 + col) == '1' { block(mut rgba, left + col * 8 + row, top + row * 7, 8, 7) }
+                }
+            }
+        }
+    } else {
+        for i in 0..5 {
+            let cx = 18 + i * 30
+            let cy: u64 = if i % 2 == 0 { 24 } else { 36 }
+            for y in 0..25 {
+                for x in 0..25 {
+                    let dx = x.to_i64() - 12
+                    let dy = y.to_i64() - 12
+                    let far = dx * dx + dy * dy
+                    let gap = i == 3 && dx > 3 && dy * dy < 36
+                    if far <= 144 && far >= 64 && !gap { paint(mut rgba, cx + x - 12, cy + y - 12, 40, 45, 90) }
+                }
+            }
+        }
+    }
+    bd.window.Picture { width: W, height: H, rgba }
+}
+
+fn block(mut rgba: Vec<u8>, left: u64, top: u64, w: u64, h: u64) {
+    for y in top..top + h {
+        for x in left..left + w { paint(mut rgba, x, y, 40, 45, 90) }
+    }
+}
+
+fn paint(mut rgba: Vec<u8>, x: u64, y: u64, r: u64, g: u64, b: u64) {
+    let at = (y * W + x) * 4
+    rgba[at] = r.to_u8()
+    rgba[at + 1] = g.to_u8()
+    rgba[at + 2] = b.to_u8()
+}
+
+/// Each picture of this view adds its own question, so that it is not in the way of the other views.
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    match picture {
+        "question-captcha" => {
+            let ids = engine.put("Concert", ["https://files.test/concert.mkv", "https://files.test/interview.mkv"])
+            need_captcha(mut engine, ids[0], "4821", .Text)
+            need_captcha(mut engine, ids[1], "9035", .Text)
+            need_password(mut engine, "Manuals", "camera.rar")
+        },
+        "question-click-n-load" => {
+            let values = engine.settings.values()
+            values.click_n_load = .NotAsked
+            engine.settings.change(move values) ?? ()
+        },
+        "question-closing" => {
+            // Two of those that the download list has running.
+            let running = [d.id for d in engine.queue.downloads() if d.state.phase == .Running]
+            for i in 1..running.len() { engine.cannot_resume(running[i]) }
+        },
+        _ => {},
+    }
+}

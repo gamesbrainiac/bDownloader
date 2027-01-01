@@ -20,6 +20,7 @@ pub struct StandIn {
     pub sizes: Map<str, u64>
     /// The time in milliseconds since the start.
     pub now_ms: i64 = 0
+    pub for_downloads: bd.window.downloads.Made = bd.window.downloads.Made {}
     pub for_grabber: bd.window.grabber.Made = bd.window.grabber.Made {}
     pub for_accounts: bd.window.accounts.Made = bd.window.accounts.Made {}
     pub for_settings: bd.window.settings.Made = bd.window.settings.Made {}
@@ -96,6 +97,18 @@ pub fn StandIn.put(mut e: StandIn, name: str, urls: [str]) -> Vec<bd.model.Downl
     e.packages.push(bd.model.Package { id, name: name.clone(), folder: "/downloads", downloads: ids.clone() })
     e.start_waiting()
     ids
+}
+
+/// Takes over the packages of an import, and the downloads that it added, so that later ids do not repeat.
+pub fn StandIn.take_over(mut e: StandIn, move packages: Vec<bd.model.Package>, added: Vec<bd.model.Download>) {
+    for d in added {
+        e.last_download = std.num.max(e.last_download, d.id.n)
+        if d.link.size is .Some(size) { e.sizes.insert(d.link.url.clone(), size) }
+        e.queue.add(d.clone())
+        if d.state.phase is .Finished { .. } { e.write(d.id, d.link.size ?? 0) }
+    }
+    for p in packages { e.last_package = std.num.max(e.last_package, p.id.n) }
+    e.packages = move packages
 }
 
 /// Moves a package from the grabber to the download list. One that is not there is passed over.
@@ -204,7 +217,7 @@ pub fn StandIn.snapshot(mut e: StandIn) -> Option<Snapshot> {
 }
 
 /// All that there is to show.
-pub fn StandIn.everything(e: StandIn) -> Snapshot {
+pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
     let status = Status {}
     for d in e.queue.downloads() {
         if d.state.phase == .Running {
@@ -220,7 +233,7 @@ pub fn StandIn.everything(e: StandIn) -> Snapshot {
         accounts: .Some(bd.window.accounts.show(e)),
         settings: .Some(bd.window.settings.show(e)),
         privacy: .Some(bd.window.privacy.show(e)),
-        questions: .Some(bd.window.questions.show(e)),
+        questions: .Some(bd.window.questions.show(mut e)),
         importing: .Some(bd.window.importing.show(e)),
     }
 }

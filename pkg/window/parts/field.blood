@@ -24,6 +24,21 @@ pub fn field<Msg>(
     move enter: Option<Msg>,
     send: |move ui.FieldChange| -> Msg,
 ) {
+    leaving_field(mut v, key, label, f, note, look, move enter, .None, send)
+}
+
+/// A [[field]] that also sends `leave` when it loses the focus.
+pub fn leaving_field<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    f: ui.TextField,
+    note: Note,
+    look: Look,
+    move enter: Option<Msg>,
+    move leave: Option<Msg>,
+    send: |move ui.FieldChange| -> Msg,
+) {
     let c = look.colours
     let plain = v.style(ui.Style {})
     let soft = v.style(ui.Style { color: .Some(look.paint(c.soft)) })
@@ -47,6 +62,12 @@ pub fn field<Msg>(
     })
     // Without a label of its own, so that an empty field does not show it a second time.
     v.text_field("input", "", f, ui.FieldSpec { h: .Fixed(FIELD_H), style }, send)
+    // Only the field itself is told that it lost the focus, not what is around it.
+    if move leave is .Some(msg) {
+        v.on_input_masked(ui.InputMask.of(.Blur)) { move e =>
+            if e.kind is .Blur { .Send(msg) } else { .Pass }
+        }
+    }
     v.describe_label(name)
     if move enter is .Some(msg) { v.on_key(.Enter, ui.Mods {}, move msg) }
     if !line.is_empty() {
@@ -56,7 +77,7 @@ pub fn field<Msg>(
     v.end(move group)
 }
 
-/// A [[field]] that shows and says a `*` for each byte of what was typed.
+/// A [[field]] that shows and says one sign for each character of what was typed.
 pub fn password_field<Msg>(
     mut v: ui.View<Msg>,
     key: str,
@@ -67,9 +88,24 @@ pub fn password_field<Msg>(
     move enter: Option<Msg>,
     send: |move ui.FieldChange| -> Msg,
 ) {
-    let stars = ""
-    for _ in 0..f.value.len() { stars.push("*") }
-    // As long as the text, so that a change of this one fits the text.
-    let hidden = ui.TextField { value: stars, rev: f.rev, selection: f.selection, read_only: f.read_only }
+    let hidden = ui.TextField { value: masked(f.value), rev: f.rev, selection: f.selection, read_only: f.read_only }
     field(mut v, key, label, hidden, note, look, move enter, send)
+}
+
+/// A sign for each character, which has as many bytes as the character: a change of the signs then fits the
+/// text. So a letter that is not in ASCII has another sign.
+fn masked(text: str) -> str {
+    let signs = ""
+    let from: u64 = 0
+    for end in 1..text.len() + 1 {
+        if !text.is_char_boundary(end) { continue }
+        signs.push(match end - from {
+            1 => "*",
+            2 => "¤",
+            3 => "•",
+            _ => "🔒",
+        })
+        from = end
+    }
+    signs
 }

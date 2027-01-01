@@ -5,12 +5,12 @@ The app SHALL show packages and files with their progress, speed, time left and 
 
 #### Scenario: Running download
 - **GIVEN** a download at 50 of 100 MiB with 10 MiB per second
-- **WHEN** the view is shown
-- **THEN** it has 50%, 10 MiB/s and 5 seconds left
+- **WHEN** the user opens the downloads
+- **THEN** the download's row has 50%, 10 MiB/s and 5 seconds left
 
 #### Scenario: Package sums up its files
 - **GIVEN** a package with one finished file and one at half, both of 100 MiB
-- **WHEN** it is closed
+- **WHEN** the user closes the package
 - **THEN** its row shows 75%
 
 #### Scenario: Failed download
@@ -18,14 +18,67 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **THEN** its row shows the reason and offers to try again
 
 #### Scenario: Empty list
-- **GIVEN** a list without downloads
-- **WHEN** the view is shown
+- **GIVEN** an app without downloads
+- **WHEN** the user opens the downloads
 - **THEN** it says how to add the first link
 
 #### Scenario: Long list
 - **GIVEN** 10,000 downloads
 - **WHEN** the user scrolls
 - **THEN** only visible rows are drawn
+
+#### Scenario: Start over with something downloaded
+- **GIVEN** a download at 50 of 100 MiB
+- **WHEN** the user starts it over
+- **THEN** the app asks first
+- **AND** it says that 50 MiB would be thrown away
+
+#### Scenario: Start over with nothing downloaded
+- **GIVEN** a paused download without any bytes
+- **WHEN** the user starts it over
+- **THEN** it starts without a question
+
+#### Scenario: Remove an unfinished download
+- **GIVEN** a download at 50 of 100 MiB
+- **WHEN** the user removes it
+- **THEN** the app asks first
+- **AND** it says that 50 MiB would be thrown away
+
+#### Scenario: Remove a finished download
+- **GIVEN** a finished download
+- **WHEN** the user removes it
+- **THEN** it is gone from the list without a question
+- **AND** the app says that its file stays
+
+#### Scenario: Remove with the keyboard
+- **GIVEN** a picked download without any bytes
+- **WHEN** the user presses Delete
+- **THEN** it is gone from the list without a question
+
+#### Scenario: Clear finished downloads
+- **GIVEN** a finished and a running download
+- **WHEN** the user clears the finished ones
+- **THEN** only the running one is in the list
+
+#### Scenario: Nothing to clear
+- **GIVEN** a list without finished downloads
+- **WHEN** the user opens the downloads
+- **THEN** it has no button to clear finished ones
+
+#### Scenario: Open the folder
+- **GIVEN** a download into `/downloads`
+- **WHEN** the user opens its folder
+- **THEN** the desktop is asked to open `/downloads`
+
+#### Scenario: Disable a waiting download
+- **GIVEN** a waiting download
+- **WHEN** the user disables it
+- **THEN** its row says that it is disabled
+
+#### Scenario: Enable a disabled download
+- **GIVEN** a disabled download
+- **WHEN** the user enables it
+- **THEN** its row says that it is waiting
 
 ### Requirement: Title bar
 The window SHALL always have a title bar with which the user can move, maximise, minimise and close it.
@@ -39,7 +92,7 @@ The window SHALL always have a title bar with which the user can move, maximise,
 #### Scenario: Desktop that draws a title bar
 - **GIVEN** a Wayland desktop that does not leave the title bar to the app
 - **WHEN** the window opens
-- **THEN** it has only the desktop's bar
+- **THEN** the window draws no title bar of its own
 
 ### Requirement: Adding links
 The user SHALL be able to add links by pasting them anywhere or through a dialog.

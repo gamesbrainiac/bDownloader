@@ -1429,9 +1429,10 @@ Log:
 - 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-201 Write the downloads view
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.1
 
@@ -1439,10 +1440,14 @@ Write the downloads view. Cover "Downloads view"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-202 Write the link grabber view and add dialog
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.2
 
@@ -1450,10 +1455,14 @@ Write the link grabber view and add dialog. Cover "Adding links"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-203 Write the accounts view with the notice for services
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.3
 
@@ -1461,10 +1470,14 @@ Write the accounts view with the notice for services
 
 verify: tests add, check and remove an account
 
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-204 Write the settings view
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.4
 
@@ -1472,10 +1485,14 @@ Write the settings view. Cover "Settings" and "Private defaults"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-205 Write the privacy view
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.5
 
@@ -1483,10 +1500,14 @@ Write the privacy view. Cover "Privacy view"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-206 Write the questions
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.6
 
@@ -1494,16 +1515,23 @@ Write the questions. Cover "Questions"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-207 Write the import view
-status: ready
+status: done
 depends: P6DA-102
 group: phase-6-desktop-app
+updated: 2027-01-01T18:59:44Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#2.7
 
 Write the import view
 
 verify: tests go from folder to preview to result
+
+Log:
+- 2027-01-01T18:59:44Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-301 Use dialogs, notifications and the clipboard on macOS, with replacements on…
 status: ready

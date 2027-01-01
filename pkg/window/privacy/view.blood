@@ -1,18 +1,119 @@
+/// The consents of the app, and the hosts that it has contacted.
 namespace bd.window.privacy
 
-/// What the engine shows here.
-@derive(Copy)
-pub struct Shown {}
+@derive(Copy, Eq)
+pub enum Part {
+    Consents
+    Activity
+}
 
+/// What only the window knows.
 @derive(Copy)
-pub struct State {}
+pub struct State {
+    pub part: Part = .Consents
+    /// How far the activity list is scrolled.
+    pub offset: f32 = 0.0
+}
 
 @derive(Copy, Eq)
-pub enum Msg { None }
+pub enum Msg {
+    Open { part: Part }
+    /// The switch of the consent at this place was used.
+    Switch { at: u64 }
+    Scrolled { offset: f32 }
+}
 
-@derive(Copy, Eq)
-pub enum Request { None }
+pub enum Request {
+    /// The user agrees to the consent as it is shown.
+    TurnOn { consent: str }
+    TurnOff { consent: str }
+}
 
-pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+const PARTS_H: f32 = 46.0
+const NOTE_H: f32 = 28.0
+const ROW_H: f32 = 32.0
 
-pub fn on(mut _s: State, move _msg: Msg, _shown: Shown, mut _out: bd.window.Out<Msg, Request>) {}
+const HOST_W: f32 = 210.0
+const TIMES_W: f32 = 80.0
+/// The sides of a row and the room between its columns.
+const GAPS_W: f32 = 48.0
+
+pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("parts", ui.Box { h: .Fixed(PARTS_H), gap: 4.0, align: .Center, style }) { mut v =>
+        bd.window.parts.tab(mut v, "Consents", s.part == .Consents, look, .Open { part: .Consents })
+        bd.window.parts.tab(mut v, "Activity", s.part == .Activity, look, .Open { part: .Activity })
+    }
+    let h = std.num.max<f32>(look.room.h - PARTS_H, 0.0)
+    match s.part {
+        .Consents => v.col("consents", ui.Box { h: .Fixed(h) }) { mut v => consents(shown, look, mut v) },
+        .Activity => activity(shown, s, h, look, mut v),
+    }
+}
+
+fn consents(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.page(mut v, "page", look) { mut v =>
+        v.text("promise", "Apart from what your links and accounts need, nothing is sent unless its consent is on.", ui.StyleId.none())
+        if shown.consents.is_empty() {
+            bd.window.parts.soft(mut v, "none", "bDownloader has nothing to ask you.", look)
+        }
+        for i in 0..shown.consents.len() {
+            consent(shown.consents[i], i, look, mut v)
+        }
+    }
+}
+
+fn consent(c: ConsentRow, at: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let frame = v.style(ui.Style {
+        bg: .Some(look.paint(look.colours.surface)),
+        border: .Some(look.paint(look.colours.line)),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(12.0, 8.0),
+    })
+    v.col_ix(at, ui.Box { gap: 6.0, style: frame }) { mut v =>
+        bd.window.parts.switch(mut v, "switch", c.name, c.on, look, .Switch { at })
+        v.text("purpose", c.purpose, ui.StyleId.none())
+        bd.window.parts.soft(mut v, "to", "Sent to: ${c.recipient}", look)
+        if c.changed {
+            bd.window.parts.notice(mut v, "changed", .Info, "The text of ${c.name} has changed since you agreed, so it is off.", look)
+        }
+    }
+}
+
+fn activity(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), color: .Some(look.paint(look.colours.soft)) })
+    v.text_box("kept", "This list stays on this device, and is kept only until you close the app.", .Fill, .Fixed(NOTE_H), style)
+    if shown.contacts.is_empty() {
+        v.col("empty", ui.Box { pad: ui.Insets.all(12.0) }) { mut v =>
+            v.text("nobody", "bDownloader has contacted nobody.", ui.StyleId.none())
+        }
+        return
+    }
+    let rows = bd.window.parts.Rows { count: shown.contacts.len(), row_h: ROW_H, h: std.num.max<f32>(h - NOTE_H, 0.0), offset: s.offset }
+    let reason_w = std.num.max<f32>(look.room.w - HOST_W - TIMES_W - GAPS_W, 0.0)
+    bd.window.parts.long_list(mut v, "list", "Contacted hosts, newest first", rows, look, { offset => .Scrolled { offset } }) { i, mut v =>
+        contact_row(shown.contacts[i], reason_w, look, mut v)
+    }
+}
+
+fn contact_row(c: Contact, reason_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let plain = v.style(ui.Style {})
+    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    bd.window.parts.cut_text(mut v, "host", c.host, HOST_W, plain, ui.Font {})
+    bd.window.parts.cut_text(mut v, "reason", c.reason, reason_w, soft, ui.Font {})
+    v.text_box("times", c.times_words, .Fixed(TIMES_W), .Hug, soft)
+    if c.times_words.is_empty() { v.decorative() }
+}
+
+pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    match msg {
+        .Open { part } => s.part = part,
+        .Switch { at } => {
+            if at >= shown.consents.len() { return }
+            let c = shown.consents[at]
+            out.requests.push(if c.on { .TurnOff { consent: c.id.clone() } } else { .TurnOn { consent: c.id.clone() } })
+        },
+        .Scrolled { offset } => s.offset = offset,
+    }
+}
