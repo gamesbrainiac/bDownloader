@@ -3,7 +3,7 @@
 #
 #   pkg/pluginstore/suffixes.sh
 #
-# To update the list, change the commit and run this again. A commit's id is the checksum of its content.
+# To update the list, change the commit, here and in packaging/licences/public-suffix-list.txt, and run this again. A commit's id is the checksum of its content.
 # publicsuffix.org serves the same list, but only its newest version.
 set -euo pipefail
 commit=fb7b2f6c14cfb03225337305b59adbc9a0fadc1e # 23 December 2026

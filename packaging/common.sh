@@ -28,12 +28,14 @@ test_mark() {
     if [ "${BD_TEST:-}" = 1 ]; then echo "-TEST-NOT-A-RELEASE"; fi
 }
 
-# The licences folder: ours, and those of everything bundled, from the folder BD_LICENSES.
+# The licences folder: ours, those of what is always in the app (packaging/licences), and those of everything else
+# bundled, from the folder BD_LICENSES.
 # A real build without them fails.
 copy_licences() {
     local root=$1 dest=$2
     mkdir -p "$dest"
     cp "$root/LICENSE" "$dest/bdownloader.txt"
+    cp "$root"/packaging/licences/*.txt "$dest/"
     if [ -n "${BD_LICENSES:-}" ]; then
         [ -d "$BD_LICENSES" ] || die "BD_LICENSES is not a folder: $BD_LICENSES"
         cp -R "$BD_LICENSES/." "$dest/"
