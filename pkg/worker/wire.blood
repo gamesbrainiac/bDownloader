@@ -15,35 +15,93 @@ struct Reply {
     step: bd.plugin.Step
 }
 
+/// The first line to a process that runs a plugin file. It answers with [[Opened]], and then takes each
+/// [[Question]] like another worker.
+@derive(std.Json)
+struct FileLine {
+    /// The file's bytes as base64, so that the process needs no access to files.
+    file: str
+}
+
+/// What a process says about the plugin file that it got.
+@derive(std.Json, std.Eq, std.Show)
+pub enum Opened {
+    /// What its exports `bd_sdk` and `bd_manifest` gave, for [[bd.plugin.read_file]].
+    Plugin { sdk: u32, manifest: str }
+    /// It was built with SIMD, which the engine does not have.
+    NeedsSimd
+    /// `why` is for the plugin's author.
+    Unusable { why: str }
+}
+
 /// The program of the worker process: answers each call until the input ends.
 ///
 /// It has no way to report a bad call, and needs none: it ends, and the app sees that.
 pub fn serve(plugins: Vec<bd.plugin.Plugin>) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
-    let input = std.bytes.Bytes.new()
-    // Where to go on looking for the end of the line, so that a long one is not read twice.
-    let seen: u64 = 0
+    let input = Input {}
+    while input.line()? is .Some(line) {
+        let question = std.json.decode_bytes<Question>(line)?
+        let id = question.id
+        let .Some(step) = ask(plugins, move question) else { return }
+        say(std.json.encode(Reply { id, step }))?
+    }
+}
+
+/// Runs the one plugin file of a worker process. A package with an engine writes the layer.
+pub service FileEngine {
+    /// Called once, before all steps.
+    fn open(file: [u8]) -> Opened
+    /// A call and its step, both as JSON. None if the plugin failed.
+    fn step(call: [u8]) -> Option<Vec<u8>>
+}
+
+/// The program of a worker process that runs a plugin file, like [[serve]]. It gets the file from the app.
+pub fn serve_file() needs { FileEngine, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let input = Input {}
+    let .Some(first) = input.line()? else { return }
+    let sent = std.json.decode_bytes<FileLine>(first)?
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(sent.file), .Standard) catch {
+        std.Malformed { .. } => return
+    }
+    let opened = FileEngine.open(bytes)
+    say(std.json.encode(opened))?
+    if !(opened is .Plugin { .. }) { return }
+    while input.line()? is .Some(line) {
+        let question = std.json.decode_bytes<Question>(line)?
+        let .Some(answer) = FileEngine.step(std.bytes.of_str(std.json.encode(question.call))) else { return }
+        let step = std.json.decode_bytes<bd.plugin.Step>(answer)?
+        say(std.json.encode(Reply { id: question.id, step }))?
+    }
+}
+
+/// The lines of the standard input.
+struct Input {
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Where to go on looking for the end of the line, so that a long one is not read twice.
+    seen: u64 = 0
+}
+
+/// The next line without its end, or none when the input ends.
+fn Input.line(mut input: Input) -> Option<Vec<u8>> needs { std.sys.Stdio } fails { std.sys.IoError } {
     while true {
-        let end: Option<u64> = .None
-        for at in seen..input.len() {
-            if input.view_of()[at] == '\n' {
-                end = .Some(at)
-                break
+        for at in input.seen..input.bytes.len() {
+            if input.bytes.view_of()[at] == '\n' {
+                let line = input.bytes.view_of()[0..at].to_vec()
+                let rest = std.bytes.Bytes.new()
+                rest.push_bytes(input.bytes.view_of()[at + 1..input.bytes.len()])
+                input.bytes = rest
+                input.seen = 0
+                return .Some(line)
             }
         }
-        if end is .Some(at) {
-            let question = std.json.decode_bytes<Question>(input.view_of()[0..at])?
-            let rest = std.bytes.Bytes.new()
-            rest.push_bytes(input.view_of()[at + 1..input.len()])
-            input = rest
-            seen = 0
-            let id = question.id
-            let .Some(step) = ask(plugins, move question) else { return }
-            std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(Reply { id, step })}\n"))?
-            continue
-        }
-        seen = input.len()
-        if std.sys.Stdio.read_in(mut input)? == 0 { return }
+        input.seen = input.bytes.len()
+        if std.sys.Stdio.read_in(mut input.bytes)? == 0 { return .None }
     }
+    .None
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
 }
 
 fn ask(plugins: Vec<bd.plugin.Plugin>, move question: Question) -> Option<bd.plugin.Step> {

@@ -23,6 +23,9 @@ struct Pretence {
 
 /// Worker processes in memory, for tests. They read and write the same lines as real ones. Its time starts at
 /// 0, and waiting for a plugin that hangs moves it on at once.
+///
+/// It runs no plugin file: what follows the last line break of a file is taken for what the file says about itself,
+/// as [[Opened]] in JSON. `Pretended` then gets the file's hash, in hex, as the plugin.
 pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
     let time: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let running: std.sync.Mutex<Map<u64, Pretence>> = std.sync.Mutex.new(Map.new())
@@ -46,8 +49,11 @@ pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
         state.input.push(std.text.from_utf8_lossy(bytes))
         if state.input.ends_with("\n") {
             let question: Option<Question> = try std.json.decode<Question>(state.input)
+            let sent: Option<FileLine> = try std.json.decode<FileLine>(state.input)
             state.input = ""
+            if sent is .Some(line) { state.output = "${std.json.encode(pretend_open(line.file))}\n" }
             match question {
+                .None if sent is .Some(_) => {},
                 .None => state.ended = true,
                 .Some(asked) => match Pretended.answer(asked.plugin, asked.call) {
                     .Answers { step } => state.output = "${std.json.encode(Reply { id: asked.id, step })}\n",
@@ -82,4 +88,13 @@ pub layer Programs.Pretend: Programs, Pace needs { Pretended } {
 
     fn now() -> u64 { std.sync.Atomic.load(time, .SeqCst) }
     fn pause() { let _ = std.sync.Atomic.fetch_add(time, 1_000_000, .SeqCst) }
+}
+
+fn pretend_open(file: str) -> Opened {
+    let nothing: Vec<u8> = []
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(file), .Standard) ?? nothing
+    let text = std.text.from_utf8_lossy(bytes)
+    let lines = text.split("\n")
+    let said: Option<Opened> = try std.json.decode<Opened>(lines[lines.len() - 1])
+    said ?? .Unusable { why: "it says nothing about itself" }
 }
