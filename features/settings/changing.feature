@@ -25,4 +25,4 @@ Feature: Changing
 
   Scenario: Archive passwords are not encrypted
     When the user opens the list of archive passwords
-    Then it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
+    Then the list of archive passwords says `Saved on this computer without encryption. Do not use passwords of accounts here.`

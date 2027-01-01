@@ -89,7 +89,7 @@ priv fn case_21() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.gone_without_question(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:24", 2, "$e")
     }
-    // 25: And the app says that its file stays
+    // 25: And the app says that the file stays in `/downloads`
     try { acceptance.steps.desktop_app.says_file_stays(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:25", 3, "$e")
     }
@@ -164,16 +164,16 @@ test "Downloads view > Nothing to clear" {
 
 priv fn case_42() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 43: Given a download into `/downloads`
-    try { acceptance.steps.desktop_app.download_into_downloads(mut w)? } catch {
+    // 43: Given a package whose folder is `/films`
+    try { acceptance.steps.desktop_app.package_with_folder(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:43", 0, "$e")
     }
-    // 44: When the user opens its folder
+    // 44: When the user opens the folder of the package
     try { acceptance.steps.desktop_app.user_opens_folder(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:44", 1, "$e")
     }
-    // 45: Then the desktop is asked to open `/downloads`
-    try { acceptance.steps.desktop_app.desktop_opens_downloads(mut w)? } catch {
+    // 45: Then the desktop is asked to open `/films`
+    try { acceptance.steps.desktop_app.desktop_opens_films(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/download_actions.feature:45", 2, "$e")
     }
 }

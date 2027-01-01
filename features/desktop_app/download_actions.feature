@@ -22,7 +22,7 @@ Feature: Downloads view
     Given a finished download
     When the user removes it
     Then it is gone from the list without a question
-    And the app says that its file stays
+    And the app says that the file stays in `/downloads`
 
   Scenario: Remove with the keyboard
     Given a picked download without any bytes
@@ -40,9 +40,9 @@ Feature: Downloads view
     Then it has no button to clear finished ones
 
   Scenario: Open the folder
-    Given a download into `/downloads`
-    When the user opens its folder
-    Then the desktop is asked to open `/downloads`
+    Given a package whose folder is `/films`
+    When the user opens the folder of the package
+    Then the desktop is asked to open `/films`
 
   Scenario: Disable a waiting download
     Given a waiting download

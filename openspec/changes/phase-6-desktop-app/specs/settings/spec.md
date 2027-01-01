@@ -27,7 +27,7 @@ The user SHALL be able to change folders, limits, speed, proxy, file name rules,
 
 #### Scenario: Archive passwords are not encrypted
 - **WHEN** the user opens the list of archive passwords
-- **THEN** it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
+- **THEN** the list of archive passwords says `Saved on this computer without encryption. Do not use passwords of accounts here.`
 
 ### Requirement: Private defaults
 Settings that read or send more than a download needs SHALL be off at first.

@@ -113,7 +113,7 @@ priv fn case_26() fails { haemo.StepFailure } {
     try { acceptance.steps.settings.opens_archive_passwords(mut w)? } catch {
         e => fail haemo.step_failure("features/settings/changing.feature:27", 0, "$e")
     }
-    // 28: Then it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
+    // 28: Then the list of archive passwords says `Saved on this computer without encryption. Do not use passwords of accounts here.`
     try { acceptance.steps.settings.list_says_it_is_not_encrypted(mut w)? } catch {
         e => fail haemo.step_failure("features/settings/changing.feature:28", 1, "$e")
     }

@@ -57,11 +57,12 @@ pub fn list_without_finished(mut w: World) fails { haemo.Mismatch } {
     for d in w.window.engine.downloads() { haemo.is_false("a download is finished", d.state.phase is .Finished)? }
 }
 
-/// @given a download into `\/downloads`
-pub fn download_into_downloads(mut w: World) fails { haemo.Mismatch } {
+/// @given a package whose folder is `\/films`
+pub fn package_with_folder(mut w: World) fails { haemo.Mismatch } {
     let _ = put_film(mut w)
+    w.window.engine.packages[0].folder = "/films"
     w.window.refresh()
-    haemo.equal("the folder of its package", w.window.engine.packages[0].folder.clone(), "/downloads")?
+    haemo.equal("the folder of the package", w.window.engine.packages[0].folder.clone(), "/films")?
 }
 
 /// @given a waiting download
@@ -105,9 +106,9 @@ pub fn user_clears_finished(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Clear finished, button")?
 }
 
-/// @when the user opens its folder
+/// @when the user opens the folder of the package
 pub fn user_opens_folder(mut w: World) fails { bd.window.NotShown } {
-    pick_row(mut w, "film.mkv")?
+    pick_row(mut w, "Films")?
     w.window.press("Open folder, button")?
 }
 
@@ -150,7 +151,7 @@ pub fn gone_without_question(mut w: World) fails { haemo.Mismatch } {
     haemo.is_false("the list still shows film.mkv", w.window.says("film.mkv, text"))?
 }
 
-/// @then the app says that its file stays
+/// @then the app says that the file stays in `\/downloads`
 pub fn says_file_stays(mut w: World) fails { haemo.Mismatch } {
     haemo.contains("the window", w.window.words(), "Removed from the list. The file stays in /downloads., text")?
 }
@@ -169,9 +170,9 @@ pub fn no_button_to_clear(mut w: World) fails { haemo.Mismatch } {
     haemo.is_false("there is a button to clear finished ones", w.window.says("Clear finished"))?
 }
 
-/// @then the desktop is asked to open `\/downloads`
-pub fn desktop_opens_downloads(mut w: World) fails { haemo.Mismatch } {
-    haemo.is_true("the desktop is asked", w.window.desktop.contains(.OpenFolder { path: "/downloads" }))?
+/// @then the desktop is asked to open `\/films`
+pub fn desktop_opens_films(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the desktop is asked", w.window.desktop.contains(.OpenFolder { path: "/films" }))?
 }
 
 /// @then its row says that it is disabled

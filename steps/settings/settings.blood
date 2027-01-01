@@ -20,10 +20,14 @@ fn running_and_waiting(w: World) -> (u64, u64) {
 
 /// @given an app with 3 running and 3 waiting downloads
 pub fn app_with_six_downloads(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the limit for downloads at once", w.window.engine.settings.values().downloads_at_once, 3)?
+    // Of 6 downloads, the limit lets 3 run.
     let urls = ["https://files.test/file-$i.bin" for i in 0..6]
     let _ = w.window.engine.put("films", urls)
     w.window.refresh()
-    haemo.is_true("3 run and 3 wait", running_and_waiting(w) == (3, 3))?
+    let (running, waiting) = running_and_waiting(w)
+    haemo.equal("downloads that run", running, 3)?
+    haemo.equal("downloads that wait", waiting, 3)?
 }
 
 /// @given a user who has changed some settings
@@ -149,7 +153,7 @@ pub fn opens_archive_passwords(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Passwords, button")?
 }
 
-/// @then it says `Saved on this computer without encryption. Do not use passwords of accounts here.`
+/// @then the list of archive passwords says `Saved on this computer without encryption. Do not use passwords of accounts here.`
 pub fn list_says_it_is_not_encrypted(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the list is open", w.window.words().contains("New archive password, text field"))?
     let text = "Saved on this computer without encryption. Do not use passwords of accounts here."

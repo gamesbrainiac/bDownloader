@@ -48,7 +48,7 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **GIVEN** a finished download
 - **WHEN** the user removes it
 - **THEN** it is gone from the list without a question
-- **AND** the app says that its file stays
+- **AND** the app says that the file stays in `/downloads`
 
 #### Scenario: Remove with the keyboard
 - **GIVEN** a picked download without any bytes
@@ -66,9 +66,9 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **THEN** it has no button to clear finished ones
 
 #### Scenario: Open the folder
-- **GIVEN** a download into `/downloads`
-- **WHEN** the user opens its folder
-- **THEN** the desktop is asked to open `/downloads`
+- **GIVEN** a package whose folder is `/films`
+- **WHEN** the user opens the folder of the package
+- **THEN** the desktop is asked to open `/films`
 
 #### Scenario: Disable a waiting download
 - **GIVEN** a waiting download
