@@ -173,7 +173,7 @@ fn clean(suggested: str) -> Option<str> {
 }
 
 /// Control characters, and those that hide or reorder the text around them.
-fn is_unseen(u: u32) -> bool {
+pub fn is_unseen(u: u32) -> bool {
     u < 32
         || (u >= 127 && u < 160)
         || u == 0x061C

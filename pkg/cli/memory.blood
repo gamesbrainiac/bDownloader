@@ -1,0 +1,53 @@
+/// [[Line]] in memory, for tests: a device with the app and whoever types a command, without sockets.
+namespace bd.cli
+
+/// Sets up the device that [[Line.Memory]] stands for. At first the app runs, and the commands are
+/// typed by the user who runs it.
+pub service Desk {
+    fn run_app(running: bool)
+    fn running() -> bool
+    /// The user ids of whoever runs the app and of whoever types the command.
+    fn users(app: u32, typing: u32)
+    /// How many requests have reached the app.
+    fn reached() -> u64
+}
+
+@derive(Copy)
+struct Desktop {
+    running: bool
+    app: u32
+    typing: u32
+    reached: u64
+}
+
+/// Only the user who runs the app reaches it, as with the real socket.
+pub layer Line.Memory: Line, Desk needs { App } {
+    let state: std.sync.Shared<std.sync.Mutex<Desktop>> = std.sync.Shared.new_mutex<Desktop>(Desktop { running: true, app: 1000, typing: 1000, reached: 0 })
+
+    fn run_app(running: bool) {
+        std.sync.Shared.with_mutex(state, |mut d: Desktop| { d.running = running })
+    }
+
+    fn running() -> bool {
+        std.sync.Shared.with_mutex(state, |mut d: Desktop| { d.running })
+    }
+
+    fn users(app: u32, typing: u32) {
+        std.sync.Shared.with_mutex(state, |mut d: Desktop| {
+            d.app = app
+            d.typing = typing
+        })
+    }
+
+    fn reached() -> u64 {
+        std.sync.Shared.with_mutex(state, |mut d: Desktop| { d.reached })
+    }
+
+    fn ask(request: [u8]) -> Vec<u8> fails { LineError } {
+        let (running, same) = std.sync.Shared.with_mutex(state, |mut d: Desktop| { (d.running, d.app == d.typing) })
+        if !running { fail .NotRunning }
+        if !same { fail .Refused { why: "The app belongs to another user." } }
+        std.sync.Shared.with_mutex(state, |mut d: Desktop| { d.reached += 1 })
+        answer(request)
+    }
+}

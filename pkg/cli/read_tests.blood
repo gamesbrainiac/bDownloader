@@ -1,0 +1,67 @@
+namespace bd.cli
+
+fn id(n: u64) -> bd.model.DownloadId {
+    bd.model.DownloadId { n }
+}
+
+fn why_wrong(args: [str]) -> str {
+    if read(args) is .Wrong { why, .. } { why.clone() } else { "" }
+}
+
+test "no argument, a link and a file open the window" {
+    assert read([]) == .Window { open: .None }
+    for link in ["https://a.test/x", "/home/u/list.dlc", "jobs.crawljob", "C:\\files\\a.dlc"] {
+        assert read([link.clone()]) == .Window { open: .Some(link.clone()) }
+    }
+    assert read(["--", "-odd.dlc"]) == .Window { open: .Some("-odd.dlc") }
+}
+
+test "each command is read, with --json at any place after it" {
+    assert read(["list"]) == .Send { command: .List, json: false }
+    assert read(["status", "--json"]) == .Send { command: .Status, json: true }
+    assert read(["start"]) == .Send { command: .Start { ids: [] }, json: false }
+    assert read(["pause", "--json", "3", "4"]) == .Send { command: .Pause { ids: [id(3), id(4)] }, json: true }
+    assert read(["add", "https://a.test/1", "--json", "https://a.test/2"]) == .Send {
+        command: .Add { links: ["https://a.test/1", "https://a.test/2"] },
+        json: true,
+    }
+}
+
+test "a link that starts with a dash is not an option" {
+    assert read(["add", "-x", "--force"]) == .Send { command: .Add { links: ["-x", "--force"] }, json: false }
+    assert read(["add", "--", "--json", "--help"]) == .Send { command: .Add { links: ["--json", "--help"] }, json: false }
+}
+
+test "help and the plugin word" {
+    assert read(["--help"]) == .Help
+    assert read(["list", "--help"]) == .Help
+    assert read(["plugin", "new"]) == .Plugin { json: false }
+    assert read(["plugin", "check", "x.wasm", "--json"]) == .Plugin { json: true }
+}
+
+test "wrong use is refused, and --json is still seen" {
+    let cases: Vec<Vec<str>> = [["fly"], ["plugin"], ["plugin", "fly"], ["add"], ["list", "x"], ["status", "-v"], ["start", "one"], ["start", "-1"], ["-x"], ["a.dlc", "b.dlc"], ["--json"], [""]]
+    for args in cases {
+        assert !why_wrong(args).is_empty()
+    }
+    assert read(["fly", "--json"]) is .Wrong { json: true, .. }
+}
+
+test "what may hold a password is not repeated in a usage error" {
+    let cases: Vec<Vec<str>> = [["https://u:secret@a.test/x", "y"], ["u:secret@a.test"], ["start", "secret"], ["list", "https://u:secret@a.test"], ["--secret=1"]]
+    for args in cases {
+        assert !why_wrong(args).contains("secret")
+    }
+    assert why_wrong(["fly"]).contains("`fly`")
+}
+
+test "too many and too long arguments are refused" {
+    let long = "https://a.test/"
+    while long.len() <= MAX_ARGUMENT { long.push("aaaaaaaaaaaaaaaa") }
+    assert !why_wrong(["add", long]).is_empty()
+    let args: Vec<str> = ["add"]
+    for i in 0..MAX_ITEMS { args.push("https://a.test/$i") }
+    assert read(args) is .Send { .. }
+    args.push("https://a.test/more")
+    assert !why_wrong(args).is_empty()
+}

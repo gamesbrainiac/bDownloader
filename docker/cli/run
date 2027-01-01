@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# The container test of pkg/cli: real sockets, two users, neither of them root.
+# Needs Blood 0.0.30, Clang and Docker. Takes about a minute.
+#
+#   docker/cli/run
+#
+# IMAGE  the image to run in (default bdownloader-dev, built if it is missing)
+#
+# Exit: 0 all passed, otherwise something failed.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+docker image inspect "$image" >/dev/null 2>&1 || IMAGE=$image "$root/scripts/docker-build"
+
+# A workspace of its own, as the program is only for this test.
+mkdir -p "$work/ws/pkg" "$work/ws/app" "$work/run"
+cp -r "$root"/pkg/{cli,store,model,engine,consent} "$work/ws/pkg/"
+cp "$here/main.blood" "$here/package.blood" "$work/ws/app/"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+echo "Workspace { toolchain: \"$toolchain\", members: [\"app\", \"pkg/*\"] }" >"$work/ws/workspace.blood"
+(cd "$work/ws" && blood pkg lock && blood lint app && blood build --dev bd.clitest.main -o "$work/run/clitest")
+chmod -R a+rX "$work"
+
+docker run --rm -i --init --network none --user 0:0 -v "$work/run:/run/test:ro" "$image" bash -s <<'SH'
+set -euo pipefail
+umask 0 # so that every mode below is the program's own doing
+home=$(mktemp -d)
+chmod 755 "$home"
+chown 1001 "$home"
+data=$home/data
+socket=$data/handover/commands
+me() { setpriv --reuid 1001 --regid 1001 --clear-groups "$@"; }
+other() { setpriv --reuid 1002 --regid 1002 --clear-groups "$@"; }
+cli() { me /run/test/clitest run "$data" "$@"; }
+pass() { echo "ok   $1"; }
+fail() { echo "FAIL $1" >&2; cat /tmp/app-*.log >&2 2>/dev/null || true; exit 1; }
+# Runs what follows, which has to end with the exit code $1.
+ends() {
+    local want=$1 got=0
+    shift
+    "$@" >/tmp/out 2>&1 || got=$?
+    [ "$got" = "$want" ] || fail "exit $got, not $want: $* said: $(cat /tmp/out)"
+}
+said() { grep -qF -- "$1" /tmp/out || fail "no '$1' in: $(cat /tmp/out)"; }
+# Waits until $1 is a socket.
+wait_for() {
+    for _ in $(seq 100); do [ -S "$1" ] && return; sleep 0.1; done
+    fail "no socket at $1"
+}
+# The app, on its own. Without `me`, so that $! is the program that setpriv becomes, and not a shell.
+start_app() {
+    setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest serve "$data" >/tmp/app-1001.log 2>&1 &
+    app=$!
+    wait_for "$socket"
+}
+
+ends 3 cli list
+said "bDownloader is not running"
+pass "with no app, list exits 3"
+
+start_app
+[ "$(stat -c '%a %u %F' "$socket")" = "600 1001 socket" ] || fail "the socket: $(stat -c '%a %u %F' "$socket")"
+[ "$(stat -c '%a %u' "$data/handover")" = "700 1001" ] || fail "the folder: $(stat -c '%a %u' "$data/handover")"
+ends 0 cli list
+said "ubuntu.iso"
+ends 0 cli add https://files.test/a.zip
+said "Added 1 link"
+ends 0 cli status
+said "Links in the link grabber: 1"
+pass "the same user gets the list, and add works; the socket has mode 0600 in a folder of mode 0700"
+
+# Nothing of it reaches the other user.
+nothing() { if grep -qE 'ubuntu|notes|grabber:' /tmp/out; then fail "the other user got: $(cat /tmp/out)"; fi; }
+ends 1 other /run/test/clitest run "$data" list
+said "belongs to another user"
+nothing
+ends 1 other /run/test/clitest raw "$socket"
+said "Permission denied"
+nothing
+ends 0 cli list
+said "ubuntu.iso"
+pass "another user gets nothing and a non-zero exit, and the app goes on answering its owner"
+
+# Now the modes let the other user in, so that only the check of who connects is left.
+chmod 755 "$data"
+chmod 777 "$data/handover"
+chmod 666 "$socket"
+ends 0 other /run/test/clitest raw "$socket"
+said "got 0 bytes"
+nothing
+# The same bytes from the owner do get an answer: the request is a good one.
+ends 0 me /run/test/clitest raw "$socket"
+if grep -q "got 0 bytes" /tmp/out; then fail "the raw request is not one: $(cat /tmp/out)"; fi
+# And the command refuses such a folder before it connects.
+ends 1 cli list
+said "not a folder that only you can open"
+chmod 700 "$data/handover"
+chmod 600 "$socket"
+ends 0 cli list
+pass "with an open folder and socket, the check of the user alone still refuses the other user"
+
+# Silent connections, more than the app keeps, do not hold up a command.
+quiet=()
+for i in $(seq 40); do
+    me /run/test/clitest silent "$socket" >"/tmp/silent-$i" 2>&1 &
+    quiet+=($!)
+done
+sleep 1
+began=$(date +%s%N)
+ends 0 cli list
+said "ubuntu.iso"
+took=$((($(date +%s%N) - began) / 1000000))
+[ "$took" -lt 2000 ] || fail "a command waited $took ms behind silent connections"
+wait "${quiet[@]}"
+# None got a byte, and those that stayed, as the newest do, were ended at the limit.
+[ "$(grep -l '^got 0 bytes, closed after ' /tmp/silent-* | wc -l)" = 40 ] || fail "silent clients: $(cat /tmp/silent-*)"
+ms=$(sed 's/.*closed after \(.*\) ms/\1/' /tmp/silent-* | sort -n | tail -n 1)
+[ "$ms" -ge 9000 ] && [ "$ms" -lt 15000 ] || fail "a silent client was let in for $ms ms, not for the limit of 10 s"
+pass "40 silent clients do not delay a command ($took ms), and the app ends the newest after $ms ms"
+
+for _ in $(seq 50); do ends 0 me /run/test/clitest leave "$socket"; done
+ends 0 cli list
+said "ubuntu.iso"
+kill -0 "$app" || fail "a client that left ended the app"
+pass "clients that leave before their answer do not end the app"
+
+ends 0 me /run/test/clitest huge "$socket"
+said "got 0 bytes"
+ms=$(sed 's/.*closed after \(.*\) ms/\1/' /tmp/out)
+[ "$ms" -lt 2000 ] || fail "a message of 4 GiB was waited for: $ms ms"
+long=$(printf 'https://files.test/%4000s' '' | tr ' ' a)
+many=()
+for _ in $(seq 300); do many+=("$long"); done
+ends 1 cli add "${many[@]}"
+said "too much for one command"
+ends 0 cli status
+said "Links in the link grabber: 1"
+pass "a message that is too large is refused, by the app and by the command"
+
+kill -9 "$app"
+wait "$app" 2>/dev/null || true
+[ -S "$socket" ] || fail "the killed app left no socket"
+ends 3 cli list
+said "bDownloader is not running"
+start_app
+ends 0 cli list
+said "ubuntu.iso"
+pass "a killed app leaves a stale socket; list then exits 3, and a new app starts"
+
+ends 1 me /run/test/clitest serve "$data"
+said "running already"
+ends 0 cli list
+pass "a second app does not take the socket"
+
+kill -9 "$app"
+wait "$app" 2>/dev/null || true
+ends 0 cli add https://files.test/b.zip
+said "Added 1 link"
+ends 0 cli status
+said "Links in the link grabber: 1"
+pass "add starts an app that is not running, and then adds"
+pkill -9 -u 1001 -f "clitest serve" || fail "the started app ended by itself"
+
+# Something else in the socket's place stays, and the app says why it does not listen.
+rm "$socket"
+me sh -c "echo keep >'$socket'"
+ends 1 timeout 10 setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest serve "$data"
+said "is not a socket"
+[ "$(cat "$socket")" = keep ] || fail "a file was removed"
+rm "$socket"
+me ln -s /etc/hostname "$socket"
+ends 1 timeout 10 setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest serve "$data"
+said "is not a socket"
+[ -L "$socket" ] || fail "a link was removed"
+rm "$socket"
+pass "only a socket is removed, never a file or a link"
+
+# Another user's program in the app's place. Root moves its socket into the owner's folder.
+mkdir "$home/their"
+chown 1002 "$home/their"
+setpriv --reuid 1002 --regid 1002 --clear-groups /run/test/clitest impostor "$home/their/commands" >/tmp/impostor 2>&1 &
+impostor=$!
+wait_for "$home/their/commands"
+mv "$home/their/commands" "$socket"
+ends 1 cli add https://user:secret@files.test/c.zip
+said "Another user runs the program"
+if grep -q secret /tmp/out; then fail "the password is printed"; fi
+wait "$impostor"
+grep -q "got 0 bytes" /tmp/impostor || fail "the other user's program got: $(cat /tmp/impostor)"
+rm "$socket"
+pass "the command sends nothing, not one byte, to another user's program"
+
+# An app that takes the request and never answers.
+setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest impostor "$socket" >/tmp/mute 2>&1 &
+mute=$!
+wait_for "$socket"
+began=$(date +%s)
+ends 1 timeout 60 setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest run "$data" list
+said "took too long"
+took=$(($(date +%s) - began))
+[ "$took" -ge 19 ] && [ "$took" -lt 30 ] || fail "the command waited $took s, not for the limit of 20 s"
+wait "$mute"
+pass "a command gives up after $took s on an app that does not answer"
+
+long=$home/$(printf '%100s' '' | tr ' ' x)
+me mkdir -p "$long/handover"
+me chmod 700 "$long/handover"
+ends 1 me /run/test/clitest run "$long" list
+said "too long for a socket"
+ends 1 me /run/test/clitest serve "$long"
+said "too long for a socket"
+pass "a data folder whose path is too long is refused with words"
+SH
+echo "cli test: all passed"

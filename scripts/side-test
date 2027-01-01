@@ -5,6 +5,7 @@
 #   pkg/plugin/file_check.sh     the plugin SDK as a package from Git, and a plugin file built with it
 #   pkg/worker/worker_check.sh   plugins that loop, crash and fill the memory, in real worker processes
 #   docker/erase/run             deleting all app data with real links, disks and kills
+#   docker/cli/run               the command line's socket: two users, slow and hostile clients, kills
 #
 #   scripts/side-test
 #
@@ -40,6 +41,8 @@ inside ./pkg/worker/worker_check.sh </dev/null >"$logs/3" 2>&1 &
 third=$!
 "$root/docker/erase/run" </dev/null >"$logs/4" 2>&1 &
 fourth=$!
+"$root/docker/cli/run" </dev/null >"$logs/5" 2>&1 &
+fifth=$!
 
 status=0
 report() { # NUMBER PID NAME
@@ -58,6 +61,7 @@ report 1 "$first" templates/check.sh
 report 2 "$second" pkg/plugin/file_check.sh
 report 3 "$third" pkg/worker/worker_check.sh
 report 4 "$fourth" docker/erase/run
+report 5 "$fifth" docker/cli/run
 case $status in
     0) echo "side-test: passed" ;;
     1) echo "side-test: FAILED" ;;

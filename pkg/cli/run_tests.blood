@@ -1,0 +1,142 @@
+namespace bd.cli
+
+/// Starts the app of [[Line.Memory]].
+layer Starts: Launch needs { Desk } {
+    fn start() fails { Refusal } {
+        Desk.run_app(true)
+    }
+}
+
+/// Seems to start it, but nothing ever runs.
+layer StartsNothing: Launch {
+    fn start() fails { Refusal } {}
+}
+
+layer CannotStart: Launch {
+    fn start() fails { Refusal } {
+        fail Refusal { words: "no program" }
+    }
+}
+
+layer Says(words: str): App {
+    fn add(links: Vec<str>) -> u64 fails { Refusal } { fail Refusal { words: words.clone() } }
+    fn list() -> Vec<Entry> fails { Refusal } {
+        [Entry {
+            id: bd.model.DownloadId { n: 7 },
+            name: words.clone(),
+            state: bd.model.State { phase: .Failed { reason: .NotFound }, disabled: true },
+            done: 5,
+            size: .None,
+        }]
+    }
+    fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } { 1 }
+    fn pause(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } { 2 }
+    fn status() -> Status fails { Refusal } { fail Refusal { words: words.clone() } }
+}
+
+fn command(args: [str]) -> Outcome needs { Line, Launch, std.sys.Clock } {
+    run(read(args))
+}
+
+test "add starts the app when it is not running, and waits for it" {
+    provide { std.sys.Clock.Test, App.Made, Line.Memory, Starts } {
+        Desk.run_app(false)
+        let done = command(["add", "https://a.test/x"])
+        assert done.code == 0 && done.out == "Added 1 link to the link grabber.\n"
+        assert Made.grabbed() == ["https://a.test/x"]
+    }
+}
+
+test "add gives up on an app that never answers, or cannot be started" {
+    provide { std.sys.Clock.Test, App.Made, Line.Memory } {
+        Desk.run_app(false)
+        provide { StartsNothing } {
+            let done = command(["add", "https://a.test/x"])
+            assert done.code == 3 && done.err.contains("did not start")
+        }
+        provide { CannotStart } {
+            let done = command(["add", "https://a.test/x"])
+            assert done.code == 1 && done.err.contains("no program")
+        }
+        assert Desk.reached() == 0
+    }
+}
+
+test "no other command starts the app" {
+    provide { std.sys.Clock.Test, App.Made, Line.Memory, Starts } {
+        Desk.run_app(false)
+        for args in [["list"], ["start"], ["pause"], ["status"]] {
+            assert command(args).code == 3
+        }
+        assert !Desk.running()
+    }
+}
+
+test "start, pause and status speak of what the stand-in keeps" {
+    provide { std.sys.Clock.Test, App.Made, Line.Memory, Starts } {
+        assert command(["start"]).out == "Started 1 download.\n"
+        assert command(["pause", "1", "2"]).out == "Paused 2 downloads.\n"
+        let status = command(["status"])
+        assert status.out == "0 running, 0 waiting, 2 paused, 0 finished, 0 failed\nSpeed: 0 bytes/s\nLinks in the link grabber: 0\n"
+        let missing = command(["start", "9"])
+        assert missing.code == 1 && missing.err == "bDownloader: There is no download 9.\n" && missing.out == ""
+        assert command(["status", "--json"]).out == "{\"running\":0,\"waiting\":0,\"paused\":2,\"finished\":0,\"failed\":0,\"speed\":0,\"grabbed\":0}\n"
+        assert command(["add", "x", "--json"]).out == "{\"added\":1}\n"
+        assert command(["start", "--json"]).out == "{\"changed\":2}\n"
+    }
+}
+
+test "a hostile name cannot act on the terminal, in either form" {
+    provide { std.sys.Clock.Test, Says("a\u{1b}[2J\u{202e}\nhttps://u:pw@a.test/\"x"), Line.Memory, Starts } {
+        let text = command(["list"])
+        assert text.out == "7  failed: not found, disabled  5 bytes  ahttps://…@a.test/\"x\n"
+        // A name with a login is printed without it, and then without the marks as well.
+        let json = command(["list", "--json"])
+        assert json.out == "{\"downloads\":[{\"id\":7,\"name\":\"ahttps://…@a.test/\\\"x\",\"state\":\"failed\",\"reason\":\"not found\",\"disabled\":true,\"progress\":{\"done\":5,\"size\":null}}]}\n"
+        let refused = command(["add", "y"])
+        assert refused.code == 1 && refused.err == "bDownloader: ahttps://…@a.test/\"x\n"
+    }
+}
+
+test "errors are JSON with --json, on stdout, with the same code" {
+    provide { std.sys.Clock.Test, App.Made, Line.Memory, Starts } {
+        Desk.run_app(false)
+        let down = command(["list", "--json"])
+        assert down.code == 3 && down.err == "" && down.out == "{\"error\":{\"kind\":\"not_running\",\"message\":\"bDownloader is not running.\"}}\n"
+        let wrong = command(["fly", "--json"])
+        assert wrong.code == 2 && wrong.err == "" && wrong.out.starts_with("{\"error\":{\"kind\":\"usage\"")
+        let plugin = command(["plugin", "new"])
+        assert plugin.code == 2 && plugin.err.contains("not there yet")
+        let help = command(["--help"])
+        assert help.code == 0 && help.out.contains("add <link>...")
+    }
+}
+
+test "a request that is too long is not sent" {
+    provide { std.sys.Clock.Test, App.Made, Line.Memory, Starts } {
+        let link = "https://a.test/"
+        while link.len() < 4096 { link.push("aaaaaaaaaaaaaaaa") }
+        let args: Vec<str> = ["add"]
+        for _ in 0..300 { args.push(link.clone()) }
+        let done = command(args)
+        assert done.code == 1 && done.err.contains("too much")
+        assert Desk.reached() == 0
+    }
+}
+
+test "the app answers what it cannot read with words, and does nothing" {
+    provide { App.Made } {
+        assert decode_answer(answer(std.bytes.of_str("{\"v\":1,\"ask\":\"Fly\"}"))) is .Ok(.Refused { .. })
+        assert decode_answer(answer(std.bytes.of_str("{\"v\":9,\"ask\":\"List\"}"))) is .Ok(.Refused { why }) && why.contains("version")
+        assert decode_answer(answer(encode_request(.Add { links: [] }))) is .Ok(.Refused { .. })
+        assert Made.grabbed().is_empty()
+    }
+}
+
+test "JSON keeps a hostile name, escaped" {
+    provide { std.sys.Clock.Test, Says("a\u{1b}[2J\u{202e}\n\"b"), Line.Memory, Starts } {
+        let json = command(["list", "--json"])
+        assert json.out.contains("\"name\":\"a\\u001b[2J\\u202e\\n\\\"b\"")
+        assert command(["list"]).out.ends_with("  a\"b\n")
+    }
+}
