@@ -2,7 +2,7 @@
 // Key-like text is built at run time so that none is ever committed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -214,29 +214,51 @@ test('lint runs on an export of the index when the workspace has Blood sources',
   accepted(r.commit());
 });
 
-test('pre-push runs verify in Docker, the privacy test and the website test, and passes on their results', (t) => {
+test('format and lint leave out the copy of Blood\'s ui, and lint takes every other folder with sources', (t) => {
+  const r = repo(t);
+  const bin = join(r.dir, '.git', 'fake-bin');
+  const seen = join(r.dir, '.git', 'linted');
+  r.write('.git/fake-bin/blood', `#!/bin/sh\necho "$*" >"${seen}"\n`);
+  chmodSync(join(bin, 'blood'), 0o755);
+  r.env.PATH = `${bin}${delimiter}${r.env.PATH}`;
+  r.stage('workspace.blood', 'Workspace {}\n');
+  r.stage('third_party/blood-ui/src/ui/a.blood', 'not ours \n');
+  r.stage('third_party/b.txt', 'b\n');
+  r.stage('new/b.blood', '// ours\n');
+  r.stage('site/c.txt', 'c\n');
+  accepted(r.commit());
+  assert.equal(readFileSync(seen, 'utf8'), 'lint new\n');
+  const all = () => r.run('sh', ['.githooks/format', '--all']).status;
+  assert.equal(all(), 0);
+  r.write('third_party/d.blood', 'bad \n');
+  assert.equal(all(), 1, 'only the copy itself is left out');
+});
+
+test('pre-push runs verify in Docker, the privacy test, the website test and the check of blood-ui, and passes on their results', (t) => {
   const r = repo(t);
   const remote = join(r.dir, '.git', 'remote.git');
   assert.equal(r.git('init', '-q', '--bare', remote).status, 0);
   r.stage('a.txt', 'a\n');
   accepted(r.commit());
-  const script = (name, code) => {
-    r.write(`scripts/${name}`, `#!/bin/sh\necho "ran ${name} $*"\nexit ${code}\n`);
-    chmodSync(join(r.dir, 'scripts', name), 0o755);
+  const script = (name, code, path = `scripts/${name}`) => {
+    r.write(path, `#!/bin/sh\necho "ran ${name} $*"\nexit ${code}\n`);
+    chmodSync(join(r.dir, path), 0o755);
   };
-  const push = (verify, privacy, website) => {
+  const push = (verify, privacy, website, bloodUi) => {
+    script('blood-ui', bloodUi, 'third_party/blood-ui/apply');
     script('verify', verify);
     script('privacy-test', privacy);
     script('website-test', website);
     const pushed = r.git('push', remote, 'main');
     return { status: pushed.status, output: pushed.stdout + pushed.stderr };
   };
-  for (const codes of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+  for (const codes of [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {
     const failing = push(...codes);
     refused(failing);
     assert.match(failing.output, /ran verify --docker/);
     assert.match(failing.output, /ran privacy-test/);
     assert.match(failing.output, /ran website-test/);
+    assert.match(failing.output, /ran blood-ui --check/);
   }
-  accepted(push(0, 0, 0));
+  accepted(push(0, 0, 0, 0));
 });

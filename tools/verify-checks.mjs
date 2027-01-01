@@ -94,7 +94,7 @@ const CHECKS = [
   command('package access', 'node', 'tools/access.mjs'),
   command('plugin registry', 'node', 'tools/registry.mjs', '--check'),
   command('blood check', 'blood', 'check'),
-  command('blood lint', 'blood', 'lint'),
+  command('blood lint', 'sh', '.githooks/lint'),
   command('format', 'sh', '.githooks/format', '--all'),
   { name: 'unit tests', run: unitTests },
   { name: 'tool tests', run: toolTests },

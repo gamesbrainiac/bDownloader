@@ -19,13 +19,14 @@ if ! command -v blood >/dev/null 2>&1; then
     echo "pre-commit: no blood on PATH, so lint is left to pre-push" >&2
     exit 0
 fi
+lint=$PWD/.githooks/lint
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git checkout-index --all --prefix="$tmp/"
 (
     # shellcheck disable=SC2046
     unset $(git rev-parse --local-env-vars)
-    cd "$tmp" && blood lint
+    cd "$tmp" && sh "$lint"
 ) >&2 || {
     echo "pre-commit: blood lint failed on the staged content" >&2
     exit 1

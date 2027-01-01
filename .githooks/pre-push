@@ -1,7 +1,8 @@
 #!/bin/sh
-# Runs every check in the pinned image before anything leaves this machine, and the two that need
-# Docker on the host and so cannot run inside that image: the privacy test and the website's browser
-# test. None depends on another, so they run at the same time. Their results are shown after verify's.
+# Runs every check in the pinned image before anything leaves this machine, and three beside it: the
+# privacy test and the website's browser test, which need Docker on the host, and whether our copy of
+# Blood's `ui` is what its script makes, which fetches Blood's source. None depends on another, so they
+# run at the same time. Their results are shown after verify's.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 # Git's variables would point verify's own Git calls at this repository.
@@ -14,17 +15,22 @@ trap 'rm -rf "$logs"' EXIT
 privacy_pid=$!
 ./scripts/website-test </dev/null >"$logs/website-test" 2>&1 &
 website_pid=$!
+./third_party/blood-ui/apply --check </dev/null >"$logs/blood-ui" 2>&1 &
+blood_ui_pid=$!
 verify=0
 ./scripts/verify --docker </dev/null || verify=$?
 privacy=0
 wait "$privacy_pid" || privacy=$?
 website=0
 wait "$website_pid" || website=$?
+blood_ui=0
+wait "$blood_ui_pid" || blood_ui=$?
 
-for name in privacy-test website-test; do
+for name in privacy-test website-test blood-ui; do
     echo "==> $name"
     cat "$logs/$name"
 done
 [ "$verify" = 0 ] || { echo "pre-push: scripts/verify --docker failed (exit $verify)" >&2; exit "$verify"; }
 [ "$privacy" = 0 ] || { echo "pre-push: scripts/privacy-test failed (exit $privacy)" >&2; exit "$privacy"; }
 [ "$website" = 0 ] || { echo "pre-push: scripts/website-test failed (exit $website)" >&2; exit "$website"; }
+[ "$blood_ui" = 0 ] || { echo "pre-push: third_party/blood-ui/apply --check failed (exit $blood_ui)" >&2; exit "$blood_ui"; }
