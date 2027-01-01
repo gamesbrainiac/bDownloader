@@ -1,0 +1,75 @@
+/// The two scenarios of "Title bar" without a window. What a desktop answers is a value here; the
+/// scripted compositor and the real ones check that the host reports it.
+namespace barspike
+
+const W: f32 = 480.0
+const H: f32 = 320.0
+
+fn replay(mut w: ui.Scene<Msg>, mut s: State, move steps: Vec<ui.Input>) {
+    let sh = ui.FakeShell {}
+    let tape = ui.Tape { steps: move steps }
+    let _ = tape.run_with(mut w, mut s, mut sh, ui.OutlineText {}, draw) { mut s, move msg, move cmds =>
+        on(mut s, move msg, mut cmds)
+        move cmds
+    }
+}
+
+/// Every node as a screen reader would say it.
+fn spoken(mut w: ui.Scene<Msg>) -> Vec<str> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    [w.a11y.speak(ui.Id { bits: n.id }) for n in nodes]
+}
+
+fn bar_id(button: str) -> ui.Id { ui.key("root").child("titlebar").child(button).child("action") }
+
+test "Desktop that draws no title bar" {
+    let s = State { frame: ui.WaylandFrame { app_draws: true } }
+    let w = ui.Scene.open<Msg>(256, W, H)
+    replay(mut w, mut s, [.Tick { now_ns: 1 }])
+    let said = spoken(mut w)
+    for name in ["${TITLE}, text", "Minimise, button", "Maximise, button", "Close, button"] { assert said.contains(name) }
+
+    // The desktop takes the pointer from the first movement on, so nothing may be asked before it.
+    replay(mut w, mut s, [.Down { x: 200.0, y: 18.0 }])
+    assert s.acts.is_empty()
+    replay(mut w, mut s, [.Move { x: 201.0, y: 18.0 }, .Move { x: 202.0, y: 18.0 }])
+    assert s.acts.is_empty()
+    replay(mut w, mut s, [.Move { x: 203.0, y: 18.0 }, .Up { x: 203.0, y: 18.0 }])
+    assert s.acts == [.Move]
+}
+
+test "Desktop that draws a title bar" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(256, W, H)
+    replay(mut w, mut s, [.Tick { now_ns: 1 }])
+    for line in spoken(mut w) {
+        assert !line.starts_with(TITLE) && !line.starts_with("Minimise") && !line.starts_with("Maximise") && !line.starts_with("Close")
+    }
+}
+
+test "the bar's buttons work from the keyboard, and none of them moves the window" {
+    let s = State { frame: ui.WaylandFrame { app_draws: true } }
+    let w = ui.Scene.open<Msg>(256, W, H)
+    replay(mut w, mut s, [.Tick { now_ns: 1 }])
+    for name in ["minimise", "maximise", "close"] {
+        replay(mut w, mut s, [.Focus { id: bar_id(name) }, .Key { key: .Enter }])
+    }
+    assert s.acts == [.Minimize, .ToggleMaximized, .Close]
+}
+
+test "pressing twice on the bar maximises, and a maximised window offers Restore" {
+    let s = State { frame: ui.WaylandFrame { app_draws: true } }
+    let w = ui.Scene.open<Msg>(256, W, H)
+    let press = ui.Input.Down { x: 200.0, y: 18.0 }
+    let release = ui.Input.Up { x: 200.0, y: 18.0 }
+    replay(mut w, mut s, [.Tick { now_ns: 1 }, press.clone(), release.clone(), press.clone(), release.clone()])
+    assert s.acts == [.ToggleMaximized]
+    s.frame.maximized = true
+    w.invalidate()
+    replay(mut w, mut s, [.Tick { now_ns: 2 }])
+    let said = spoken(mut w)
+    assert said.contains("Restore, button") && !said.contains("Maximise, button")
+}

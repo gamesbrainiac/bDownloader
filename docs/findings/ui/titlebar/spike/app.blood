@@ -1,0 +1,42 @@
+/// The trial window: the title bar over a line that says what happened.
+namespace barspike
+
+pub const TITLE: str = "bDownloader title bar"
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Bar { act: ui.WaylandFrameAct }
+    /// The user wants to close the window, with our button or the desktop's.
+    CloseAsked
+    Quit
+}
+
+pub struct State {
+    pub frame: ui.WaylandFrame = ui.WaylandFrame {}
+    pub asked: bool = false
+    /// What the bar asked for. The real window also sends it to the desktop.
+    pub acts: Vec<ui.WaylandFrameAct> = []
+}
+
+fn bar_msg(act: ui.WaylandFrameAct) -> Msg { .Bar { act } }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let body = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        titlebar(mut v, TITLE, s.frame, bar_msg)
+        v.col("body", ui.Box { h: .Fill, gap: 12.0, style: body }) { mut v =>
+            v.text("state", "Title bar drawn by ${if s.frame.app_draws { "us" } else { "the desktop" }}", ui.StyleId.none())
+            if s.asked { ui.kit.button(mut v, "quit", "Quit", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Quit) }
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Bar { act } => s.acts.push(act)
+        .CloseAsked => s.asked = true
+        .Quit => cmds.quit()
+    }
+}

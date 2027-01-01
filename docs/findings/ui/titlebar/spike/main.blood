@@ -1,0 +1,36 @@
+/// The real window. Every change of who draws the bar redraws it, and is said on standard error.
+namespace barspike
+
+@derive(Copy, Eq) pub enum Win { Main }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.WaylandHost } {
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let s = State {}
+        let window: u64 = 0
+        while r.next(
+            mut s,
+            { _s, mut sh =>
+                sh.window(.Main, TITLE, 480.0, 320.0)
+                sh.on_close(.CloseAsked)
+            },
+            { _w, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut cmds =>
+                if msg is .Bar { act } { let _ = ui.WaylandFrame.ask(window, act) }
+                if msg is .CloseAsked { std.sys.Stdio.eprintln("close asked") }
+                on(mut s, move msg, mut cmds)
+            },
+        ) {
+            if r.open_error_count() > 0 { return 2 }
+            window = r.window_handle(.Main)
+            let frame = ui.WaylandFrame.of(window)
+            if frame != s.frame {
+                s.frame = frame
+                std.sys.Stdio.eprintln("${frame}")
+                r.invalidate(.Main)
+            }
+        }
+        0
+    }
+}

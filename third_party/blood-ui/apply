@@ -1,0 +1,52 @@
+#!/bin/sh
+# Makes src/ui: Blood's official `ui` at the commit of our toolchain's release, with titlebar.patch
+# applied. Needs Git and, when something changed, the network. Does nothing when src/ is current.
+#
+#   apply                makes src/
+#   apply --print-hash   prints the SHA-256 of the official files, for a change of release
+#
+# BLOOD_UI_ORIGIN   where to fetch from (default: the official repository)
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+origin=${BLOOD_UI_ORIGIN:-https://github.com/anomalyco/blood.git}
+# Blood v0.0.30, as in workspace.blood.
+commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
+sha256=07df06d0d8062067c2d7af43c559d0db9ec8d870eef4e075191b58f2299ff6c7
+
+die() { echo "blood-ui: $*" >&2; exit 1; }
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
+
+stamp=$(cat "$here/apply" "$here/titlebar.patch" | sum)
+if [ -z "${1:-}" ] && [ "$(cat "$here/src/stamp" 2>/dev/null)" = "$stamp" ]; then exit 0; fi
+
+tmp=$(mktemp -d "$here/src.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+# tar.umask is set because the user's own setting would change the checksum.
+g() { git -c core.autocrlf=false -c core.hooksPath=/dev/null -c tar.umask=0022 -C "$tmp" "$@"; }
+g init -q
+GIT_TERMINAL_PROMPT=0 g fetch -q --depth 1 "$origin" "$commit"
+g archive --format=tar "$commit" -- LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt pkg/ui > "$tmp/ui.tar"
+got=$(sum < "$tmp/ui.tar")
+if [ "${1:-}" = --print-hash ]; then echo "$got"; exit 0; fi
+[ "$got" = "$sha256" ] || die "the official files have SHA-256 $got, not $sha256"
+tar -xf "$tmp/ui.tar" -C "$tmp"
+
+# Git allows no fuzz: a patch that no longer fits has to be looked at by a person.
+g apply --whitespace=nowarn "$here/titlebar.patch" ||
+    die "titlebar.patch does not fit Blood $commit. Does Blood have its own title bar now?"
+
+# `blood` must not check or test what we do not use, and finds the other packages in the release.
+ui=$tmp/pkg/ui
+rm -r "$ui/terminal" "$ui/examples" "$ui/web" "$ui/android"
+find "$ui" -name '*_tests.blood' -exec rm {} +
+find "$ui" -name package.blood | while read -r manifest; do
+    sed -e '/^    test_deps: \[Dep { name: "verify" }\]$/d' \
+        -e '/"ui[.a-z_]*"/!s/Dep { name: "\([a-z]*\)" }/Dep { name: "\1", source: .Blood }/' \
+        "$manifest" > "$tmp/manifest"
+    cp "$tmp/manifest" "$manifest"
+done
+mkdir "$tmp/src"
+mv "$ui" "$tmp/LICENSE" "$tmp/THIRD-PARTY-NOTICES.md" "$tmp/UNICODE-LICENSE.txt" "$tmp/src/"
+echo "$stamp" > "$tmp/src/stamp"
+rm -rf "$here/src"
+mv "$tmp/src" "$here/src"

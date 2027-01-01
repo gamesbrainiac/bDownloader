@@ -1,0 +1,232 @@
+diff --git a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
+index a200655092ec2036965d64c6f42ed6d97def3860..596318e7051809e47ba8acdd5b4cf7709ba3b211 100644
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -147,6 +147,11 @@ typedef struct LinuxShell {
+     struct xdg_wm_base   *xdg_base;
+     struct zxdg_decoration_manager_v1 *deco_mgr;
+     struct zxdg_toplevel_decoration_v1 *deco;
++    uint32_t              deco_mode;    // last answer; 0 = none yet
++    uint32_t              frame_bits;   // UI_FRAME_* as the app last had reason to read them
++    uint32_t              press_serial; // latest button press: what a move or resize must name
++    uint32_t              edge;         // xdg_toplevel resize edges under the pointer; 0 = inside
++    uint32_t              free_w, free_h; // size before maximized or fullscreen, for a configure that leaves it to us
+     struct wl_seat       *wl_seat;
+     uint32_t              wl_seat_ver;
+     struct wl_keyboard   *wl_kbd;
+diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+index 64debaaef59eeb8e89334b3c3cdc1f382e61617c..32f996091a3f011c4fc756b6f9fd46da06409467 100644
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -827,7 +827,12 @@ static bool apply_cursor(LinuxShell *s, uint32_t kind) {
+         s->cur_dev = wp_cursor_shape_manager_v1_get_pointer(s->cur_mgr, s->wl_ptr);
+         if (!s->cur_dev) return false;
+     }
+-    wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shapes[kind]);
++    uint32_t shape = s->edge == 0u ? shapes[kind]
++        : s->edge <= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE
++        : s->edge == XDG_TOPLEVEL_RESIZE_EDGE_LEFT || s->edge == XDG_TOPLEVEL_RESIZE_EDGE_RIGHT ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE
++        : s->edge == XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT || s->edge == XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE
++        : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
++    wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shape);
+     if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
+     return true;
+ }
+@@ -838,6 +843,58 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
+     return 1uLL;
+ }
+ 
++// A compositor without xdg-decoration, or that answers client side, leaves the title bar and the
++// resize edges to the client. Fullscreen has neither.
++#define UI_FRAME_APP 1u
++#define UI_FRAME_MAX 2u
++#define UI_FRAME_EDGE_PT 6.0
++static uint32_t frame_bits(const LinuxShell *s) {
++    if (!s->xdg_top || !s->configured || s->is_panel) return 0u;
++    bool drawn = s->deco && s->deco_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
++    return (drawn || s->acked_full ? 0u : UI_FRAME_APP) | (s->acked_exact ? UI_FRAME_MAX : 0u);
++}
++// Which resize edges the pointer is on. A held button keeps the edge it went down with.
++static void track_edge(LinuxShell *s) {
++    if (s->ptr_buttons != 0u) return;
++    uint32_t edge = XDG_TOPLEVEL_RESIZE_EDGE_NONE;
++    if (frame_bits(s) == UI_FRAME_APP) {
++        if (s->ptr_y < UI_FRAME_EDGE_PT) edge |= XDG_TOPLEVEL_RESIZE_EDGE_TOP;
++        else if (s->ptr_y >= (double)s->h_pt - UI_FRAME_EDGE_PT) edge |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
++        if (s->ptr_x < UI_FRAME_EDGE_PT) edge |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
++        else if (s->ptr_x >= (double)s->w_pt - UI_FRAME_EDGE_PT) edge |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
++    }
++    if (edge == s->edge) return;
++    s->edge = edge;
++    (void)apply_cursor(s, s->cur_kind);
++}
++
++#ifdef UI_LINUX_SHELL_UNITY
++// act 0 reads UI_FRAME_*; 1 move, 2 maximize or restore, 3 minimize, 4 close return 1 once sent.
++uint64_t blood_linux_frame(uint64_t handle, uint64_t act) {
++    BORROW_SHELL(s, handle);
++    if (!s || s->dead || s->kind != UI_SURFACE_WAYLAND || !s->xdg_top) return 0;
++    if (act == 0u) return frame_bits(s);
++    if (act == 1u) {
++        if (!s->wl_seat || (s->ptr_buttons & 1u) == 0u) return 0;
++        xdg_toplevel_move(s->xdg_top, s->wl_seat, s->press_serial);
++        // The compositor keeps the release, so end the press here.
++        s->ptr_buttons = 0u;
++        push_point(s, EV_UP, xkb_mods(s->xkb_st) | (UI_BUTTON_LEFT << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
++    } else if (act == 2u) {
++        if (s->acked_exact) xdg_toplevel_unset_maximized(s->xdg_top);
++        else xdg_toplevel_set_maximized(s->xdg_top);
++    } else if (act == 3u) {
++        xdg_toplevel_set_minimized(s->xdg_top);
++    } else if (act == 4u) {
++        ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
++    } else {
++        return 0;
++    }
++    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
++    return 1;
++}
++#endif
++
+ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
+     (void)p;
+     LinuxShell *s = d;
+@@ -848,6 +905,7 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    track_edge(s);
+     // Report the entry point so hover and a wheel before motion hit what is under the pointer.
+     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+ }
+@@ -871,6 +929,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    track_edge(s);
+     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+ }
+ static inline bool wayland_button_code(uint32_t button, uint32_t *out) {
+@@ -889,6 +948,15 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     uint32_t btn = 0u;
+     if (wayland_button_code(button, &btn)) {
+         bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
++        if (pressed) {
++            s->press_serial = ser;
++            track_edge(s);
++            if (btn == UI_BUTTON_LEFT && s->edge != 0u && s->ptr_buttons == 0u) {
++                xdg_toplevel_resize(s->xdg_top, s->wl_seat, ser, s->edge);
++                if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
++                return;
++            }
++        }
+         uint8_t bit = (uint8_t)(1u << btn);
+         if (pressed) s->ptr_buttons |= bit; else s->ptr_buttons &= (uint8_t)~bit;
+         push_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | (btn << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
+@@ -1218,14 +1286,27 @@ static void apply_wayland_configure(
+ static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
+     LinuxShell *s = d;
+     xdg_surface_ack_configure(xs, ser);
++    bool was_free = !s->acked_exact && !s->acked_full;
++    bool is_free = !s->pending_exact && !s->pending_full;
+     // Only a change is news: a configure sent before a fullscreen request repeats the old state.
+     if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
+     int32_t aw = s->pending_w > 0 ? s->pending_w : 0;
+     int32_t ah = s->pending_h > 0 ? s->pending_h : 0;
++    uint32_t cw = (uint32_t)aw, ch = (uint32_t)ah;
++    if (was_free && !is_free) {
++        s->free_w = s->w_pt;
++        s->free_h = s->h_pt;
++    } else if (is_free && !was_free && cw == 0u && ch == 0u) {
++        cw = (uint32_t)lroundf((float)s->free_w * ui_scale_of(s));
++        ch = (uint32_t)lroundf((float)s->free_h * ui_scale_of(s));
++    }
+     apply_wayland_configure(
+         s, aw, ah, s->pending_fixed, s->pending_exact,
+-        (uint32_t)aw, (uint32_t)ah, s->pending_fixed, s->pending_fixed
++        cw, ch, s->pending_fixed, s->pending_fixed
+     );
++    uint32_t frame = frame_bits(s);
++    if (frame != s->frame_bits && s->gpu && !s->wl_exact_oversize) ui_linux_request_repaint(s);
++    s->frame_bits = frame;
+ }
+ static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
+ 
+@@ -1358,7 +1439,7 @@ static const struct zwp_text_input_v3_listener ti_l = {
+ };
+ #endif
+ 
+-static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) { (void)d; (void)deco; (void)mode; }
++static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) { (void)deco; ((LinuxShell *)d)->deco_mode = mode; }
+ static const struct zxdg_toplevel_decoration_v1_listener deco_l = { .configure = deco_configure };
+ 
+ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *surface,
+@@ -1600,6 +1681,8 @@ static void destroy_toplevel(LinuxShell *s) {
+     s->pending_exact = false;
+     s->acked_exact = false;
+     s->wl_exact_oversize = false;
++    s->deco_mode = 0u;
++    s->edge = 0u;
+ }
+ 
+ // Gives the surface its xdg-shell window; the caller commits. On false, destroy_toplevel cleans up.
+diff --git a/pkg/ui/linux/wayland_stubs.c b/pkg/ui/linux/wayland_stubs.c
+index f78a450791d90ac6d248778d06c34d2f183f7188..a27965d9a85cef4454281555fa3e15725198c9ba 100644
+--- a/pkg/ui/linux/wayland_stubs.c
++++ b/pkg/ui/linux/wayland_stubs.c
+@@ -13,4 +13,8 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
+     (void)handle;
+     return 0;
+ }
++uint64_t blood_linux_frame(uint64_t handle, uint64_t act) {
++    (void)handle; (void)act;
++    return 0;
++}
+ #endif
+diff --git a/pkg/ui/wayland.blood b/pkg/ui/wayland.blood
+index d6a7d72f64cb77e8f593209f72daabcfa805461c..32d2080d27e2d6c164adc129fd21642c4419d52c 100644
+--- a/pkg/ui/wayland.blood
++++ b/pkg/ui/wayland.blood
+@@ -40,10 +40,11 @@ priv struct LayerRequest {
+     output: u32
+ }
+ 
+-/// Native extension for `Window.open_layer` and `Window.uses_layer_shell`.
++/// Native extension for `Window.open_layer`, `Window.uses_layer_shell` and `WaylandFrame`.
+ pub extern service WaylandHost {
+     priv fn stage(request: [LayerRequest]) = "blood_linux_stage_layer"
+     priv fn active(handle: u64) -> u64 = "blood_linux_layer_active"
++    priv fn frame(handle: u64, act: u64) -> u64 = "blood_linux_frame"
+ }
+ 
+ priv fn layer_request(mode: ui.SurfaceMode, options: ui.WaylandOptions) -> LayerRequest {
+@@ -93,3 +94,29 @@ pub fn Window.uses_layer_shell(sh: ui.Window) -> bool needs { ui.WaylandHost } {
+     let handle = sh.core.host_handle()
+     handle != 0 && ui.WaylandHost.active(handle) != 0
+ }
++
++/// Who draws the title bar of a window. `app_draws` is true only on a Wayland desktop that draws
++/// none itself, outside fullscreen; the host then also resizes the window from its edges. Any
++/// change redraws the window.
++@derive(Copy, Eq, Show)
++pub struct WaylandFrame {
++    pub app_draws: bool = false
++    pub maximized: bool = false
++}
++
++/// What a title bar drawn by the app asks of the desktop. `Move` works only while the left button
++/// is down, and the desktop then takes over the pointer. `Close` is the desktop's close request.
++@derive(Copy, Eq, Show)
++pub enum WaylandFrameAct { Move, ToggleMaximized, Minimize, Close }
++
++/// The frame of the window with this host handle; the default on other hosts.
++pub fn WaylandFrame.of(handle: u64) -> ui.WaylandFrame needs { ui.WaylandHost } {
++    let bits = ui.WaylandHost.frame(handle, 0)
++    ui.WaylandFrame { app_draws: (bits & 1) != 0, maximized: (bits & 2) != 0 }
++}
++
++/// Sends `act` for the window with this host handle. False when it cannot be asked.
++pub fn WaylandFrame.ask(handle: u64, act: ui.WaylandFrameAct) -> bool needs { ui.WaylandHost } {
++    let code: u64 = match act { .Move => 1, .ToggleMaximized => 2, .Minimize => 3, .Close => 4 }
++    ui.WaylandHost.frame(handle, code) != 0
++}

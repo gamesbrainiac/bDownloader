@@ -1,0 +1,29 @@
+/// The title bar for desktops that draw none. Written for apps/bdownloader: it knows nothing of
+/// this trial.
+namespace barspike
+
+pub const BAR_H: f32 = 36.0
+
+/// Draws the bar, or nothing when the desktop draws its own. Every request goes out as `send`.
+pub fn titlebar<Msg>(mut v: ui.View<Msg>, title: str, frame: ui.WaylandFrame, send: fn(ui.WaylandFrameAct) -> Msg) {
+    if !frame.app_draws { return }
+    let t = ui.Theme.dark()
+    let bar = v.style(ui.Style { bg: .Some(t.surface) })
+    let grip = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("titlebar", ui.Box { h: .Fixed(BAR_H), align: .Center, style: bar }) { mut v =>
+        // Beside the buttons, not around them, so that a press on a button never moves the window.
+        v.row("grip", ui.Box { h: .Fill, align: .Center, style: grip }) { mut v =>
+            v.text("title", title, ui.StyleId.none())
+        }
+        // The move starts with the first movement, not with the press: from then on the desktop has
+        // the pointer, and the second press of a double click would not count as one.
+        v.on_drag { e => if e.kind is .Move && std.f32.abs(e.x - e.start_x) + std.f32.abs(e.y - e.start_y) >= 3.0 { .Some(send(.Move)) } else { .None } }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            if e.kind is .Down { button: .Left, clicks: 2 } { .Send(send(.ToggleMaximized)) } else { .Pass }
+        }
+        ui.kit.icon_button(mut v, "minimise", "Minimise", "minus", .Sm, .Ghost, .Dark, send(.Minimize))
+        let (name, symbol) = if frame.maximized { ("Restore", "rectangle.split.2x1.fill") } else { ("Maximise", "folder") }
+        ui.kit.icon_button(mut v, "maximise", name, symbol, .Sm, .Ghost, .Dark, send(.ToggleMaximized))
+        ui.kit.icon_button(mut v, "close", "Close", "xmark", .Sm, .Ghost, .Dark, send(.Close))
+    }
+}

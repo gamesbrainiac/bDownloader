@@ -1,0 +1,18 @@
+#!/bin/sh
+# Builds the trial and runs it on three desktops: trial [OUT]. Needs Docker. Pictures go to OUT
+# (default: a new folder under /tmp).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+blood_ui=$here/../../../../third_party/blood-ui
+out=${1:-$(mktemp -d)}
+mkdir -p "$out" && chmod 777 "$out"
+"$blood_ui/apply"
+set -- --build-context "blood-ui=$blood_ui" -t bd-titlebar
+if [ -n "${HTTPS_PROXY:-}" ]; then set -- "$@" --network host --build-arg HTTPS_PROXY --build-arg APT_HTTPS=1; fi
+if [ -n "${BUILD_CA_FILE:-}" ]; then set -- "$@" --secret "id=ca,src=$BUILD_CA_FILE"; fi
+docker build "$@" "$here"
+for desktop in weston mutter labwc; do
+    echo "== $desktop"
+    docker run --rm --network none -v "$out:/out" bd-titlebar drive /out $desktop
+done
+echo "pictures in $out"
