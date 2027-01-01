@@ -138,7 +138,7 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 - **WHEN** the user presses `Delete all app data`
 - **THEN** the app asks whether to delete it, with the focus on `Keep my data`
 - **AND** the question names the settings, the download list, the accounts, the plugins and the log
-- **AND** the question says that downloaded files stay
+- **AND** the question says that unfinished downloads are deleted, and that finished files stay
 
 #### Scenario: User keeps the app data
 - **GIVEN** an app with a download, which asks whether to delete all app data
@@ -149,7 +149,7 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 - **GIVEN** an app with a download, which asks whether to delete all app data
 - **WHEN** the user presses `Delete the data`
 - **THEN** the download list is empty
-- **AND** the app says that downloaded files are still there
+- **AND** the app says that finished files are still there
 
 ### Requirement: Keyboard and readability
 Every action SHALL be possible with the keyboard, and state SHALL NOT be shown by colour alone.

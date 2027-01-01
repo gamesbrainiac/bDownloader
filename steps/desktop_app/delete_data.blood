@@ -43,9 +43,10 @@ pub fn question_names_what_goes(mut w: World) fails { haemo.Mismatch } {
     }
 }
 
-/// @then the question says that downloaded files stay
+/// @then the question says that unfinished downloads are deleted, and that finished files stay
 pub fn question_says_files_stay(mut w: World) fails { haemo.Mismatch } {
-    haemo.contains("the question", dialog_words(w.window), "The files that you downloaded stay where they are., text")?
+    let question = dialog_words(w.window)
+    haemo.contains("the question", question, "Downloads that are not finished are deleted. Finished files stay where they are., text")?
 }
 
 /// @then the question is gone, and the download is still in the list
@@ -61,7 +62,7 @@ pub fn download_list_is_empty(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("the packages", w.window.engine.packages.len(), 0)?
 }
 
-/// @then the app says that downloaded files are still there
+/// @then the app says that finished files are still there
 pub fn says_files_are_still_there(mut w: World) fails { haemo.Mismatch } {
-    haemo.is_true("the window says so", w.window.says("Note: All app data was deleted. The files that you downloaded are still there."))?
+    haemo.is_true("the window says so", w.window.says("Note: All app data was deleted. Finished files are still there."))?
 }
