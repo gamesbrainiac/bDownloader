@@ -1,7 +1,6 @@
 # videos
 
 A bDownloader plugin. `lib.blood` is the plugin, and `lib_tests.blood` its tests with written answers of the site.
-The name `videos` stands for your plugin's name throughout, so that the template builds as it is.
 
 Run these in this folder:
 

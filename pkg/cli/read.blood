@@ -14,10 +14,19 @@ pub enum Asked {
     /// A command for the running app.
     Send { command: Command, json: bool }
     Help
-    /// `plugin new` and `plugin check`, which are not there yet.
-    Plugin { json: bool }
+    /// A command for authors of plugins. The app gives it to `bd.author`.
+    Plugin { task: PluginTask, json: bool }
     /// A usage error. `why` never repeats what could hold a password.
     Wrong { why: str, json: bool }
+}
+
+/// What `plugin` does.
+@derive(std.Eq)
+pub enum PluginTask {
+    /// Makes a folder with a small plugin.
+    New { name: str }
+    /// Says what the app would say about the file.
+    Check { file: str }
 }
 
 /// The words of a command line, without its options.
@@ -88,8 +97,14 @@ fn asked(line: Words) -> Asked {
             .Send { command, json }
         },
         "plugin" => {
-            let known = !rest.is_empty() && (rest[0] == "new" || rest[0] == "check")
-            if known { .Plugin { json } } else { wrong("`plugin` takes `new` or `check`.", json) }
+            let what = if rest.is_empty() { "" } else { rest[0].clone() }
+            match what {
+                "new" if rest.len() == 2 => .Plugin { task: .New { name: rest[1].clone() }, json },
+                "check" if rest.len() == 2 => .Plugin { task: .Check { file: rest[1].clone() }, json },
+                "new" => wrong("`plugin new` takes one name.", json),
+                "check" => wrong("`plugin check` takes one file.", json),
+                _ => wrong("`plugin` takes `new` or `check`.", json),
+            }
         },
         _ => {
             if rest.is_empty() && !json && is_link_or_file(first) { return .Window { open: .Some(first.clone()) } }

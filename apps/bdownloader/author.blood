@@ -1,0 +1,13 @@
+namespace bd.app
+
+/// The commit of this repository that a new plugin takes the SDK from. docker/app/build fills in the commit that it
+/// builds. Without it, `plugin new` says that it does not know its SDK.
+const SDK_COMMIT: str = "SDK_COMMIT"
+
+/// Runs a command for authors of plugins in the folder that they are in. A plugin file is opened in a worker without
+/// rights, as when a user chooses it.
+fn author(program: str, task: bd.cli.PluginTask, json: bool) -> bd.cli.Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    provide { bd.worker.Programs.Live, bd.worker.Pace.Live } {
+        provide { bd.worker.DescribeInWorkers(worker(program, PLUGIN_FILE_WORKER)) } { bd.author.run(task, ".", SDK_COMMIT, json) }
+    }
+}

@@ -20,5 +20,84 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("plugin-sdk")
 test "Writing a plugin > Test with written answers" {
-    try { case_4()? } catch { e => std.test.fail_msg(e.report("features/plugin_sdk/writing.feature:4")) }
+    provide { std.sys.MemFs } {
+        try { case_4()? } catch { e => std.test.fail_msg(e.report("features/plugin_sdk/writing.feature:4")) }
+    }
+}
+
+// acceptance.steps.plugin_sdk.folder_with_a_file needs std.sys.Fs.
+priv fn case_9() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.plugin_sdk.World.new()
+    // 10: Given a folder `videos` with a file in it
+    try { acceptance.steps.plugin_sdk.folder_with_a_file(mut w, "videos")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/plugin_sdk/writing.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/plugin_sdk/writing.feature:10", 0, "failed with std.sys.IoError or std.Malformed")
+    }
+    // 11: When an author runs `bdownloader plugin new videos`
+    try { acceptance.steps.plugin_sdk.author_makes_a_plugin(mut w, "videos")? } catch {
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:11", 1, "$e")
+    }
+    // 12: Then the command fails, and the folder is unchanged
+    try { acceptance.steps.plugin_sdk.fails_and_changes_nothing(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/plugin_sdk/writing.feature:12", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/plugin_sdk/writing.feature:12", 2, "failed with std.sys.IoError or std.Malformed")
+    }
+}
+
+@tag("plugin-sdk")
+test "Writing a plugin > Name is taken" {
+    provide { std.sys.MemFs } {
+        try { case_9()? } catch { e => std.test.fail_msg(e.report("features/plugin_sdk/writing.feature:9")) }
+    }
+}
+
+// acceptance.steps.plugin_sdk.plugin_file_declares needs std.sys.Fs.
+priv fn case_14() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.plugin_sdk.World.new()
+    // 15: Given a plugin file that declares `videos.test`
+    try { acceptance.steps.plugin_sdk.plugin_file_declares(mut w, "videos.test")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/plugin_sdk/writing.feature:15", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:15", 0, "$e")
+    }
+    // 16: When an author runs `bdownloader plugin check` with it
+    try { acceptance.steps.plugin_sdk.author_checks_the_file(mut w)? } catch {
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:16", 1, "$e")
+    }
+    // 17: Then the command shows its name, version, SDK version and hosts, and exits with 0
+    try { acceptance.steps.plugin_sdk.shows_the_plugin(mut w)? } catch {
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:17", 2, "$e")
+    }
+}
+
+@tag("plugin-sdk")
+test "Writing a plugin > Checking a plugin file" {
+    provide { std.sys.MemFs } {
+        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/plugin_sdk/writing.feature:14")) }
+    }
+}
+
+// acceptance.steps.plugin_sdk.plugin_file_declares needs std.sys.Fs.
+priv fn case_19() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.plugin_sdk.World.new()
+    // 20: Given a plugin file that declares `*`
+    try { acceptance.steps.plugin_sdk.plugin_file_declares(mut w, "*")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/plugin_sdk/writing.feature:20", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:20", 0, "$e")
+    }
+    // 21: When an author runs `bdownloader plugin check` with it
+    try { acceptance.steps.plugin_sdk.author_checks_the_file(mut w)? } catch {
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:21", 1, "$e")
+    }
+    // 22: Then the command gives the same reason as the app, and exits with 1
+    try { acceptance.steps.plugin_sdk.gives_the_apps_reason(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/plugin_sdk/writing.feature:22", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/plugin_sdk/writing.feature:22", 2, "$e")
+    }
+}
+
+@tag("plugin-sdk")
+test "Writing a plugin > Checking a file that would be refused" {
+    provide { std.sys.MemFs } {
+        try { case_19()? } catch { e => std.test.fail_msg(e.report("features/plugin_sdk/writing.feature:19")) }
+    }
 }

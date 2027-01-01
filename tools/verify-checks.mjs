@@ -120,6 +120,8 @@ const CHECKS = [
   bloodCommand('blood check', 'blood', 'check'),
   bloodCommand('blood lint', 'sh', '.githooks/lint'),
   command('plugin reference', 'node', 'tools/sdk-reference.mjs', '--check'),
+  command('plugin template', 'node', 'tools/plugin-template.mjs', '--check'),
+  command('plugin pages', 'node', 'tools/site-pages.mjs', '--check'),
   command('format', 'sh', '.githooks/format', '--all'),
   { name: 'unit tests', run: unitTests },
   { name: 'tool tests', run: toolTests },

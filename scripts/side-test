@@ -7,10 +7,11 @@
 #   docker/erase/run             deleting all app data with real links, disks and kills
 #   docker/cli/run               the command line's socket: two users, slow and hostile clients, kills
 #   docker/guide/run             every command of the user guide
+#   docker/tutorial/run          the tutorial for authors of plugins, from its first command to a download in the app
 #
 #   scripts/side-test
 #
-# Needs Docker, Blood, Clang, Node and the image of scripts/docker-build. It takes about a minute. IMAGE names another image
+# Needs Docker, Blood, Clang, Git, Node and the image of scripts/docker-build. It takes about three minutes. IMAGE names another image
 # (default bdownloader-dev).
 #
 # Exit: 0 all passed, 1 a check failed, 2 could not run.
@@ -46,6 +47,8 @@ fourth=$!
 fifth=$!
 "$root/docker/guide/run" </dev/null >"$logs/6" 2>&1 &
 sixth=$!
+node --test "$root/docker/tutorial/tutorial.test.mjs" </dev/null >"$logs/7" 2>&1 &
+seventh=$!
 
 status=0
 report() { # NUMBER PID NAME
@@ -66,6 +69,7 @@ report 3 "$third" pkg/worker/worker_check.sh
 report 4 "$fourth" docker/erase/run
 report 5 "$fifth" docker/cli/run
 report 6 "$sixth" docker/guide/run
+report 7 "$seventh" docker/tutorial/run
 case $status in
     0) echo "side-test: passed" ;;
     1) echo "side-test: FAILED" ;;

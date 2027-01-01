@@ -128,6 +128,7 @@ plugins() {
     head -c 50000 "$kept" >"$files/cut.wasm"
     echo hello >"$files/text.wasm"
     : >"$files/empty.wasm"
+    node "$root/docker/pluginfiles/attacks.mjs" "$files" || answer no "the attacks can be written"
     # ours: as it ships. no_new_code: the same, but WAMR takes its memory without the flag MAP_JIT, which it does not need
     # as nothing in that memory is ever run, and the profile forbids new code by name.
     local way dir

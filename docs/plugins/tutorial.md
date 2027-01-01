@@ -142,7 +142,9 @@ struct Ticket {
 /// The page with the wait and the captcha. Once the ticket was sent, it is the page with the file instead.
 fn ticket_page(answer: bd.plugin.Answer) -> bd.plugin.Step {
     if between(answer.body, "<a class=\"download\" href=\"", "\"") is .Some(link) {
-        return .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: full(answer, link) } } }
+        let path = link.split("/")
+        let name = path[path.len() - 1].clone()
+        return .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: full(answer, link) }, name: .Some(name) } }
     }
     let .Some(action) = between(answer.body, "<form action=\"", "\"") else { return missing("the form") }
     let .Some(number) = between(answer.body, "name=\"ticket\" value=\"", "\"") else { return missing("the ticket") }
@@ -158,6 +160,7 @@ fn ticket_page(answer: bd.plugin.Answer) -> bd.plugin.Step {
 ```
 
 `.Ready` is the end: the app downloads the file, and can pause and continue it. The plugin has nothing to do with that.
+Without a `name`, the app names the file after the user's link, which here ends with `1`.
 
 ## 6. Ask the user
 
@@ -241,6 +244,7 @@ test "a free download" {
     assert played.sent[3].body == "ticket=t1&answer=4711"
     let .Ready { download } = played.outcome else { assert false; return }
     assert download.url.expose() == "https://fakehost.test/dl/k7/100000/file-1.bin"
+    assert download.name == .Some("file-1.bin")
 }
 
 test "a wrong answer brings another captcha" {

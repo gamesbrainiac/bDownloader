@@ -6,6 +6,7 @@
 #   docker/app/build WORK [--test-plugins]
 #
 # --test-plugins   with the plugins of bd.testregistry, such as the one of the fake host. Never for a release.
+# SDK_COMMIT       the commit that `bdownloader plugin new` takes the SDK from, instead of the one that is checked out
 # FAKEHOST_BIN     a bd.fakehost binary to use instead of building one
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -44,6 +45,13 @@ libcurl=$("$root/packaging/libcurl/build") || exit 2
 "$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
 # The members are the app's and not the tests' and examples' of the checkout.
 sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' -e 's|third_party/blood-ui/src/|blood-ui/|' "$root/workspace.blood" >"$work/ws/workspace.blood"
+
+# The SDK that `plugin new` names is of the commit that is built. It has to be on GitHub for an author.
+# SDK_COMMIT names another commit, for tests.
+sdk=${SDK_COMMIT:-$(git -C "$root" rev-parse HEAD)}
+[[ $sdk =~ ^[0-9a-f]{40}$ ]] || { echo "app: no commit for the plugin SDK" >&2; exit 2; }
+change "$work/ws/apps/bdownloader/author.blood" "s/^const SDK_COMMIT: str = \"SDK_COMMIT\"$/const SDK_COMMIT: str = \"$sdk\"/"
+grep -q "\"$sdk\"" "$work/ws/apps/bdownloader/author.blood" || { echo "app: apps/bdownloader names its commit in another way now" >&2; exit 2; }
 
 image() {
     local args=(-q --target "$1" -t "bd-window-$1" "$root/docker/window")

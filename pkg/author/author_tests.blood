@@ -1,0 +1,47 @@
+namespace bd.author
+
+const COMMIT: str = "0123456789abcdef0123456789abcdef01234567"
+
+/// No worker is there. The acceptance steps look at the answers for plugin files.
+layer NoWorker: bd.worker.Describer {
+    fn describe(_file: [u8]) -> Result<bd.worker.Opened, bd.plugin.Fault> { .Err(.NotStarted) }
+}
+
+test "a new plugin has its own name everywhere, and the commit of the SDK" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        assert make("/w", "my_videos", COMMIT) == .None
+        let all = ""
+        for (file, _) in TEMPLATE { all.push(std.sys.Fs.read_text("/w/my_videos/$file")?) }
+        assert all.contains("name: \"my_videos\"") && all.contains("name: \"My videos\"") && all.contains("https://my-videos.test/watch/1")
+        assert all.contains("rev: \"$COMMIT\"") && all.contains("namespace my_videos\n") && all.contains("GET $$LINK")
+        for left in ["SDK_COMMIT", "mymy", "\"Videos", "\"videos", " videos."] { assert !all.contains(left) }
+    }
+}
+
+test "names that no package or host can have" {
+    for name in ["", "Videos", "1st", "a b", "a-b", "a_", "../up", "a/b", ".", "match", "std", "é", "a234567890123456789012345678901234567890b"] {
+        provide { std.sys.MemFs } {
+            assert make("/", name, COMMIT).is_some()
+            assert std.sys.Fs.list("/")?.is_empty()
+        }
+    }
+    for name in ["a", "my_site", "k2s"] { assert bad_name(name).is_none() }
+}
+
+test "a build that does not know its SDK says so" {
+    provide { std.sys.MemFs } {
+        assert (make("/", "videos", "SDK_COMMIT") ?? "").contains("does not know")
+        assert std.sys.Fs.list("/")?.is_empty()
+    }
+}
+
+test "a file that cannot be used is refused with the reason for its author" {
+    provide { std.sys.MemFs, NoWorker } {
+        assert check("/gone.wasm", false).code == 1
+        std.sys.write_text("/text.wasm", "no module")?
+        let said = run(.Check { file: "text.wasm" }, "/", COMMIT, false)
+        assert said.code == 1 && said.err == "bDownloader: not a bDownloader plugin: it is not a WebAssembly module\n"
+        assert run(.Check { file: "text.wasm" }, "/", COMMIT, true).out.contains("\"failed\"")
+    }
+}

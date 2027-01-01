@@ -105,8 +105,8 @@ test "errors are JSON with --json, on stdout, with the same code" {
         assert down.code == 3 && down.err == "" && down.out == "{\"error\":{\"kind\":\"not_running\",\"message\":\"bDownloader is not running.\"}}\n"
         let wrong = command(["fly", "--json"])
         assert wrong.code == 2 && wrong.err == "" && wrong.out.starts_with("{\"error\":{\"kind\":\"usage\"")
-        let plugin = command(["plugin", "new"])
-        assert plugin.code == 2 && plugin.err.contains("not there yet")
+        let plugin = not_done("The name is taken.", true)
+        assert plugin.code == 1 && plugin.err == "" && plugin.out == "{\"error\":{\"kind\":\"failed\",\"message\":\"The name is taken.\"}}\n"
         let help = command(["--help"])
         assert help.code == 0 && help.out.contains("add <link>...")
     }

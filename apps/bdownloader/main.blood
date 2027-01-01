@@ -3,6 +3,7 @@
 ///
 ///     bdownloader [LINK]
 ///     bdownloader add|list|start|pause|status     see `bdownloader --help`
+///     bdownloader plugin new|check                for authors of plugins, see author.blood
 ///
 /// The app also starts itself to run plugins, see engine.blood.
 ///
@@ -27,7 +28,7 @@ pub fn main() -> u8 {
             link = open.clone()
         } else {
             provide { bd.cli.Line.Live(places.state.clone()), StartApp(program) } {
-                let outcome = bd.cli.run(asked)
+                let outcome = if asked is .Plugin { task, json } { author(program, task, json) } else { bd.cli.run(asked) }
                 std.sys.Stdio.write_out(outcome.out) ?? ()
                 std.sys.Stdio.write_err_bytes(outcome.err) ?? ()
                 return outcome.code

@@ -26,6 +26,31 @@ int bd_wasm_print(const char *format, va_list args)
     return 0;
 }
 
+/* All that the engine takes for a file, apart from the file's own memory: its code, tables and variables. A small file can
+ * ask for gigabytes of these, and macOS has no limit for a process. The size of each piece is in front of it. */
+#define ENGINE_MEMORY (256u * 1024 * 1024)
+#define FRONT 16
+static size_t taken;
+
+static void *more(void *old, unsigned int size)
+{
+    uint8_t *from = old ? (uint8_t *)old - FRONT : NULL;
+    size_t before = from ? *(size_t *)from : 0;
+    if (size > ENGINE_MEMORY - (taken - before)) return NULL;
+    uint8_t *at = realloc(from, (size_t)size + FRONT);
+    if (!at) return NULL;
+    *(size_t *)at = size;
+    taken = taken - before + size;
+    return at + FRONT;
+}
+static void *fresh(unsigned int size) { return more(NULL, size); }
+static void give_back(void *old)
+{
+    if (!old) return;
+    taken -= *(size_t *)((uint8_t *)old - FRONT);
+    free((uint8_t *)old - FRONT);
+}
+
 static void say(uint8_t *err, size_t cap, const char *why)
 {
     if (cap) snprintf((char *)err, cap, "%s", why && *why ? why : "no reason given");
@@ -84,7 +109,10 @@ plugin *bd_wasm_open(const uint8_t *file, size_t size, uint32_t pages, uint8_t *
     if (!ready) {
         RuntimeInitArgs init;
         memset(&init, 0, sizeof init);
-        init.mem_alloc_type = Alloc_With_System_Allocator;
+        init.mem_alloc_type = Alloc_With_Allocator;
+        init.mem_alloc_option.allocator.malloc_func = (void *)fresh;
+        init.mem_alloc_option.allocator.realloc_func = (void *)more;
+        init.mem_alloc_option.allocator.free_func = (void *)give_back;
         if (!wasm_runtime_full_init(&init)) goto fail;
         wasm_runtime_set_log_level(WASM_LOG_LEVEL_FATAL);
         /* WAMR asks for this later, and remembers it. On Linux the answer is in a file. */

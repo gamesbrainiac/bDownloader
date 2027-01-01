@@ -64,6 +64,7 @@ layers = ["std.sys.Clock.Test", "bd.cli.App.Made", "bd.cli.Line.Memory", "accept
 
 [suites.plugin_sdk]
 world = "acceptance.steps.plugin_sdk.World"
+layers = ["std.sys.MemFs"]
 
 [suites.installed_plugins]
 world = "acceptance.steps.installed_plugins.World"

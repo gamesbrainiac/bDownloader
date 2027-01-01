@@ -1,0 +1,139 @@
+// Made by tools/plugin-template.mjs from templates/plugin. Do not edit it here.
+namespace bd.author
+
+const TEMPLATE: [(str, str); 4] = [
+    ("README.md", """
+# videos
+
+A bDownloader plugin. `lib.blood` is the plugin, and `lib_tests.blood` its tests with written answers of the site.
+
+Run these in this folder:
+
+```sh
+blood pkg lock    # once, and after a change of package.blood
+blood test        # no network needed
+blood check
+blood lint
+BLOOD_CPU=-mno-simd128 blood build videos --target wasm32-unknown-unknown --emit cdylib --opt s -o videos.wasm
+```
+
+The build needs `clang` and `wasm-ld`. `videos.wasm` is the file that users install.
+
+Read more:
+[tutorial](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/tutorial.md),
+[guide](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/guide.md),
+[reference](https://github.com/gamesbrainiac/bdownloader/blob/main/docs/plugins/reference.md).
+"""),
+    ("lib.blood", """
+/// A plugin for videos.test, a made-up site. The page of a video has one link to its file:
+///
+///     <a id="download" href="https://files.videos.test/cat.mp4">Download</a>
+namespace videos
+
+/// What the app knows of the plugin before it runs it.
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "videos"
+    name: "Videos"
+    // Links to these hosts and their subdomains come to this plugin.
+    links: ["videos.test"]
+    // The plugin's requests may go to these hosts only.
+    hosts: ["videos.test"]
+}
+
+/// Says what to do next. The app makes the requests, and calls again with each answer.
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    // There are no accounts here, so `Download` is the only task.
+    let .Download { url } = call.task else {
+        return .Failed { reason: .NotSupported { message: "only downloads" } }
+    }
+    match call.event {
+        // First, get the page. `then` comes back with the next call.
+        .Start => .Ask { request: bd.plugin.Request { url: url.clone() }, then: "page" },
+        .Answered { answer } => file_of(answer),
+        _ => .Failed { reason: .OutOfDate { missing: "a step that waits for an answer" } },
+    }
+}
+
+/// The file that the page links to.
+fn file_of(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status == 404 { return .Failed { reason: .Gone } }
+    if answer.status != 200 { return .Failed { reason: .TryLater { message: "HTTP $${answer.status}" } } }
+    let .Some(link) = between(answer.body, "<a id=\\"download\\" href=\\"", "\\"") else {
+        return .Failed { reason: .OutOfDate { missing: "the download link" } }
+    }
+    .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: link } } }
+}
+
+/// The text between the first `before` and the next `after`.
+fn between(text: str, before: str, after: str) -> Option<str> {
+    let parts = text.split(before)
+    if parts.len() < 2 { return .None }
+    let rest = parts[1].split(after)
+    if rest.len() < 2 { return .None }
+    .Some(rest[0].clone())
+}
+
+// The three functions that the app calls in the built file. Change only the version and the author.
+
+@export("bd_sdk")
+pub fn file_sdk() -> u32 { bd.plugin.file_sdk() }
+
+@export("bd_manifest")
+pub fn file_manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Your name", mut out) }
+
+@export("bd_step")
+pub fn file_step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(step, call, mut out) }
+"""),
+    ("lib_tests.blood", """
+/// Tests with written answers of the site, so they need no network. A request that has no written answer, or
+/// another request than the next one written, fails the test and is shown.
+namespace videos
+
+const LINK: str = "https://videos.test/watch/1"
+
+/// Runs the plugin for `LINK` while the site gives these answers.
+fn run(answers: Vec<bd.plugin.Scripted>) -> bd.plugin.Played needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    let plugin = bd.plugin.Plugin { manifest: MANIFEST, step }
+    let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
+    bd.plugin.test_play(plugin, move job, bd.plugin.Script { replies: answers.clone() })?
+}
+
+test "the file of a video is found" {
+    let page = "<h1>Cat</h1> <a id=\\"download\\" href=\\"https://files.videos.test/cat.mp4\\">Download</a>"
+    let played = run([bd.plugin.reply("GET $$LINK", 200, page)])?
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://files.videos.test/cat.mp4"
+}
+
+test "a video that does not exist" {
+    let played = run([bd.plugin.reply("GET $$LINK", 404, "")])?
+    assert played.outcome == .Failed { reason: .Gone }
+}
+
+test "a page without the link" {
+    let played = run([bd.plugin.reply("GET $$LINK", 200, "<h1>Cat</h1>")])?
+    assert played.outcome == .Failed { reason: .OutOfDate { missing: "the download link" } }
+}
+"""),
+    ("package.blood", """
+Package {
+    name: "videos"
+    // A plugin has no access to files, the network or anything else of the computer.
+    caps: []
+    // What the app calls in the built file. See the end of lib.blood.
+    ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }
+    deps: [
+        Dep {
+            name: "bd.plugin"
+            source: .Git {
+                url: "https://github.com/gamesbrainiac/bdownloader"
+                // The commit of the SDK: 40 hexadecimal characters. `bdownloader plugin new` fills it in.
+                rev: "SDK_COMMIT"
+                path: "pkg/plugin"
+            }
+            caps: []
+        }
+    ]
+}
+"""),
+]

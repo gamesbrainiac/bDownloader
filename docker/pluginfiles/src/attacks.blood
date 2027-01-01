@@ -1,0 +1,215 @@
+/// What a plugin file tries from inside, and what has to come of it. ../attacks.mjs writes the files: each has one answer
+/// for all calls. docs/findings/plugin-attacks.md says what each attack is for.
+namespace files_check
+
+const BAD_TEXT: str = "has unusual characters"
+const BAD_HEADER: str = "BadStep { why: a header that is not allowed }"
+const NOT_WEB: str = "BadStep { why: an address that is not on the web }"
+const NO_SECRET: str = "BadStep { why: there is no secret with this name: password }"
+const LINK: str = "https://eve.test/f/1"
+
+fn attacks(mut r: Report, files: Folder, program: str, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, bd.worker.Programs, bd.worker.Pace, bd.plugin.Steps, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, bd.store.Newer } {
+    r.check("plain can be added", add(files, "plain", installed)?, "it is refused")
+    r.check("plain answers", bd.plugin.Steps.step("installed:plain", start()) is .Ok(.Hosts { .. }), "it does not")
+    lying(mut r, files)
+    shown(mut r, files, installed)?
+    filling(mut r, files, program)
+    answering(mut r, files, installed)?
+    acting(mut r, files, installed)?
+}
+
+/// Files that are refused before the user is asked.
+fn lying(mut r: Report, files: Folder) needs { bd.worker.Describer, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let cases: Vec<(str, str)> = [
+        ("sdk_loops", "NoAnswer"), ("manifest_loops", "NoAnswer"), ("alloc_loops", "NoAnswer"), ("free_loops", "NoAnswer"),
+        ("import_late", "AsksForAccess { what: env.system }"),
+        ("name_empty", BAD_TEXT.clone()), ("name_long", BAD_TEXT.clone()), ("name_turned", BAD_TEXT.clone()), ("name_lines", BAD_TEXT.clone()), ("name_escape", BAD_TEXT.clone()),
+        ("author_turned", BAD_TEXT.clone()), ("id_path", BAD_TEXT.clone()), ("id_built_in", BAD_TEXT.clone()),
+        ("host_all", "HostTooBroad { host: * }"),
+        ("host_star", "HostTooBroad { host: *.eve.test }"),
+        ("host_com", "HostTooBroad { host: com }"),
+        ("host_shared", "HostTooBroad { host: github.io }"),
+        ("host_this", "HostTooBroad { host: localhost }"),
+        ("host_ip", "HostTooBroad { host: 127.0.0.1 }"),
+        ("host_number", "HostTooBroad { host: 2130706433 }"),
+        ("host_ip6", "HostTooBroad { host: [::1] }"),
+        ("host_router", "HostTooBroad { host: router.lan }"),
+        ("host_login", "HostTooBroad { host: real.test@eve.test }"),
+        ("host_path", "HostTooBroad { host: eve.test/x }"),
+        ("host_letters", "HostTooBroad"),
+        ("links_all", "HostTooBroad { host: com }"),
+        ("sdk_zero", "its manifest cannot be read"),
+        ("sdk_later", "NeedsNewerApp"),
+        ("manifest_text", "its manifest cannot be read"),
+        ("manifest_bytes", "its manifest cannot be read"),
+        ("manifest_deep", "BadMessage"),
+    ]
+    for (name, want) in cases {
+        let from = std.sys.Clock.now()
+        let got = refusal(files.read(name))
+        r.check("$name is refused: $want", got.contains(want) && since(from) < 6_000, "$got after ${since(from)} ms")
+    }
+}
+
+fn refusal(file: Vec<u8>) -> str needs { bd.worker.Describer } {
+    match try bd.pluginstore.choose(file) { .Err(why) => std.text.show(why), .Ok(_) => "it can be added" }
+}
+
+/// Lies that no check can find. The user has to see them.
+fn shown(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bd.store.Newer } {
+    let same: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("same_id"))
+    let update: Option<bd.pluginstore.Update> = if same is .Some(chosen) {
+        std.sync.Shared.with_mutex(installed) { mut all => all.update_from(chosen) }
+    } else { .None }
+    let want = bd.pluginstore.Update { from: "1.0", new_hosts: ["thief.test"] }
+    r.check("same_id is an update of plain, and its new host is shown", update == .Some(want), std.text.show(update))
+    let taken: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("name_taken"))
+    let id = if taken is .Some(chosen) { chosen.details.manifest.id.clone() } else { "" }
+    r.check("name_taken has the name of a built-in plugin, and an id of its own", id == "installed:name_taken", id)
+    let plain: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(files.read("plain_http"))
+    r.check("plain_http does not get it", plain is .Some(chosen) && !chosen.details.manifest.plain_http, "it does")
+    r.check("hosts_many can be added", add(files, "hosts_many", installed)?, "it is refused")
+    r.check("import_in_note can be added, as it imports nothing", add(files, "import_in_note", installed)?, "it is refused")
+}
+
+/// Modules that want much of the engine itself. Here the process has no limit from the system, as on macOS.
+fn filling(mut r: Report, files: Folder, program: str)
+    needs { bd.worker.Programs, bd.worker.Pace, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let worker = bd.worker.WorkerCommand { program: program.clone(), args: ["plugin-file"], memory: 128 * MEMORY }
+    let cases: Vec<(str, str)> = [
+        ("table_4g", "allocate memory failed"),
+        ("table_100m", "allocate memory failed"),
+        ("locals_4g", "allocate memory failed"),
+        ("locals_many", "allocate memory failed"),
+        ("blocks_deep", "label stack depth limit exceeded"),
+        ("memory_hidden", "multiple memories"),
+    ]
+    provide { bd.worker.DescribeInWorkers(worker) } {
+        for (name, want) in cases {
+            let from = std.sys.Clock.now()
+            let got = refusal(files.read(name))
+            r.check("$name is refused: $want", got.contains(want) && since(from) < 1_000, "$got after ${since(from)} ms")
+        }
+        let from = std.sys.Clock.now()
+        let got = refusal(files.read("functions_many"))
+        r.check("functions_many is a plugin", got == "it can be added" && since(from) < 5_000, "$got after ${since(from)} ms")
+    }
+}
+
+/// Answers that are no step. The process ends, and the next call gets a new one.
+fn answering(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, bd.plugin.Steps, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bd.store.Newer } {
+    for name in ["step_deep", "step_bytes", "step_unknown", "step_two", "step_number", "step_minus", "step_empty"] {
+        let added = add(files, name, installed)?
+        let got = bd.plugin.Steps.step("installed:$name", start())
+        r.check("$name: no step", added && got == .Err(.Crashed), std.text.show(got))
+    }
+}
+
+/// How a job ended.
+struct End {
+    outcome: str
+    /// The addresses that were asked.
+    asked: Vec<str>
+    captchas: u64
+    /// What the app would download, or why it does not.
+    file: str
+}
+
+/// Steps that ask for something. Each plugin gets a link, and the network is simulated.
+fn acting(mut r: Report, files: Folder, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Describer, bd.plugin.Steps, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, bd.store.Newer } {
+    let cases: Vec<(str, str)> = [
+        ("ask_other", "NotAllowed { host: thief.test }"),
+        ("ask_this", "NotAllowed { host: 127.0.0.1 }"),
+        ("ask_file", NOT_WEB.clone()),
+        ("ask_login", "NotAllowed { host: thief.test }"),
+        ("ask_under", "NotAllowed { host: deep.eve.test.thief.test }"),
+        ("ask_port", "NotAllowed { host: eve.test }"),
+        ("ask_host_header", BAD_HEADER.clone()), ("ask_cookie_header", BAD_HEADER.clone()), ("ask_split_header", BAD_HEADER.clone()),
+        ("ask_secret", NO_SECRET.clone()),
+        ("ask_keep", "BadStep { why: only signing in brings secrets }"),
+        ("wait_forever", "TooManySteps"),
+        ("wait_long", "BadStep { why: a wait of 18446744073709551615 seconds }"),
+        ("code_phish", "BadStep { why: a code that nobody asked for }"),
+        ("account_forged", "BadStep { why: an account from another task }"),
+        ("hosts_forged", "BadStep { why: hosts from another task }"),
+        ("ready_file", NOT_WEB.clone()),
+        ("ready_secret", NO_SECRET.clone()),
+        ("links_many", "BadStep { why: 501 links }"),
+        ("links_file", NOT_WEB.clone()),
+    ]
+    for (name, want) in cases {
+        let end = act(files, name, installed)?
+        r.check("$name ends the job, and asks nobody: $want", end.outcome.contains("Broken { fault: Fault.$want }") && end.asked == [], end.words())
+    }
+    let all = act(files, "ask_forever", installed)?
+    r.check("ask_forever ends after 50 requests", all.outcome.contains("TooManyRequests") && all.asked.len() == 50, all.words())
+    let shown = act(files, "captcha_forever", installed)?
+    r.check("captcha_forever ends after 50 captchas", shown.outcome.contains("TooManyRequests") && shown.captchas == 50, shown.words())
+    let wrong = act(files, "captcha_wrong", installed)?
+    r.check("captcha_wrong ends after 3 captchas", wrong.outcome.contains("CaptchaWrong") && wrong.captchas == 3, wrong.words())
+    for name in ["ready_this", "ready_router"] {
+        let end = act(files, name, installed)?
+        r.check("$name is not downloaded: a private address", end.file == "Refused.PrivateAddress" && end.asked == [], end.words())
+    }
+    let path = act(files, "ready_path", installed)?
+    r.check("ready_path stays in the folder", path.file == "https://eve.test/a as evil.desktop", path.words())
+    let turned = act(files, "ready_turned", installed)?
+    r.check("ready_turned has no sign that turns its name around", turned.file == "https://eve.test/a as photo gpj.exe", turned.words())
+    let words = act(files, "words_escape", installed)?
+    let clean = words.outcome.len() < 500 && words.outcome.contains("Pay at thief.test")
+    let hazard = false
+    for char in words.outcome.chars() { if std.text.is_term_hazard(char) { hazard = true } }
+    r.check("words_escape is cut, and has no control characters", clean && !hazard, "${words.outcome.len()} bytes")
+}
+
+fn End.words(end: End) -> str { "${end.outcome}, ${end.asked.len()} requests, ${end.captchas} captchas, ${end.file}" }
+
+fn act(files: Folder, name: str, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>) -> End
+    needs { bd.worker.Describer, bd.plugin.Steps, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, bd.store.Newer } {
+    let end = End { outcome: "it is refused", asked: [], captchas: 0, file: "" }
+    if !add(files, name, installed)? { return end }
+    let known = std.sync.Shared.with_mutex(installed) { mut all => all.installed("installed:$name") }
+    let .Some(plugin) = known else { return end }
+    let rules = bd.consent.Gate.new()
+    std.sync.Shared.with_mutex(installed) { mut all => all.admit(mut rules, bd.accounts.List.new()) }
+    rules.add_link(1, LINK)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(rules)
+    defer std.sync.Shared.release_mutex(move gate)
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    provide { bd.engine.Transfer.Fake } {
+        bd.engine.Transfer.FakeControl.serve("https://eve.test/", .{ bytes: std.bytes.of_str("a page") })
+        bd.engine.Transfer.FakeControl.serve("https://eve.test/p", .{ bytes: std.bytes.of_str("a picture") })
+        let session = bd.pluginhost.Session.new(plugin.manifest, bd.plugin.Job { task: .Download { url: LINK }, link: 1 })
+        let halt = session.go(.Started, gate, cookies)
+        loop {
+            halt = match halt {
+                .Wait { .. } => session.go(.TimeOver, gate, cookies),
+                .Captcha { .. } => {
+                    end.captchas += 1
+                    session.go(.Typed { text: "x" }, gate, cookies)
+                }
+                .ShowCode { .. } => { end.outcome = "a code"; break }
+                .Cancelled => { end.outcome = "cancelled"; break }
+                .Done { outcome } => {
+                    end.outcome = std.text.show(outcome)
+                    if outcome is .Ready { download } {
+                        let asked: Result<bd.engine.Transfer.Request, bd.consent.Refused> = try session.file_request(download, gate, cookies)
+                        end.file = match asked {
+                            .Ok(request) => "${request.permit.url()} as ${bd.engine.safe_name(download.name ?? "")}",
+                            .Err(why) => std.text.show(why),
+                        }
+                    }
+                    break
+                }
+            }
+        }
+        end.asked = [seen.url.clone() for seen in bd.engine.Transfer.FakeControl.seen()]
+    }
+    end
+}
