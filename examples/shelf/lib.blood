@@ -1,0 +1,325 @@
+/// An example of docs/plugins/guide.md: shelf.test, a made-up site. It takes single items, with a wait and a picture to click, and
+/// collections of items. Paid members have an API key and get a file without waiting.
+namespace shelf
+
+const SITE: str = "https://shelf.test"
+const API: str = "https://api.shelf.test"
+
+/// What the app knows of the plugin before it runs it.
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "shelf"
+    name: "Shelf"
+    links: ["shelf.test"]
+    // The pages, the API, and the pictures of the puzzles.
+    hosts: ["shelf.test", "api.shelf.test", "img.shelf.test"]
+    sign_in: [.Form {
+        fields: [bd.plugin.SignInField { secret: "key", label: "API key (from your profile)" }]
+    }]
+}
+
+/// How long a puzzle is valid, in seconds.
+const PUZZLE_SECONDS: u64 = 90
+
+/// The longest wait that the app allows in one step.
+const LONGEST_WAIT: u64 = 3600
+
+/// The site allows this many connections for a file.
+const CONNECTIONS: u64 = 2
+
+/// What the plugin does now. It goes into `then` as JSON, and comes back with the next call.
+@derive(std.Json)
+enum Doing {
+    /// Getting the page of an item.
+    Page
+    /// Waiting until the item with this key can be unlocked.
+    Waiting { key: str }
+    /// Unlocking it. `clicked` says whether the request had the user's click.
+    Unlocking { key: str, clicked: bool }
+    /// Showing a puzzle.
+    Puzzle { key: str, turn: str }
+    /// Getting the file of a paid member.
+    Direct
+    /// Getting the page of a collection.
+    Collection
+}
+
+/// Says what to do next. The app makes the requests, and calls again with each answer.
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.task {
+        .Download { url } => if call.event is .Start { start(call, url) } else { go_on(call) },
+        .SignIn | .CheckAccount => account(call),
+        .ListHosts => .Failed { reason: .NotSupported { message: "Shelf has only its own files." } },
+    }
+}
+
+fn start(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
+    if id_in(url, "/collection/") is .Some(id) {
+        return ask(bd.plugin.Request { url: "$SITE/collection/${encoded(id)}" }, .Collection)
+    }
+    let .Some(id) = id_in(url, "/item/") else {
+        return .Failed { reason: .NotSupported { message: "This is not a link to an item or a collection." } }
+    }
+    if call.has("key") {
+        let request = bd.plugin.Request {
+            url: "$API/direct",
+            query: [bd.plugin.text("item", id)],
+            headers: [bd.plugin.secret("X-Api-Key", "key")],
+        }
+        return ask(request, .Direct)
+    }
+    ask(bd.plugin.Request { url: "$SITE/item/${encoded(id)}" }, .Page)
+}
+
+fn go_on(call: bd.plugin.Call) -> bd.plugin.Step {
+    let doing: Option<Doing> = try std.json.decode<Doing>(call.then)
+    let .Some(now) = doing else { return missing("its own notes") }
+    match call.event {
+        .Answered { answer } => match now {
+            .Page => item_page(answer),
+            .Unlocking { key, clicked } => unlocked(answer, key, clicked),
+            .Direct => direct(answer),
+            .Collection => collection(answer),
+            _ => missing("a step for this answer"),
+        },
+        .Waited => if now is .Waiting { key } { unlock(key) } else { missing("a step after this wait") },
+        .Clicked { x, y } => if now is .Puzzle { key, turn } {
+            send_click(key, turn, x, y)
+        } else {
+            missing("a step for this click")
+        },
+        // The first request again brings a new puzzle.
+        .CaptchaExpired => if now is .Puzzle { key, .. } { unlock(key) } else { missing("a step after this puzzle") },
+        _ => missing("a step for this"),
+    }
+}
+
+// Items without an account.
+
+fn item_page(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let .Some(button) = between(answer.body, "<button class=\"grab\"", ">") else { return missing("the button") }
+    let .Some(key) = attribute(button, "data-key") else { return missing("the key of the button") }
+    let wait: Option<u64> = try std.num.parse_u64(attribute(button, "data-seconds") ?? "")
+    let .Some(seconds) = wait else { return missing("the waiting time") }
+    if seconds == 0 { return unlock(key) }
+    if seconds > LONGEST_WAIT { return .Failed { reason: .Limit { seconds: .Some(seconds) } } }
+    .Wait { seconds, then: std.json.encode<Doing>(.Waiting { key }) }
+}
+
+fn unlock(key: str) -> bd.plugin.Step {
+    let body: bd.plugin.Body = .Json { fields: [bd.plugin.text("key", key)] }
+    ask(bd.plugin.Request { url: "$API/unlock", body }, .Unlocking { key: key.clone(), clicked: false })
+}
+
+fn send_click(key: str, turn: str, x: u64, y: u64) -> bd.plugin.Step {
+    let body: bd.plugin.Body = .Json {
+        fields: [
+            bd.plugin.text("key", key),
+            bd.plugin.text("turn", turn),
+            bd.plugin.text("x", "$x"),
+            bd.plugin.text("y", "$y"),
+        ]
+    }
+    ask(bd.plugin.Request { url: "$API/unlock", body }, .Unlocking { key: key.clone(), clicked: true })
+}
+
+/// What the site says after the wait or a click.
+@derive(std.Json)
+@std.Json(tag: "state", rename_all: "lowercase")
+enum Unlocked {
+    Ready { href: str, filename: str, bytes: u64 }
+    Puzzle { image: str, turn: str }
+    Busy { retry: u64 }
+}
+
+fn unlocked(answer: bd.plugin.Answer, key: str, clicked: bool) -> bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option<Unlocked> = try std.json.decode<Unlocked>(answer.body)
+    let .Some(state) = decoded else { return missing("the state of the download") }
+    match state {
+        .Ready { href, filename, bytes } => ready(answer, href, filename, bytes),
+        .Puzzle { image, turn } => .Captcha {
+            picture: bd.plugin.Request { url: image.clone() },
+            kind: .Click,
+            // Another puzzle after a click means that the click was wrong.
+            wrong: clicked,
+            seconds: .Some(PUZZLE_SECONDS),
+            then: std.json.encode<Doing>(.Puzzle { key: key.clone(), turn: turn.clone() }),
+        },
+        .Busy { retry } => .Failed { reason: .Limit { seconds: .Some(retry) } },
+    }
+}
+
+// Items with an account.
+
+@derive(std.Json)
+struct Direct {
+    href: str
+    filename: str
+    bytes: u64
+}
+
+fn direct(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    match answer.status {
+        200 => {}
+        401 => { return wrong_key() }
+        402 => { return .Failed { reason: .TrafficUsedUp { seconds: .None } } }
+        403 => { return .Failed { reason: .AccountExpired } }
+        _ => { return .Failed { reason: problem(answer) } }
+    }
+    let decoded: Option<Direct> = try std.json.decode<Direct>(answer.body)
+    let .Some(found) = decoded else { return missing("the member's file") }
+    ready(answer, found.href, found.filename, found.bytes)
+}
+
+fn ready(answer: bd.plugin.Answer, href: str, name: str, size: u64) -> bd.plugin.Step {
+    let link: Option<std.url.Url> = try std.url.resolve(answer.url, href)
+    let .Some(url) = link else { return missing("the address of the file") }
+    .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url: url.text.clone() },
+            name: .Some(name.clone()),
+            size: .Some(size),
+            connections: .Some(CONNECTIONS),
+        }
+    }
+}
+
+// Collections.
+
+fn collection(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let links: Vec<bd.plugin.FoundLink> = []
+    // Each part after the first is the rest of one item's line.
+    let parts = answer.body.split("<li data-item=")
+    for part in parts[1..parts.len()] {
+        // The app refuses more links than this.
+        if links.len() == bd.plugin.LINKS_LIMIT { break }
+        let tag = " data-item=$part"
+        let .Some(id) = attribute(tag, "data-item") else { return missing("the number of an item") }
+        links.push(bd.plugin.FoundLink { url: "$SITE/item/${encoded(id)}", name: attribute(tag, "data-title") })
+    }
+    if links.is_empty() { return missing("the items of the collection") }
+    .Links { links }
+}
+
+// Accounts.
+
+@derive(std.Json)
+struct Member {
+    tier: str
+    ends: Option<str>
+}
+
+/// Signing in and checking are the same here: the key either works or not, and there is no session.
+fn account(call: bd.plugin.Call) -> bd.plugin.Step {
+    if !call.has("key") { return wrong_key() }
+    let .Answered { answer } = call.event else {
+        let headers: Vec<bd.plugin.Field> = [bd.plugin.secret("X-Api-Key", "key")]
+        return .Ask { request: bd.plugin.Request { url: "$API/me", headers }, then: "me" }
+    }
+    if answer.status == 401 { return wrong_key() }
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option<Member> = try std.json.decode<Member>(answer.body)
+    let .Some(member) = decoded else { return missing("the account") }
+    // The end is only for show, so an account whose end cannot be read is still an account.
+    let time: Option<std.time.Timestamp> = try std.time.parse_rfc3339(member.ends ?? "")
+    let until: Option<i64> = if time is .Some(end) { .Some(end.ns / 1_000_000_000) } else { .None }
+    let premium = member.tier == "gold" || member.tier == "silver"
+    .Account { account: bd.plugin.AccountInfo { premium, kind: member.tier, until } }
+}
+
+/// A key cannot be renewed by signing in again, so the user has to give another one.
+fn wrong_key() -> bd.plugin.Step {
+    .Failed { reason: .WrongLogin { message: "Shelf does not accept this API key. Copy it again from your profile." } }
+}
+
+// Errors.
+
+/// What an answer other than 200 means for the app.
+fn problem(answer: bd.plugin.Answer) -> bd.plugin.Reason {
+    match answer.status {
+        404 => .Gone,
+        429 => .TooManyRequests { seconds: retry_after(answer) },
+        _ => if answer.status >= 500 {
+            .TryLater { message: "Shelf has a problem (${answer.status})." }
+        } else {
+            .Refused { message: "Shelf refused this (${answer.status})." }
+        },
+    }
+}
+
+fn retry_after(answer: bd.plugin.Answer) -> Option<u64> {
+    let .Some(text) = answer.header("Retry-After") else { return .None }
+    let seconds: Option<u64> = try std.num.parse_u64(text)
+    seconds
+}
+
+/// The site is not as expected. The app tells the user that the plugin is out of date.
+fn missing(what: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: what.clone() } }
+}
+
+// Small helpers.
+
+fn ask(move request: bd.plugin.Request, move doing: Doing) -> bd.plugin.Step {
+    .Ask { request, then: std.json.encode(doing) }
+}
+
+/// The id in a link such as `https://shelf.test/item/17`, if its path starts with `before`.
+fn id_in(link: str, before: str) -> Option<str> {
+    let parsed: Option<std.url.Url> = try std.url.parse(link)
+    let .Some(url) = parsed else { return .None }
+    if !url.path.starts_with(before) { return .None }
+    let segments = url.path[before.len()..url.path.len()].clone().split("/")
+    // Only a slash may follow the id.
+    if segments.len() > 2 || segments.len() == 2 && segments[1] != "" || segments[0] == "" { return .None }
+    let id = ""
+    try { std.url.decode_segment(segments[0], mut id)? } catch { std.Malformed { .. } => { return .None } }
+    .Some(id)
+}
+
+/// Text as one part of a path.
+fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// The value of an attribute in the text of a tag.
+fn attribute(tag: str, name: str) -> Option<str> {
+    let .Some(value) = between(tag, " $name=\"", "\"") else { return .None }
+    .Some(unescaped(value))
+}
+
+/// Text from HTML with its usual entities as characters. `&amp;` is last, so that `&amp;lt;` becomes `&lt;`.
+fn unescaped(html: str) -> str {
+    html.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The text between the first `before` and the next `after`.
+fn between(text: str, before: str, after: str) -> Option<str> {
+    let parts = text.split(before)
+    if parts.len() < 2 { return .None }
+    let rest = parts[1].split(after)
+    if rest.len() < 2 { return .None }
+    .Some(rest[0].clone())
+}
+
+// The three functions that the app calls in the built file. Change only the version and the author.
+
+@export("bd_sdk")
+pub fn file_sdk() -> u32 { bd.plugin.file_sdk() }
+
+@export("bd_manifest")
+pub fn file_manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Your name", mut out) }
+
+@export("bd_step")
+pub fn file_step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(step, call, mut out) }

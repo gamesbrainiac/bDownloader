@@ -1,0 +1,11 @@
+Package {
+    name: "locker"
+    // A plugin has no access to files, the network or anything else of the computer.
+    caps: []
+    // What the app calls in the built file. See the end of lib.blood.
+    ffi: Ffi { symbols: ["bd_sdk", "bd_manifest", "bd_step"] }
+    deps: [
+        // A plugin outside this repository gets the SDK from Git, as templates/plugin/package.blood says.
+        Dep { name: "bd.plugin", caps: [] }
+    ]
+}

@@ -1,0 +1,72 @@
+/// Tests with written answers of the service.
+namespace relay
+
+const LINK: str = "https://videos.test/watch/1"
+const API_JOB: str = "https://relay.test/api/job"
+
+fn run(move job: bd.plugin.Job, replies: Vec<bd.plugin.Scripted>, private: Vec<str>) -> bd.plugin.Played
+    needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    let script = bd.plugin.Script { replies: replies.clone(), private: private.clone() }
+    bd.plugin.test_play(bd.plugin.Plugin { manifest: MANIFEST, step }, move job, script)?
+}
+
+fn token() -> Vec<bd.plugin.Secret> {
+    [bd.plugin.Secret { name: "token", value: std.Redacted.new("made-up-token") }]
+}
+
+test "the hosts of the service" {
+    let job = bd.plugin.Job { task: .ListHosts, account: "relay/1", secrets: token() }
+    let played = run(move job, [bd.plugin.reply("GET https://relay.test/api/hosts", 200, "[\"videos.test\",\"files.test\"]")], [])?
+    assert played.outcome == .Hosts { hosts: ["videos.test", "files.test"] }
+}
+
+test "a file that the service fetches first" {
+    let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1, account: "relay/1", secrets: token() }
+    let played = run(
+        move job,
+        [
+            bd.plugin.reply("POST https://relay.test/api/jobs", 200, "{\"id\":\"j1\",\"percent\":0,\"url\":\"\"}"),
+            bd.plugin.reply("GET $API_JOB?id=j1", 200, "{\"id\":\"j1\",\"percent\":60,\"url\":\"\"}"),
+            bd.plugin.reply("GET $API_JOB?id=j1", 200, "{\"id\":\"j1\",\"percent\":100,\"url\":\"https://cdn.test/j1\"}"),
+        ],
+        [],
+    )?
+    assert played.shown == ["not ready 0% 10", "not ready 60% 12"]
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://cdn.test/j1"
+}
+
+test "signing in with a code" {
+    let job = bd.plugin.Job { task: .SignIn, account: "relay/1" }
+    let code = "{\"code\":\"AB-12\",\"page\":\"https://relay.test/device\",\"device\":\"made-up-device\"}"
+    let played = run(
+        move job,
+        [
+            bd.plugin.reply("POST https://relay.test/api/code", 200, code),
+            bd.plugin.reply("POST https://relay.test/api/token", 202, ""),
+            bd.plugin.reply("POST https://relay.test/api/token", 200, "{\"token\":\"made-up-token\"}"),
+            bd.plugin.reply("GET https://relay.test/api/me", 200, "{\"paid\":true}"),
+        ],
+        ["made-up-device", "made-up-token"],
+    )?
+    assert played.shown == ["code AB-12 https://relay.test/device 5", "wait 5"]
+    assert played.secret("token") == .Some("made-up-token")
+    assert played.outcome == .Account { account: bd.plugin.AccountInfo { premium: true, kind: "Paid" } }
+}
+
+test "a code that nobody entered" {
+    let job = bd.plugin.Job { task: .SignIn, account: "relay/1" }
+    let code = "{\"code\":\"AB-12\",\"page\":\"https://relay.test/device\",\"device\":\"made-up-device\"}"
+    let replies: Vec<bd.plugin.Scripted> = [
+        bd.plugin.reply("POST https://relay.test/api/code", 200, code),
+        bd.plugin.reply("POST https://relay.test/api/token", 410, ""),
+    ]
+    let played = run(move job, replies, ["made-up-device"])?
+    assert played.outcome == .Failed { reason: .WrongLogin { message: "The code was not entered in time." } }
+}
+
+test "a session that has ended" {
+    let job = bd.plugin.Job { task: .CheckAccount, account: "relay/1", secrets: token() }
+    let played = run(move job, [bd.plugin.reply("GET https://relay.test/api/me", 401, "")], [])?
+    assert played.outcome == .Failed { reason: .SessionEnded }
+}

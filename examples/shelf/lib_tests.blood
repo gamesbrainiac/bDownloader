@@ -1,0 +1,109 @@
+/// Tests with written answers of the site.
+namespace shelf
+
+const ITEM: str = "https://shelf.test/item/17"
+const PAGE: str = "<button class=\"grab\" data-key=\"k-81\" data-seconds=\"45\">Get the file</button>"
+const READY: str = "{\"state\":\"ready\",\"href\":\"/get/xyz\",\"filename\":\"cat.mp4\",\"bytes\":1000}"
+const UNLOCK: str = "POST https://api.shelf.test/unlock"
+const DIRECT: str = "GET https://api.shelf.test/direct?item=17"
+
+fn run(move job: bd.plugin.Job, script: bd.plugin.Script) -> bd.plugin.Played
+    needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    bd.plugin.test_play(bd.plugin.Plugin { manifest: MANIFEST, step }, move job, script)?
+}
+
+fn without_account(url: str) -> bd.plugin.Job { bd.plugin.Job { task: .Download { url: url.clone() }, link: 1 } }
+
+fn with_key(move task: bd.plugin.Task) -> bd.plugin.Job {
+    let secrets: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "key", value: std.Redacted.new("made-up-key") }]
+    let link: u64 = if task is .Download { .. } { 1 } else { 0 }
+    bd.plugin.Job { task, link, account: "shelf/1", secrets }
+}
+
+test "a wait, and a puzzle that was wrong once" {
+    let played = run(without_account(ITEM), bd.plugin.Script { replies: [
+        bd.plugin.reply("GET $ITEM", 200, PAGE),
+        bd.plugin.reply(UNLOCK, 200, "{\"state\":\"puzzle\",\"image\":\"https://img.shelf.test/3.png\",\"turn\":\"t5\"}"),
+        bd.plugin.reply("GET https://img.shelf.test/3.png", 200, "a picture"),
+        bd.plugin.reply(UNLOCK, 200, "{\"state\":\"puzzle\",\"image\":\"https://img.shelf.test/4.png\",\"turn\":\"t6\"}"),
+        bd.plugin.reply("GET https://img.shelf.test/4.png", 200, "a picture"),
+        bd.plugin.reply(UNLOCK, 200, READY),
+    ], user: [.Clicks { x: 1, y: 2 }, .Clicks { x: 12, y: 34 }] })?
+    assert played.shown == ["wait 45", "captcha click", "captcha click"]
+    assert played.sent[1].body == "{\"key\":\"k-81\"}"
+    let last = std.json.Value.parse(played.sent[5].body) ?? .Null
+    for (key, want) in [("key", "k-81"), ("turn", "t6"), ("x", "12"), ("y", "34")] {
+        let .Some(value) = last.get_view(key) else { assert false; return }
+        assert value.as_str() == .Some(want.clone())
+    }
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://api.shelf.test/get/xyz"
+    assert download.name == .Some("cat.mp4") && download.size == .Some(1_000) && download.connections == .Some(2)
+}
+
+test "a puzzle that runs out" {
+    let played = run(without_account(ITEM), bd.plugin.Script { replies: [
+        bd.plugin.reply("GET $ITEM", 200, PAGE),
+        bd.plugin.reply(UNLOCK, 200, "{\"state\":\"puzzle\",\"image\":\"https://img.shelf.test/3.png\",\"turn\":\"t5\"}"),
+        bd.plugin.reply("GET https://img.shelf.test/3.png", 200, "a picture"),
+        bd.plugin.reply(UNLOCK, 200, READY),
+    ], user: [.TooLate] })?
+    assert played.sent[3].body == "{\"key\":\"k-81\"}"
+    assert played.outcome is .Ready { .. }
+}
+
+test "busy, gone and changed" {
+    let busy = run(without_account(ITEM), bd.plugin.Script { replies: [
+        bd.plugin.reply("GET $ITEM", 200, PAGE), bd.plugin.reply(UNLOCK, 200, "{\"state\":\"busy\",\"retry\":120}"),
+    ] })?
+    assert busy.outcome == .Failed { reason: .Limit { seconds: .Some(120) } }
+    let gone = run(without_account(ITEM), bd.plugin.Script { replies: [bd.plugin.reply("GET $ITEM", 404, "")] })?
+    assert gone.outcome == .Failed { reason: .Gone }
+    let changed = run(without_account(ITEM), bd.plugin.Script { replies: [bd.plugin.reply("GET $ITEM", 200, "<p>new</p>")] })?
+    assert changed.outcome is .Failed { reason: .OutOfDate { .. } }
+}
+
+test "a collection" {
+    let url = "https://shelf.test/collection/3"
+    let page = "<li data-item=\"17\" data-title=\"Cat &amp; dog\">\n<li data-item=\"18\" data-title=\"Two\">"
+    for member in [false, true] {
+        let job = if member { with_key(.Download { url: url.clone() }) } else { without_account(url) }
+        let played = run(move job, bd.plugin.Script { replies: [bd.plugin.reply("GET $url", 200, page)] })?
+        let .Links { links } = played.outcome else { assert false; return }
+        assert [link.url.clone() for link in links] == ["https://shelf.test/item/17", "https://shelf.test/item/18"]
+    }
+}
+
+test "a paid member" {
+    let body = "{\"href\":\"https://files.shelf.test/a/17\",\"filename\":\"cat.mp4\",\"bytes\":1000}"
+    let played = run(with_key(.Download { url: ITEM }), bd.plugin.Script { replies: [bd.plugin.reply(DIRECT, 200, body)] })?
+    assert played.sent[0].header("X-Api-Key") == .Some("made-up-key")
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == "https://files.shelf.test/a/17" && download.name == .Some("cat.mp4")
+}
+
+test "errors of a member" {
+    let wanted: Vec<(u16, bd.plugin.Reason)> = [(402, .TrafficUsedUp { seconds: .None }), (403, .AccountExpired), (404, .Gone)]
+    for (status, reason) in wanted {
+        let played = run(with_key(.Download { url: ITEM }), bd.plugin.Script { replies: [bd.plugin.reply(DIRECT, status, "")] })?
+        assert played.outcome == .Failed { reason: reason.clone() }
+    }
+    // `reply` has no headers, so this answer is written out.
+    let response = bd.plugin.Response { status: 429, headers: [bd.plugin.Header { name: "Retry-After", value: "60" }] }
+    let played = run(with_key(.Download { url: ITEM }), bd.plugin.Script { replies: [bd.plugin.Scripted { request: DIRECT, response }] })?
+    assert played.outcome == .Failed { reason: .TooManyRequests { seconds: .Some(60) } }
+    let ended = run(with_key(.Download { url: ITEM }), bd.plugin.Script { replies: [bd.plugin.reply(DIRECT, 401, "")] })?
+    assert ended.outcome is .Failed { reason: .SessionEnded } || ended.outcome is .Failed { reason: .WrongLogin { .. } }
+}
+
+test "signing in" {
+    let me = "GET https://api.shelf.test/me"
+    let paid = run(with_key(.SignIn), bd.plugin.Script { replies: [bd.plugin.reply(me, 200, "{\"tier\":\"gold\",\"ends\":\"2030-01-01T00:00:00Z\"}")] })?
+    let .Account { account } = paid.outcome else { assert false; return }
+    assert account.premium && account.until == .Some(1_893_456_000)
+    let free = run(with_key(.SignIn), bd.plugin.Script { replies: [bd.plugin.reply(me, 200, "{\"tier\":\"free\",\"ends\":null}")] })?
+    let .Account { account: member } = free.outcome else { assert false; return }
+    assert !member.premium && member.until == .None
+    let wrong = run(with_key(.SignIn), bd.plugin.Script { replies: [bd.plugin.reply(me, 401, "")] })?
+    assert wrong.outcome is .Failed { reason: .WrongLogin { .. } }
+}

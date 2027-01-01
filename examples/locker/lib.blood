@@ -1,0 +1,164 @@
+/// An example of docs/plugins/guide.md: locker.test, a made-up site with folders, and with accounts that have a
+/// user name and a password.
+namespace locker
+
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "locker"
+    name: "Locker"
+    links: ["locker.test"]
+    hosts: ["locker.test", "api.locker.test"]
+    sign_in: [.Form {
+        fields: [
+            bd.plugin.SignInField { secret: "user", label: "User name", hidden: false },
+            bd.plugin.SignInField { secret: "password", label: "Password" },
+        ]
+    }]
+}
+
+const API: str = "https://api.locker.test"
+
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    match call.task {
+        .Download { url } => if url.contains("/folder/") { folder(call, url) } else { file(call, url) },
+        .SignIn => sign_in(call),
+        .CheckAccount => check_account(call),
+        .ListHosts => .Failed { reason: .NotSupported { message: "Locker is not a service for other hosts." } },
+    }
+}
+
+// A file, which needs an account.
+
+@derive(std.Json)
+struct Found {
+    url: str
+    name: str
+    size: u64
+}
+
+fn file(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
+    if !call.has("token") { return .Failed { reason: .NeedAccount } }
+    let .Answered { answer } = call.event else {
+        let request = bd.plugin.Request {
+            url: "$API/file",
+            query: [bd.plugin.text("link", url)],
+            headers: [bd.plugin.bearer("token")],
+        }
+        return .Ask { request, then: "file" }
+    }
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option<Found> = try std.json.decode<Found>(answer.body)
+    let .Some(found) = decoded else { return missing("the file's address") }
+    .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url: found.url },
+            name: .Some(found.name),
+            size: .Some(found.size),
+            connections: .Some(4),
+        }
+    }
+}
+
+// A folder, which anyone can see.
+
+fn folder(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        return .Ask { request: bd.plugin.Request { url: url.clone() }, then: "folder" }
+    }
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let links: Vec<bd.plugin.FoundLink> = []
+    // Each part after the first starts with the address of one file.
+    let parts = answer.body.split("<a class=\"file\" href=\"")
+    for part in parts[1..parts.len()] {
+        let link: Option<std.url.Url> = try std.url.resolve(answer.url, part.split("\"")[0])
+        if link is .Some(found) { links.push(bd.plugin.FoundLink { url: found.text.clone() }) }
+    }
+    if links.is_empty() { return missing("the files of the folder") }
+    .Links { links }
+}
+
+// The account.
+
+fn sign_in(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Answered { answer } = call.event else {
+        let request = bd.plugin.Request {
+            url: "$API/login",
+            body: .Json { fields: [bd.plugin.secret("user", "user"), bd.plugin.secret("password", "password")] },
+            keep: [bd.plugin.Keep { path: "session.token", secret: "token" }],
+        }
+        return .Ask { request, then: "login" }
+    }
+    if call.then == "account" { return account(answer) }
+    // Here a 401 means the password, and not an old session.
+    if answer.status == 401 { return .Failed { reason: .WrongLogin { message: "Wrong user name or password." } } }
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    ask_account()
+}
+
+fn check_account(call: bd.plugin.Call) -> bd.plugin.Step {
+    if !call.has("token") { return .Failed { reason: .SessionEnded } }
+    let .Answered { answer } = call.event else { return ask_account() }
+    account(answer)
+}
+
+fn ask_account() -> bd.plugin.Step {
+    let request = bd.plugin.Request { url: "$API/account", headers: [bd.plugin.bearer("token")] }
+    .Ask { request, then: "account" }
+}
+
+@derive(std.Json)
+struct Member {
+    plan: str
+    paid_until: i64
+    bytes_left: u64
+}
+
+fn account(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status != 200 { return .Failed { reason: problem(answer) } }
+    let decoded: Option<Member> = try std.json.decode<Member>(answer.body)
+    let .Some(member) = decoded else { return missing("the account") }
+    let info = bd.plugin.AccountInfo {
+        premium: member.plan != "Free",
+        kind: member.plan,
+        until: .Some(member.paid_until),
+        traffic_left: .Some(member.bytes_left),
+    }
+    .Account { account: info }
+}
+
+// Errors.
+
+/// What an answer other than 200 means for the app.
+fn problem(answer: bd.plugin.Answer) -> bd.plugin.Reason {
+    match answer.status {
+        401 => .SessionEnded,
+        402 => .TrafficUsedUp { seconds: .None },
+        404 | 410 => .Gone,
+        429 => .TooManyRequests { seconds: retry_after(answer) },
+        _ => if answer.status >= 500 {
+            .TryLater { message: "Locker has a problem (${answer.status})." }
+        } else {
+            .Refused { message: "Locker refused this (${answer.status})." }
+        },
+    }
+}
+
+fn retry_after(answer: bd.plugin.Answer) -> Option<u64> {
+    let .Some(text) = answer.header("Retry-After") else { return .None }
+    let seconds: Option<u64> = try std.num.parse_u64(text)
+    seconds
+}
+
+fn missing(what: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: what.clone() } }
+}
+
+// The three functions that the app calls in the built file. Change only the version and the author.
+
+@export("bd_sdk")
+pub fn file_sdk() -> u32 { bd.plugin.file_sdk() }
+
+@export("bd_manifest")
+pub fn file_manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Your name", mut out) }
+
+@export("bd_step")
+pub fn file_step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(step, call, mut out) }
