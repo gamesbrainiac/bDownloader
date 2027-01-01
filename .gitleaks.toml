@@ -1,0 +1,11 @@
+# For gitleaks in the Docker image. tools/secrets.mjs has the same TypeSafe rule.
+title = "bDownloader"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "typesafe-api-key"
+description = "TypeSafe API key"
+regex = '''(?i)apikey_[0-9a-f]{36}_[0-9a-f]{64}'''
+keywords = ["apikey_"]

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Checks the staged content: secrets, formatting and lint. Installed by scripts/install-hooks.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+node tools/secrets.mjs
+
+# Blood 0.0.30 has no formatter (`blood fmt` is not implemented), so this checks the
+# rules that .editorconfig sets for .blood files.
+git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AMT -- '*.blood' | {
+    bad=0
+    while IFS= read -r file; do
+        git cat-file blob ":$file" | LC_ALL=C awk -v file="$file" '
+            function report(line, what) { printf "%s:%d: %s\n", file, line, what; bad = 1 }
+            /\r$/ { report(NR, "CRLF line ending") }
+            /^ *\t/ { report(NR, "tab in indentation") }
+            /[ \t]+$/ { report(NR, "trailing whitespace") }
+            { last = $0 }
+            END { if (NR > 0 && last == "") report(NR, "blank line at end of file"); exit bad }
+        ' >&2 || bad=1
+        if [ -n "$(git cat-file blob ":$file" | tail -c 1)" ]; then
+            echo "$file: no newline at end of file" >&2
+            bad=1
+        fi
+    done
+    if [ "$bad" -ne 0 ]; then
+        echo "pre-commit: staged Blood files are not formatted (see .editorconfig)" >&2
+        exit 1
+    fi
+}
+
+# Lint needs the whole workspace, so it runs on a copy of the index.
+if git diff --cached --quiet -- '*.blood' package.lock; then exit 0; fi
+if ! git cat-file -e :workspace.blood 2>/dev/null && ! git cat-file -e :package.blood 2>/dev/null; then
+    exit 0
+fi
+if ! command -v blood >/dev/null 2>&1; then
+    echo "pre-commit: no blood on PATH, so lint is left to pre-push" >&2
+    exit 0
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git checkout-index --all --prefix="$tmp/"
+(
+    # shellcheck disable=SC2046
+    unset $(git rev-parse --local-env-vars)
+    cd "$tmp" && blood lint
+) >&2 || {
+    echo "pre-commit: blood lint failed on the staged content" >&2
+    exit 1
+}

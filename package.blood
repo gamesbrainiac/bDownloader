@@ -1,0 +1,16 @@
+Package {
+    name: "acceptance"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep {
+            name: "haemo"
+            source: .Git {
+                url: "https://github.com/gamesbrainiac/haemoglobin"
+                rev: "05fc30424655710681977557dff42ea7bdf1719a"
+                path: "pkg/haemo"
+            }
+            caps: []
+        }
+    ]
+}

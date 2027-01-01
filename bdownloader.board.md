@@ -12,6 +12,9 @@ agents:
   opus-1: { model: opus, role: hard parts }
   opus-2: { model: opus, role: hard parts }
   architect: { model: opus, role: architect }
+  sonnet-4: { model: sonnet, role: features }
+  sonnet-5: { model: sonnet, role: features }
+  opus-3: { model: opus, role: hard parts }
 x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber: P3LG, phase-4-accounts-plugins: P4AP, phase-5-extraction-import: P5EI, phase-6-desktop-app: P6DA, phase-7-release: P7R }
 ---
 
@@ -20,8 +23,10 @@ x-prefixes: { phase-1-foundation: P1F, phase-2-engine: P2E, phase-3-link-grabber
 Every task in `openspec/changes`. Change it only through the `boardy` CLI and `scripts/board-sync`.
 
 ### P1F-101 Create the Blood workspace: `workspace.blood` pinned to 0.0.30, the root…
-status: ready
+status: done
+agent: haiku-1
 group: phase-1-foundation
+updated: 2027-01-01T13:34:52Z
 x-model: haiku
 x-openspec: phase-1-foundation#1.1
 
@@ -29,15 +34,26 @@ Create the Blood workspace: `workspace.blood` pinned to 0.0.30, the root `accept
 
 verify: `blood check` exits 0
 
+Log:
+- 2027-01-01T13:33:28Z haiku-1: claimed
+- 2027-01-01T13:34:52Z haiku-1: CLAUDE.md symlink replaced by a regular file, features/privacy added; blood check and lint pass
+- 2027-01-01T13:34:52Z haiku-1: done
+
 ### P1F-102 Write `docker/Dockerfile`: base image by digest, and Blood 0.0.30, `haemo`…
-status: ready
+status: doing
+agent: sonnet-1
+lease: 2027-01-01T14:18:29Z
 group: phase-1-foundation
+updated: 2027-01-01T13:33:29Z
 x-model: sonnet
 x-openspec: phase-1-foundation#1.2
 
 Write `docker/Dockerfile`: base image by digest, and Blood 0.0.30, `haemo` built from commit 05fc30424655710681977557dff42ea7bdf1719a, Node 22, OpenSpec 2.5.0, Boardy 1.0.1 and gitleaks, each with a version and checksum. Add `scripts/docker-build`
 
 verify: the image builds and prints every tool's version
+
+Log:
+- 2027-01-01T13:33:29Z sonnet-1: claimed
 
 ### P1F-103 Write `scripts/verify` with `--docker`
 status: ready
@@ -51,9 +67,12 @@ Write `scripts/verify` with `--docker`. Cover "One verify command" and "Verify i
 verify: those tests pass and `scripts/verify --docker` exits 0
 
 ### P1F-201 Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local…
-status: ready
+status: doing
+agent: opus-1
+lease: 2027-01-01T14:19:59Z
 depends: P1F-101
 group: phase-1-foundation
+updated: 2027-01-01T13:34:59Z
 x-model: opus
 x-openspec: phase-1-foundation#2.1
 
@@ -61,10 +80,16 @@ Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local TL
 
 verify: a runnable snippet tells TLS 1.2-only, expired certificate and refused connection apart
 
+Log:
+- 2027-01-01T13:34:59Z opus-1: claimed
+
 ### P1F-202 Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half…
-status: ready
+status: doing
+agent: opus-2
+lease: 2027-01-01T14:20:02Z
 depends: P1F-101
 group: phase-1-foundation
+updated: 2027-01-01T13:35:02Z
 x-model: opus
 x-openspec: phase-1-foundation#2.2
 
@@ -72,10 +97,16 @@ Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half w
 
 verify: the snippet passes under AddressSanitizer
 
+Log:
+- 2027-01-01T13:35:02Z opus-2: claimed
+
 ### P1F-203 Spike the native UI in Docker: what Linux needs, whether a window opens under…
-status: ready
+status: doing
+agent: opus-3
+lease: 2027-01-01T14:20:04Z
 depends: P1F-101
 group: phase-1-foundation
+updated: 2027-01-01T13:35:04Z
 x-model: opus
 x-openspec: phase-1-foundation#2.3
 
@@ -83,10 +114,16 @@ Spike the native UI in Docker: what Linux needs, whether a window opens under a 
 
 verify: a screenshot and a headless test from the container
 
+Log:
+- 2027-01-01T13:35:04Z opus-3: claimed
+
 ### P1F-204 Spike plugin isolation: show that a `caps: []` package cannot reach files…
-status: ready
+status: doing
+agent: sonnet-5
+lease: 2027-01-01T14:19:56Z
 depends: P1F-101
 group: phase-1-foundation
+updated: 2027-01-01T13:34:56Z
 x-model: sonnet
 x-openspec: phase-1-foundation#2.4
 
@@ -94,9 +131,14 @@ Spike plugin isolation: show that a `caps: []` package cannot reach files, netwo
 
 verify: each attempt has the compiler's refusal
 
+Log:
+- 2027-01-01T13:34:56Z sonnet-5: claimed
+
 ### P1F-301 Write `tools/trace.mjs` and its tests
-status: ready
+status: done
+agent: sonnet-2
 group: phase-1-foundation
+updated: 2027-01-01T13:34:18Z
 x-model: sonnet
 x-openspec: phase-1-foundation#3.1
 
@@ -104,15 +146,25 @@ Write `tools/trace.mjs` and its tests. Cover "Traceability"
 
 verify: `node --test tools/tests/trace.test.mjs` passes
 
+Log:
+- 2027-01-01T13:33:28Z sonnet-2: claimed
+- 2027-01-01T13:34:18Z sonnet-2: done
+
 ### P1F-302 Write the part of `tools/conformance` that reads haemo's generated files and…
-status: ready
+status: done
+agent: sonnet-3
 group: phase-1-foundation
+updated: 2027-01-01T13:35:40Z
 x-model: sonnet
 x-openspec: phase-1-foundation#3.2
 
 Write the part of `tools/conformance` that reads haemo's generated files and step sources into pairs, with helpers and stable keys, and its tests against the `examples/cart` fixture from Haemoglobin
 
 verify: each pair has the right step, function, source and place
+
+Log:
+- 2027-01-01T13:33:30Z sonnet-3: claimed
+- 2027-01-01T13:35:40Z sonnet-3: done
 
 ### P1F-303 Write the Jev client, the report and the command
 status: ready
@@ -126,8 +178,10 @@ Write the Jev client, the report and the command. Cover every `step-conformance`
 verify: `node --test tools/tests/conformance.test.mjs` passes without network access
 
 ### P1F-304 Write `tools/access.mjs`, which compares each package's `caps` with…
-status: ready
+status: done
+agent: haiku-2
 group: phase-1-foundation
+updated: 2027-01-01T13:35:41Z
 x-model: haiku
 x-openspec: phase-1-foundation#3.4
 
@@ -135,9 +189,15 @@ Write `tools/access.mjs`, which compares each package's `caps` with `tools/acces
 
 verify: `node --test tools/tests/access.test.mjs` passes
 
+Log:
+- 2027-01-01T13:33:35Z haiku-2: claimed
+- 2027-01-01T13:35:41Z haiku-2: done
+
 ### P1F-305 Write the hooks in `.githooks` and the secret rules, including TypeSafe keys
-status: ready
+status: done
+agent: sonnet-4
 group: phase-1-foundation
+updated: 2027-01-01T13:35:09Z
 x-model: sonnet
 x-openspec: phase-1-foundation#3.5
 
@@ -145,15 +205,25 @@ Write the hooks in `.githooks` and the secret rules, including TypeSafe keys. Co
 
 verify: `node --test tools/tests/hooks.test.mjs` passes
 
+Log:
+- 2027-01-01T13:33:29Z sonnet-4: claimed
+- 2027-01-01T13:35:09Z sonnet-4: done
+
 ### P1F-306 Write `.github/workflows/verify.yml` and `tools/workflows.mjs`
-status: ready
+status: done
+agent: haiku-2
 group: phase-1-foundation
+updated: 2027-01-01T13:35:42Z
 x-model: haiku
 x-openspec: phase-1-foundation#3.6
 
 Write `.github/workflows/verify.yml` and `tools/workflows.mjs`. Cover "Sparing CI"
 
 verify: `node --test tools/tests/workflows.test.mjs` passes
+
+Log:
+- 2027-01-01T13:33:35Z haiku-2: claimed
+- 2027-01-01T13:35:42Z haiku-2: done
 
 ### P1F-401 Write `bd.consent`: consent records, versions of their text, and the request…
 status: ready

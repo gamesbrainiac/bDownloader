@@ -1,0 +1,15 @@
+#!/bin/sh
+# Conventional Commits; merge and revert messages from Git are allowed.
+set -eu
+subject=$(sed -e '/^#/d' -e '/^[[:space:]]*$/d' "$1" | head -n 1)
+types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+if printf '%s\n' "$subject" | grep -Eq "^(($types)(\([^()]+\))?!?: [^ ].*|Merge .+|Revert \".+\")$"; then
+    exit 0
+fi
+cat >&2 <<MSG
+commit-msg: not a Conventional Commit message.
+Expected: <type>(<scope>): <description>   (the scope is optional; add ! for a breaking change)
+Types: $(printf '%s' "$types" | tr '|' ' ')
+Example: fix(net): retry after a connection reset
+MSG
+exit 1

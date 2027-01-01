@@ -4,6 +4,8 @@
 `scripts/verify` runs these in order and names the first that fails:
 toolchain version, `blood check`, `blood lint`, format, unit tests, `haemo check`, `haemo test`, trace, conformance (offline), package access, secret scan, `openspec validate --all --strict`, `boardy validate`.
 
+The format check covers whitespace only (`.editorconfig`), because Blood 0.0.30 has no formatter: `blood fmt` says that it is not implemented.
+
 `scripts/verify --docker` runs the same script in the pinned image. That is the normal way to run it.
 
 ## Where checks run

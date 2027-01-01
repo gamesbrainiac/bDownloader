@@ -1,0 +1,6 @@
+#!/bin/sh
+# Makes Git use the hooks in .githooks for this checkout.
+set -eu
+cd "$(dirname "$0")/.."
+git config core.hooksPath .githooks
+echo "Git hooks installed from .githooks"
