@@ -170,3 +170,25 @@ test('[dev-workflow] Image inputs are pinned', (t) => {
   writeFileSync(lock, readFileSync(lock, 'utf8').replace(/"integrity": "sha512-[^"]*",?/, ''));
   assert.match(checkImage(dir).join('\n'), /has no integrity hash/);
 });
+
+test('a blood that gave way to another is run again, a few times, and no other failure is', (t) => {
+  const dir = scratch(t);
+  const log = join(dir, 'runs');
+  const checks = join(dir, 'checks.json');
+  writeFileSync(checks, JSON.stringify([{ name: 'check', command: ['blood', 'check'] }]));
+  const gaveWay = 'error: source was superseded by a newer owner';
+  const attempt = (failures, says) => {
+    rmSync(log, { force: true });
+    fake(dir, 'blood', `echo run >>'${log}'
+[ "$(wc -l <'${log}')" -gt ${failures} ] && exit 0
+printf '%s\\n' '${says}' >&2
+exit 2`);
+    const r = verify(['--checks', checks], { bin: dir });
+    return [r.status, readFileSync(log, 'utf8').trim().split('\n').length];
+  };
+  assert.deepEqual(attempt(2, gaveWay), [0, 3]);
+  assert.deepEqual(attempt(2, `${gaveWay} (pid 42, load)`), [0, 3]);
+  assert.deepEqual(attempt(1000, gaveWay), [1, 5]);
+  assert.deepEqual(attempt(1, 'error: type mismatch'), [1, 1]);
+  assert.deepEqual(attempt(1, `a.blood:1:1: error: type mismatch\n${gaveWay}`), [1, 1]);
+});

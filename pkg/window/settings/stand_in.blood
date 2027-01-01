@@ -1,0 +1,20 @@
+namespace bd.window.settings
+
+/// What the stand-in makes up for this view, or holds for it.
+@derive(Copy)
+pub struct Made {}
+
+pub fn show(engine: bd.window.StandIn) -> Shown { Shown { values: engine.settings.values() } }
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    match move request {
+        .Change { values } => {
+            // The view has said before what is not allowed, so nothing changes then.
+            engine.settings.change(move values) catch { bd.model.NotAllowed { .. } => return }
+            engine.queue.limits = bd.engine.Limits.at_once(engine.settings.values().downloads_at_once)
+            engine.start_waiting()
+        },
+    }
+}
+
+pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}

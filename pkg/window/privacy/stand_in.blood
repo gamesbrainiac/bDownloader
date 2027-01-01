@@ -1,0 +1,11 @@
+namespace bd.window.privacy
+
+/// What the stand-in makes up for this view, or holds for it.
+@derive(Copy)
+pub struct Made {}
+
+pub fn show(_engine: bd.window.StandIn) -> Shown { Shown {} }
+
+pub fn serve(mut _engine: bd.window.StandIn, move _request: Request) {}
+
+pub fn sample(mut _engine: bd.window.StandIn, _picture: str) {}

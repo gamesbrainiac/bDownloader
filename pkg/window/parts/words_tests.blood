@@ -1,0 +1,28 @@
+namespace bd.window.parts
+
+test "sizes and speeds are short, and never say too much" {
+    assert bytes(0) == "0 bytes"
+    assert bytes(1023) == "1023 bytes"
+    assert bytes(1536) == "1.5 KiB"
+    assert bytes(1048575) == "1023 KiB"
+    assert bytes(104857600) == "100 MiB"
+    assert bytes(std.u64.MAX) == "16777215 TiB"
+    assert speed(10485760) == "10 MiB/s"
+}
+
+test "100 percent is only said of all of it" {
+    assert percent(0, 100) == 0
+    assert percent(999, 1000) == 99
+    assert percent(1000, 1000) == 100
+    assert percent(std.u64.MAX - 1, std.u64.MAX) == 99
+}
+
+test "the time that is left is rounded up" {
+    assert time_left(50, 100, 10) == .Some("5 seconds")
+    assert time_left(50, 101, 10) == .Some("6 seconds")
+    assert time_left(99, 100, 10) == .Some("1 second")
+    assert time_left(50, 100, 0) == .None
+    assert duration(125) == "2 min 5 s"
+    assert duration(7500) == "2 h 5 min"
+    assert duration(90000) == "1 d 1 h"
+}

@@ -1,0 +1,43 @@
+/// How far something is. Blood's `ui.kit.progress_bar` has its own accent colour, and says nothing.
+namespace bd.window.parts
+
+const BAR_H: f32 = 8.0
+/// The stripes and gaps of a bar for an unknown size.
+const STRIPES: u64 = 16
+
+fn bar_style<Msg>(mut v: ui.View<Msg>, look: Look) -> ui.StyleId {
+    v.style(ui.Style {
+        corners: .Capsule,
+        bg: .Some(look.paint(look.colours.surface)),
+        border: .Some(look.paint(look.colours.soft)),
+        border_w: 1.0,
+        clip_children: true,
+    })
+}
+
+/// A bar that is filled to `percent`, said as `label, 42%`.
+pub fn progress<Msg>(mut v: ui.View<Msg>, key: str, label: str, percent: u64, look: Look) {
+    let done = std.num.min(percent, 100)
+    let style = bar_style(mut v, look)
+    v.col(key, ui.Box { h: .Fixed(BAR_H), style }) { mut v =>
+        let cols: [ui.GridTrack; 2] = [.Fr { n: done.to_f32() }, .Fr { n: (100 - done).to_f32() }]
+        v.grid("cols", ui.Box { h: .Fill }, cols) { mut v =>
+            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(look.paint(look.colours.accent)) })
+            v.rect("done", ui.Box { h: .Fill, style: fill })
+            v.spacer("rest", .Fill, .Fill)
+        }
+        v.decorative()
+    }
+    v.describe_label("$label, $percent%")
+    v.describe_range(done.to_f32(), 0.0, 100.0)
+}
+
+/// A striped bar, for what has no known size. Said as `label, size unknown`.
+pub fn progress_unknown<Msg>(mut v: ui.View<Msg>, key: str, label: str, look: Look) {
+    let style = bar_style(mut v, look)
+    v.row(key, ui.Box { h: .Fixed(BAR_H), gap: 6.0, style }) { mut v =>
+        let stripe = v.style(ui.Style { bg: .Some(look.paint(look.colours.accent)) })
+        for i in 0..STRIPES { v.col_ix(i, ui.Box { h: .Fill, style: stripe }) { mut v => v.decorative() } }
+    }
+    v.describe_label("$label, size unknown")
+}

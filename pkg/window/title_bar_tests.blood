@@ -1,0 +1,36 @@
+namespace bd.window
+
+fn with_our_bar() -> TestWindow {
+    TestWindow.open_framed(StandIn.new(), ui.WaylandFrame { app_draws: true })
+}
+
+fn acts(w: TestWindow) -> Vec<ui.WaylandFrameAct> {
+    let found: Vec<ui.WaylandFrameAct> = []
+    for ask in w.desktop {
+        if ask is .Bar { act } { found.push(act) }
+    }
+    found
+}
+
+test "the bar's buttons work, and none of them moves the window" {
+    let w = with_our_bar()
+    for name in ["Minimise, button", "Maximise, button", "Close, button"] { w.press(name)? }
+    assert acts(w) == [.Minimize, .ToggleMaximized, .Close]
+}
+
+test "a press alone does not move the window, and a small movement neither" {
+    let w = with_our_bar()
+    w.input([.Down { x: 200.0, y: 18.0 }, .Move { x: 202.0, y: 18.0 }])
+    assert acts(w).is_empty()
+    w.input([.Move { x: 203.0, y: 18.0 }, .Up { x: 203.0, y: 18.0 }])
+    assert acts(w) == [.Move]
+}
+
+test "pressing twice on the bar maximises, and a maximised window offers Restore" {
+    let w = with_our_bar()
+    for _ in 0..2 { w.input([.Down { x: 200.0, y: 18.0 }, .Up { x: 200.0, y: 18.0 }]) }
+    assert acts(w) == [.ToggleMaximized]
+    w.state.frame.maximized = true
+    w.refresh()
+    assert w.says("Restore, button") && !w.says("Maximise, button")
+}

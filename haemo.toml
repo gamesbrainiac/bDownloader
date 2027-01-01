@@ -49,3 +49,12 @@ layers = ["std.sys.Clock.Test", "std.sys.MemFs", "std.tasks.PoolTasks", "bd.secr
 [suites.site_plugins]
 world = "acceptance.steps.site_plugins.World"
 layers = ["std.sys.Clock.Test", "std.sys.MemFs", "std.tasks.PoolTasks"]
+
+[suites.desktop_app]
+world = "acceptance.steps.desktop_app.World"
+
+[suites.settings]
+world = "acceptance.steps.settings.World"
+
+[suites.command_line]
+world = "acceptance.steps.command_line.World"

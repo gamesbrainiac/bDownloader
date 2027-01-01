@@ -1,0 +1,32 @@
+/// The title bar for desktops that draw none. docs/findings/ui/titlebar.md says which those are.
+namespace bd.window
+
+const BAR_H: f32 = 36.0
+
+/// How far the pointer moves before the window does. From then on the desktop has the pointer, and the
+/// second press of a double click would not count as one.
+const DRAG_FROM: f32 = 3.0
+
+/// Draws the bar, or nothing when the desktop draws its own.
+fn title_bar(mut v: ui.View<Msg>, title: str, frame: ui.WaylandFrame, look: bd.window.parts.Look) {
+    if !frame.app_draws { return }
+    let bar = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)) })
+    let grip = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("titlebar", ui.Box { h: .Fixed(BAR_H), align: .Center, style: bar }) { mut v =>
+        // Beside the buttons, not around them, so that a press on a button never moves the window.
+        v.row("grip", ui.Box { h: .Fill, align: .Center, style: grip }) { mut v =>
+            v.text("title", title, ui.StyleId.none())
+        }
+        v.on_drag { e =>
+            let far = std.f32.abs(e.x - e.start_x) + std.f32.abs(e.y - e.start_y) >= DRAG_FROM
+            if e.kind is .Move && far { .Some(Msg.Bar { act: .Move }) } else { .None }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            if e.kind is .Down { button: .Left, clicks: 2 } { .Send(Msg.Bar { act: .ToggleMaximized }) } else { .Pass }
+        }
+        ui.kit.icon_button(mut v, "minimise", "Minimise", "minus", .Sm, .Ghost, look.theme, Msg.Bar { act: .Minimize })
+        let (name, symbol) = if frame.maximized { ("Restore", "rectangle.split.2x1.fill") } else { ("Maximise", "folder") }
+        ui.kit.icon_button(mut v, "maximise", name, symbol, .Sm, .Ghost, look.theme, Msg.Bar { act: .ToggleMaximized })
+        ui.kit.icon_button(mut v, "close", "Close", "xmark", .Sm, .Ghost, look.theme, Msg.Bar { act: .Close })
+    }
+}

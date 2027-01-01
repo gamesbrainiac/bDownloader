@@ -1,0 +1,81 @@
+/// A switch, and a choice of one out of a few. Blood's kit draws these in its own accent colour, and
+/// says a radio button only as selected.
+namespace bd.window.parts
+
+const TOGGLE_H: f32 = 30.0
+const MARK_W: f32 = 36.0
+
+/// A switch that says `label`, and whether it is on. Using it sends `msg`.
+pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, look: Look, move msg: Msg) {
+    let c = look.colours
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed(TOGGLE_H) }) { mut v =>
+        let action = v.style(ui.Style {
+            bg: .Some(ui.Color.clear()),
+            color: .Some(look.paint(c.text)),
+            radius: 6.0,
+            pad: ui.Insets { left: MARK_W + 10.0, top: 5.0, right: 8.0, bottom: 5.0 },
+        })
+        v.button_box("action", label, .Hug, .Fill, action, move msg)
+        v.describe_switch(on)
+        v.row("picture", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let track = v.style(ui.Style {
+                corners: .Capsule,
+                bg: .Some(look.paint(if on { c.accent } else { c.surface })),
+                border: .Some(look.paint(if on { c.accent } else { c.soft })),
+                border_w: 1.5,
+                pad: ui.Insets { left: if on { 19.0 } else { 3.0 }, top: 3.0, right: 3.0, bottom: 3.0 },
+            })
+            v.row("track", ui.Box { w: .Fixed(MARK_W), h: .Fixed(20.0), style: track }) { mut v =>
+                let knob = v.style(ui.Style { corners: .Circle, bg: .Some(look.paint(if on { c.back } else { c.soft })) })
+                v.rect("knob", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: knob })
+            }
+        }
+    }
+}
+
+/// One out of a few `options`, as radio buttons below `label`. Using one sends `pick` of its place.
+pub fn choice<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    options: [str],
+    picked: u64,
+    look: Look,
+    pick: |u64| -> Msg,
+) {
+    let c = look.colours
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.text("label", label, ui.StyleId.none())
+        v.decorative()
+        for i in 0..options.len() {
+            let on = i == picked
+            v.stack_ix(i, ui.Box { w: .Hug, h: .Fixed(TOGGLE_H) }) { mut v =>
+                let action = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()),
+                    color: .Some(look.paint(c.text)),
+                    radius: 6.0,
+                    pad: ui.Insets { left: 28.0, top: 5.0, right: 8.0, bottom: 5.0 },
+                })
+                v.button_box("action", options[i], .Hug, .Fill, action, pick(i))
+                v.describe_radio(on)
+                v.row("picture", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    v.decorative()
+                    let ring = v.style(ui.Style {
+                        corners: .Circle,
+                        border: .Some(look.paint(if on { c.accent } else { c.soft })),
+                        border_w: 1.5,
+                        pad: ui.Insets.all(5.0),
+                    })
+                    v.col("ring", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: ring }) { mut v =>
+                        if on {
+                            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(look.paint(c.accent)) })
+                            v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.describe_label(label)
+}

@@ -1,0 +1,22 @@
+/// What the user can set.
+namespace bd.window.settings
+
+/// What the engine shows here.
+pub struct Shown {
+    pub values: bd.model.SettingValues = bd.model.SettingValues {}
+}
+
+@derive(Copy)
+pub struct State {}
+
+@derive(Copy, Eq)
+pub enum Msg { None }
+
+pub enum Request {
+    /// Use these from now on, if they are allowed.
+    Change { values: bd.model.SettingValues }
+}
+
+pub fn draw(_shown: Shown, _s: State, _look: bd.window.parts.Look, mut _v: ui.View<Msg>) {}
+
+pub fn on(mut _s: State, move _msg: Msg, _shown: Shown, mut _out: bd.window.Out<Msg, Request>) {}

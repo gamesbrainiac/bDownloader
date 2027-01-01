@@ -681,6 +681,54 @@
       "model": "jev-1.14.0"
     },
     {
+      "key": "f99c8d71bee7bf23db5aae9673f476a506efa6ff6e565e0dc880495663dffba5",
+      "step": "a Wayland desktop that does not leave the title bar to the app",
+      "function": "acceptance.steps.desktop_app.desktop_draws_the_bar",
+      "keyword": "given",
+      "score": 0.92,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "c3aead67d2a439aa6c1eae4459fdcf778bd44fc468e0c896d42d913f3cc2fb84",
+      "step": "a Wayland desktop that leaves the title bar to the app",
+      "function": "acceptance.steps.desktop_app.desktop_leaves_the_bar",
+      "keyword": "given",
+      "score": 0.96,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "2062c83f563cd7b2d0ae6f19b3bf964017a044db809dc7a267a1078379ab57af",
+      "step": "dragging the bar moves the window",
+      "function": "acceptance.steps.desktop_app.dragging_moves",
+      "keyword": "then",
+      "score": 0.74,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "6271b4e2b230ec6daa176f2fa0440317272ff9f1584e6db1d4f63cad7e55df4a",
+      "step": "it has only the desktop's bar",
+      "function": "acceptance.steps.desktop_app.has_only_the_desktops_bar",
+      "keyword": "then",
+      "score": 0.57,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "907741766d51c5ddd570125c4fd2cd826378a8cabb9f607d9c8fc5cd5285365b",
+      "step": "it has a bar with its title and buttons to minimise, maximise and close",
+      "function": "acceptance.steps.desktop_app.has_our_bar",
+      "keyword": "then",
+      "score": 0.76,
+      "model": "jev-1.14.0"
+    },
+    {
+      "key": "d15c9de087c7266cb75775ac288e1e1bb8943a267b843797c60b951cb10bfbd2",
+      "step": "the window opens",
+      "function": "acceptance.steps.desktop_app.window_opens",
+      "keyword": "when",
+      "score": 0.94,
+      "model": "jev-1.14.0"
+    },
+    {
       "key": "b256e6b224a065a1ea831f4669fcb80f6660a923406d951312a9350d581c6d82",
       "step": "a system file `/etc/passwd`",
       "function": "acceptance.steps.extraction.a_system_file",
@@ -1753,19 +1801,19 @@
       "model": "jev-1.14.0"
     },
     {
-      "key": "03f62cf930311bc32ada13766c2cb33e0a6f6a6a43a83029c036feab33b46eda",
+      "key": "0a9635d8240e5c0846c834224e6bf6892bbae06ea76d1cf46d1e4d9a17d8fb23",
       "step": "the service answers that there were too many requests and names a wait of 30 seconds",
       "function": "acceptance.steps.premium_services.too_many_requests_with_wait",
       "keyword": "when",
-      "score": 0.56,
+      "score": 0.78,
       "model": "jev-1.14.0"
     },
     {
-      "key": "82d4a533824b0eb0cd4b97ad1fa189f1574bc07d9b8aafdab757f5b9d428796d",
+      "key": "0e030bb55fdab6e4e114f850949ae02ef041aade092b1dc5b7f1002e4d4164f7",
       "step": "the service answers that there were too many requests and names no wait",
       "function": "acceptance.steps.premium_services.too_many_requests_without_wait",
       "keyword": "when",
-      "score": 0.85,
+      "score": 0.84,
       "model": "jev-1.14.0"
     },
     {

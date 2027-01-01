@@ -1,0 +1,56 @@
+/// Headings, explanations, notices, and a page that scrolls.
+namespace bd.window.parts
+
+const PAGE_W: f32 = 640.0
+
+pub fn heading<Msg>(mut v: ui.View<Msg>, key: str, text: str, look: Look) {
+    let style = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(look.paint(look.colours.text)) })
+    v.text(key, text, style)
+    v.describe_heading()
+}
+
+/// A text that explains, in the soft colour. It wraps.
+pub fn soft<Msg>(mut v: ui.View<Msg>, key: str, text: str, look: Look) {
+    let style = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    v.text(key, text, style)
+}
+
+@derive(Copy, Eq)
+pub enum Tone {
+    Info
+    Problem
+}
+
+/// A box with a text that the user should not miss, which starts with `Note:` or `Problem:`.
+pub fn notice<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, text: str, look: Look) {
+    let c = look.colours
+    let (symbol, words, ink) = match tone {
+        .Info => ("i", "Note: $text", c.accent),
+        .Problem => ("!", "Problem: $text", c.bad),
+    }
+    let frame = v.style(ui.Style {
+        bg: .Some(look.paint(c.surface)),
+        border: .Some(look.paint(ink)),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(12.0, 8.0),
+    })
+    v.row(key, ui.Box { gap: 10.0, style: frame }) { mut v =>
+        let sign = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_BOLD, .Center), color: .Some(look.paint(ink)) })
+        v.text_box("symbol", symbol, .Fixed(10.0), .Hug, sign)
+        v.decorative()
+        v.text("words", words, ui.StyleId.none())
+    }
+}
+
+/// A column that scrolls when it is longer than the room, for forms. It is at most 640 points wide and in
+/// the middle. Only the wheel scrolls it, and Tab does not reach what is scrolled out. So a view divides what
+/// would not fit into parts that the user opens.
+pub fn page<Msg>(mut v: ui.View<Msg>, key: str, look: Look, body: |mut ui.View<Msg>| -> ()) {
+    let clip = v.style(ui.Style { color: .Some(look.paint(look.colours.text)) })
+    v.scroll(key, ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.row("across", ui.Box { justify: .Center }) { mut v =>
+            v.col("page", ui.Box { max_w: PAGE_W, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v => body(mut v) }
+        }
+    }
+}

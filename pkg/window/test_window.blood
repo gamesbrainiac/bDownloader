@@ -1,0 +1,203 @@
+/// The window without a screen: it is used through the words that it shows, as a person does.
+namespace bd.window
+
+const FRAME_MS: u64 = 100
+
+/// A window with its engine. Whatever the user does, the engine has answered before the call returns.
+pub struct TestWindow {
+    pub engine: StandIn
+    pub state: State
+    /// What the window asked of the desktop, oldest first.
+    pub desktop: Vec<Desktop> = []
+    /// Whether the window has closed.
+    pub closed: bool = false
+    priv scene: ui.Scene<Msg>
+    priv now_ns: u64 = 0
+}
+
+/// A piece of the window, as a screen reader would say it.
+pub struct Spoken {
+    /// Its name and role, such as `Add links, button`.
+    pub words: str
+    priv id: u64
+    priv parent: u64
+}
+
+/// Nothing with these words is shown.
+@derive(Eq, std.Show)
+pub struct NotShown {
+    pub words: str
+}
+
+/// The window at its [[SMALLEST]], as it first looks.
+pub fn TestWindow.open(move engine: StandIn) -> TestWindow {
+    TestWindow.open_framed(move engine, ui.WaylandFrame {})
+}
+
+/// The same on a desktop that says this about the title bar.
+pub fn TestWindow.open_framed(move engine: StandIn, frame: ui.WaylandFrame) -> TestWindow {
+    let w = TestWindow { engine, state: State { frame }, scene: ui.Scene.open<Msg>(1024, SMALLEST.w, SMALLEST.h) }
+    w.refresh()
+    w
+}
+
+/// The engine, the state that it has come to and what it asked of the desktop, to go on with in another window.
+pub fn TestWindow.into_parts(move w: TestWindow) -> (StandIn, State, Vec<Desktop>) {
+    let TestWindow { engine, state, desktop, .. } = move w
+    (move engine, move state, move desktop)
+}
+
+/// Has the user do these things, one after the other.
+pub fn TestWindow.input(mut w: TestWindow, move steps: Vec<ui.Input>) {
+    w.play(move steps)
+    w.refresh()
+}
+
+/// Sends the window a message that comes from the desktop, such as the text of the clipboard.
+pub fn TestWindow.send(mut w: TestWindow, move sent: Msg) {
+    w.scene.invalidate()
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut w.state, move sent, mut cmds)
+    loop {
+        let .Some(effect) = cmds.pop() else { break }
+        match move effect {
+            .Send { msg } => on(mut w.state, move msg, mut cmds),
+            .Quit => w.closed = true,
+            _ => {},
+        }
+    }
+    w.refresh()
+}
+
+/// Lets time go by, for the engine and the window.
+pub fn TestWindow.pass(mut w: TestWindow, ms: u64) {
+    let left = ms
+    while left > 0 {
+        let step = std.num.min(left, FRAME_MS)
+        w.engine.pass(step)
+        w.now_ns += step * 1_000_000
+        left -= step
+    }
+    w.refresh()
+}
+
+/// Gives the engine what the user asked, and shows what it then has.
+pub fn TestWindow.refresh(mut w: TestWindow) {
+    for request in move w.state.take_requests() { w.engine.serve(move request) }
+    w.state.arrive(w.engine.everything())
+    let load = false
+    for ask in move w.state.take_desktop() {
+        if ask is .LoadPicture { .. } { load = true }
+        w.desktop.push(move ask)
+    }
+    if load {
+        w.send(.PictureLoaded { image: ui.ImageId { raw: 1 } })
+        return
+    }
+    w.scene.invalidate()
+    w.play([])
+}
+
+fn TestWindow.play(mut w: TestWindow, move steps: Vec<ui.Input>) {
+    w.now_ns += 1
+    steps.push(.Tick { now_ns: w.now_ns })
+    let shell = ui.FakeShell {}
+    let tape = ui.Tape { steps }
+    let _ = tape.run_with(mut w.scene, mut w.state, mut shell, ui.OutlineText {}, draw) { mut s, move msg, move cmds =>
+        on(mut s, move msg, mut cmds)
+        move cmds
+    }
+    if w.scene.quit { w.closed = true }
+}
+
+/// All that the window shows, in reading order.
+pub fn TestWindow.spoken(w: TestWindow) -> Vec<Spoken> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    [Spoken { words: w.scene.a11y.speak(ui.Id { bits: n.id }), id: n.id, parent: n.parent } for n in nodes]
+}
+
+/// The same as [[TestWindow.spoken]], only the words.
+pub fn TestWindow.words(w: TestWindow) -> Vec<str> {
+    [s.words.clone() for s in w.spoken()]
+}
+
+/// Whether something is said that has this in it.
+pub fn TestWindow.says(w: TestWindow, part: str) -> bool {
+    for s in w.spoken() {
+        if s.words.contains(part) { return true }
+    }
+    false
+}
+
+/// All that the smallest group around a text says, such as the row of the file with this name.
+pub fn TestWindow.around(w: TestWindow, text: str) -> Vec<str> {
+    let all = w.spoken()
+    for s in all {
+        if !s.words.starts_with("$text, ") { continue }
+        let parent = s.parent
+        return [other.words.clone() for other in w.spoken() if other.parent == parent]
+    }
+    []
+}
+
+/// The words of what has the focus of the keyboard, or nothing.
+pub fn TestWindow.focused(w: TestWindow) -> str {
+    w.scene.a11y.speak(w.scene.focused())
+}
+
+/// Whether the window shows where the focus is.
+pub fn TestWindow.focus_is_visible(w: TestWindow) -> bool {
+    w.scene.focus_visible()
+}
+
+/// Uses the control with these words, such as `Add links, button`, as a click or Enter does.
+pub fn TestWindow.press(mut w: TestWindow, words: str) fails { NotShown } {
+    let id = w.find(words)?
+    w.input([.Activate { id }])
+}
+
+/// Puts `text` in the place of what the field with this label has.
+pub fn TestWindow.fill(mut w: TestWindow, label: str, text: str) fails { NotShown } {
+    let id = w.find("$label, ")?
+    w.input([
+        .Focus { id },
+        .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } },
+        .Key { key: .Backspace },
+        .Commit { text: text.clone() },
+    ])
+}
+
+/// Presses a key, with no others held.
+pub fn TestWindow.key(mut w: TestWindow, key: ui.KeyIn) {
+    w.input([.Key { key }])
+}
+
+/// The user presses the keys for pasting, with `text` in the clipboard.
+pub fn TestWindow.paste(mut w: TestWindow, text: str) {
+    w.input([.Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } }])
+    if w.desktop.contains(.ReadClipboard) {
+        w.desktop = [ask.clone() for ask in w.desktop if ask != .ReadClipboard]
+        w.send(.Pasted { text: text.clone() })
+    }
+}
+
+/// How many things are drawn, whether a screen reader says them or not.
+pub fn TestWindow.drawn(w: TestWindow) -> u64 {
+    w.scene.node_count()
+}
+
+/// The place of what starts with these words, for a pointer. `.None` if it is not shown.
+pub fn TestWindow.place(w: TestWindow, words: str) -> Option<ui.Rect> {
+    let id: Option<ui.Id> = try w.find(words)
+    w.scene.rect_of(id?)
+}
+
+fn TestWindow.find(w: TestWindow, words: str) -> ui.Id fails { NotShown } {
+    for s in w.spoken() {
+        if s.words.starts_with(words) { return ui.Id { bits: s.id } }
+    }
+    fail NotShown { words: words.clone() }
+}

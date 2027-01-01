@@ -1,0 +1,67 @@
+namespace bd.window.parts
+
+/// WCAG relative luminance of `0xRRGGBB`.
+fn luminance(rgb: u32) -> f64 {
+    let sum: f64 = 0.0
+    for (shift, weight) in [(16u32, 0.2126f64), (8u32, 0.7152f64), (0u32, 0.0722f64)] {
+        let c = ((rgb >> shift) & 255).to_f64() / 255.0
+        sum += weight * if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+    }
+    sum
+}
+
+fn contrast(a: u32, b: u32) -> f64 {
+    let (x, y) = (luminance(a), luminance(b))
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+/// `top` with this opacity over `under`.
+fn mix(under: u32, top: u32, opacity: f64) -> u32 {
+    let out = 0u32
+    for shift in [16u32, 8u32, 0u32] {
+        let a = ((under >> shift) & 255).to_f64()
+        let b = ((top >> shift) & 255).to_f64()
+        out |= std.f64.round(a + (b - a) * opacity).to_u64().to_u32() << shift
+    }
+    out
+}
+
+fn themes() -> Vec<ui.tokens.Theme> { [.Light, .Dark] }
+
+fn colours(theme: ui.tokens.Theme) -> Colours {
+    Look.new(theme, ui.Size { w: 1.0, h: 1.0 }).colours
+}
+
+fn grounds(c: Colours) -> Vec<u32> { [c.back, c.surface, c.chosen] }
+
+test "the formula gives the known ratios" {
+    assert std.f64.abs(contrast(0x000000, 0xffffff) - 21.0) < 0.001
+    assert std.f64.abs(contrast(0x777777, 0xffffff) - 4.48) < 0.01
+}
+
+test "every text colour can be read on every background" {
+    for theme in themes() {
+        let c = colours(theme)
+        for ground in grounds(c) {
+            for ink in [c.text, c.soft, c.accent, c.good, c.bad] { assert contrast(ink, ground) >= 4.5 }
+        }
+        // The main button, also while hovered and pressed.
+        assert contrast(c.back, c.text) >= 4.5
+        assert contrast(c.back, mix(c.text, c.back, 0.14)) >= 4.5
+        // Plain and quiet buttons while pressed.
+        assert contrast(c.text, mix(c.surface, c.text, 0.14)) >= 4.5
+        assert contrast(c.soft, mix(c.surface, c.soft, 0.14)) >= 4.5
+    }
+}
+
+test "the edges of controls, progress and the focus mark can be seen" {
+    for theme in themes() {
+        let c = colours(theme)
+        // The focus mark is drawn by ui in its own ink, at 80 percent.
+        let ink = if theme is .Dark { ui.tokens.DARK_INKS[0].rgb } else { ui.tokens.LIGHT_INKS[0].rgb }
+        for ground in grounds(c) {
+            for edge in [c.soft, c.accent, c.good, c.bad, c.text] { assert contrast(edge, ground) >= 3.0 }
+            assert contrast(mix(ground, ink, 0.8), ground) >= 3.0
+        }
+    }
+}

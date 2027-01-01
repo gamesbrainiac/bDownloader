@@ -19,7 +19,7 @@ priv fn case_5() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, s
     // 7: When the service answers that there were too many requests and names a wait of 30 seconds
     try { acceptance.steps.premium_services.too_many_requests_with_wait(mut w, 30)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:7", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/premium_services/limits.feature:7", 1, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:7", 1, "failed with bd.secrets.Error or acceptance.steps.premium_services.NotFound")
     }
     // 8: Then the app sends it nothing for 30 seconds, and the download shows why it waits
     try { acceptance.steps.premium_services.sends_nothing_and_shows_why(mut w, 30)? } catch {
@@ -49,7 +49,7 @@ priv fn case_10() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, 
     // 12: When the service answers that there were too many requests and names no wait
     try { acceptance.steps.premium_services.too_many_requests_without_wait(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/limits.feature:12", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/premium_services/limits.feature:12", 1, "failed with bd.accounts.Error or bd.secrets.Error or acceptance.steps.premium_services.NotFound")
+        _ => fail haemo.step_failure("features/premium_services/limits.feature:12", 1, "failed with bd.secrets.Error or acceptance.steps.premium_services.NotFound")
     }
     // 13: Then the app sends it nothing for 60 seconds, and for twice as long after each repeat, up to 15 minutes
     try { acceptance.steps.premium_services.waits_twice_as_long(mut w, 60, 15)? } catch {

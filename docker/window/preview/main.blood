@@ -1,0 +1,111 @@
+/// Opens bd.window as a real window, with the stand-in for the engine behind it:
+///
+///     preview dark|light NAME [WORDS]...
+///
+/// NAME is the picture, for the sample that is shown. WORDS are the controls to use before the window
+/// opens, such as `Settings, button`. The time of the engine stands still. With the name `live` it goes on,
+/// and each change of what is shown is said on standard error.
+namespace bd.preview
+
+@derive(Copy, Eq)
+enum Win { Main }
+
+const EVERY_MS: u64 = 100
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.WaylandHost } {
+        let args = std.os.args()
+        if args.len() < 2 || (args[0] != "dark" && args[0] != "light") {
+            std.sys.Stdio.eprintln("usage: preview dark|light NAME [WORDS]...")
+            return 2
+        }
+        let live = args[1] == "live"
+        // The same window without a screen gets it to the state to show.
+        let used = bd.window.TestWindow.open(if live { bd.window.StandIn.new() } else { bd.window.StandIn.sample(args[1]) })
+        if args[0] == "light" { used.send(.ChangeTheme) }
+        for i in 2..args.len() {
+            used.press(args[i]) catch {
+                e => {
+                    std.sys.Stdio.eprintln("preview: nothing says ${e.words}")
+                    return 2
+                },
+            }
+        }
+        let (engine, state, asked) = bd.window.TestWindow.into_parts(move used)
+        run(move engine, move state, move asked, live)
+    }
+}
+
+fn run(
+    move engine: bd.window.StandIn,
+    move state: bd.window.State,
+    move asked: Vec<bd.window.Desktop>,
+    live: bool,
+) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Stdio } {
+    let r = ui.app.Runner.open<Win, bd.window.Msg>()
+    defer r.close()
+    let window: u64 = 0
+    let said = ""
+    let image = ui.ImageId.none()
+    let pictures: Vec<bd.window.Picture> = []
+    for ask in move asked {
+        if move ask is .LoadPicture { picture } { pictures.push(move picture) }
+    }
+    while r.next(
+        mut state,
+        { s, mut sh =>
+            let kind = ui.app.WindowKind.Standard { initial_size: bd.window.SMALLEST, min: .Some(bd.window.SMALLEST) }
+            sh.window_with(.Main, "bDownloader", ui.app.WindowSpec { kind, theme: s.theme() })
+            sh.on_close(.CloseAsked)
+            if live { sh.every("engine", std.time.millis(EVERY_MS.to_i64()), .Woken) }
+        },
+        { _w, s, mut v => bd.window.draw(s, mut v) },
+        { mut s, move msg, mut cmds =>
+            if msg is .Woken { engine.pass(EVERY_MS) }
+            bd.window.on(mut s, move msg, mut cmds)
+            for request in move s.take_requests() { engine.serve(move request) }
+            for ask in move s.take_desktop() {
+                match move ask {
+                    .Bar { act } => {
+                        let _ = ui.WaylandFrame.ask(window, act)
+                    },
+                    .ReadClipboard => {
+                        if ui.engine.host_clipboard_read(window) is .Some(text) { cmds.send(.Pasted { text }) }
+                    },
+                    .LoadPicture { picture } => pictures.push(move picture),
+                    .OpenPage { url } => std.sys.Stdio.eprintln("open $url"),
+                }
+            }
+            if live {
+                if engine.snapshot() is .Some(snapshot) { s.arrive(move snapshot) }
+            } else {
+                s.arrive(engine.everything())
+            }
+        },
+    ) {
+        if r.open_error_count() > 0 { return 2 }
+        window = r.window_handle(.Main)
+        let frame = ui.WaylandFrame.of(window)
+        if frame != state.frame {
+            state.frame = frame
+            r.invalidate(.Main)
+        }
+        for picture in move std.mem.take(mut pictures) {
+            let _ = r.with_window(.Main) { mut sh =>
+                image = sh.replace_image(image, picture.rgba, picture.width, picture.height)
+            }
+            let _ = r.send(mut state, .Main, .PictureLoaded { image }) { mut s, move msg, mut cmds =>
+                bd.window.on(mut s, move msg, mut cmds)
+            }
+        }
+        if live {
+            let status = state.shown.status
+            let now = "${state.tab.title()}: ${state.shown.grabber.packages.len()} in the grabber, ${status.running} running"
+            if now != said {
+                std.sys.Stdio.eprintln(now)
+                said = now
+            }
+        }
+    }
+    0
+}

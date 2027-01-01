@@ -1,0 +1,58 @@
+/// Symbols for the state of a thing, each with a word beside it. The colour only adds to them.
+namespace bd.window.parts
+
+@derive(Copy, Eq)
+pub enum Mark {
+    Waiting
+    Running
+    Paused
+    NeedsUser
+    Finished
+    Failed
+    Off
+}
+
+pub const MARKS: [Mark; 7] = [.Waiting, .Running, .Paused, .NeedsUser, .Finished, .Failed, .Off]
+
+pub fn Mark.symbol(m: Mark) -> str {
+    match m {
+        .Waiting => "…",
+        .Running => "▶",
+        .Paused => "‖",
+        .NeedsUser => "!",
+        .Finished => "✓",
+        .Failed => "✕",
+        .Off => "○",
+    }
+}
+
+/// The word for a view that has no more exact one.
+pub fn Mark.word(m: Mark) -> str {
+    match m {
+        .Waiting => "waiting",
+        .Running => "running",
+        .Paused => "paused",
+        .NeedsUser => "waiting for you",
+        .Finished => "finished",
+        .Failed => "failed",
+        .Off => "off",
+    }
+}
+
+/// The symbol of `m` and `word`. A screen reader says only the word.
+pub fn mark<Msg>(mut v: ui.View<Msg>, key: str, m: Mark, word: str, look: Look) {
+    let c = look.colours
+    let ink = match m {
+        .Running => c.accent,
+        .Finished => c.good,
+        .NeedsUser | .Failed => c.bad,
+        .Waiting | .Paused | .Off => c.soft,
+    }
+    v.row(key, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        let style = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(look.paint(ink)) })
+        // All as wide, so that the words of a list line up.
+        v.text_box("symbol", m.symbol(), .Fixed(14.0), .Hug, style)
+        v.decorative()
+        v.text("word", word, ui.StyleId.none())
+    }
+}

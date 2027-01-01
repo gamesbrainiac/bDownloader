@@ -1393,12 +1393,12 @@ Log:
 - 2027-01-01T14:23:36Z architect: dependencies changed to match tasks.md
 
 ### P6DA-101 Scaffold `apps/bdownloader`: the state, a window, snapshots from the engine…
-status: doing
+status: done
 agent: opus-11
 lease: 2027-01-01T16:40:36Z
 depends: P6DA-303
 group: phase-6-desktop-app
-updated: 2027-01-01T15:55:36Z
+updated: 2027-01-01T18:37:22Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.1
 
@@ -1411,17 +1411,22 @@ Log:
 - 2027-01-01T15:42:55Z opus-11: claimed
 - 2027-01-01T15:46:31Z opus-11: heartbeat
 - 2027-01-01T15:55:36Z opus-11: heartbeat
+- 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-102 Write shared parts: rows, progress, state symbols, dialogs and colours for…
-status: ready
+status: done
 depends: P6DA-101
 group: phase-6-desktop-app
+updated: 2027-01-01T18:37:22Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#1.2
 
 Write shared parts: rows, progress, state symbols, dialogs and colours for light and dark
 
 verify: tests check names, roles and contrast
+
+Log:
+- 2027-01-01T18:37:22Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-201 Write the downloads view
 status: ready

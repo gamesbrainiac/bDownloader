@@ -1,0 +1,226 @@
+/// An engine for tests and for trying the window. It has the real queue, grabber, gate, settings and
+/// captchas, and makes up only what comes from outside: the files, their bytes and the time. Each view says
+/// in its own `stand_in.blood` what it shows and what its requests do.
+namespace bd.window
+
+/// The size of a file that nobody gave one, and the speed of each download at first.
+const USUAL_SIZE: u64 = 104857600
+const USUAL_SPEED: u64 = 10485760
+
+pub struct StandIn {
+    pub queue: bd.engine.Queue
+    pub packages: Vec<bd.model.Package> = []
+    pub grabber: bd.grabber.Grabber
+    pub gate: bd.consent.Gate
+    pub settings: bd.model.Settings
+    pub captchas: bd.accounts.Captchas
+    /// What each running download gets, in bytes per second.
+    pub speed: u64 = USUAL_SPEED
+    /// The sizes of files, by address. Others have 100 MiB.
+    pub sizes: Map<str, u64>
+    /// The time in milliseconds since the start.
+    pub now_ms: i64 = 0
+    pub for_grabber: bd.window.grabber.Made = bd.window.grabber.Made {}
+    pub for_accounts: bd.window.accounts.Made = bd.window.accounts.Made {}
+    pub for_settings: bd.window.settings.Made = bd.window.settings.Made {}
+    pub for_privacy: bd.window.privacy.Made = bd.window.privacy.Made {}
+    pub for_questions: bd.window.questions.Made = bd.window.questions.Made {}
+    pub for_importing: bd.window.importing.Made = bd.window.importing.Made {}
+    /// What a transfer would know of each download. The queue itself holds no bytes.
+    priv known: Map<bd.model.DownloadId, Known>
+    priv last_download: u64 = 0
+    priv last_package: u64 = 0
+    /// The downloads whose request the gate has seen.
+    priv asked: Set<bd.model.DownloadId>
+    priv pace: Pace = Pace {}
+}
+
+@derive(Copy)
+struct Known {
+    size: u64
+    written: u64 = 0
+    resumable: bool = true
+}
+
+/// An engine with nothing in it. The user has started the app before, and does not want links from web pages.
+pub fn StandIn.new() -> StandIn {
+    let saved = bd.model.SettingValues { click_n_load: .Refused }
+    let restored = bd.model.Settings.restore(move saved)
+    StandIn.with(move restored.settings)
+}
+
+/// The engine of a new installation, which starts for the first time.
+pub fn StandIn.first_start() -> StandIn {
+    StandIn.with(move bd.model.Settings.new())
+}
+
+fn StandIn.with(move settings: bd.model.Settings) -> StandIn {
+    StandIn {
+        queue: bd.engine.Queue.new(bd.engine.Limits.at_once(settings.values().downloads_at_once)),
+        grabber: bd.grabber.Grabber.new(),
+        gate: bd.consent.Gate.new(),
+        settings,
+        captchas: bd.accounts.Captchas.new(),
+        sizes: Map.new(),
+        known: Map.new(),
+        asked: Set.new(),
+    }
+}
+
+/// An engine with something to see in every view, for a picture. Each view may add to it, or take the
+/// name of the picture to show something that would be in the way of others.
+pub fn StandIn.sample(picture: str) -> StandIn {
+    let e = StandIn.new()
+    bd.window.downloads.sample(mut e, picture)
+    bd.window.grabber.sample(mut e, picture)
+    bd.window.accounts.sample(mut e, picture)
+    bd.window.settings.sample(mut e, picture)
+    bd.window.privacy.sample(mut e, picture)
+    bd.window.questions.sample(mut e, picture)
+    bd.window.importing.sample(mut e, picture)
+    e
+}
+
+/// Puts a package into the download list, with a file of each address, and starts what may start.
+/// Returns the ids of its downloads.
+pub fn StandIn.put(mut e: StandIn, name: str, urls: [str]) -> Vec<bd.model.DownloadId> {
+    let ids: Vec<bd.model.DownloadId> = []
+    for url in urls {
+        e.last_download += 1
+        let id = bd.model.DownloadId { n: e.last_download }
+        e.queue.add(bd.model.Download.new(id, bd.model.Link { url: url.clone(), source: .User }))
+        ids.push(id)
+    }
+    e.last_package += 1
+    let id = bd.model.PackageId { n: e.last_package }
+    e.packages.push(bd.model.Package { id, name: name.clone(), folder: "/downloads", downloads: ids.clone() })
+    e.start_waiting()
+    ids
+}
+
+/// Moves a package from the grabber to the download list. One that is not there is passed over.
+pub fn StandIn.start_package(mut e: StandIn, id: bd.model.PackageId) {
+    let moved = e.grabber.start_package(id, mut e.queue, e.last_download + 1) catch { NotFound {} => return }
+    e.last_download += moved.package.downloads.len()
+    e.last_package += 1
+    moved.package.id = .{ n: e.last_package }
+    e.packages.push(moved.package.clone())
+    e.start_waiting()
+}
+
+/// Starts what the limits allow.
+pub fn StandIn.start_waiting(mut e: StandIn) {
+    let _ = e.queue.fill()
+    e.ask_gate()
+}
+
+/// Every transfer begins with a request, which the gate has to permit.
+fn StandIn.ask_gate(mut e: StandIn) {
+    for d in e.queue.downloads().to_vec() {
+        if d.state.phase != .Running || e.asked.contains(d.id) { continue }
+        let _ = e.asked.insert(d.id)
+        e.gate.add_link(d.id.n, d.link.url)
+        // What the gate refuses is not on its list. The stand-in makes no request, so it goes on.
+        if (try e.gate.permit(.UserLink { link: d.id.n, url: d.link.url.clone() }, d.link.url)) is .Err(_) { continue }
+    }
+}
+
+/// The speed of each download that runs.
+pub fn StandIn.speeds(e: StandIn) -> Map<bd.model.DownloadId, u64> {
+    let speeds: Map<bd.model.DownloadId, u64> = Map.new()
+    for d in e.queue.downloads() {
+        if d.state.phase == .Running { speeds.insert(d.id, e.speed) }
+    }
+    speeds
+}
+
+/// The downloads as their transfers know them, with their sizes and bytes.
+pub fn StandIn.downloads(e: StandIn) -> Vec<bd.model.Download> {
+    let all = e.queue.downloads().to_vec()
+    for d in mut all {
+        let known = e.known_of(d)
+        d.link.size = .Some(known.size)
+        d.progress.add(0, known.written)
+        d.resumable = .Some(known.resumable)
+    }
+    all
+}
+
+fn StandIn.known_of(e: StandIn, d: bd.model.Download) -> Known {
+    e.known.lookup(d.id) ?? Known { size: e.sizes.lookup(d.link.url) ?? USUAL_SIZE }
+}
+
+/// Lets time go by: the running downloads get their bytes, and finish when they have all.
+pub fn StandIn.pass(mut e: StandIn, ms: u64) {
+    e.now_ms += ms.to_i64()
+    for d in e.queue.downloads().to_vec() {
+        if d.state.phase == .Running { e.write(d.id, e.known_of(d).written + e.speed * ms / 1000) }
+    }
+}
+
+/// Has the first `bytes` of a download written. A running one that has all its bytes then finishes.
+pub fn StandIn.write(mut e: StandIn, id: bd.model.DownloadId, bytes: u64) {
+    let found: Option<bd.model.Download> = try { e.queue.get(id)?.to_owned() }
+    let .Some(d) = found else { return }
+    let known = e.known_of(d)
+    known.written = std.num.min(bytes, known.size)
+    e.known.insert(id, known)
+    if known.written == known.size && d.state.phase == .Running { e.apply(id, .Finish { checked: false }) }
+}
+
+/// Has the server of a download refuse to continue it, so that it would start over.
+pub fn StandIn.cannot_resume(mut e: StandIn, id: bd.model.DownloadId) {
+    let found: Option<bd.model.Download> = try { e.queue.get(id)?.to_owned() }
+    let .Some(d) = found else { return }
+    let known = e.known_of(d)
+    known.resumable = false
+    e.known.insert(id, known)
+}
+
+/// Something happens to a download. What its state does not allow is passed over, as in the queue.
+pub fn StandIn.apply(mut e: StandIn, id: bd.model.DownloadId, event: bd.model.Event) {
+    let _ = e.queue.apply(id, event) catch { NotFound {} | bd.model.Refused { .. } => [] }
+    e.ask_gate()
+}
+
+/// Does what the window asked for.
+pub fn StandIn.serve(mut e: StandIn, move asked: Request) {
+    match move asked {
+        .Downloads { request } => bd.window.downloads.serve(mut e, move request),
+        .Grabber { request } => bd.window.grabber.serve(mut e, move request),
+        .Accounts { request } => bd.window.accounts.serve(mut e, move request),
+        .Settings { request } => bd.window.settings.serve(mut e, move request),
+        .Privacy { request } => bd.window.privacy.serve(mut e, move request),
+        .Questions { request } => bd.window.questions.serve(mut e, move request),
+        .Importing { request } => bd.window.importing.serve(mut e, move request),
+    }
+    e.ask_gate()
+}
+
+/// What the engine sends now, or nothing if the last one was less than [[SNAPSHOT_EVERY_MS]] ago.
+pub fn StandIn.snapshot(mut e: StandIn) -> Option<Snapshot> {
+    if !e.pace.take(e.now_ms) { return .None }
+    .Some(e.everything())
+}
+
+/// All that there is to show.
+pub fn StandIn.everything(e: StandIn) -> Snapshot {
+    let status = Status {}
+    for d in e.queue.downloads() {
+        if d.state.phase == .Running {
+            status.running += 1
+            status.speed += e.speed
+        }
+        if d.state.phase == .Waiting && !d.state.disabled { status.waiting += 1 }
+    }
+    Snapshot {
+        status: .Some(status),
+        downloads: .Some(bd.window.downloads.show(e)),
+        grabber: .Some(bd.window.grabber.show(e)),
+        accounts: .Some(bd.window.accounts.show(e)),
+        settings: .Some(bd.window.settings.show(e)),
+        privacy: .Some(bd.window.privacy.show(e)),
+        questions: .Some(bd.window.questions.show(e)),
+        importing: .Some(bd.window.importing.show(e)),
+    }
+}

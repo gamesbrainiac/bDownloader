@@ -1,0 +1,47 @@
+/// Numbers in the words that the user sees.
+namespace bd.window.parts
+
+const UNITS: [str; 5] = ["bytes", "KiB", "MiB", "GiB", "TiB"]
+
+/// A size with at most one decimal, rounded down, such as `1.5 MiB` or `100 MiB`.
+pub fn bytes(n: u64) -> str {
+    let unit: u64 = 0
+    let size: u64 = 1
+    while unit + 1 < UNITS.len() && n / size >= 1024 {
+        size *= 1024
+        unit += 1
+    }
+    let whole = n / size
+    // By the remainder, so that nothing overflows.
+    let tenth = (n % size) * 10 / size
+    if whole >= 100 || tenth == 0 { "$whole ${UNITS[unit]}" } else { "$whole.$tenth ${UNITS[unit]}" }
+}
+
+/// A speed in bytes per second, such as `10 MiB/s`.
+pub fn speed(per_second: u64) -> str {
+    "${bytes(per_second)}/s"
+}
+
+/// How much of `size` is done, rounded down, so that 100 is only said of all of it.
+pub fn percent(done: u64, size: u64) -> u64 {
+    if size == 0 || done >= size { return 100 }
+    // Through `f64` only where a product would not fit.
+    if done > std.u64.MAX / 100 { done / (size / 100 + 1) } else { done * 100 / size }
+}
+
+/// How long the rest takes at this speed, such as `5 seconds`. `.None` if nothing comes in.
+pub fn time_left(done: u64, size: u64, per_second: u64) -> Option<str> {
+    if per_second == 0 || done >= size { return .None }
+    .Some(duration((size - done - 1) / per_second + 1))
+}
+
+/// A time in its largest unit, or its two largest, such as `5 seconds` or `2 h 5 min`.
+pub fn duration(seconds: u64) -> str {
+    if seconds == 1 { return "1 second" }
+    if seconds < 60 { return "$seconds seconds" }
+    let minutes = seconds / 60
+    if minutes < 60 { return "$minutes min ${seconds % 60} s" }
+    let hours = minutes / 60
+    if hours < 24 { return "$hours h ${minutes % 60} min" }
+    "${hours / 24} d ${hours % 24} h"
+}
