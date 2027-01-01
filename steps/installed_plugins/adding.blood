@@ -5,13 +5,13 @@ namespace acceptance.steps.installed_plugins
 /// A plugin file for these hosts, with the name `Videos`, the version `version` and the author `Ann`.
 fn plugin_file(hosts: Vec<str>, version: str) -> Vec<u8> { file_with_sdk(hosts, version, bd.plugin.file_sdk()) }
 
-fn file_with_sdk(hosts: Vec<str>, version: str, sdk: u32) -> Vec<u8> {
+fn file_with_sdk(hosts: Vec<str>, version: str, sdk: u32, author: str = "Ann") -> Vec<u8> {
     let manifest = bd.plugin.Manifest {
         id: "videos", name: "Videos", links: hosts.clone(), hosts: hosts.clone(),
         sign_in: [.Form { fields: [bd.plugin.SignInField { secret: "password", label: "Password" }] }],
     }
     let out: Vec<u8> = Vec.filled(10_000, 0)
-    let length = bd.plugin.file_manifest(manifest, version, "Ann", mut out).to_u64()
+    let length = bd.plugin.file_manifest(manifest, version, author, mut out).to_u64()
     bd.worker.pretend_file(.Plugin { sdk, manifest: std.text.from_utf8_lossy(out.slice(0, length)) })
 }
 

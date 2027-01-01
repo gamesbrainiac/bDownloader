@@ -35,6 +35,8 @@ A host in a manifest is a full name with at least one dot, and not an IP address
 
 If a built-in and an installed plugin have the same host, the user chooses. The choice is kept until one of the two goes away.
 
+A file with the id of an installed plugin and the same author is an update. With another author it is a replacement: the app names both authors, shows all hosts again, and deletes the old plugin's accounts, credentials, sessions and choices when the user agrees. The author is only what a file says of itself, so this finds a plugin that changed hands and not a file that lies, and the app says that nothing checked who wrote it.
+
 ## Versions of the SDK
 The SDK has a version with two numbers. The second rises when something is added, and old plugins go on working. The first rises only when that is impossible, and the app then goes on running the earlier one for at least a year. A built plugin of each released version stays in the repository and is run by the tests.
 
