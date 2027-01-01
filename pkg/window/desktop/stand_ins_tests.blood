@@ -38,6 +38,7 @@ pub layer FakeSystem: System, Made {
     let fake: Shared<Mutex<Fake>> = Shared.new_mutex(Fake {})
 
     fn has_dialogs() -> bool { true }
+    fn has_notifications() -> bool { true }
     fn is_folder(path: str) -> bool {
         fake.with_mutex { mut f => f.folders.contains(path) }
     }

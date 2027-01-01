@@ -30,6 +30,8 @@ pub struct State {
     pub importing: bd.window.importing.State = bd.window.importing.State {}
     /// Whether the system has file windows. Then the folder fields have a button that opens one.
     pub dialogs: bool = false
+    /// Whether the system shows notifications. Without them, the settings have nothing about them.
+    pub notifications: bool = true
     /// What the window says in place of the status line, such as a notification that the system cannot show.
     pub message: Option<str> = .None
     /// How many messages there were. A message's end is only for the last one.
@@ -125,6 +127,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - asked_h - STATUS_H, 0.0) }
     let look = bd.window.parts.Look.new(s.theme(), room)
     look.dialogs = s.dialogs
+    look.notifications = s.notifications
     let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
     v.stack("layers", ui.Box { h: .Fill, style: root }) { mut v =>
         window(s, room, look, mut v)

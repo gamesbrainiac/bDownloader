@@ -53,7 +53,6 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 | Links | ![Links, light](ui/views/settings-links-light.png) | ![Links, dark](ui/views/settings-links-dark.png) |
 | Connection | ![Connection, light](ui/views/settings-connection-light.png) | ![Connection, dark](ui/views/settings-connection-dark.png) |
 | Archive passwords | ![Archive passwords, light](ui/views/settings-passwords-light.png) | ![Archive passwords, dark](ui/views/settings-passwords-dark.png) |
-| File names in notifications | ![File names in notifications, light](ui/views/settings-notifications-light.png) | ![File names in notifications, dark](ui/views/settings-notifications-dark.png) |
 
 ## Import
 

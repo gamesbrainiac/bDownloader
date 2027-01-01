@@ -77,7 +77,10 @@ fn groups(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
     let c = look.colours
     let side = v.style(ui.Style { bg: .Some(look.paint(c.surface)), pad: ui.Insets.all(12.0) })
     v.col("groups", ui.Box { w: .Fixed(NAV_W), h: .Fill, gap: 4.0, style: side }) { mut v =>
-        for g in GROUPS { bd.window.parts.tab(mut v, g.title(), g == s.group, look, .Open { group: g }) }
+        for g in GROUPS {
+            if g == .Notifications && !look.notifications { continue }
+            bd.window.parts.tab(mut v, g.title(), g == s.group, look, .Open { group: g })
+        }
         v.space()
         if shown.consents > 0 {
             let words = "Consents: ${shown.consents_on} of ${shown.consents} on. See the Privacy view."

@@ -61,6 +61,7 @@ fn run(
     let watch = bd.window.desktop.Watch.new()
     let message = ""
     state.dialogs = bd.window.desktop.has_dialogs()
+    state.notifications = bd.window.desktop.has_notifications()
     // What was asked before the window opened.
     for ask in move asked {
         match bd.window.desktop.serve(move ask) {

@@ -5,6 +5,8 @@ namespace bd.window.desktop
 pub service System {
     /// Whether the system has file windows, which Linux has not.
     fn has_dialogs() -> bool
+    /// Whether `ui.desktop` can show notifications, which it can on macOS only.
+    fn has_notifications() -> bool
     /// Whether this path is a folder that exists, or a link to one.
     fn is_folder(path: str) -> bool
     /// Starts `xdg-open` with this page or folder and does not wait for it. False if it did not start.
@@ -26,6 +28,8 @@ pub layer System.Live: System needs { std.sys.Process, std.sys.Fs } {
     fn has_dialogs() -> bool {
         !(std.os.target() is .Linux)
     }
+
+    fn has_notifications() -> bool { std.os.target() is .MacOs }
 
     fn is_folder(path: str) -> bool {
         // `stat` does not follow a link, but the folder's own entry `.` is behind it.
