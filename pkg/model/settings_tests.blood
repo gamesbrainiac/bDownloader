@@ -12,6 +12,7 @@ test "what reads or sends more than a download needs is off at first" {
     assert v.click_n_load == .NotAsked
     assert !v.start_automatically
     assert v.proxy.is_none()
+    assert !v.notification_names
 }
 
 test "the first values are all allowed" {
@@ -87,6 +88,7 @@ test "a saved value that is not allowed gets its first value, and the others sta
 test "a file that was saved before there was a theme loads, and is dark" {
     let saved = std.json.decode<SettingValues>("{\"downloads_at_once\":5}")?
     assert saved.theme == .Dark
+    assert !saved.notification_names
     assert saved.downloads_at_once == 5
 }
 

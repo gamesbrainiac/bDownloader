@@ -39,6 +39,8 @@ pub struct Look {
     pub room: ui.Size
     /// Whether the system has file windows.
     pub dialogs: bool = false
+    /// Whether the system shows notifications.
+    pub notifications: bool = true
 }
 
 pub fn Look.new(theme: ui.tokens.Theme, room: ui.Size) -> Look {

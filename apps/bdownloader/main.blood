@@ -11,8 +11,7 @@
 namespace bd.app
 
 pub fn main() -> u8 {
-    // macOS: the Keychain belongs in the place of SystemStore.Absent (task 3.1). Until then no account can be saved there.
-    provide { std.sys.Host, std.tasks.PoolTasks, bd.secrets.SystemStore.Absent, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.control.Keychain, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
         let args = std.os.args()
         // First, so that a plugin's process never opens anything of the user's.
         let mode = if args.is_empty() { "" } else { args[0].clone() }
@@ -22,7 +21,7 @@ pub fn main() -> u8 {
             .Ok(places) => places,
             .Err(why) => return stop(why),
         }
-        let program = std.sys.Process.self_path() catch { e => return stop("its own program was not found: ${e.kind}") }
+        let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return stop("it could not find out where its own program file is. Start it with its full path.") }
         let asked = bd.cli.read(args)
         let link: Option<str> = .None
         if asked is .Window { open } {
@@ -47,7 +46,6 @@ pub fn main() -> u8 {
         let first = bd.store.start(places.state, link) catch { e => return stop("${places.state} cannot be used: ${e.kind}") }
         let .Some(running) = first else { return 0 }
         let start = bd.control.load(places, system) catch {
-
             bd.store.Newer { file, needs_version } => {
                 running.close()
                 return stop((bd.store.Newer { file, needs_version }).words())
@@ -111,7 +109,7 @@ fn open_app(
     // Two, so that a window that is busy gets the last state soon, and no pile of old ones.
     let snapshots: std.sync.Channel<bd.window.Snapshot> = std.sync.Channel.new(2)
     defer std.sync.Channel.release(move snapshots)
-    let outside: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    let outside: std.sync.Channel<bd.control.Outside> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move outside)
     if link is .Some(first) { let _ = inbox.send(.Handed { link: first.clone() }) }
     let replies: std.sync.Channel<bd.control.LineReply> = std.sync.Channel.unbounded()

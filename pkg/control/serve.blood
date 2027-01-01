@@ -66,10 +66,17 @@ fn Control.serve_grabber(mut c: Control, move request: bd.window.grabber.Request
     }
 }
 
+/// A package that asks for a folder outside the download folder stays until the user has agreed to that folder.
 fn Control.start_package(mut c: Control, id: bd.model.PackageId) needs { bd.runner.Runner, std.sys.Fs } {
+    if c.intake.asks_folder(id) is .Some(folder) {
+        for p in c.intake.packages() {
+            if p.id == id {
+                c.tell("${p.name} was not started. It asks to be saved in $folder, which is not your download folder, and you have not agreed to that.")
+            }
+        }
+        return
+    }
     try {
-        // The user starts the package, and with it agrees to the folder that the window shows with it.
-        c.intake.agree_folder(id)?
         let _ = c.intake.start(id)?
     } catch {
         std.sys.IoError { .. } => c.tell("The links could not be moved to the download list: the app's data cannot be saved."),
@@ -190,6 +197,7 @@ fn Control.save_settings(mut c: Control) needs { std.sys.Fs } {
 
 /// With other folders. What is in the grabber stays.
 fn Control.reopen_intake(mut c: Control) needs { bd.runner.Runner, std.sys.Fs } {
+    if make_watch_folder(c.places, c.folders) is .Some(why) { c.tell(why) }
     try {
         c.intake.save()?
         c.intake = bd.intake.Intake.open(c.places.state, c.folders.downloads, c.folders.watch, c.folders.unpack)?
@@ -209,6 +217,7 @@ fn Control.serve_privacy(mut c: Control, move request: bd.window.privacy.Request
         c.over = true
         return
     }
+    if request is .CheckNow { return c.check_for_update_now() }
     let gate = bd.runner.gate()
     defer std.sync.Shared.release_mutex(move gate)
     let at = wall_ms()
@@ -216,7 +225,7 @@ fn Control.serve_privacy(mut c: Control, move request: bd.window.privacy.Request
         match request {
             .TurnOn { consent } => g.answer(consent, .Yes, at) ?? (),
             .TurnOff { consent } => g.turn_off(consent, at) ?? (),
-            .DeleteAll => {},
+            .DeleteAll | .CheckNow => {},
         }
         g.saved()
     }

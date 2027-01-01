@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the app for this machine's Linux in a workspace of its own, WORK/ws: WORK/ws/bdownloader, and the fake
-# host WORK/ws/fakehost. Used by ./run.
+# Builds the app for this machine in a workspace of its own, WORK/ws: WORK/ws/bdownloader, and the fake host
+# WORK/ws/fakehost. Used by ./run. On Linux it builds in a container. On macOS, where only docs/findings/macos/trial
+# uses it, it builds directly, and makes WORK/ws/keychain too, which tries the Keychain.
 #
 #   docker/app/build WORK [--test-plugins]
 #
@@ -12,9 +13,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$1
 plugins=${2:-}
-case $(uname -m) in
-    x86_64 | amd64) awslc=linux-x64 ;;
-    aarch64 | arm64) awslc=linux-arm64 ;;
+case $(uname -sm) in
+    Darwin*) awslc= ;;
+    *x86_64 | *amd64) awslc=linux-x64 ;;
+    *aarch64 | *arm64) awslc=linux-arm64 ;;
     *) echo "app: no AWS-LC for $(uname -m)" >&2; exit 2 ;;
 esac
 
@@ -24,11 +26,19 @@ cp -r "$root/pkg" "$root/plugins" "$work/ws/"
 cp -r "$root/apps/bdownloader" "$work/ws/apps/"
 cp -r "$root/third_party/blood-ui/src/ui" "$work/ws/blood-ui/"
 cp "$root/package.lock" "$work/ws/"
+# Changes a file, on both systems.
+change() { # FILE SED_ARGUMENT..
+    local file=$1
+    shift
+    sed "$@" "$file" >"$file.new" && mv "$file.new" "$file"
+}
+if [ -z "$awslc" ]; then cp -r "$here/keychain" "$work/ws/apps/"; fi
 if [ "$plugins" = --test-plugins ]; then
-    sed -i 's/bd\.registry"/bd.testregistry"/' "$work/ws/apps/bdownloader/package.blood"
-    sed -i 's/bd\.registry\.plugins/bd.testregistry.plugins/' "$work/ws/apps/bdownloader/"*.blood
+    change "$work/ws/apps/bdownloader/package.blood" 's/bd\.registry"/bd.testregistry"/'
+    for file in "$work/ws/apps/bdownloader/"*.blood; do change "$file" 's/bd\.registry\.plugins/bd.testregistry.plugins/'; done
     # The fake host listens there, without TLS.
-    sed -i -e 's|hosts: \["fakehost.test"\]|hosts: ["fakehost.test:8080"]|' -e 's|https://fakehost.test|http://fakehost.test:8080|' "$work/ws/plugins/fakehost/lib.blood"
+    change "$work/ws/plugins/fakehost/lib.blood" -e 's|hosts: \["fakehost.test"\]|hosts: ["fakehost.test:8080"]|' \
+        -e 's|https://fakehost.test|http://fakehost.test:8080|'
 fi
 "$root/packaging/wamr/add" "$work/ws/pkg/wasm" || exit 2
 libcurl=$("$root/packaging/libcurl/build") || exit 2
@@ -40,7 +50,7 @@ sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' -e 's|third_party/blood-ui/src/|bloo
 # SDK_COMMIT names another commit, for tests.
 sdk=${SDK_COMMIT:-$(git -C "$root" rev-parse HEAD)}
 [[ $sdk =~ ^[0-9a-f]{40}$ ]] || { echo "app: no commit for the plugin SDK" >&2; exit 2; }
-sed -i "s/^const SDK_COMMIT: str = \"SDK_COMMIT\"$/const SDK_COMMIT: str = \"$sdk\"/" "$work/ws/apps/bdownloader/author.blood"
+change "$work/ws/apps/bdownloader/author.blood" "s/^const SDK_COMMIT: str = \"SDK_COMMIT\"$/const SDK_COMMIT: str = \"$sdk\"/"
 grep -q "\"$sdk\"" "$work/ws/apps/bdownloader/author.blood" || { echo "app: apps/bdownloader names its commit in another way now" >&2; exit 2; }
 
 image() {
@@ -52,6 +62,11 @@ image() {
 }
 build() {
     # Each step by name: `set -e` does not stop a function that an `if` asks about.
+    if [ -z "$awslc" ]; then
+        (cd "$work/ws" && blood pkg lock && blood pkg fetch &&
+            blood build --dev bd.keychaintest.main -o "$work/ws/keychain" && blood build --dev bd.app.main -o "$work/ws/bdownloader")
+        return
+    fi
     image build || return
     "$root/docker/net/awslc" "$awslc" || return
     (cd "$work/ws" && blood pkg lock && blood pkg fetch) || return

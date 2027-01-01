@@ -1,0 +1,29 @@
+/// The Keychain on macOS, as the system's own store for credentials.
+namespace bd.control
+
+/// The name under which the Keychain shows the app's entries.
+const SERVICE: str = "bDownloader"
+
+/// Asked only on macOS: everywhere else [[bd.secrets]] uses its file, and here every call fails.
+pub layer Keychain: bd.secrets.SystemStore needs { ui.desktop.CredentialHost } {
+    fn get(account: str) -> Vec<u8> fails { bd.secrets.SystemStore.Error } {
+        ui.desktop.CredentialHost.get(SERVICE, account) catch { e => fail refusal(e) }
+    }
+
+    fn set(account: str, secret: [u8]) fails { bd.secrets.SystemStore.Error } {
+        ui.desktop.CredentialHost.set(SERVICE, account, secret) catch { e => fail refusal(e) }
+    }
+
+    fn delete(account: str) fails { bd.secrets.SystemStore.Error } {
+        ui.desktop.CredentialHost.delete(SERVICE, account) catch { e => fail refusal(e) }
+    }
+}
+
+fn refusal(e: ui.desktop.CredentialError) -> bd.secrets.SystemStore.Error {
+    match e {
+        .NotFound => .NotFound,
+        .AccessDenied => .Denied,
+        // bd.secrets checks names and secrets itself. Unsupported is every system but macOS, which uses the file.
+        .InvalidKey | .InvalidSecret | .Unsupported | .Failed => .Failed,
+    }
+}

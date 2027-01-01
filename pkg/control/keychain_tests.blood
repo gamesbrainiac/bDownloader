@@ -1,0 +1,29 @@
+namespace bd.control
+
+test "credentials go to the Keychain under the app's name, and come back" {
+    provide { std.sys.MemFs, bd.secrets.FakeRandom, crypto.Unaudited, ui.desktop.CredentialHost.Memory, Keychain } {
+        let vault = bd.secrets.open(.System { name: "the Keychain" }, "/credentials")?.vault
+        vault.set("files:1", std.Redacted.new("first"))?
+        vault.set("files:1", std.Redacted.new("second"))?
+        assert ui.desktop.MemoryCredentialCtrl.contains("bDownloader", "files:1") && ui.desktop.MemoryCredentialCtrl.count() == 1
+        assert vault.get("files:1")?.expose() == "second"
+        bd.secrets.SystemStore.delete("files:1")?
+        assert (try bd.secrets.SystemStore.get("files:1")) is .Err(.NotFound)
+        assert (try bd.secrets.SystemStore.delete("files:1")) is .Err(.NotFound)
+    }
+}
+
+test "a Keychain that refuses or fails keeps nothing, and the user gets words for it" {
+    provide { std.sys.MemFs, bd.secrets.FakeRandom, crypto.Unaudited, ui.desktop.CredentialHost.Memory, Keychain } {
+        let vault = bd.secrets.open(.System { name: "the Keychain" }, "/credentials")?.vault
+        ui.desktop.MemoryCredentialCtrl.set_next_error(.Some(.AccessDenied))
+        let denied = try vault.set("files:1", std.Redacted.new("secret"))
+        assert denied is .Err(why) && why.words() == "The system did not allow access to the credentials."
+        for error in [ui.desktop.CredentialError.Failed, .Unsupported, .InvalidKey, .InvalidSecret] {
+            ui.desktop.MemoryCredentialCtrl.set_next_error(.Some(error))
+            let failed = try vault.set("files:1", std.Redacted.new("secret"))
+            assert failed is .Err(why) && why.words() == "The system could not store or read the credentials."
+        }
+        assert ui.desktop.MemoryCredentialCtrl.count() == 0
+    }
+}

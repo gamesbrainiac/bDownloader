@@ -158,3 +158,14 @@ test "the message is over the status line alone, also with a dialog open" {
     w.key(.Escape)
     assert !w.says("Paste one or more links")
 }
+
+test "the setting for names in notifications is only there where the system shows notifications" {
+    let w = TestWindow.open(StandIn.new())
+    press_all(mut w, ["Settings, button"])
+    w.state.notifications = true
+    w.refresh()
+    assert w.says("Notifications, button")
+    w.state.notifications = false
+    w.refresh()
+    assert !w.says("Notifications, button") && w.says("Passwords, button")
+}

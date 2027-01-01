@@ -39,6 +39,14 @@ fn unusable(folder: str) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 
+/// Makes the app's own watch folder if it is the one in use, so that the user finds it. Says why if it cannot be used.
+/// One that the user chose is not made here: it can be on a disk that is not connected now.
+fn make_watch_folder(places: Places, folders: InUse) -> Option<str> needs { std.sys.Fs } {
+    if folders.watch != .Some(places.watch.clone()) { return .None }
+    let .Some(why) = unusable(places.watch) else { return .None }
+    .Some("No folder is watched: $why")
+}
+
 /// The folders that the intake needs. It is opened anew when they change.
 @derive(Eq)
 struct InUse {

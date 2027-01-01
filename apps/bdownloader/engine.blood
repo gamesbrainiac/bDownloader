@@ -27,7 +27,7 @@ fn run_engine(
     program: str,
     proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
     inbox: std.sync.Channel<bd.control.Event>,
-    outside: std.sync.Channel<str>,
+    outside: std.sync.Channel<bd.control.Outside>,
     snapshots: std.sync.Channel<bd.window.Snapshot>,
     replies: std.sync.Channel<bd.control.LineReply>,
 ) needs {

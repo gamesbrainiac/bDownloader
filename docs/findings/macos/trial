@@ -11,6 +11,8 @@
 #          signed with the hardened runtime, as a release is; and what a worker gets open
 # sdk      whether an author can build a plugin on a Mac
 # worker   built-in plugins that misbehave, and how long a start takes
+# app      whether the app builds, opens its window, answers a terminal, and ends without leaving a process; and whether
+#          the Keychain keeps, replaces and removes a secret, in a Keychain of its own
 # erase    deleting all app data, with links, a second disk, kills, and names in another letter case
 # report   OUT/report.md, from the results of all parts. Exit 1 if an answer is "no" or is missing.
 #
@@ -23,7 +25,7 @@ part=$1
 mkdir -p "$2/logs" "$3"
 out=$(cd "$2" && pwd -P)
 work=$(cd "$3" && pwd -P)
-parts="install probe packages plugins sdk worker erase"
+parts="install probe packages plugins sdk worker app erase"
 
 # Blood 0.0.30. The checksums are those in the release's SHA256SUMS.txt.
 version=0.0.30
@@ -183,6 +185,34 @@ sdk() {
 worker() {
     ask worker 600 "workers that loop, crash and fill the memory are stopped" "$root/pkg/worker/worker_check.sh"
     answer note "$(grep '^start and first call' "$out/logs/worker.txt" || echo 'no times')"
+}
+
+app() {
+    if [ "$(uname)" != Darwin ]; then
+        ask app 1500 "the app works in its container" "$root/docker/app/run" "$out/pictures"
+        return
+    fi
+    ask app-build 780 "the app builds" "$root/docker/app/build" "$work/app" || return
+    local keychain=$work/trial.keychain-db before
+    before=$(security default-keychain | tr -d ' "')
+    # A made-up password, for a Keychain that only this part uses.
+    security create-keychain -p trial "$keychain" && security unlock-keychain -p trial "$keychain" && security default-keychain -s "$keychain"
+    ask app-keychain 60 "the Keychain keeps, replaces and removes a secret" "$work/app/ws/keychain"
+    security default-keychain -s "$before"
+    security delete-keychain "$keychain"
+
+    local home=$work/app-home program=$work/app/ws/bdownloader pid code=0
+    mkdir -p "$home"
+    HOME=$home "$program" >"$out/logs/app-run.txt" 2>&1 </dev/null &
+    pid=$!
+    sleep 15
+    ask app-stays 5 "the app runs for 15 seconds, so it has a window" kill -0 "$pid" || { cat "$out/logs/app-run.txt"; return; }
+    screencapture -x "$out/logs/app.png" || answer note "no picture of the screen"
+    ask app-status 20 "a terminal gets an answer from it" env HOME="$home" "$program" status
+    kill "$pid"
+    wait "$pid" || code=$?
+    if [ "$code" = 0 ]; then answer yes "SIGTERM ends it with 0"; else answer no "SIGTERM ends it with 0 (exit $code)"; fi
+    if pgrep -f "$program" >/dev/null; then answer no "no process of it is left"; else answer yes "no process of it is left"; fi
 }
 
 erase() {

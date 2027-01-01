@@ -45,7 +45,7 @@ fn control() -> Control needs { bd.runner.Runner, std.sys.Fs } fails { std.sys.I
     let intake = bd.intake.Intake.open(STATE, folders.downloads, folders.watch, folders.unpack)?
     Control {
         places: places(), suggested: "", settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices: [],
-        finished: Set.new(), list_version: (0, 0),
+        finished: Set.new(), list_version: (0, 0), checks: Checks {},
     }
 }
 
@@ -238,6 +238,61 @@ test "the window is only sent what has changed, and nothing if nothing has" {
     }
 }
 
+test "the app's own watch folder is there once it is watched, and servers are asked about its links" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            assert !std.sys.Fs.exists(places().watch)?
+            let wanted = c.settings.values()
+            wanted.watch_folder_on = true
+            c.serve(.Settings { request: .Change { values: wanted } })
+            assert std.sys.Fs.exists(places().watch)? && c.notices.is_empty()
+            std.sys.Fs.write(std.path.join(places().watch, "a.crawljob"), std.bytes.of_str("text=https://direct.test/a.zip\n"))?
+            provide { std.sys.Clock.Test } {
+                for _ in 0..4 {
+                    std.time.sleep(std.time.seconds(1))
+                    c.look()
+                    c.changed.grabber = false
+                }
+            }
+            assert c.intake.len() == 1 && c.orders.checks.len() == 1
+        }
+    }
+}
+
+test "a package that asks for another folder is not started before the user has agreed to that folder" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.intake.add(bd.grabber.Batch {
+                text: "https://direct.test/a.zip", source: .WatchFolder, package_name: .Some("Holiday"), asks_folder: .Some("/elsewhere"),
+            })
+            c.intake.add(bd.grabber.Batch { text: "https://direct.test/b.zip", source: .User, package_name: .Some("Work") })
+            // In the order in which they came.
+            let asking = c.intake.packages()[0].id
+            c.serve(.Grabber { request: .Start { package: asking } })
+            assert c.intake.asks_folder(asking) == .Some("/elsewhere") && bd.runner.Runner.snapshot().rows.is_empty()
+            assert c.notices == ["Holiday was not started. It asks to be saved in /elsewhere, which is not your download folder, and you have not agreed to that."]
+            c.serve(.Grabber { request: .StartAll })
+            let now = bd.runner.Runner.snapshot()
+            assert c.intake.asks_folder(asking) == .Some("/elsewhere") && c.notices.len() == 1
+            assert now.packages.len() == 1 && now.packages[0].name == "Work"
+        }
+    }
+}
+
 test "only folders that the app uses are opened" {
     provide { Device } {
         let start = load(places(), system())?
@@ -250,9 +305,9 @@ test "only folders that the app uses are opened" {
             let c = control()?
             let _ = add(1, PAGE)
             for path in ["/etc", "--help", "Downloads", "$DL/../.ssh"] { c.take(.OpenFolder { path: path.clone() }) }
-            assert c.orders.open.is_empty()
+            assert c.orders.outside.is_empty()
             c.take(.OpenFolder { path: DL })
-            assert c.orders.open == [DL]
+            assert c.orders.outside.len() == 1 && c.orders.outside[0] is .OpenFolder { path } && path == DL
         }
     }
 }
