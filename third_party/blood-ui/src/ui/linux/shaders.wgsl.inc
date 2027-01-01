@@ -81,8 +81,26 @@ struct ClipRect {
 @group(1) @binding(0) var image_tex: texture_2d<f32>;
 @group(1) @binding(1) var image_samp: sampler;
 
+// unpack2x16float needs a driver with 16-bit floats. Mesa's software driver has none on x86 processors without F16C,
+// and the window then stays black. So the 32-bit float with the same value is put together here.
+fn half(h: u32) -> f32 {
+    let sign = (h & 0x8000u) << 16u;
+    let rest = h & 0x7fffu;
+    if rest < 0x400u {
+        // Zero and subnormals: so many times 2^-24.
+        return bitcast<f32>(sign | bitcast<u32>(f32(rest) * 5.9604644775390625e-8));
+    }
+    // The exponent of infinity and NaN is the highest of each format.
+    let bias = select(0x38000000u, 0x70000000u, rest >= 0x7c00u);
+    return bitcast<f32>(sign | ((rest << 13u) + bias));
+}
+
+fn halves(v: u32) -> vec2<f32> {
+    return vec2<f32>(half(v & 0xffffu), half(v >> 16u));
+}
+
 fn f16x4(v: vec2<u32>) -> vec4<f32> {
-    return vec4<f32>(unpack2x16float(v.x), unpack2x16float(v.y));
+    return vec4<f32>(halves(v.x), halves(v.y));
 }
 
 fn to_ndc(pt: vec2<f32>) -> vec4<f32> {
@@ -463,13 +481,13 @@ fn glyph_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) 
     let px0 = floor(g.pos);
     let frac = g.pos - px0;
     let grow = ceil(frac);
-    let sz = unpack2x16float(g.size);
-    let uvs = unpack2x16float(g.uv_size);
+    let sz = halves(g.size);
+    let uvs = halves(g.uv_size);
     var out: GlyphVOut;
     out.cell = o * sz + o * grow;
     out.pt = (px0 + out.cell) / max(u.scale, 1e-4);
     out.pos = to_ndc(out.pt);
-    out.uv = unpack2x16float(g.uv_pos) + o * uvs + o * grow * (uvs / max(sz, vec2<f32>(1.0)));
+    out.uv = halves(g.uv_pos) + o * uvs + o * grow * (uvs / max(sz, vec2<f32>(1.0)));
     out.color = f16x4(g.color);
     out.clip_ix = g.clip_ix;
     out.frac = frac;

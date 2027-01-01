@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes src/ui: Blood's official `ui` at the commit of our toolchain's release, with titlebar.patch
-# applied. Needs Git and, when something changed, the network. Does nothing when src/ is current.
+# Makes src/ui: Blood's official `ui` at the commit of our toolchain's release, with our
+# patches applied. Needs Git and, when something changed, the network. Does nothing when src/ is current.
 #
 #   apply                makes src/
 #   apply --check        makes it again beside src/, and fails if src/ differs: nobody edits it by hand
@@ -18,7 +18,7 @@ die() { echo "blood-ui: $*" >&2; exit 1; }
 case ${1:-} in '' | --check | --print-hash) ;; *) die "usage: apply [--check | --print-hash]" ;; esac
 sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
 
-stamp=$(cat "$here/apply" "$here/titlebar.patch" | sum)
+stamp=$(cat "$here/apply" "$here/titlebar.patch" "$here/float16.patch" | sum)
 if [ -z "${1:-}" ] && [ "$(cat "$here/src/stamp" 2>/dev/null)" = "$stamp" ]; then exit 0; fi
 
 tmp=$(mktemp -d "$here/src.XXXXXX")
@@ -36,6 +36,8 @@ tar -xf "$tmp/ui.tar" -C "$tmp"
 # Git allows no fuzz: a patch that no longer fits has to be looked at by a person.
 g apply --whitespace=nowarn "$here/titlebar.patch" ||
     die "titlebar.patch does not fit Blood $commit. Does Blood have its own title bar now?"
+g apply --whitespace=nowarn "$here/float16.patch" ||
+    die "float16.patch does not fit Blood $commit. Does its shader work without 16-bit floats now?"
 
 # `blood` must not check or test what we do not use, and finds the other packages in the release.
 ui=$tmp/pkg/ui
@@ -52,7 +54,7 @@ mv "$ui" "$tmp/LICENSE" "$tmp/THIRD-PARTY-NOTICES.md" "$tmp/UNICODE-LICENSE.txt"
 echo "$stamp" > "$tmp/src/stamp"
 if [ "${1:-}" = --check ]; then
     diff -r "$here/src" "$tmp/src" ||
-        die "src/ is not what apply makes. Put a change in titlebar.patch, delete src/ and run apply."
+        die "src/ is not what apply makes. Put a change in one of the patches, delete src/ and run apply."
     exit 0
 fi
 rm -rf "$here/src"
