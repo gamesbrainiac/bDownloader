@@ -36,5 +36,5 @@
 
 ## 6. Gate
 
-- [ ] 6.1 [model:opus] [after:2.4,2.5,2.6,3.3,4.2,4.3,5.1,5.3] Run engine, queue, backends and state together in a headless program for tests; verify: in the container, 50 downloads survive 20 random kills and every file is identical
+- [x] 6.1 [model:opus] [after:2.4,2.5,2.6,3.3,4.2,4.3,5.1,5.3] Run engine, queue, backends and state together in a headless program for tests; verify: in the container, 50 downloads survive 20 random kills and every file is identical
 - [ ] 6.2 [model:sonnet] [after:5.2,6.1,phase-1-foundation#5.1] Close the phase; verify: `scripts/verify --docker` exits 0 with trace strict for this change

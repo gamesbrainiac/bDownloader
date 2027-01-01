@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The container test of the engine, the queue, both backends and the saved state together, in a program
+# without a window (main.blood), against docker/fakehost:
+#   - kill_tests.blood  a kill at every change on the disk, in memory
+#   - stopping.blood    pausing while servers are silent, and the processor time while nothing happens
+#   - relay-check.mjs   the relay that kills.mjs counts bytes with
+#   - kills.mjs         50 downloads, 20 kills
+# curl is the libcurl that we ship (packaging/libcurl). Needs Docker, curl, and Blood on PATH.
+#
+#   docker/headless/run [SEED]
+#
+# SEED          repeats the plan of an earlier run of kills.mjs, which prints it
+# IMAGE         the development image (default bdownloader-dev)
+# FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
+#
+# Exit: 0 all passed, 1 a check failed, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+fake=$root/docker/fakehost
+case ${1:-} in *[!0-9]*) echo "headless test: a seed is a number" >&2; exit 2 ;; esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null) || {
+    echo "headless test: there is no image $image; run scripts/docker-build" >&2
+    exit 2
+}
+case $arch in
+    amd64) awslc=linux-x64 ;;
+    arm64) awslc=linux-arm64 ;;
+    *) echo "headless test: no AWS-LC for $arch" >&2; exit 2 ;;
+esac
+
+# A workspace of its own, because only the app may link native code.
+mkdir -p "$work/ws/pkg"
+cp -r "$root"/pkg/{model,consent,engine,store,runner,net,curl} "$work/ws/pkg/"
+cp -r "$here" "$work/ws/headless"
+cp "$root/docker/net/package.lock" "$work/ws/"
+libcurl=$("$root/packaging/libcurl/build") || exit 2
+"$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
+toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+cat >"$work/ws/workspace.blood" <<BLOOD
+Workspace {
+    toolchain: "$toolchain"
+    members: ["headless", "pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+
+inside() { docker run --rm --init --user "$(id -u):$(id -g)" -v "$work/ws:/work" "$@"; }
+# The build has no network, so the packages come from here.
+blood_inside() {
+    inside --network none -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs "$image" blood "$@"
+}
+build() {
+    "$root/docker/net/awslc" "$awslc"
+    (cd "$work/ws" && blood pkg fetch)
+    blood_inside lint headless && blood_inside build headless.main -o /work/program
+}
+if ! build >"$work/build.log" 2>&1; then
+    cat "$work/build.log" >&2
+    exit 2
+fi
+
+status=0
+if blood_inside test --all-reaching headless >"$work/memory.txt" 2>&1; then
+    echo "ok   a kill at any change on a disk in memory leaves every file whole and nothing else"
+else
+    cat "$work/memory.txt"
+    status=1
+fi
+
+# The fake host has fixed names and ports, so one run at a time.
+exec 9>/tmp/fakehost.lock
+if command -v flock >/dev/null; then flock -w 900 9; fi
+trap '"$fake/down" >/dev/null 2>&1 9>&- || :; rm -rf "$work"' EXIT
+"$fake/up" >"$work/up.log" 2>&1 9>&- || { cat "$work/up.log" >&2; exit 2; }
+cp "$fake/.run/certs/ca.pem" "$work/ws/ca.pem"
+mkdir "$work/ws/kills"
+
+inside --network host "$image" /work/program stop /work/stopping /work/ca.pem >"$work/stopping.txt" 2>&1 || status=1
+grep -v '^hash ' "$work/stopping.txt" || :
+grep -qx '0 failed' "$work/stopping.txt" || status=1
+want=$(curl -fsS --noproxy '*' "http://127.0.0.1:${FAKEHOST_HTTP_PORT:-18080}/sha256/20000000/d.bin")
+if [ "$(grep -cx "hash $want" "$work/stopping.txt")" = 2 ]; then
+    echo "ok   the files that were paused are identical to the server's"
+else
+    echo "FAIL the files that were paused differ from the server's"
+    status=1
+fi
+
+inside --network none "$image" node /work/headless/relay-check.mjs || status=1
+inside --network host "$image" node /work/headless/kills.mjs /work/program /work/ca.pem /work/kills ${1:+"$1"} || status=1
+
+if [ "$status" = 0 ]; then echo "headless test: passed"; else echo "headless test: FAILED"; fi
+exit "$status"

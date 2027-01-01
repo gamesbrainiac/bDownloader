@@ -1,0 +1,150 @@
+/// Pausing while the servers are silent, and the processor time of an app that has nothing to do.
+namespace headless
+
+const MS: u64 = 1_000_000
+
+/// Native, and curl because the server has no TLS 1.3.
+const SERVERS: [str; 2] = ["http://127.0.0.1:18080", "https://localhost:18444"]
+
+@derive(Copy)
+struct Report { failed: u64 }
+
+fn Report.check(mut r: Report, name: str, ok: bool, got: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !ok { r.failed += 1 }
+    std.sys.Stdio.write_out(if ok { "ok   $name${if got.is_empty() { "" } else { " ($got)" }}\n" } else { "FAIL $name: $got\n" })?
+}
+
+/// The processor time of this process in milliseconds.
+fn processor_ms() -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("/proc/self/stat")?
+    // After the program's name in (), user and system time are the 12th and 13th fields, in 1/100 s.
+    let after_name = text[(text.find(")") ?? 0) + 2..text.len()].clone()
+    let fields = after_name.split(" ")
+    ((std.num.parse_u64(fields[11]) ?? 0) + (std.num.parse_u64(fields[12]) ?? 0)) * 10
+}
+
+/// The processor time that goes by in five seconds, per mille.
+fn load() -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let before = processor_ms()?
+    std.time.sleep(std.time.seconds(5))
+    (processor_ms()? - before) / 5
+}
+
+/// Adds downloads of these paths from both servers.
+fn queue(n: u64, folder: str, paths: Vec<str>) -> Vec<bd.model.DownloadId> needs { bd.runner.Runner } {
+    let ids: Vec<bd.model.DownloadId> = []
+    let downloads: Vec<bd.model.Download> = []
+    for server in SERVERS {
+        for path in paths {
+            let id = bd.model.DownloadId { n: n * 100 + ids.len() }
+            ids.push(id)
+            downloads.push(bd.model.Download.new(id, .{ url: "$server$path", source: .User }))
+        }
+    }
+    bd.runner.Runner.add(.{ id: .{ n }, name: "p$n", folder: "$folder/$n", downloads: ids.clone() }, downloads)
+    ids
+}
+
+/// Waits until no download has a task, and returns how long that took.
+fn ms_until_idle() -> u64 needs { bd.runner.Runner, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    while bd.runner.Runner.snapshot().running > 0 && std.sys.Clock.now() - start < 20_000 * MS {
+        std.time.sleep(std.time.millis(5))
+    }
+    (std.sys.Clock.now() - start) / MS
+}
+
+fn row(id: bd.model.DownloadId) -> Option<bd.runner.Row> needs { bd.runner.Runner } {
+    for row in bd.runner.Runner.snapshot().rows {
+        if row.download.id == id { return .Some(row.clone()) }
+    }
+    .None
+}
+
+/// Twenty downloads at once, each with this many connections.
+fn most_at_once(connections: u64) -> bd.model.Settings {
+    let values = bd.model.SettingValues { downloads_at_once: 20, connections_per_file: connections }
+    bd.model.Settings.restore(values).settings.clone()
+}
+
+fn stopping() -> u64 needs { bd.runner.Runner, http.ClientReactorCtrl, bd.engine.Transfer, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError } {
+    let r = Report { failed: 0 }
+    let folder = "${std.os.args()[1]}/files"
+    bd.runner.use_settings(most_at_once(4))
+    let checked: Option<()> = .None
+    scope {
+        let work = fork { bd.runner.run() }
+        checked = try checks(mut r, folder)
+        bd.runner.Runner.close()
+        work.join_ok()
+    }
+    r.check("every check was made", checked.is_some(), "")?
+    std.sys.Stdio.write_out("${r.failed} failed\n")?
+    r.failed
+}
+
+fn checks(mut r: Report, folder: str) needs { bd.runner.Runner, http.ClientReactorCtrl, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let kinds = [
+        ("do not answer", "/files/1000000/a.bin?delay=60000"),
+        ("stop in the middle of a file", "/files/1000000/b.bin?rate=1"),
+        ("ask for a wait", "/files/1000000/c.bin?503=100&retry=600"),
+    ]
+    for n in 0..kinds.len() {
+        let (kind, path) = kinds[n]
+        let ids = queue(n + 1, folder, [path.clone(), path.clone(), path.clone()])
+        std.time.sleep(std.time.millis(1_890))
+        let running = bd.runner.Runner.snapshot().running
+        r.check("six downloads run, from servers that $kind", running == 6, "$running run")?
+        let busy = load()?
+        r.check("meanwhile the processor is free", busy < 50, "$busy per mille")?
+        bd.runner.Runner.control(ids, .Pause)
+        let ms = ms_until_idle()
+        r.check("they pause at once", ms < 1_000, "$ms ms")?
+        let open = http.ClientReactorCtrl.active_count()
+        r.check("the native backend has no connection left", open == 0, "$open")?
+    }
+    // As much at once as the settings allow. That is more tasks than Blood's pool has threads for.
+    bd.runner.use_settings(most_at_once(16))
+    let many: Vec<str> = []
+    for n in 0..10 { many.push("/files/100000000/e$n.bin?rate=1000") }
+    let all = queue(8, folder, many)
+    std.time.sleep(std.time.millis(4_890))
+    let running = bd.runner.Runner.snapshot().running
+    r.check("twenty downloads run, with up to sixteen connections each", running == 20, "$running run")?
+    bd.runner.Runner.control(all, .Pause)
+    let ms = ms_until_idle()
+    r.check("they pause at once", ms < 1_000, "$ms ms")?
+    let open = http.ClientReactorCtrl.active_count()
+    r.check("the native backend has no connection left", open == 0, "$open")?
+    bd.runner.use_settings(most_at_once(4))
+
+    let idle = load()?
+    r.check("with nothing to do, the processor is free", idle < 10, "$idle per mille")?
+
+    // 20 MB at 1 MB a second for each of four connections. It is paused twice on the way, and started again.
+    let ids = queue(9, folder, ["/files/20000000/d.bin?rate=1000000"])
+    for _ in 0..2 {
+        // Not a multiple of the time between two ticks of the engine.
+        std.time.sleep(std.time.millis(1_290))
+        let before = bd.runner.Runner.snapshot()
+        r.check("two downloads receive", before.running == 2, "${before.running}")?
+        bd.runner.Runner.control(ids, .Pause)
+        let ms = ms_until_idle()
+        r.check("downloads that receive pause at once", ms < 1_000, "$ms ms")?
+        bd.runner.Runner.control(ids, .Start)
+    }
+    std.time.sleep(std.time.millis(100))
+    let _ = ms_until_idle()
+    for i in 0..ids.len() {
+        let server = SERVERS[i]
+        let name = match row(ids[i]) {
+            .Some(row) if row.download.state.phase is .Finished { .. } => row.download.file_name ?? "-",
+            _ => "-",
+        }
+        let found = std.sys.Fs.read("$folder/9/$name") catch { std.sys.IoError { .. } => [] }
+        r.check("a paused download from $server becomes a whole file", found.len() == 20_000_000, "$name, ${found.len()} bytes")?
+        std.sys.Stdio.write_out("hash ${std.enc.hex_str(std.crypto.sha256(found))}\n")?
+    }
+}

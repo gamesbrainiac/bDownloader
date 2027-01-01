@@ -12,6 +12,9 @@ pub struct Download {
     pub progress: Progress
     /// The name chosen on disk, which may differ from the link's.
     pub file_name: Option<str>
+    /// A name that it is about to take, saved before its `.part` file is made. After a kill, a `.part`
+    /// file of this name that is empty is a leftover, and one that is not belongs to someone else.
+    pub claimed: Option<str> = .None
     pub validator: Option<Validator>
     /// Whether the server can continue a partial download, once it is known.
     pub resumable: Option<bool>
@@ -29,6 +32,7 @@ pub fn Download.new(id: DownloadId, move link: Link) -> Download {
         state: .{ phase: .Waiting, disabled: false },
         progress: Progress.new(),
         file_name: .None,
+        claimed: .None,
         validator: .None,
         resumable: .None,
         unpacked: false,
@@ -52,6 +56,7 @@ pub fn Download.apply(mut d: Download, event: Event) fails { Refused } {
         .Reset => {
             d.progress = Progress.new()
             d.file_name = .None
+            d.claimed = .None
             d.validator = .None
             d.resumable = .None
             d.unpacked = false

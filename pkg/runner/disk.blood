@@ -1,0 +1,78 @@
+/// What the saved list and the download folders say about each other after a kill.
+namespace bd.runner
+
+/// Deletes a file, and says whether it could.
+fn remove(path: str) -> bool needs { std.sys.Fs } {
+    let done: Option<()> = try std.sys.Fs.remove(path)
+    done.is_some()
+}
+
+fn same_name(a: str, b: str) -> bool {
+    std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b)
+}
+
+/// Settles the names that were only claimed when the app was killed. An empty `.part` file of such a name is
+/// deleted: nothing is written to it before the list says that it was made. One with data belongs to someone
+/// else, and so does one that another download in the list has.
+fn drop_claims(mut list: bd.store.List) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..list.downloads.len() {
+        let .Some(name) = list.downloads[i].claimed.clone() else { continue }
+        list.downloads[i].claimed = .None
+        let .Some(folder) = folder_in(list, list.downloads[i].id) else { continue }
+        // A damaged list must not lead out of the folder.
+        if bd.engine.safe_name(name) != name || has_name(list, folder, name) { continue }
+        let path = bd.store.part_path(folder, name)
+        if !std.sys.Fs.exists(path)? { continue }
+        let found = std.sys.Fs.lstat(path)?
+        if found.kind is .File && found.len == 0 { std.sys.Fs.remove(path)? }
+    }
+}
+
+fn folder_in(list: bd.store.List, id: bd.model.DownloadId) -> Option<str> {
+    for package in list.packages {
+        if package.downloads.contains(id) { return .Some(package.folder.clone()) }
+    }
+    .None
+}
+
+/// Whether an unfinished download in the list has a `.part` file of this name.
+fn has_name(list: bd.store.List, folder: str, name: str) -> bool {
+    for d in list.downloads {
+        if d.state.phase is .Finished { continue }
+        if d.file_name is .Some(other) {
+            if same_name(other, name) && folder_in(list, d.id) == .Some(folder.clone()) { return true }
+        }
+    }
+    false
+}
+
+/// Whether the file got its final name just before a kill, so that the list does not know it. Then the
+/// `.part` file is gone, and a file of the right name and length is there. Says how it finished.
+///
+/// With [[bd.engine.IfTaken.Replace]] that could be the file that was to be replaced, so it is downloaded again.
+fn finished_before(
+    d: bd.model.Download,
+    target: bd.engine.Fetch.Target,
+    go_on: || -> bool,
+) -> Option<bd.model.Event> needs { std.sys.Fs } {
+    if target.if_taken == .Replace { return .None }
+    let .Some(name) = d.file_name else { return .None }
+    let .Some(size) = d.link.size else { return .None }
+    let path = bd.engine.path_in(target.folder, name)
+    let there = try {
+        !std.sys.Fs.exists(bd.store.part_path(target.folder, name))? &&
+            std.sys.Fs.exists(path)? &&
+            std.sys.Fs.stat(path)?.len == size
+    } catch { std.sys.IoError { .. } => false }
+    if !there { return .None }
+    let .Some(checksum) = d.link.checksum else { return .Some(.Finish { checked: false }) }
+    let result = bd.engine.check_file(path, checksum) { _ => go_on() } catch {
+        bd.engine.CheckError.Read => return .None,
+        // As when it was downloaded: nothing could be compared.
+        bd.engine.CheckError.Unsupported { .. }
+        | bd.engine.CheckError.WrongLength { .. }
+        | bd.engine.CheckError.NotHex => return .Some(.Finish { checked: false }),
+    }
+    // It was compared before it got its name, so a file that differs is another one.
+    if result == .Fits { .Some(.Finish { checked: true }) } else { .None }
+}

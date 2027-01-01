@@ -1,0 +1,114 @@
+/// bDownloader without a window, for tests: the engine, the queue, both backends and the saved state, wired as
+/// in the app. Started by docker/headless/run.
+///
+///   headless add STATE FOLDER LINKS   adds a package to the saved list. Each line of the file LINKS is
+///                                     `user|page URL`
+///   headless run STATE CA SPEED       downloads until nothing is left to do, and then prints the list. SPEED is
+///                                     the limit in bytes per second
+///   headless stop STATE CA            checks pausing and the processor time against docker/fakehost
+///
+/// Exit: 0 all went well, 1 a check failed, 3 another one runs on this state folder.
+namespace headless
+
+/// The only CA that the fake host's certificates are checked against.
+layer OnlyThisCa(pem: Vec<u8>): std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        .Pem { bytes: std.bytes.Bytes.from_vec(pem.clone()) }
+    }
+}
+
+fn add(state: str, folder: str, links: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.store.load(state)?.list
+    let ids: Vec<bd.model.DownloadId> = []
+    for line in links.lines() {
+        let words = line.split(" ")
+        if words.len() != 2 { continue }
+        let id = bd.model.DownloadId { n: list.downloads.len() + 1 }
+        let source: bd.model.Source = if words[0] == "user" { .User } else { .Page { address: "https://page.test/" } }
+        ids.push(id)
+        list.downloads.push(bd.model.Download.new(id, .{ url: words[1].clone(), source }))
+    }
+    list.packages.push(.{ id: .{ n: list.packages.len() + 1 }, name: "test", folder: folder.clone(), downloads: ids })
+    bd.store.save(state, list)?
+}
+
+/// Whether nothing runs, and nothing would start by itself.
+fn is_over(s: bd.runner.Snapshot) -> bool {
+    if s.running > 0 { return false }
+    for row in s.rows {
+        match row.download.state.phase {
+            .Waiting | .Running => return false,
+            .Paused { .. } | .WaitingFor { .. } | .Finished { .. } | .Failed { .. } => {},
+        }
+    }
+    true
+}
+
+fn words(phase: bd.model.Phase) -> str {
+    match phase {
+        .Waiting => "waiting",
+        .Running => "running",
+        .Paused { reason } => reason.words(),
+        .WaitingFor { .. } => "blocked",
+        .Finished { .. } => "finished",
+        .Failed { reason } => reason.words(),
+    }
+}
+
+/// Runs the saved list until all is done.
+fn download_all() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError } {
+    scope {
+        let work = fork { bd.runner.run() }
+        loop {
+            std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled {} => break }
+            if is_over(bd.runner.Runner.snapshot()) { break }
+        }
+        bd.runner.Runner.close()
+        work.join_ok()
+    }
+    let now = bd.runner.Runner.snapshot()
+    for row in now.rows {
+        let name = row.download.file_name ?? "-"
+        std.sys.Stdio.write_out("${row.download.id.n}\t${words(row.download.state.phase)}\t$name\n")?
+    }
+    if now.problem is .Some(_) { std.sys.Stdio.write_out("the list was not saved\n")? }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, bd.store.Newer } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bd.curl.Sys } {
+        let args = std.os.args()
+        let state = args[1]
+        let .Some(claim) = bd.store.start(state, .None)? else { return 3 }
+        defer claim.close()
+        if args[0] == "add" {
+            add(state, args[2], std.sys.Fs.read_text(args[3])?)?
+            return 0
+        }
+        let roots = std.sys.Fs.read(args[2])?
+        let settings = bd.model.Settings.new()
+        let values = settings.values()
+        if args[0] == "run" { values.speed_limit = std.num.parse_u64(args[3]) ?? 0 }
+        settings.change(values) catch { bd.model.NotAllowed { .. } => return 2 }
+        let loaded = bd.runner.read(state)?
+        for notice in loaded.notices { std.sys.Stdio.write_out("notice: ${notice.words()}\n")? }
+        let failed: u64 = 0
+        // As the app will be wired, but with the test CA.
+        provide { bd.curl.Live(.{ roots: roots.clone() }) } {
+            provide { bd.engine.CurlTransfer.Over, OnlyThisCa(roots), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup } {
+                provide { http.Client.Reactor(bd.net.own_network_config()) } {
+                    provide { bd.net.OwnNetwork.Over } {
+                        provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(.{}) } {
+                            provide { bd.engine.Transfer.Routed } {
+                                provide { bd.runner.Runner.Live(state, settings, bd.consent.Gate.new(), loaded.list) } {
+                                    if args[0] == "run" { download_all()? } else { failed = stopping()? }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if failed == 0 { 0 } else { 1 }
+    }
+}
