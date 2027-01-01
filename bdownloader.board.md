@@ -63,10 +63,10 @@ Log:
 ### P1F-103 Write `scripts/verify` with `--docker`
 status: doing
 agent: sonnet-1
-lease: 2027-01-01T14:24:44Z
+lease: 2027-01-01T14:31:00Z
 depends: P1F-101, P1F-102
 group: phase-1-foundation
-updated: 2027-01-01T13:39:44Z
+updated: 2027-01-01T13:46:00Z
 x-model: sonnet
 x-openspec: phase-1-foundation#1.3
 
@@ -76,6 +76,7 @@ verify: those tests pass and `scripts/verify --docker` exits 0
 
 Log:
 - 2027-01-01T13:39:44Z sonnet-1: claimed
+- 2027-01-01T13:46:00Z sonnet-1: heartbeat
 
 ### P1F-201 Spike TLS fallback: connect `http.Client.Reactor` with `tls.awslc` to a local…
 status: done
@@ -95,12 +96,11 @@ Log:
 - 2027-01-01T13:39:36Z opus-1: done
 
 ### P1F-202 Spike libcurl through FFI: a ranged, streamed GET over TLS 1.2, cancelled half…
-status: doing
+status: done
 agent: opus-2
-lease: 2027-01-01T14:28:44Z
 depends: P1F-101
 group: phase-1-foundation
-updated: 2027-01-01T13:43:44Z
+updated: 2027-01-01T13:46:23Z
 x-model: opus
 x-openspec: phase-1-foundation#2.2
 
@@ -111,6 +111,8 @@ verify: the snippet passes under AddressSanitizer
 Log:
 - 2027-01-01T13:35:02Z opus-2: claimed
 - 2027-01-01T13:43:44Z opus-2: heartbeat
+- 2027-01-01T13:45:26Z opus-2: heartbeat
+- 2027-01-01T13:46:23Z opus-2: done
 
 ### P1F-203 Spike the native UI in Docker: what Linux needs, whether a window opens under…
 status: doing
@@ -314,10 +316,11 @@ Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
 
 ### P2E-102 Scaffold `pkg/engine`, `pkg/net`, `pkg/curl`, `pkg/store` and `apps/fakehost`…
-status: ready
+status: done
+agent: haiku-1
 depends: P1F-101
 group: phase-2-engine
-updated: 2027-01-01T13:45:03Z
+updated: 2027-01-01T13:46:04Z
 x-model: haiku
 x-openspec: phase-2-engine#1.2
 
@@ -327,6 +330,8 @@ verify: `scripts/verify` exits 0
 
 Log:
 - 2027-01-01T13:45:03Z architect: dependencies changed to match tasks.md
+- 2027-01-01T13:45:26Z haiku-1: claimed
+- 2027-01-01T13:46:04Z haiku-1: done
 
 ### P2E-103 Build the fake host: deterministic files, ranges, validators, and each fault…
 status: ready

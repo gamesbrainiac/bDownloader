@@ -1,3 +1,14 @@
 # One suite per capability. The privacy suite has no features yet.
+# A suite name may hold only letters, digits and _, so saved-state is saved_state.
 [suites.privacy]
 world = "acceptance.steps.privacy.World"
+
+[suites.transfers]
+world = "acceptance.steps.transfers.World"
+
+[suites.queue]
+world = "acceptance.steps.queue.World"
+
+[suites.saved_state]
+world = "acceptance.steps.saved_state.World"
+layers = ["std.sys.MemFs"]

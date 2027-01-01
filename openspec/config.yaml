@@ -42,7 +42,8 @@ context: |
   - pkg/consent      bd.consent      []              consent records and the outbound request gate
   - apps/bdownloader bd.app          all needed      desktop app; the only place that wires layers
   - apps/fakehost    bd.fakehost     as `http`       fake file host for tests, never shipped
-  - acceptance       root package with features/, steps/ and haemo_gen/, one suite per capability
+  - acceptance       root package with features/, steps/ and haemo_gen/, one suite per capability.
+                     Suite names use _ for -, such as saved_state; the Feature tag stays @saved-state
 
   BDD is mandatory. Every spec scenario has a Gherkin scenario with the same name in
   features/<capability>/, whose Feature is tagged @<capability>.
