@@ -7,7 +7,7 @@
 set -uo pipefail
 failed=0
 mac=$([ "$(uname)" != Darwin ] || echo yes)
-names="read_file write_file connect local_socket send_packet listen find_name start become signal_app run_memory"
+names="read_file write_file connect local_socket send_packet listen find_name start become signal_app run_memory run_memory_later"
 # macOS takes back no file that is open, so there a worker must have none: the last check.
 [ -n "$mac" ] || names="$names other_output map_open_file"
 for name in $names; do
@@ -20,10 +20,10 @@ for name in $names; do
     elif [ -n "$mac" ] && [ "$before" = yes ] && [ "$after" = "open
 no" ] && [ "$status" = 0 ]; then
         echo "ok   $name is refused"
-    elif [ -n "$mac" ] && [ "$name" = run_memory ] && [ "$after" = "open
+    elif [ -n "$mac" ] && [ "$name" = run_memory_later ] && [ "$after" = "open
 yes" ]; then
         # A known difference, docs/findings/wasm.md: such memory only helps code that has already broken out.
-        echo "note memory that can be run is not refused on macOS"
+        echo "note on macOS, memory can still be made to run after it was written"
     else
         echo "FAIL $name: before \"$before\", after \"$after\", status $status"
         failed=$((failed + 1))

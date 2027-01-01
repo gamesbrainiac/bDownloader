@@ -142,7 +142,7 @@ A memory error in the engine could run code of a plugin file in the worker, with
 | | What takes them | State |
 |---|---|---|
 | Linux | `no_new_privs` and a seccomp filter | done, tried on x86-64 |
-| macOS | `sandbox_init` with `(version 1)(deny default)` | works on macOS 15.8 on arm64, in a [run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53190765527) on GitHub |
+| macOS | `sandbox_init` with `(version 1)(deny default)(deny dynamic-code-generation)` | works on macOS 15.8 on arm64, in a [run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53211439642) on GitHub |
 | Windows | nothing from inside: the app must start the worker with a restricted token or in an AppContainer, in a job object | not written. Workers do not start there yet, because `bd.worker` uses `/bin/sh` |
 
 Where there is no way, or it fails, the worker refuses every file.
@@ -154,24 +154,28 @@ and not start a worker for a file. The built-in plugins need workers too, so `bd
 ### macOS
 
 `.github/workflows/macos-trial.yml` tries it, only when a person starts it. `docs/findings/macos/trial` says what each part asks.
-The first run, on macOS 15.8.3 on arm64, said:
+Two runs, on macOS 15.8.3 on arm64, said:
 
 - **Our profile works as it is,** in an unsigned program and in one signed with the hardened runtime. Every hostile file is refused or stopped
-  as on Linux. WAMR takes its memory with the flag `MAP_JIT`, and the profile lets it.
+  as on Linux.
+- **The profile also refuses memory that can be written and run at once.** WAMR asked for such memory with the flag `MAP_JIT`, which only its
+  compilers need, and we have none. `packaging/wamr/add` takes the flag away. The second run tried it beside the old profile.
 - Everything builds, and the tests of all packages, deletion on APFS, the SDK from Git and the template pass.
 
-| After `(deny default)` | |
+| After our profile | |
 |---|---|
 | Write and read the pipes, memory, clock, random numbers, threads | work |
 | Read, write or look for a file | refused |
 | Start a process, become another program, signal the app | refused |
 | The services of the clipboard, the Keychain, the window server and the settings | not found |
-| Make a socket | **works**, but reaches nobody by itself. Connecting was not tried |
-| Memory that can be written and run (`MAP_JIT`) | **works**, also in the signed program |
+| Make a socket | **works**, but reaches nobody by itself |
+| Connect to a server or a local socket, send a packet, be a server, look up a name | refused |
+| Memory that can be written and run at once (`MAP_JIT`) | refused |
+| Write memory, and make it run afterwards (`mprotect`) | **works**, also in the signed program |
 | Read and write a file that was open before | **works** |
 | `RLIMIT_AS` and `RLIMIT_DATA` | `Invalid argument`: there is no such limit |
 
-Apple's own profile `pure-computation` gave the same answers.
+Apple's own profile `pure-computation` gave the same answers, but allows `MAP_JIT`.
 
 **What we did about it:**
 - **Open files.** The sandbox takes back nothing that is open, so a worker must not get anything. Its standard error is `/dev/null`.
@@ -181,14 +185,11 @@ Apple's own profile `pure-computation` gave the same answers.
   512 MB. It does so on every system. Without a limit of the system, a plugin that fills the memory ended after 0.16 s here. Before, macOS ended it
   only after the 5 seconds. Plugin files have their 64 MB in the engine, and
   the engine itself has 256 MB for a file's code, tables and variables: see [the attacks](plugin-attacks.md).
-- **Memory that can be run** is a known difference. It gives an attacker nothing new to reach: it only makes it easier to use a hole in
+- **Memory that can be made to run later** is a known difference to Linux: the profile has no rule that refuses it. It gives an attacker nothing new to reach: it only makes it easier to use a hole in
   the engine, after which the sandbox still holds.
 
-**For the next run:**
-- whether connecting to a server and to a local socket, sending a packet, being a server and a name lookup are refused. The attempts now really do these;
-- `no_new_code`: the engine without `MAP_JIT`, which it does not need, and a profile with `(deny dynamic-code-generation)`. If its plugin files
-  work and the table says that new code cannot run, `packaging/wamr/add` should take the flag away and `rights.c` should have the second rule;
-- whether the worker has only its two pipes and `/dev/null`, and whether the built-in plugin that fills the memory ends as `Crashed`.
+The worker had only its two pipes and `/dev/null`, and the built-in plugin that fills the memory was stopped. Not tried: the engine and profile
+in the same program as the app, as plugin files there need a click in the window.
 
 Notarisation is not tried.
 
@@ -203,8 +204,8 @@ open could be read and changed by mapping it.
 WAMR looks up the end of the stack, and glibc opens `/proc/self/maps` for it. WAMR remembers the answer, so the shim asks
 once before it gives up the rights.
 
-`docker/pluginfiles/attempts` tries 13 things from C code inside the worker: read and write a file, connect to a server and
-to a local socket, send a packet, be a server, look up a name, start a process, become another program, signal the app, make memory that can be run, write to another open
+`docker/pluginfiles/attempts` tries 14 things from C code inside the worker: read and write a file, connect to a server and
+to a local socket, send a packet, be a server, look up a name, start a process, become another program, signal the app, make memory that can be run, at once or later, write to another open
 file, and map one. Each works before a plugin file is opened, and ends the process afterwards.
 
 - **Landlock is not used.** It limits which paths can be opened, and the filter lets nothing open a path.
