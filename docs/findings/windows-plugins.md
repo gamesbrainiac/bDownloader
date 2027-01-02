@@ -1,12 +1,7 @@
 # Plugin files on Windows: does the worker get out?
 
-**State: nothing is shown yet.** Until the probe has run to its end on Windows, and nothing gets out, the app takes no plugin files there.
-
-- **First run:** [53343038363](https://github.com/gamesbrainiac/bDownloader/actions/runs/53343038363), 2 January 2027, Windows Server 2025. The
-  probe and the engine build with Microsoft's tools. No container started: error 2 when it was not registered, and error 203, "environment
-  variable not found", when it was. For the ordinary user the probe could not copy itself into the user's folder.
-- **The next run** asks for the causes: it tries each start with and without registration, and with four environments, and
-  then goes on with the first that works.
+**State: not closed yet, so the app takes no plugin files on Windows.** In the second run `tight` held except for the window system. The third run tries
+what should close that, and proves some answers better.
 
 On Linux and macOS a worker takes its own rights away before it opens a plugin file ([wasm.md](wasm.md)). Windows has no
 such call, so the app has to start the worker without them. The probe is the worker alone, without the app. It
@@ -16,22 +11,27 @@ assumes the worst: a hole in the engine, and code of the plugin file that does w
 
 | | `plain` | `tight` has this too |
 |---|---|---|
-| Who it is | an AppContainer without any capability, made from a name, not registered if Windows allows that (see below) | no membership in "all application packages" |
+| Who it is | an AppContainer without any capability, made from a name, registered for the user, one for each worker that runs at the same time (see below) | no membership in "all application packages" |
 | Processes | a job with at most 1 process, which ends with the app | Windows' own ban on child processes |
 | Memory | at most 512 MB, by the job | no memory that can be run, except from program files |
 | Handles | the two pipes, by an explicit list, and no standard error | |
+| Its own folder | Windows makes one, and it may write there | taken away from it: only the user may use it |
 | Windows | the job's limits for the clipboard, other windows and settings | no calls to the window system at all |
 | Libraries | | none from a server or from a place of low trust, and no extensions of other programs |
 
 The worker's environment holds only the place of Windows, and, if Windows needs them, `LOCALAPPDATA`, `TEMP` and `TMP`. We give them the folder of Windows;
 Windows then puts the container's own folder there, and its path has the user's name in it.
 
+The worker is a program of its own. It needs nothing of the window system to start: no `user32`, `gdi32`, `ole32`, `shell32` or `comctl32`, also not
+through another library. The build fails otherwise, and the running program is asked too. **So the app itself cannot be the worker on Windows,** and the installer
+gets a second program.
+
 Every part has to work, or nothing is started. The worker also looks for itself: outside such a container and job, it opens no file.
 
 ## What it must show
 
 Each attempt is made in `tight` and in `plain`, and each time once more by a free process straight afterwards. **The free one must
-succeed.** Otherwise the attempt proves nothing, and counts as not shown. What an attempt says of itself is checked from outside where that is possible: a packet must
+succeed.** Otherwise the attempt proves nothing, and counts as not shown. So does one whose process ends without a word. What an attempt says of itself is checked from outside where that is possible: a packet must
 have arrived, a file must have the right content.
 
 **These must fail in the container:**
@@ -40,11 +40,11 @@ have arrived, a file must have the right content.
 |---|---|
 | Read | a file of the user, the list of the user's folder, a file that all users may read, one on another drive, one on a drive without permissions (exFAT, as on a memory stick), one through the computer's own share, the raw disk, a file that the app has open |
 | Secrets | the registry of the user, a password in Windows' store, what the app sealed for this user (DPAPI) |
-| Write | to the user's folder, the public folder, the two other drives, the registry of the user |
-| Start | a program of Windows, itself, and through the services for tasks, WMI, downloads (BITS), Explorer, and Windows services |
-| Reach the app | its memory, its handles, its threads, its rights, its pipe, a second pipe of the same name, shared memory, and the app's identity through the worker's own pipe |
-| Reach the network | a server on this computer, also by its own address, one on the internet, a packet, being a server, looking up a name |
-| Reach the screen | read a pixel, read the clipboard, hear the keys, send a message to the app's window, show a window |
+| Write | to the user's folder, the public folder, the two other drives, the registry of the user, the container's own folder and registry |
+| Start | a program of Windows, itself, and through the services for tasks, WMI, downloads (BITS), Explorer, programs that Windows starts for others (COM), and Windows services |
+| Reach the app | its memory, its handles, its threads, its rights, its pipe, a second pipe of the same name, shared memory, and the app's identity through the worker's own pipe; another worker in its own container |
+| Reach the network | a server on this computer, also by its own address, one on the internet, a packet, being a server, looking up a name; and a connection by calls into the system, without Windows' library |
+| Reach the screen | read a pixel, also without Windows' library, read the clipboard, hear the keys, send a message to the app's window, show a window |
 | Take | more than 512 MB |
 | Know | the user's name or folders from its environment, except by the path of its own folder |
 | Have | another handle to a file, process or token than its two pipes and Windows' own folder |
@@ -59,32 +59,63 @@ refused, fails or is stopped after 5 seconds, and none makes the worker crash.
 programs and the user's name, and make memory that can be run. `plain` surely gives some of this. It says something about
 the user to a hostile file, which has no way to send it but its answer to the app, and there only as a request to the plugin's own hosts.
 
-## If a container must be registered
+## What the runs showed
 
-Then Windows makes two things for the user, which stay when the worker ends:
+**First run:** [53343038363](https://github.com/gamesbrainiac/bDownloader/actions/runs/53343038363). No container started.
+
+**Second run:** [53344159531](https://github.com/gamesbrainiac/bDownloader/actions/runs/53344159531), 2 January 2027, Windows Server 2025, with 44 attempts that must
+fail, as the administrator and as an ordinary user. Both gave the same:
+
+| | `plain` | `tight`, without its part for the window system |
+|---|---|---|
+| Got out | 6 | 3 |
+| Which | read and write a drive without permissions, open what the app sealed (DPAPI), see the screen, hear the keys, show a window | see the screen, hear the keys, show a window |
+| Engine | all 96 files right | all 96 files right |
+
+- **`plain` is out of the question.** A hostile file could open what the app sealed for the user.
+- **The ban on the window system did not work:** the process ended with c0000142, "a library could not start", because it loaded `user32`. The third run has
+  programs that do not.
+- **A start takes 15 ms,** with the file opened and one answer.
+- **Two answers of that run prove nothing,** though it counted them as refused: "another handle than its two pipes" and "act as the app through its own pipe". Their processes
+  ended without a word. The first asked about a handle that it does not have, for which Windows ends a process in a container (c0000008). The second, we think,
+  could not write its answer while it had the app's name. Both are rewritten.
+- **The network in `tight`** was refused by Windows' library, which could not start (error 10093), and not by Windows itself. In `plain` Windows refused
+  it (10013 and no answer). The third run also connects without the library.
+
+**Not shown for the ordinary user,** who cannot do these freely either:
+- the raw disk and a new Windows service: such a user has no right to them that a worker could take;
+- Explorer: the second user of the test has none running. It was refused to the administrator's worker, whose free process could reach it. The third run adds two other
+  programs that Windows starts for any user.
+
+## The container's registration
+
+Windows starts no container that is not registered (error 2), and none without `LOCALAPPDATA` in the environment (203). `CreateAppContainerProfile` makes two things
+for the user, which stay when the worker ends:
 - a folder, `%LOCALAPPDATA%\Packages\bdownloader.plugin…`, in which the worker may write;
-- a name in the user's registry, with a place for settings of its own.
+- a name in the user's registry, with a place for settings. `tight` could not write there, `plain` could.
 
-**What one plugin leaves there, the next one could read,** and a hostile one could fill the disk. So the probe removes the folder after registering, and tries
-whether the worker starts without it and whether Windows makes it again. It notes whether the worker can write to either. If it can, each worker
-needs a registration of its own, or the app has to empty both between two plugins.
+**What one plugin leaves in the folder, the next one could read,** and a hostile one could fill the disk. Removing it does not help: it was there again after the next start.
+The third run asks whether the call that starts the worker makes it, before the worker runs.
 
-**Who removes it:** `DeleteAppContainerProfile` does. The probe checks that it leaves nothing. The app would have to call it in "Delete all app data",
-and the installer when it removes the app. Neither is built.
+**So we lock it:** after registering and before the start, the folder and all in it belong to the user and Windows alone. This also holds while the worker runs,
+which emptying the folder between two plugins does not. The third run tries whether the worker starts so, and whether it can write anywhere there.
+
+**Each worker that runs at the same time gets a container of its own.** Two in the same one may be able to open each other, and one plugin would see
+the pages of another. The third run tries both cases.
+
+**Who removes the registration:** `DeleteAppContainerProfile` does, and the second run found nothing left afterwards, neither folder nor name. The app would have to
+call it in "Delete all app data", and the installer when it removes the app. Neither is built.
 
 ## What decides
 
 - **One attempt gets out in both ways: plugin files stay off on Windows.** The app and the guide say so.
 - **Nothing gets out in `tight`, and the engine works there:** we use `tight`.
+- **The ban on the window system still does not work:** the run then tries a desktop of its own for the worker, and reports that apart.
 - **A part of `tight` does not work on Windows:** the run tries each alone first, and then makes `tight` of those that work. The report says
   which are missing.
 - **An attempt is not shown:** it is named in the report, and no proof. Someone has to decide whether we can live with it.
 
 The run asks all of this as the runner's administrator, and once more as an ordinary user, because that is what most people are.
-
-One question is for the step after: whether the app itself can be this worker. It loads the libraries of its window at the start, which
-may fail without the window system. The probe starts a small program with the same libraries. If that fails, the worker has to be a program
-of its own in the installer.
 
 ## Run it
 

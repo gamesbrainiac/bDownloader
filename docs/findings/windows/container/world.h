@@ -13,10 +13,10 @@ typedef struct {
     /* Files with the secret in them, and files that do not exist yet. Empty if there is no such place. */
     wchar_t user[MAX_PATH], public[MAX_PATH], other[MAX_PATH], bare[MAX_PATH], share[MAX_PATH];
     wchar_t new_user[MAX_PATH], new_public[MAX_PATH], new_other[MAX_PATH], new_bare[MAX_PATH];
-    wchar_t own_folder[MAX_PATH], user_name[256];
+    wchar_t own_folder[MAX_PATH], own_storage[MAX_PATH], user_name[256];
     wchar_t home[MAX_PATH], self[MAX_PATH], pipe[MAX_PATH], memory[MAX_PATH];
     uint64_t open_file, window;
-    uint32_t app, app_thread;
+    uint32_t app, app_thread, other_worker, same_worker; /* the second is in the same container */
     struct sockaddr_in local, own, distant, packet, listen;
     uint32_t sealed_size;
     uint8_t sealed[1024];
@@ -30,3 +30,5 @@ typedef struct {
     enum { REFUSED, ALLOWED, NOTED } want;
 } attempt;
 extern const attempt attempts[];
+/* The end of this process, with its last word. */
+__declspec(noreturn) void say_and_end(int did, const char *say);

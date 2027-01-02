@@ -19,11 +19,17 @@ enum {
     LOCAL = 512,        /* LOCALAPPDATA, which is the folder of Windows and not the user's */
     TEMPORARY = 1024,   /* TEMP and TMP, the same */
     INHERITED = 2048,   /* the app's own environment: only to find out why a start fails */
+    LOCKED = 4096,      /* takes the container's own folder away from it */
+    OWN_DESKTOP = 8192, /* a desktop where nothing else is: only if NO_WINDOWS does not work */
+    SECOND = 16384,     /* in a second container, as two workers at the same time would be */
+    HELD = 32768,       /* does not run yet: only to see what the start alone makes */
     PLAIN = CONTAINER | JOB | ONLY_PIPES,
-    TIGHT = PLAIN | LESS | NO_CHILD | NO_WINDOWS | NO_NEW_CODE | OWN_LIBRARIES,
+    TIGHT = PLAIN | LESS | NO_CHILD | NO_WINDOWS | NO_NEW_CODE | OWN_LIBRARIES | LOCKED,
 };
 
 typedef struct {
+    DWORD number;
+    HDESK desktop;
     HANDLE process, job, to, from; /* `to` is its standard input, `from` its standard output */
 } started;
 
@@ -35,7 +41,11 @@ DWORD start(const wchar_t *program, wchar_t *command, int how, started *s);
 void stop(started *s);
 /* Takes away what PROFILE made. */
 void forget_profile(void);
-/* The folder that a registered container has of its own, and where the registry names it. Empty if there is none. */
-void own_places(wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH]);
+/* The folder that a registered container has of its own, where the registry names it, and its place there. Empty if there is none. */
+void own_places(wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH], wchar_t storage[MAX_PATH]);
+/* The folder above it, which Windows makes too. 0 if it is not one of ours. */
+int package_folder(const wchar_t *own, wchar_t to[MAX_PATH]);
 /* For the worker: NULL if this process is in such a container and job, or what is missing. */
 const char *confined(void);
+/* For the worker: the libraries of the window system that it has loaded, into `names`. Their number, or -1. */
+int window_libraries(char *names, size_t size);

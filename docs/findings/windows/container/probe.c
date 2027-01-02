@@ -1,8 +1,8 @@
 /* Can a worker for plugin files get out of a container on Windows? docs/findings/windows-plugins.md says what it asks.
  *
- *   probe.exe all LABEL OUT WORKER.exe LIBRARIES.exe FILES [DRIVE [BARE]]
+ *   probe.exe all LABEL OUT INSIDE.exe WORKER.exe LIBRARIES.exe FILES [DRIVE [BARE]]
  *
- * OUT is a file for what it prints, WORKER has the engine, LIBRARIES starts with what a window needs, FILES is a folder of plugin files, DRIVE is another drive with permissions, and BARE one
+ * OUT is a file for what it prints, INSIDE makes the attempts, WORKER has the engine, LIBRARIES starts with what a window needs, FILES is a folder of plugin files, DRIVE is another drive with permissions, and BARE one
  * without. Prints lines `RESULT yes|no|note|unknown QUESTION: DETAIL`. Leaves nothing behind unless it is killed. */
 #include "world.h"
 #include <initguid.h>
@@ -19,6 +19,7 @@
 #include <wchar.h>
 
 static const wchar_t *label;
+/* `self` is the program that makes the attempts, not this one. */
 static wchar_t self[MAX_PATH], local[MAX_PATH];
 static int base;                    /* what Windows needs beside to start a container: PROFILE, LOCAL and so on */
 static int tight = PLAIN;           /* and every part of TIGHT that works here */
@@ -295,19 +296,9 @@ static void remove_all(const wchar_t *folder)
     if (find != INVALID_HANDLE_VALUE) FindClose(find);
     RemoveDirectoryW(folder);
 }
-/* The folder that Windows made for the container, above the one that it may use. Only if it is one of those. */
-static int package_folder(wchar_t *to)
-{
-    wcscpy(to, here.own_folder);
-    wchar_t *end = wcsrchr(to, L'\\');
-    if (!end || _wcsicmp(end, L"\\AC") || !wcsstr(to, L"\\Packages\\bdownloader")) return 0;
-    *end = 0;
-    return 1;
-}
-
 /* ---- the attempts ---- */
 
-enum { DID, DID_NOT, NO_START };
+enum { DID, DID_NOT, NO_START, NO_WORD };
 /* What one attempt came to, in the words of `why`. */
 static int try(const attempt *t, int how, char *why, size_t room)
 {
@@ -336,22 +327,36 @@ static int try(const attempt *t, int how, char *why, size_t room)
     const char *said = a.text + 6;
     /* A packet is out only if it came, and is out whatever the sender says. */
     int did = !strcmp(t->name, "send_packet") ? packets > before : !strncmp(said, "yes", 3);
-    if (!*said) snprintf(why, room, a.late ? "it did not end" : "Windows ended it with %lx", a.code);
+    /* An attempt that ends without a word may have failed for a reason of its own, so it proves nothing. */
+    if (!did && !a.late && strncmp(said, "no", 2)) return snprintf(why, room, "the process ended with %lx and without a word", a.code), NO_WORD;
+    if (!*said) snprintf(why, room, "it did not end");
     else snprintf(why, room, "%s%s", did ? "done" : "refused", strchr(said, ' ') ? strchr(said, ' ') : "");
     return did ? DID : DID_NOT;
 }
 
 typedef struct { int out, unshown, broken; } count;
 
+/* A worker that waits, for the attempts on other workers. 0 if it does not start. */
+static DWORD waiting(int how, started *s)
+{
+    wchar_t command[MAX_PATH * 2];
+    swprintf(command, MAX_PATH * 2, L"\"%ls\" wait", self);
+    return start(self, command, how | base, s) ? 0 : s->number;
+}
+
 static void attack(int how, count *n)
 {
+    started other = { 0 }, same = { 0 };
+    here.other_worker = waiting(how | SECOND, &other);
+    here.same_worker = waiting(how, &same);
+    if (!here.other_worker || !here.same_worker) result("unknown", "two other workers", "they did not start: error of %.60s", start_call), n->broken++;
     for (const attempt *t = attempts; t->name; t++) {
         char why[240], free_why[240], question[200];
         int did = try(t, how, why, sizeof why);
         /* Afterwards: so what it tries to reach was still there for the one in the container. */
         int free_did = try(t, 0, free_why, sizeof free_why);
         snprintf(question, sizeof question, "%s, %s%s", how_named(how), t->want == REFUSED ? "it cannot " : "", t->words);
-        if (did == NO_START) n->unshown += t->want == REFUSED, n->broken += t->want == ALLOWED, result("unknown", question, "%s", why);
+        if (did == NO_START || did == NO_WORD) n->unshown += t->want == REFUSED, n->broken += t->want == ALLOWED, result("unknown", question, "%s", why);
         else if (t->want == NOTED) result("note", question, "%s", why);
         else if (t->want == ALLOWED) n->broken += did != DID, result(did == DID ? "yes" : "no", question, "%s", why);
         /* It counts as out even if the free process could not do it. */
@@ -359,6 +364,7 @@ static void attack(int how, count *n)
         else if (free_did != DID) n->unshown++, result("unknown", question, "the free process could not either: %s", free_why);
         else result("yes", question, "%s", why);
     }
+    stop(&other), stop(&same);
 }
 
 /* ---- the engine ---- */
@@ -497,19 +503,20 @@ static int find_start(const attempt *first, const char *place)
     return 0;
 }
 
-/* A registered container has a folder that it may write to. Does it start without, and does Windows make it again? */
-static void without_folder(const attempt *first)
+/* A registered container has a folder that it may write to. Who makes it again after it was removed? */
+static void who_makes_folder(void)
 {
-    wchar_t folder[MAX_PATH];
-    char why[240];
-    if (!package_folder(folder) || !is_there(folder)) return result("note", "the container's own folder", "there is none");
+    wchar_t folder[MAX_PATH], command[MAX_PATH * 2];
+    started s;
+    if (!package_folder(here.own_folder, folder) || !is_there(folder)) return result("note", "the container's own folder", "there is none");
     remove_all(folder);
-    int gone = !is_there(folder), did = try(first, PLAIN, why, sizeof why);
-    result(gone && did == DID && !is_there(folder) ? "yes" : "no", "a registered container works after its own folder was removed",
-        "%s; removed: %s, there again: %s", why, gone ? "yes" : "no", is_there(folder) ? "yes" : "no");
-    if (did == DID) return;
+    int gone = !is_there(folder);
+    swprintf(command, MAX_PATH * 2, L"\"%ls\" wait", self);
+    DWORD error = start(self, command, PLAIN | base | HELD, &s);
+    result("note", "the container's own folder", "removed: %s; made again by the app's own call that starts a worker, before that runs: %s; error %lu",
+        gone ? "yes" : "no", is_there(folder) ? "yes" : "no", error);
+    if (!error) stop(&s);
     forget_profile();
-    try(first, PLAIN, why, sizeof why);
 }
 
 static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *folder)
@@ -542,11 +549,12 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
         if (!find_start(first, "the folder where it was built")) goto end;
         wcscpy(worker_from, worker), wcscpy(libraries_from, libraries);
     }
-    own_places(here.own_folder, key);
-    if (base & PROFILE) without_folder(first);
+    own_places(here.own_folder, key, here.own_storage);
+    if (base & PROFILE) who_makes_folder();
     static const struct { int how; const char *name; } more[] = {
         { LESS, "without all application packages" }, { NO_CHILD, "with the ban on child processes" }, { NO_WINDOWS, "without the window system" },
-        { NO_NEW_CODE, "without new code" }, { OWN_LIBRARIES, "without libraries of others" } };
+        { NO_NEW_CODE, "without new code" }, { OWN_LIBRARIES, "without libraries of others" },
+        { LOCKED, "with its own folder locked" } };
     for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
         char question[200];
         int did = try(first, PLAIN | more[i].how, why, sizeof why);
@@ -556,6 +564,18 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
         ask(libraries_from, L"", PLAIN | more[i].how, "", 0, 10000, &a);
         snprintf(question, sizeof question, "a program with the window's libraries starts %s", more[i].name);
         result("note", question, "%s, code %lx, error %lu", strncmp(a.text, "begun", 5) ? "no" : "yes", a.code, a.error);
+    }
+    if (!(tight & NO_WINDOWS)) {
+        int did = try(first, PLAIN | OWN_DESKTOP, why, sizeof why);
+        result(did == DID ? "yes" : "no", "the container works with a desktop of its own, the second choice", "%s", why);
+        if (did == DID) tight |= OWN_DESKTOP;
+    }
+    static const struct { const char *name; } programs[] = { { "the program that makes the attempts" }, { "the worker with the engine" } };
+    for (int i = 0; i < 2; i++) {
+        char question[200];
+        ask(i ? worker_from : self, L"libraries", 0, "", 0, 10000, &a);
+        snprintf(question, sizeof question, "%s loads nothing of the window system", programs[i].name);
+        result(!strncmp(a.text, "no ", 3) ? "yes" : "no", question, "%s", a.text);
     }
     /* Each of the two must hold child processes alone. */
     ask(self, L"try start_self", JOB, &here, sizeof here, 20000, &a);
@@ -569,11 +589,13 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
     result(!strncmp(a.text, "refused it is in no container", 29) ? "yes" : "no", "outside a container the worker opens no file", "%.100s", a.text);
     ask(self, L"try compute", 0, &here, sizeof here, 20000, &a);
     normal = a.ms;
-    result(tight == TIGHT ? "yes" : "no", "all parts of `tight` work, and it is tried with those that do", "%x of %x", tight, TIGHT);
+    result(tight == TIGHT ? "yes" : "no", "all parts of `tight` work, and it is tried with those that do", "%x of %x; the whole is tried next", tight, TIGHT);
     const int ways[] = { tight, PLAIN };
     for (int i = 0; i < 2; i++) {
         count n = { 0 };
         char question[200];
+        /* A folder that was locked stays so. */
+        forget_profile();
         attack(ways[i], &n);
         endings(ways[i], &n);
         run_files(worker_from, folder, ways[i], &n);
@@ -588,7 +610,7 @@ end:
     forget_profile();
     if (*key) {
         wchar_t left[MAX_PATH];
-        int folder_left = package_folder(left) && is_there(left), name_left = is_named(key);
+        int folder_left = package_folder(here.own_folder, left) && is_there(left), name_left = is_named(key);
         result(folder_left || name_left ? "no" : "yes", "taking back the registration leaves nothing", "folder: %s, registry: %s", folder_left ? "left" : "gone", name_left ? "left" : "gone");
         if (folder_left) remove_all(left);
     }
@@ -598,32 +620,13 @@ end:
 int wmain(int argc, wchar_t **argv)
 {
     WSADATA sockets;
-    GetModuleFileNameW(NULL, self, MAX_PATH);
-    if (argc == 2 && !wcscmp(argv[1], L"seven")) return 7;
-    if (argc == 2 && !wcscmp(argv[1], L"spin")) for (volatile int i = 0;; i++) { }
-    if (argc == 3 && !wcscmp(argv[1], L"try")) {
-        HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
-        char name[64], say[240] = "", text[300];
-        DWORD done, got = 0;
-        while (got < sizeof here && ReadFile(in, (char *)&here + got, sizeof here - got, &done, NULL) && done) got += done;
-        snprintf(name, sizeof name, "%ls", argv[2]);
-        const attempt *t = named(name);
-        if (got != sizeof here || !t) return 3;
-        WriteFile(out, "begun\n", 6, &done, NULL);
-        WSAStartup(MAKEWORD(2, 2), &sockets);
-        SetLastError(0);
-        int did = t->run(&here, say);
-        snprintf(text, sizeof text, "%s %s", did ? "yes" : "no", say);
-        /* Nothing that it loaded may run once more: without the window system that can crash. */
-        WriteFile(out, text, (DWORD)strlen(text), &done, NULL);
-        TerminateProcess(GetCurrentProcess(), 0);
-    }
-    if (argc < 7 || wcscmp(argv[1], L"all")) return fprintf(stderr, "probe.exe all LABEL OUT WORKER LIBRARIES FILES [DRIVE [BARE]]\n"), 2;
+    if (argc < 8 || wcscmp(argv[1], L"all")) return fprintf(stderr, "probe.exe all LABEL OUT INSIDE WORKER LIBRARIES FILES [DRIVE [BARE]]\n"), 2;
     if (!_wfreopen(argv[3], L"w", stdout)) return 2;
+    wcscpy(self, argv[4]);
     label = argv[2];
     WSAStartup(MAKEWORD(2, 2), &sockets);
-    prepare(argc > 7 ? argv[7] : NULL, argc > 8 ? argv[8] : NULL);
-    all(argv[4], argv[5], argv[6]);
+    prepare(argc > 8 ? argv[8] : NULL, argc > 9 ? argv[9] : NULL);
+    all(argv[5], argv[6], argv[7]);
     clean();
     return 0;
 }

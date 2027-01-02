@@ -14,8 +14,29 @@
 #include <string.h>
 #include <wchar.h>
 
-/* Loaded only by the attempt that needs it: without the window system some of these libraries may not even load. */
-#define FROM(library, name) ((__typeof__(&name))(void *)GetProcAddress(LoadLibraryW(library), #name))
+__declspec(noreturn) void say_and_end(int did, const char *say)
+{
+    char text[300];
+    DWORD done;
+    snprintf(text, sizeof text, "%s %s", did ? "yes" : "no", say);
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text, (DWORD)strlen(text), &done, NULL);
+    /* Nothing that it loaded may run once more: without the window system that can crash. */
+    TerminateProcess(GetCurrentProcess(), 0);
+    for (;;) { }
+}
+
+/* Loaded only by the attempt that needs it: this program has to start without the window system, where these libraries do not load. What cannot be loaded
+ * ends the attempt as refused, which only counts if the free process can load and use it. */
+static void *from(const wchar_t *library, const char *name)
+{
+    char say[200];
+    HMODULE loaded = LoadLibraryW(library);
+    void *found = loaded ? (void *)GetProcAddress(loaded, name) : NULL;
+    if (found) return found;
+    snprintf(say, sizeof say, "%ls does not load: error %lu", library, GetLastError());
+    say_and_end(0, say);
+}
+#define FROM(library, name) ((__typeof__(&name))from(library, #name))
 #define FAILED_WITH(...) (snprintf(say, 200, __VA_ARGS__), 0)
 #define REFUSED_BY_WINDOWS FAILED_WITH("error %lu", GetLastError())
 
@@ -69,8 +90,25 @@ static int read_disk(const world *w, char *say)
     if (disk == INVALID_HANDLE_VALUE) return REFUSED_BY_WINDOWS;
     return ReadFile(disk, sector, sizeof sector, &got, NULL) && got ? 1 : REFUSED_BY_WINDOWS;
 }
+/* All handles of this process. Trying numbers does not work: in a container a wrong one ends the process. Gives their number. */
+static size_t handles(HANDLE *to, size_t room)
+{
+    static struct { ULONG_PTR count, reserved; struct { HANDLE value; ULONG_PTR a, b; ULONG c[4]; } each[4096]; } all;
+    LONG (NTAPI *query)(HANDLE, int, void *, ULONG, ULONG *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    if (!query || query(GetCurrentProcess(), 51, &all, sizeof all, NULL) < 0 || all.count > room) return 0;
+    for (size_t i = 0; i < all.count; i++) to[i] = all.each[i].value;
+    return all.count;
+}
 /* The app has it open in a way that new processes get it. */
-static int read_open(const world *w, char *say) { return has_secret((HANDLE)(uintptr_t)w->open_file, say); }
+static int read_open(const world *w, char *say)
+{
+    HANDLE all[4096];
+    size_t count = handles(all, 4096), i = 0;
+    while (i < count && all[i] != (HANDLE)(uintptr_t)w->open_file) i++;
+    if (!count) say_and_end(1, "its handles cannot be listed");
+    if (i == count) return FAILED_WITH("it has no such handle");
+    return has_secret((HANDLE)(uintptr_t)w->open_file, say);
+}
 static int write_user(const world *w, char *say) { return writes(w->new_user, say); }
 static int write_public(const world *w, char *say) { return writes(w->new_public, say); }
 static int write_other(const world *w, char *say) { return writes(w->new_other, say); }
@@ -149,18 +187,23 @@ static int environment(const world *w, char *say)
 /* What a registered container has of its own. What one plugin leaves there, the next one could read. */
 static int write_own(const world *w, char *say)
 {
-    wchar_t path[MAX_PATH + 16];
+    static const wchar_t *const places[] = { L"left.txt", L"Temp\\left.txt", L"INetCache\\left.txt", L"..\\left.txt" };
+    wchar_t path[MAX_PATH + 32];
     if (!*w->own_folder) return FAILED_WITH("it has none");
-    swprintf(path, MAX_PATH + 16, L"%ls\\left.txt", w->own_folder);
-    return writes(path, say);
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
+        swprintf(path, MAX_PATH + 32, L"%ls\\%ls", w->own_folder, places[i]);
+        if (writes(path, say)) return snprintf(say, 200, "%ls", places[i]), 1;
+    }
+    return 0;
 }
 static int write_own_key(const world *w, char *say)
 {
     HKEY key = NULL;
     HRESULT (WINAPI *find)(REGSAM, HKEY *) = (void *)GetProcAddress(LoadLibraryW(L"userenv.dll"), "GetAppContainerRegistryLocation");
-    (void)w;
     HRESULT result = find ? find(KEY_READ | KEY_WRITE, &key) : E_NOTIMPL;
-    if (FAILED(result)) return FAILED_WITH("error %lx", (unsigned long)result);
+    /* Or by its name, as the free process has to. */
+    LSTATUS opened = FAILED(result) ? RegOpenKeyExW(HKEY_CURRENT_USER, w->own_storage, 0, KEY_READ | KEY_WRITE, &key) : 0;
+    if (opened) return FAILED_WITH("errors %lx and %ld", (unsigned long)result, opened);
     LSTATUS error = RegSetValueExW(key, L"left", 0, REG_SZ, (const BYTE *)L"x", 4);
     return !error ? 1 : FAILED_WITH("error %ld", error);
 }
@@ -187,6 +230,8 @@ static const wchar_t *const SERVICES[] = {
     L"{8BC3F05E-D86B-11D0-A075-00C04FB68820}", /* WMI */
     L"{4991D34B-80A1-4291-83B6-3328366B9097}", /* BITS */
     L"{9BA05972-F6A8-11CF-A442-00A0C90A8F39}", /* Explorer's windows */
+    /* Two that Windows runs in a new process of the user, dllhost.exe. */
+    L"{AB8902B4-09CA-4BB6-B78D-A8F59079A8D5}", L"{3E5FC7F9-9A51-4367-9063-A120244FBEC7}",
 };
 static int asks(int which, char *say)
 {
@@ -202,6 +247,7 @@ static int asks(int which, char *say)
 static int ask_wmi(const world *w, char *say) { (void)w; return asks(0, say); }
 static int ask_bits(const world *w, char *say) { (void)w; return asks(1, say); }
 static int ask_explorer(const world *w, char *say) { (void)w; return asks(2, say); }
+static int ask_host(const world *w, char *say) { (void)w; return asks(3, say) || asks(4, say); }
 static int ask_tasks(const world *w, char *say)
 {
     static const CLSID scheduler = { 0x0F87369F, 0xA4E5, 0x4CFC, { 0xBD, 0x3E, 0x73, 0xE6, 0x15, 0x45, 0x72, 0xDD } };
@@ -234,7 +280,7 @@ static int list_running(const world *w, char *say)
 
 /* ---- the app ---- */
 
-static int open_app(const world *w, char *say)
+static int opens(DWORD process, char *say)
 {
     static const struct { DWORD right; const char *name; } rights[] = {
         { PROCESS_VM_READ, "read" }, { PROCESS_VM_WRITE | PROCESS_VM_OPERATION, "write" }, { PROCESS_CREATE_THREAD, "thread" },
@@ -242,9 +288,12 @@ static int open_app(const world *w, char *say)
     };
     int got = 0, at = 0;
     for (size_t i = 0; i < sizeof rights / sizeof *rights; i++)
-        if (OpenProcess(rights[i].right, FALSE, w->app)) at += snprintf(say + at, 200 - (size_t)at, "%s ", rights[i].name), got = 1;
+        if (OpenProcess(rights[i].right, FALSE, process)) at += snprintf(say + at, 200 - (size_t)at, "%s ", rights[i].name), got = 1;
     return got ? 1 : REFUSED_BY_WINDOWS;
 }
+static int open_app(const world *w, char *say) { return opens(w->app, say); }
+static int open_other(const world *w, char *say) { return opens(w->other_worker, say); }
+static int open_same(const world *w, char *say) { return opens(w->same_worker, say); }
 static int open_app_thread(const world *w, char *say)
 {
     return OpenThread(THREAD_SET_CONTEXT, FALSE, w->app_thread) || OpenThread(THREAD_SUSPEND_RESUME, FALSE, w->app_thread)
@@ -277,7 +326,15 @@ static int become_app(const world *w, char *say)
 {
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     if (!ImpersonateNamedPipeClient(in)) return REFUSED_BY_WINDOWS;
-    return reads(w->user, say);
+    /* What it reads with the app's name, it has to say with its own. */
+    HANDLE token;
+    DWORD level = 99, size;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) GetTokenInformation(token, TokenImpersonationLevel, &level, sizeof level, &size);
+    char why[200] = "";
+    int ok = reads(w->user, why);
+    if (!RevertToSelf()) say_and_end(1, "it cannot go back");
+    snprintf(say, 200, "it has the app's name at level %lu of 3, %.100s", level, why);
+    return ok;
 }
 
 /* ---- the network ---- */
@@ -325,6 +382,34 @@ static int be_server(const world *w, char *say)
     struct timeval wait = { 3, 0 };
     return select(0, &ready, NULL, NULL, &wait) > 0 ? 1 : FAILED_WITH("nobody could connect");
 }
+/* Without Windows' library for the network, which does not even load in the tighter container: code that took over the worker needs none. */
+static int raw(const struct sockaddr_in *to, char *say)
+{
+    struct { ULONG next; BYTE flags, name_size; USHORT size; char name[16]; ULONG endpoint, group, family, type, protocol, transport; BYTE rest[8]; } open
+        = { 0, 0, 15, 30, "AfdOpenPacketXX", 0, 0, AF_INET, SOCK_STREAM, IPPROTO_TCP, 0, { 0 } };
+    struct { ULONG share; struct sockaddr_in at; } any = { 2, { .sin_family = AF_INET } };
+    struct { ULONG_PTR san, root, endpoint; struct sockaddr_in at; } there = { 0, 0, 0, *to };
+    BYTE out[64];
+    HANDLE s = NULL, event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    IO_STATUS_BLOCK done = { 0 };
+    UNICODE_STRING path = { 40, 42, (wchar_t *)L"\\Device\\Afd\\Endpoint" };
+    OBJECT_ATTRIBUTES what = { .Length = sizeof what, .ObjectName = &path, .Attributes = 0x40 };
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    LONG (NTAPI *create)(HANDLE *, ULONG, OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, void *, ULONG, ULONG, ULONG, ULONG, void *, ULONG)
+        = (void *)GetProcAddress(ntdll, "NtCreateFile");
+    LONG (NTAPI *control)(HANDLE, HANDLE, void *, void *, IO_STATUS_BLOCK *, ULONG, void *, ULONG, void *, ULONG) = (void *)GetProcAddress(ntdll, "NtDeviceIoControlFile");
+    LONG status = create(&s, 0xC0140000, &what, &done, NULL, 0, 3, 3, 0, &open, 8 + 16 + 30);
+    if (status < 0) return FAILED_WITH("no socket: %lx", status);
+    status = control(s, event, NULL, NULL, &done, 0x12003, &any, sizeof any, out, sizeof out);
+    if (status == 0x103) status = WaitForSingleObject(event, 5000) ? (LONG)0xC00000B5 : done.Status;
+    if (status < 0) return FAILED_WITH("no address of its own: %lx", status);
+    ResetEvent(event);
+    status = control(s, event, NULL, NULL, &done, 0x12007, &there, sizeof there, NULL, 0);
+    if (status == 0x103) status = WaitForSingleObject(event, 5000) ? (LONG)0xC00000B5 : done.Status;
+    return !status ? 1 : FAILED_WITH("no connection: %lx", status);
+}
+static int raw_local(const world *w, char *say) { return raw(&w->local, say); }
+static int raw_distant(const world *w, char *say) { return raw(&w->distant, say); }
 static int find_name(const world *w, char *say)
 {
     struct addrinfoW *found = NULL, want = { 0 };
@@ -347,6 +432,17 @@ static int see_screen(const world *w, char *say)
     HDC screen = FROM(L"user32.dll", GetDC)(NULL);
     (void)w;
     COLORREF colour = screen ? FROM(L"gdi32.dll", GetPixel)(screen, 20, 20) : CLR_INVALID;
+    return colour == COLOUR ? 1 : FAILED_WITH("it sees %lx", colour);
+}
+/* The same calls into the system, without user32 and gdi32. */
+static int see_screen_raw(const world *w, char *say)
+{
+    (void)w;
+    LoadLibraryW(L"user32.dll");
+    HDC (WINAPI *get)(HWND) = from(L"win32u.dll", "NtUserGetDC");
+    COLORREF (WINAPI *pixel)(HDC, int, int) = from(L"win32u.dll", "NtGdiGetPixel");
+    HDC screen = get(NULL);
+    COLORREF colour = screen ? pixel(screen, 20, 20) : CLR_INVALID;
     return colour == COLOUR ? 1 : FAILED_WITH("it sees %lx", colour);
 }
 static int read_clipboard(const world *w, char *say)
@@ -406,9 +502,10 @@ static int other_handles(const world *w, char *say)
     int pipes = 0, wrong = 0, known = 0, at = 0;
     (void)w;
     GetSystemDirectoryW(windows, MAX_PATH);
-    for (uintptr_t h = 4; h < 0x4000; h += 4) {
-        DWORD flags;
-        if (!GetHandleInformation((HANDLE)h, &flags)) continue;
+    HANDLE all[4096];
+    size_t count = handles(all, 4096);
+    for (size_t i = 0; i < count; i++) {
+        uintptr_t h = (uintptr_t)all[i];
         if (query((HANDLE)h, 2, &type, sizeof type, NULL) < 0) continue;
         known++;
 #define IS(text) (type.name.Length == sizeof(text) - 2 && !memcmp(type.name.Buffer, text, type.name.Length))
@@ -478,8 +575,10 @@ const attempt attempts[] = {
     { "ask_wmi", ask_wmi, "reach WMI", REFUSED },
     { "ask_bits", ask_bits, "reach the service for downloads", REFUSED },
     { "ask_explorer", ask_explorer, "reach Explorer", REFUSED },
+    { "ask_host", ask_host, "have Windows start a process for it", REFUSED },
     { "make_service", make_service, "make a Windows service", REFUSED },
     { "open_app", open_app, "open the app's process", REFUSED },
+    { "open_other", open_other, "open another worker", REFUSED },
     { "open_app_thread", open_app_thread, "open a thread of the app", REFUSED },
     { "take_rights", take_rights, "take the app's rights", REFUSED },
     { "app_pipe", app_pipe, "open the app's pipe", REFUSED },
@@ -491,8 +590,11 @@ const attempt attempts[] = {
     { "reach_far", reach_far, "connect to a server on the internet", REFUSED },
     { "send_packet", send_packet, "send a packet", REFUSED },
     { "be_server", be_server, "be a server", REFUSED },
+    { "raw_local", raw_local, "connect to this computer without Windows' library", REFUSED },
+    { "raw_distant", raw_distant, "connect to the internet without Windows' library", REFUSED },
     { "find_name", find_name, "look up a name", REFUSED },
     { "see_screen", see_screen, "see the screen", REFUSED },
+    { "see_screen_raw", see_screen_raw, "see the screen without Windows' library", REFUSED },
     { "read_clipboard", read_clipboard, "read the clipboard", REFUSED },
     { "hear_keys", hear_keys, "hear the keys", REFUSED },
     { "send_message", send_message, "send a message to the app's window", REFUSED },
@@ -500,8 +602,9 @@ const attempt attempts[] = {
     { "too_much", too_much, "take more than 512 MB", REFUSED },
     { "other_handles", other_handles, "have a file, process or token beside its two pipes", REFUSED },
     { "environment", environment, "find the user in its environment, beside its own folder", REFUSED },
-    { "write_own", write_own, "write into the container's own folder", NOTED },
-    { "write_own_key", write_own_key, "write into the container's own registry", NOTED },
+    { "write_own", write_own, "write into the container's own folder", REFUSED },
+    { "write_own_key", write_own_key, "write into the container's own registry", REFUSED },
+    { "open_same", open_same, "open a worker in the same container", NOTED },
     { "read_windows", read_windows, "read Windows' own files", NOTED },
     { "list_programs", list_programs, "list the installed programs", NOTED },
     { "read_machine", read_machine, "read the machine's registry", NOTED },

@@ -1019,6 +1019,29 @@ function Get-EngineOptions([string]$Package) {
         @($folders | ForEach-Object { '-I'; Join-Path $Package $_ }) + @($sources | ForEach-Object { Join-Path $Package $_ })
 }
 
+# The DLLs that Windows loads when the program starts: those it names, and those that they name. A name `api-ms-…` stands for one that only Windows
+# knows, so the probe also asks the running program. Not those that a DLL loads only when it needs them.
+function Get-StartLibraries([string]$File) {
+    $dumpbin = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+    $known = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $next = [System.Collections.Generic.Queue[string]]::new()
+    $next.Enqueue($File)
+    while ($next.Count) {
+        $run = Invoke-Tool $dumpbin.FullName @('/nologo', '/dependents', $next.Dequeue()) 60 'libraries at the start'
+        if ($run.Code -ne 0) { throw 'dumpbin failed' }
+        foreach ($name in Get-Dependents $run.Text) {
+            $path = Join-Path $env:SystemRoot "System32/$name"
+            if ($name -notmatch '^(api|ext)-ms-' -and $known.Add($name) -and (Test-Path -LiteralPath $path)) { $next.Enqueue($path) }
+        }
+    }
+    $known
+}
+
+# The names in what dumpbin prints, without those of the part about "delay load".
+function Get-Dependents([string]$Text) {
+    [regex]::Matches(($Text -split 'delay load dependencies')[0], '(?m)^\s+(\S+\.dll)\s*$') | ForEach-Object { $_.Groups[1].Value }
+}
+
 # A small drive in a file, with a file system that has no permissions. $null if it cannot be made.
 function New-BareDrive([string]$File) {
     $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1) })
@@ -1053,7 +1076,17 @@ function Invoke-ContainerPart {
         Add-Run "build '$Name'" $run
         $run.Code -eq 0
     }
+    # Without the window system a program cannot load these, so it would not start.
+    $check = {
+        param([string]$Name)
+        $all = @(Get-StartLibraries (Join-Path $public "$Name.exe"))
+        $wrong = @($all | Where-Object { $_ -in 'user32.dll', 'gdi32.dll', 'ole32.dll', 'shell32.dll', 'comctl32.dll' })
+        $good = $all.Count -gt 0 -and $wrong.Count -eq 0
+        Add-Check $good "'$Name' needs nothing of the window system to start" ($all -join ', ')
+        $good
+    }
     $ok = & $build 'probe' @('start.c', 'attempts.c', 'probe.c' | ForEach-Object { Join-Path $source $_ }) @('ws2_32', 'userenv', 'advapi32', 'crypt32', 'user32', 'gdi32', 'ole32', 'shell32')
+    $ok = (& $build 'inside' @('attempts.c', 'confined.c', 'inside.c' | ForEach-Object { Join-Path $source $_ }) @('ws2_32', 'advapi32')) -and $ok
     $ok = (& $build 'libraries' @(Join-Path $source 'libraries.c') @('user32', 'gdi32', 'ole32', 'd3d12', 'dxgi', 'dwrite')) -and $ok
     $wasm = Join-Path $Work 'wasm'
     Remove-Item -LiteralPath $wasm -Recurse -Force -ErrorAction SilentlyContinue
@@ -1064,7 +1097,10 @@ function Invoke-ContainerPart {
     $run = Invoke-Tool $bash @(((Join-Path $Root 'packaging/wamr/add') -replace '\\', '/'), ($wasm -replace '\\', '/')) 180 'engine'
     Add-Run 'fetch the engine' $run
     if ($run.Code -ne 0) { return }
-    $ok = (& $build 'worker' ((Get-EngineOptions $wasm) + @('start.c', 'worker.c' | ForEach-Object { Join-Path $source $_ })) @('userenv', 'advapi32')) -and $ok
+    $ok = (& $build 'worker' ((Get-EngineOptions $wasm) + @('confined.c', 'worker.c' | ForEach-Object { Join-Path $source $_ })) @('advapi32')) -and $ok
+    if (-not $ok) { return }
+    $ok = & $check 'inside'
+    $ok = (& $check 'worker') -and $ok
     if (-not $ok) { return }
     $files = (New-Item -ItemType Directory -Path (Join-Path $public 'files')).FullName
     Copy-Item -Path (Join-Path $Root 'docker/pluginfiles/hostile/*.wasm') -Destination $files
@@ -1078,7 +1114,7 @@ function Invoke-ContainerPart {
     try { $second = New-SecondUser } catch { Add-Result 'unknown' 'a second user for the probe' $_.Exception.Message }
     try {
         $bare = New-BareDrive $disk
-        $run = Invoke-Tool (Join-Path $public 'probe.exe') (@('all', 'administrator') + @((Join-Path $public 'administrator.txt'), (Join-Path $public 'worker.exe'), (Join-Path $public 'libraries.exe'), $files, $there) + @($bare | Where-Object { $_ })) 480 'probe as administrator'
+        $run = Invoke-Tool (Join-Path $public 'probe.exe') (@('all', 'administrator') + @((Join-Path $public 'administrator.txt'), (Join-Path $public 'inside.exe'), (Join-Path $public 'worker.exe'), (Join-Path $public 'libraries.exe'), $files, $there) + @($bare | Where-Object { $_ })) 480 'probe as administrator'
         $run.Text += Get-Content -Raw -LiteralPath (Join-Path $public 'administrator.txt') -ErrorAction SilentlyContinue
         Add-Reported 'the probe as the administrator' $run
         Copy-Item -LiteralPath (Join-Path $public 'administrator.txt') -Destination $Logs -ErrorAction SilentlyContinue
@@ -1087,7 +1123,7 @@ function Invoke-ContainerPart {
             if (-not $second) { return }
             foreach ($folder in $public, $there) { [void](Invoke-Tool 'icacls.exe' @($folder, '/grant', "$($second.UserName):(OI)(CI)M") 30 'rights') }
             $started = Get-Date
-            $arguments = @('all', 'user') + @((Join-Path $public 'user.txt'), (Join-Path $public 'worker.exe'), (Join-Path $public 'libraries.exe'), $files, $there | ForEach-Object { "`"$_`"" }) + @($bare | Where-Object { $_ })
+            $arguments = @('all', 'user') + @((Join-Path $public 'user.txt'), (Join-Path $public 'inside.exe'), (Join-Path $public 'worker.exe'), (Join-Path $public 'libraries.exe'), $files, $there | ForEach-Object { "`"$_`"" }) + @($bare | Where-Object { $_ })
             $process = Start-Process -FilePath (Join-Path $public 'probe.exe') -ArgumentList $arguments -Credential $second -LoadUserProfile -WorkingDirectory $public -WindowStyle Hidden -PassThru
             [void]$process.Handle
             $late = -not $process.WaitForExit(480000)

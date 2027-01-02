@@ -35,8 +35,14 @@ static size_t get(void *to, size_t size)
     return got;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    (void)argv;
+    if (argc > 1) {
+        char names[240];
+        int found = window_libraries(names, sizeof names);
+        return say(found ? "yes " : "no ", names, strlen(names));
+    }
     static const char call[] = "{\"task\":\"ListHosts\",\"event\":\"Start\"}";
     uint32_t size;
     if (get(&size, 4) != 4 || size > 32 << 20) return 3;
