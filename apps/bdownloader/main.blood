@@ -27,9 +27,19 @@ pub fn main() -> u8 {
         }
         let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return stop("it could not find out where its own program file is. Start it with its full path.") }
         let asked = bd.cli.read(args)
+        let for_terminals = false
+        if on_windows() && bd.control.app_beside(program) is .Some(app) {
+            program = app
+            for_terminals = true
+        }
         let link: Option<str> = .None
         if asked is .Window { open } {
             link = open.clone()
+            // The app has a program of its own, so that it does not end with the terminal.
+            if for_terminals {
+                start_app(program, open) catch { e => return stop("$program cannot be started: ${e.kind}") }
+                return 0
+            }
         } else {
             provide { bd.windows.Pipe(places.state.clone()), StartApp(program) } {
                 provide { ToApp(places.state.clone()) } {

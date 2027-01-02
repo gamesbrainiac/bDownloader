@@ -19,8 +19,9 @@ echo mine > "$settings/file"
 installer /i || { show_log; fail "install"; }
 [ -s "$folder/licenses/bdownloader.txt" ] || { show_log; fail "no licence"; }
 "$folder/bdownloader.exe" | grep -q 'TEST ONLY' || fail "the installed program did not start"
+"$folder/bdownloader.com" | grep -q 'TEST ONLY' || fail "the program for terminals did not start"
 installer /x || { show_log; fail "remove"; }
-[ ! -e "$folder/bdownloader.exe" ] || fail "the program is left after removal"
+[ ! -e "$folder/bdownloader.exe" ] && [ ! -e "$folder/bdownloader.com" ] || fail "the program is left after removal"
 grep -q mine "$settings/file" || fail "a user file changed"
 rm -r "$settings"
 echo "ok: .msi installs, starts and is removed; user files kept; checksum matches"

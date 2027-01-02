@@ -13,3 +13,9 @@ test "on Windows a folder that is not a full path is refused by its name" {
         assert Places.on_windows("C:\\Users", path) is .Err(why) && why.contains("LOCALAPPDATA")
     }
 }
+
+test "the program for terminals knows the app beside it" {
+    assert app_beside("C:\\Programs\\bDownloader\\bdownloader.com") == .Some("C:\\Programs\\bDownloader\\bdownloader.exe")
+    assert app_beside("C:\\x.com\\BDOWNLOADER.COM") == .Some("C:\\x.com\\BDOWNLOADER.exe")
+    for path in ["C:\\x.com\\bdownloader.exe", "bdownloader", ""] { assert app_beside(path) is .None }
+}

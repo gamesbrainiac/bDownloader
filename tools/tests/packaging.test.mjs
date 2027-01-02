@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { withConsole } from '../../packaging/windows/console.mjs';
 
 const packaging = fileURLToPath(new URL('../../packaging', import.meta.url));
 
@@ -111,7 +112,31 @@ test('packaging: the Windows installer is named experimental', (t) => {
   const result = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_TEST: '1' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /bdownloader-1\.2\.3-windows-x86_64-experimental-TEST-NOT-A-RELEASE\.msi/);
-  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader.exe', 'bdownloader.ico', 'licenses']);
+  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader.com', 'bdownloader.exe', 'bdownloader.ico', 'licenses']);
+  // Not without the licences, but that is not what stops it here.
+  const real = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'real')], { BD_DRY_RUN: '1', BD_LICENSES: dir });
+  assert.equal(real.status, 1);
+  assert.match(real.stderr, /the program must have a window/);
+});
+
+test('packaging: the program for terminals is the app, marked as one with a console', () => {
+  // The head of a 64-bit program, by Microsoft's "PE Format".
+  const program = (subsystem, { magic = 0x20b, signed = 0 } = {}) => {
+    const file = Buffer.alloc(600, 0x55);
+    file.write('MZ', 0, 'latin1');
+    file.writeUInt32LE(128, 0x3c);
+    file.write('PE\0\0', 128, 'latin1');
+    file.writeUInt16LE(magic, 152);
+    file.writeUInt32LE(0, 152 + 64);
+    file.writeUInt16LE(subsystem, 152 + 68);
+    file.writeUInt32LE(signed, 152 + 144);
+    return file;
+  };
+  assert.deepEqual(withConsole(program(2)), program(3));
+  assert.throws(() => withConsole(program(3)), /with a window/);
+  assert.throws(() => withConsole(program(2, { magic: 0x10b })), /64 bits/);
+  assert.throws(() => withConsole(program(2, { signed: 900 })), /signed/);
+  for (const other of [Buffer.alloc(0), Buffer.from('MZ'), Buffer.alloc(600)]) assert.throws(() => withConsole(other), /not a program for Windows/);
 });
 
 test('packaging: a release without the bundled licences is refused', (t) => {

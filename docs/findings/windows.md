@@ -73,7 +73,9 @@ Written after the first run and tried in the second. "Wine" means only in Wine 9
 
 Two mistakes were found in this way and are fixed: the app could not make its data folder, and `plugin check` could not open a file by its full path.
 
-Still missing: the program `bdownloader-cli.exe` and "experimental" in the window's title. `bdownloader.exe` is a console program until then: it can print, but Windows opens a console for it when it is started with a double click.
+**Output in a terminal.** Windows decides by a mark in the program file whether it gets a console. With the mark, a double click opens a black window beside the app. Without it, a terminal does not wait for the program and shows nothing of it. So the installer has the same program twice: `bdownloader.exe` without a console, and `bdownloader.com`, a copy in which `packaging/windows/console.mjs` has changed only that mark, one byte. A terminal takes the `.com` first if somebody types `bdownloader`, as with Visual Studio's `devenv.com`, and the installer puts the folder into the user's `PATH`. Started without a command, the `.com` starts the `.exe` and ends. We chose this and not a second small program, as the design had it: every command and its words are the same as elsewhere, and there is nothing else to build and to keep alike. It costs the size of the program once more on the disk. Tried in Wine: the commands, and starting the app with a link.
+
+If the app cannot start at all, it says why only in a terminal. A double click then shows nothing.
 
 ## What the installer has to know
 - **`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` have to be shipped.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. A possible way out, which the trial's part `app` now tries: the linker reads the variable `LINK`, which can lead it to Microsoft's static `libvcruntime.lib` while the universal C runtime stays a part of Windows. Blood passes it on. If that works, no DLL has to be shipped. The library is then inside the program, which the same licence covers. A licensed user of Visual Studio may copy the files below `VC\redist` beside a program, unmodified, under the "Distributable Code" section of its licence: [list for Visual Studio 2026](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution), [the ways to do it](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). Microsoft recommends its own installer instead, because it then updates the files. We could not read the licence itself from here, see below.
@@ -105,6 +107,7 @@ Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at t
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
 | `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
 | `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, rest while nobody uses it, and end when its window is closed? Does it need no DLLs of Visual C++ if it is linked with the static part? Does it download to another drive, unpack there, and mark the files? It needs the libcurl of `curl`. |
+| `msi` | Is the installer made of that app? Does it install without a question, with the start menu and the `PATH`? Does `bdownloader` print in a terminal and start the app? Does the installed app download and unpack? Does removing it leave the user's files and nothing else? It needs the program of `app`. |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? The tests of `bd.curl` need the libcurl of `curl`. |
 
 Each program's size and the DLLs it needs are in the report too. A question that fails does not stop the others. "Unknown" in the report means that the test itself failed.
@@ -112,7 +115,7 @@ Each program's size and the DLLs it needs are in the report too. A question that
 The second user exists only during the run, with a random password that is never written down. The credentials are made up.
 
 ## Not covered
-Nobody has looked at the pictures for this page: it relies on the run's own checks. Not tried: Windows 10 and 11 themselves (the runner is Windows Server 2025), a real graphics card, high-DPI screens, input methods, a machine without Visual Studio, virus scanners, the installer with the real app, and ARM.
+Nobody has looked at the pictures for this page: it relies on the run's own checks. Not tried: Windows 10 and 11 themselves (the runner is Windows Server 2025), a real graphics card, high-DPI screens, input methods, a machine without Visual Studio, virus scanners, and ARM.
 
 ### On your own machine
 [`windows/trial.ps1`](windows/trial.ps1) needs PowerShell 7 and Blood, Clang, Visual Studio's C++ tools and CMake. Use a test machine: the `programs` part adds and removes a user.

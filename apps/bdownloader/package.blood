@@ -4,7 +4,11 @@ Package {
     // The only package that reaches the host. bd.control decides what it does.
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // The app puts the crash watch behind its own standard error, see crash.blood.
-    ffi: Ffi { symbols: ["dup2", "blood_ui_post_event"] }
+    ffi: Ffi {
+        symbols: ["dup2", "blood_ui_post_event"]
+        // No console beside the window. For terminals there is a second file, see bd.control.app_beside.
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
     deps: [
         Dep { name: "bd.accounts", caps: [] }
         Dep { name: "bd.author", caps: [] }
