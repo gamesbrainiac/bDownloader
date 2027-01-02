@@ -146,10 +146,22 @@ static HANDLE reserve(int i, const wchar_t *sid, text name)
     return mutex;
 }
 
+/* Only if Windows says that there is no such folder. It also fails for one that is being deleted, or that we may not see. */
+static BOOL gone(const wchar_t *folder)
+{
+    if (GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES) return FALSE;
+    DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+}
+/* Whether something is left of a container's folder. Windows may not name the folder of a container that it has half forgotten, so this also
+ * looks at the place where it makes them. */
 static BOOL remains(const wchar_t *name)
 {
-    text folder;
-    return folder_of(name, folder) && GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES;
+    text folder, place;
+    DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", place, TEXT);
+    if (folder_of(name, folder) && !gone(folder)) return TRUE;
+    if (!size || size >= TEXT) return FALSE;
+    return swprintf(folder, TEXT, L"%ls\\Packages\\%ls", place, name) < 0 || !gone(folder);
 }
 
 /* Takes back the registrations that a crash left. Gives how many could not be taken back; those in use are passed over. */

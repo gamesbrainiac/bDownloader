@@ -114,6 +114,15 @@ the worker reads from its own token. Any other error or place still counts as go
   The app on Linux does the same, and goes on after `bdownloader start`, which the trial now uses.
 - **Four tests stopped** because PowerShell makes nothing of an empty list. So it is not shown yet that nothing is left.
 
+**Sixth run:** [53356136789](https://github.com/gamesbrainiac/bDownloader/actions/runs/53356136789), the same day and system.
+
+- **Nothing got out** of `tight` or of the app's own way, also not by the names of the pipes (access denied), the container's folder or its registry.
+- **The tutorial's plugin works in the installed app,** as far as asking for the captcha. After killing a worker, killing the app, its next start and removing it, nothing was left.
+- **A worker ran in container 1, which could not be taken away** because a file in it was open. The run does not say why: either the app took an error of Windows for "the folder is gone", or
+  Windows had made a new folder. The app now takes only "not found" for gone, and looks at the folder's usual place too. The seventh run prints which folder it is, before and after.
+- **The app did not end within 30 seconds** when its window was closed. It was asking "Close bDownloader?", as it does with every running download: after the restart it had gone on with the link. On Linux
+  it does the same, still answers commands, and closes at once with no link or with one that waits for a captcha. The seventh run does all three on Windows.
+
 **Not shown for the ordinary user,** who cannot do these freely either:
 - the raw disk and a new Windows service: such a user has no right to them that a worker could take;
 - Explorer: the second user of the test has none running. As the administrator, whose free process reached it, the worker was refused, in the second run by COM itself (80070005).

@@ -631,6 +631,27 @@ static int hold(const wchar_t *program)
     return 0;
 }
 
+/* Which folder it is, and not only its name: its number in the file system and when it was made. */
+static void identity(const wchar_t *folder, char to[200])
+{
+    BY_HANDLE_FILE_INFORMATION about;
+    HANDLE h = CreateFileW(folder, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &about)) snprintf(to, 200, "error %lu", GetLastError());
+    else snprintf(to, 200, "folder %lx%08lx of %lx%08lx", about.nFileIndexHigh, about.nFileIndexLow, about.ftCreationTime.dwHighDateTime, about.ftCreationTime.dwLowDateTime);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+}
+/* Registers the first container of the app, with a file in it that nobody else may touch. */
+static HANDLE hold_folder(wchar_t own[MAX_PATH], wchar_t path[MAX_PATH + 20])
+{
+    wchar_t key[MAX_PATH], storage[MAX_PATH];
+    PSID sid = NULL;
+    HRESULT made = CreateAppContainerProfile(L"bdownloader.plugin.1", L"bDownloader plugin", L"bdownloader-trial", NULL, 0, &sid);
+    if (sid) FreeSid(sid);
+    if (FAILED(made)) return SetLastError((DWORD)made), INVALID_HANDLE_VALUE;
+    places_of(L"bdownloader.plugin.1", own, key, storage);
+    swprintf(path, MAX_PATH + 20, L"%ls\\held.txt", own);
+    return CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+}
 /* One worker that is killed, and one that cannot have the first number. */
 static void alone(void)
 {
@@ -639,7 +660,6 @@ static void alone(void)
     HANDLE copies[8];
     int held = 0;
     wchar_t own[MAX_PATH], folder[MAX_PATH], key[MAX_PATH], storage[MAX_PATH], path[MAX_PATH + 20];
-    PSID sid = NULL;
     if (!together) together = CreateEventW(NULL, TRUE, TRUE, NULL);
 
     /* We keep the worker's ends of its pipes, as a program would have them that started at the same moment and got them by mistake. */
@@ -683,22 +703,40 @@ static void alone(void)
         result(left ? "no" : "yes", "and the next start of the app takes that back", "%d", left);
     }
 
-    /* A file that somebody has open, for example a virus scanner, keeps the folder of the first number. */
-    HRESULT made = CreateAppContainerProfile(L"bdownloader.plugin.1", L"bDownloader plugin", L"bdownloader-trial", NULL, 0, &sid);
-    places_of(L"bdownloader.plugin.1", own, key, storage);
-    swprintf(path, MAX_PATH + 20, L"%ls\\held.txt", own);
-    HANDLE file = SUCCEEDED(made) ? CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL) : INVALID_HANDLE_VALUE;
-    if (file == INVALID_HANDLE_VALUE) result("unknown", "as the app starts it, it takes the next number when the first cannot be taken away", "not prepared: %lx, error %lu", made, GetLastError());
+    /* A file that somebody has open, for example a virus scanner, keeps the folder of the first number. Then the worker may not run there, unless
+     * Windows has made a new folder all the same. */
+    HANDLE file = hold_folder(own, path);
+    if (file == INVALID_HANDLE_VALUE) result("unknown", "as the app starts it, it does not run in a container that could not be taken away", "not prepared: error %lu", GetLastError());
     else {
+        char before[200], after[200];
+        package_folder(own, folder);
+        identity(folder, before);
         DWORD error = start_waiting(&s);
         const wchar_t *name = error ? L"none" : app_container(&s);
-        result(!wcscmp(name, L"bdownloader.plugin.2") ? "yes" : "no", "as the app starts it, it takes the next number when the first cannot be taken away", "%ls, error %lu; the folder of the first is %s",
-            name, error, package_folder(own, folder) && is_there(folder) ? "still there" : "gone");
+        identity(folder, after);
+        int first = !wcscmp(name, L"bdownloader.plugin.1"), same = !strcmp(before, after);
+        result(!error && (!first || (!same && !is_there(path))) ? "yes" : "no", "as the app starts it, it does not run in a container that could not be taken away",
+            "%ls, error %lu; the folder of number 1 before: %s, after: %s; the open file is %s", name, error, before, after, is_there(path) ? "still there" : "not there");
         if (!error) stop(&s);
         CloseHandle(file);
         DeleteFileW(path);
     }
-    if (sid) FreeSid(sid);
+    app_forget();
+    /* What Windows itself does then. */
+    file = hold_folder(own, path);
+    if (file != INVALID_HANDLE_VALUE) {
+        char before[200], after[200];
+        wchar_t named[MAX_PATH];
+        package_folder(own, folder);
+        identity(folder, before);
+        HRESULT taken = DeleteAppContainerProfile(L"bdownloader.plugin.1");
+        identity(folder, after);
+        places_of(L"bdownloader.plugin.1", named, key, storage);
+        result("note", "what Windows does when it takes away a container with an open file", "%lx; before: %s, after: %s; the open file is %s; Windows then names %ls",
+            taken, before, after, is_there(path) ? "still there" : "not there", *named ? wcsrchr(folder, L'\\') && wcsstr(named, folder) ? L"the same folder" : L"another folder" : L"no folder");
+        CloseHandle(file);
+        DeleteFileW(path);
+    }
     app_forget();
     CloseHandle(together);
     together = NULL;

@@ -1295,6 +1295,13 @@ function Test-TutorialPlugin([string]$Exe, [string]$Command, [string]$Worker, [s
         Add-Check ($run.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Data 'plugins.json'))) 'the plugin of the tutorial is added' $run.Text.Trim() $run.Log
         $tool = Start-Tool $Exe
         Start-Sleep -Seconds 4
+        # As a person closes the window.
+        $close = { $tool.Process.Refresh(); $tool.Process.CloseMainWindow() }
+        $closed = & $close
+        $run = Wait-Tool $tool 15 'the app without a link'
+        Add-Check ($closed -and $run.Code -eq 0) 'the app closes when it has no link' "$($run.Text.Trim()) (code $($run.Code), after $($run.Seconds) s)" $run.Log
+        $tool = Start-Tool $Exe
+        Start-Sleep -Seconds 4
         # What the app says of itself. Its plugins it shows only in the window, so this is their file, which it has read at its start.
         $state = { @(foreach ($what in 'status', 'list') { "${what}: $((Invoke-Tool $Command @($what, '--json') 30 "$what with the plugin").Text.Trim())" }) -join '; ' }
         $run = Invoke-Tool $Command @('add', 'https://fakehost.test/f/1') 30 'add a link of the tutorial'
@@ -1321,13 +1328,21 @@ function Test-TutorialPlugin([string]$Exe, [string]$Command, [string]$Worker, [s
         for ($i = 0; $i -lt 100 -and @($marks | Where-Object { Test-Path -LiteralPath $_ }); $i++) { Start-Sleep -Milliseconds 100 }
         $old = @($marks | Where-Object { Test-Path -LiteralPath $_ })
         Add-Check ($marks.Count -gt 0 -and $old.Count -eq 0) 'its next start takes back what was left of them' "$($old.Count) of $($marks.Count) are still there"
-        Start-Sleep -Seconds 4
-        $tool.Process.Refresh()
-        [void]$tool.Process.CloseMainWindow()
+        # It goes on with its link, and asks before it closes, as with every running download (scenario "Closing during downloads").
+        for ($i = 0; $i -lt 20 -and (& $state) -notmatch '"running":1'; $i++) { Start-Sleep -Seconds 1 }
+        $before = & $state
+        $closed = & $close
+        $ended = $tool.Process.WaitForExit(5000)
+        Add-Check ($before -match '"running":1' -and $closed -and -not $ended) 'with a running link the app asks before it closes, and goes on' "before: $before; afterwards: $(& $state)"
+        # Then the link waits for a captcha, and the program for its plugin still runs. Nothing is lost by closing now.
+        for ($i = 0; $i -lt 60 -and (& $state) -notmatch '"captcha"'; $i++) { Start-Sleep -Seconds 1 }
+        $before = & $state
+        $workers = @(Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue).Count
+        [void](& $close)
         $run = Wait-Tool $tool 30 'the app with a plugin'
         $tool = $null
         $kept = @(Get-KeptContainers)
-        Add-Check ($run.Code -eq 0 -and $kept.Count -eq 0) 'the app ends, and nothing is left of its containers' "$($run.Text.Trim()) (code $($run.Code)) $($kept -join ', ')" $run.Log
+        Add-Check ($run.Code -eq 0 -and $kept.Count -eq 0) 'with a link that waits for a captcha it closes, and nothing is left of its containers' "before: $before, $workers programs for plugin files; $($run.Text.Trim()) (code $($run.Code), after $($run.Seconds) s) $($kept -join ', ')" $run.Log
     } finally {
         foreach ($one in $tool, $host2, $host1) { if ($one) { [void](Wait-Tool $one 0 'end what the tutorial needed') } }
         [System.IO.File]::WriteAllText($names, $namesBefore)
