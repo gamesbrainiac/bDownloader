@@ -57,6 +57,29 @@ xdotool mousemove --window "$win" 450 300 key ctrl+v
 says "a link that is pasted anywhere is in the link grabber" "Link grabber: 1 in the grabber, 0 running"
 shut
 
+# A processor of before about 2012 has no F16C, and Mesa's software driver then no 16-bit floats in a shader. Mesa is
+# told here to use no more than SSE4.1.
+GALLIUM_OVERRIDE_CPU_CAPS=sse4.1 open dark downloads
+echo "ok    the window is drawn on a processor without F16C"
+shut
+
+# With downloads running, closing asks first. The focus is on keeping them, so that Enter goes on and Tab with Enter closes.
+ends() { # ends KEY...: whether the app ends after these keys
+    xdotool mousemove --window "$win" 450 10
+    sleep 1
+    for key in "$@"; do xdotool key "$key"; sleep 0.5; done
+    for _ in $(seq 20); do kill -0 $app 2>/dev/null || return 0; sleep 0.1; done
+    return 1
+}
+open dark downloads "Close window"
+if ends Return; then echo "FAIL  Enter closed the window while downloads run" >&2; exit 1; fi
+if ends Tab Return; then echo "FAIL  Enter left the question before closing open" >&2; exit 1; fi
+echo "ok    Enter keeps downloading at the question before closing"
+shut
+open dark downloads "Close window"
+if ends Tab Return; then echo "ok    Tab and Enter close the window there"
+else echo "FAIL  the question before closing does not have the keyboard" >&2; exit 1; fi
+
 # Linux has no file manager call, so a folder goes to xdg-open. Without one, the window says to open it.
 BY_HAND="message: Open this folder yourself: /downloads"
 open dark folder "Downloads, button" Down "Open folder, button"

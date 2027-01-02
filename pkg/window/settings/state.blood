@@ -48,6 +48,8 @@ pub struct State {
     pub picked: Option<u64> = .None
     pub offset: f32 = 0.0
     pub revealed: bool = false
+    /// Whether the question is open if web pages may send links.
+    pub asking: bool = false
 }
 
 /// The field as it is drawn: what the user typed, or else what the settings say.

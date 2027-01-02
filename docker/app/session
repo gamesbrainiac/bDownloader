@@ -40,7 +40,6 @@ case $1 in
         ;;
     whole)
         open
-        click 129 546 # Do not allow web pages
         printf 'http://copied.test/file.bin' | xclip -selection clipboard
         sleep 2
         paste_link http://added.test:8080/file.bin

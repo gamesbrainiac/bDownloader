@@ -47,7 +47,7 @@ Both are in folders that the system hides at first.
 | What you allowed | |
 | Your downloads | Not in the app's folder, but in [the one that you chose](first-download.md#where-the-files-are) |
 
-There is no log file.
+There is no log file. Only if the app crashes, it leaves a file `crash.txt` in its own folder. The file says where in the program it happened, and has no links and no names. It is never sent, and **Delete all app data** removes it.
 
 ## Delete everything
 

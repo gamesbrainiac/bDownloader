@@ -30,7 +30,12 @@ struct State {
 }
 
 fn imported() -> State needs { std.sys.Fs } fails { CloseFirst, NotJDownloader, std.sys.IoError } {
-    let state = State { packages: [], downloads: [], settings: bd.model.Settings.new(), grabber: bd.grabber.Grabber.new(), said: [] }
+    imported_over(bd.model.Settings.new())?
+}
+
+/// The same for a user who has these settings.
+fn imported_over(move settings: bd.model.Settings) -> State needs { std.sys.Fs } fails { CloseFirst, NotJDownloader, std.sys.IoError } {
+    let state = State { packages: [], downloads: [], settings, grabber: bd.grabber.Grabber.new(), said: [] }
     let found = read_folder(FOLDER)?
     let shown = preview(found, state.downloads, state.settings, state.grabber, "/usual")
     state.said = [note.words() for note in shown.notes]
@@ -99,7 +104,7 @@ test "a setting that is not allowed is left, and web pages are not let in by an 
         assert state.settings.values().speed_limit == 0
         assert state.settings.values().click_n_load == .NotAsked
         assert state.said.contains("The setting for downloads at once is not imported: it must be from 1 to 20.")
-        assert state.said.contains("bDownloader asks you itself whether web pages may send links.")
+        assert state.said.contains("Links from web pages are off until you turn them on in the settings.")
     }
 }
 
@@ -107,7 +112,12 @@ test "a refusal of links from web pages is taken over" {
     provide { std.sys.MemFs } {
         put(GENERAL, std.bytes.of_str("{}"))?
         put(REMOTE_SETTINGS, std.bytes.of_str("{\"externinterfaceenabled\":false}"))?
-        assert imported()?.settings.values().click_n_load == .Refused
+        let values = bd.model.SettingValues { click_n_load: .Allowed, ..bd.model.Settings.new().values() }
+        let settings = bd.model.Settings.new()
+        settings.change(move values)?
+        assert imported_over(move settings)?.settings.values().click_n_load == .Refused
+        // They are off already, so there is nothing to show or to change.
+        assert imported()?.settings.values().click_n_load == .NotAsked
     }
 }
 

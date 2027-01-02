@@ -1,5 +1,6 @@
 // The servers that docker/app/run needs beside the fake host:
-//   8000  the files of /www; /log has one line for each request to any of these servers
+//   8000  the files of /www; /log has one line for each request to any of these servers. /changing.bin is sent slowly,
+//         until /change puts another file of the same size there and ends the connections that still send the first
 //   443   with the certificate in /tls: sample.test, the site of the sample plugin; cdn.test, which
 //         has its file; and api.github.com
 //   3128  an HTTP proxy for the user "ann" with the password "proxy-pass"
@@ -12,7 +13,45 @@ const path = require("path");
 const log = [];
 const LOGIN = `Basic ${Buffer.from("ann:proxy-pass").toString("base64")}`;
 
+// Every 8 bytes name their version and their place, so that no part of one can pass for a part of the other.
+const CHANGING_BYTES = 4_000_000;
+const version = (letter) => Buffer.from(Array.from({ length: CHANGING_BYTES / 8 }, (_, i) => letter + String(i).padStart(7, "0")).join(""));
+const changing = { now: "A", A: version("A"), B: version("B"), sending: new Set() };
+
+function sendChanging(request, response) {
+    const tag = `"${changing.now}"`;
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+    const whole = !range || (request.headers["if-range"] ?? tag) !== tag;
+    const from = whole ? 0 : Number(range[1]);
+    const to = whole || !range[2] ? CHANGING_BYTES - 1 : Math.min(Number(range[2]), CHANGING_BYTES - 1);
+    const headers = { "Content-Type": "application/octet-stream", "Accept-Ranges": "bytes", "Content-Length": to + 1 - from, ETag: tag };
+    if (!whole) headers["Content-Range"] = `bytes ${from}-${to}/${CHANGING_BYTES}`;
+    response.writeHead(whole ? 200 : 206, headers);
+    if (request.method === "HEAD") return response.end();
+    const body = changing[changing.now].subarray(from, to + 1);
+    if (changing.now === "B") return response.end(body);
+    let sent = 0;
+    const timer = setInterval(() => {
+        response.write(body.subarray(sent, (sent += 20_000)));
+        if (sent >= body.length) response.end();
+    }, 200);
+    changing.sending.add(response);
+    response.on("close", () => {
+        clearInterval(timer);
+        changing.sending.delete(response);
+    });
+}
+
 http.createServer((request, response) => {
+    if (request.url === "/change") {
+        changing.now = "B";
+        for (const one of changing.sending) one.destroy();
+        return response.end(require("crypto").createHash("sha256").update(changing.B).digest("hex"));
+    }
+    if (request.url === "/changing.bin") {
+        log.push(`files ${request.url} ${changing.now}`);
+        return sendChanging(request, response);
+    }
     if (request.url === "/log") return response.end(`${log.join("\n")}\n`);
     log.push(`files ${request.url}`);
     fs.readFile(path.join("/www", path.basename(request.url)), (error, data) => {

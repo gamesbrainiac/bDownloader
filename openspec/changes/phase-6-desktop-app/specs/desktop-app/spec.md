@@ -162,6 +162,17 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 - **WHEN** the user presses `Pause and throw away`
 - **THEN** the download is paused
 
+#### Scenario: File that changed on the server
+- **GIVEN** a running download at 50 of 100 MiB
+- **WHEN** the app finds that the file on the server has changed
+- **THEN** the window asks whether to start over, and says that 50 MiB would be thrown away
+- **AND** the download is paused, and keeps its 50 MiB
+
+#### Scenario: Starting over with the changed file
+- **GIVEN** the question about a file that changed on the server
+- **WHEN** the user presses `Start over`
+- **THEN** the download runs again, from the beginning
+
 ### Requirement: Privacy view
 The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.
 
@@ -177,7 +188,7 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 #### Scenario: Deleting all app data asks first
 - **WHEN** the user presses `Delete all app data`
 - **THEN** the app asks whether to delete it, with the focus on `Keep my data`
-- **AND** the question names the settings, the download list, the accounts, the plugins and the log
+- **AND** the question names the settings, the download list, the accounts, the plugins and the crash details
 - **AND** the question says that unfinished downloads are deleted, and that finished files stay
 
 #### Scenario: User keeps the app data

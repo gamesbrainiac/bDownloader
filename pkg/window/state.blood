@@ -138,6 +138,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let look = bd.window.parts.Look.new(s.theme(), room)
     look.dialogs = s.dialogs
     look.notifications = s.notifications
+    look.web_links = s.shown.settings.values.click_n_load == .Allowed
     let root = v.style(ui.Style { bg: .Some(look.paint(look.colours.back)), color: .Some(look.paint(look.colours.text)) })
     v.stack("layers", ui.Box { h: .Fill, style: root }) { mut v =>
         window(s, room, look, mut v)
@@ -187,8 +188,13 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.plugins.draw_over(s.shown.plugins, s.plugins, look, mut v)
         }
     }
+    if s.tab == .Settings {
+        v.scope("settings-over", |move msg: bd.window.settings.Msg| -> Msg { .Settings { msg } }) { mut v =>
+            bd.window.settings.draw_over(s.settings, look, mut v)
+        }
+    }
     v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
-        bd.window.questions.draw_over(s.shown.questions, s.questions, look, mut v)
+        bd.window.questions.draw_over(s.shown.questions, s.questions, s.shown.status, look, mut v)
     }
 }
 
@@ -334,7 +340,7 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Questions { msg } => {
             // The question goes away with its button, so the focus goes to the open tab.
-            if msg is .Keep | .Later | .AnswerLater | .Allow | .DoNotAllow | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
+            if msg is .Keep | .AnswerLater | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive | .StartOver | .LeaveChanged { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
             let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
             bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })

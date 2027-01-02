@@ -20,6 +20,15 @@ pub struct Shown {
     /// How many optional uses of data the app can ask for, and how many the user has agreed to.
     pub consents: u64 = 0
     pub consents_on: u64 = 0
+    /// The folders that are used while the user has set none. Empty if the engine does not say.
+    pub usual: Usual = Usual {}
+}
+
+/// Full paths.
+@derive(Eq)
+pub struct Usual {
+    pub downloads: str = ""
+    pub watch: str = ""
 }
 
 pub fn Shown.of(

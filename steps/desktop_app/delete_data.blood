@@ -34,11 +34,11 @@ pub fn asks_with_focus_on_keeping(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("what has the focus", w.window.focused(), "Keep my data, button")?
 }
 
-/// @then the question names the settings, the download list, the accounts, the plugins and the log
+/// @then the question names the settings, the download list, the accounts, the plugins and the crash details
 pub fn question_names_what_goes(mut w: World) fails { haemo.Mismatch } {
     let question = ""
     for words in dialog_words(w.window) { question = "$question\n$words" }
-    for part in ["settings", "download list", "accounts", "plugins", "log"] {
+    for part in ["settings", "download list", "accounts", "plugins", "crash details"] {
         haemo.is_true("the question names: $part", question.contains(part))?
     }
 }

@@ -11,10 +11,11 @@ pub struct Shown {
     pub passwords: Vec<PasswordAsked> = []
     /// Archives that stopped at a limit, the oldest first.
     pub limits: Vec<LimitAsked> = []
-    /// Whether the user has still to say if web pages may send links.
-    pub click_n_load: bool = false
+    /// Downloads that stopped because the file on the server has changed.
+    pub changed: Vec<ChangedAsked> = []
     /// How many downloads run.
-    pub running: u64 = 0
+    /// Whether closing would end a transfer, or the wait for one that has begun.
+    pub busy: bool = false
     /// The names of the running downloads that cannot resume, shortened if they are long.
     pub restarting: Vec<str> = []
 }
@@ -52,6 +53,15 @@ pub struct LimitAsked {
     pub written: u64
 }
 
+/// A download that cannot go on, because the file on the server is no longer the one that was started.
+@derive(Eq)
+pub struct ChangedAsked {
+    pub download: bd.model.DownloadId
+    pub name: str
+    /// How many bytes of the old file are there.
+    pub bytes: u64
+}
+
 /// The longest name or host that is shown whole, in characters.
 const LONGEST: u64 = 48
 
@@ -62,7 +72,6 @@ pub fn Shown.of(
     move picture: Option<bd.window.Picture>,
     passwords: [PasswordAsked],
     limits: [LimitAsked],
-    web_links: bd.model.WebLinks,
     list: [bd.model.Download],
 ) -> Shown {
     let captcha: Option<CaptchaAsked> = match turn {
@@ -73,17 +82,21 @@ pub fn Shown.of(
     }
     let asked = [PasswordAsked { id: p.id, package: bd.window.parts.shorten(p.package, LONGEST), archive: bd.window.parts.shorten(p.archive, LONGEST) } for p in passwords]
     let stopped = [LimitAsked { package: bd.window.parts.shorten(a.package, LONGEST), archive: bd.window.parts.shorten(a.archive, LONGEST), ..a } for a in limits]
-    let running: u64 = 0
+    let busy = false
     let restarting: Vec<str> = []
+    let changed: Vec<ChangedAsked> = []
     for d in list {
-        if d.state.phase != .Running { continue }
-        running += 1
-        if d.resumable == .Some(false) {
-            restarting.push(bd.window.parts.shorten(d.file_name.clone() ?? bd.engine.choose_name(.None, d.link.name, d.link.url), LONGEST))
+        if d.state.phase == (.Paused { reason: .FileChanged }) && !d.state.disabled {
+            changed.push(ChangedAsked { download: d.id, name: short_name(d), bytes: d.progress.total() })
         }
+        if d.state.phase != .Running { continue }
+        busy = true
+        if d.resumable == .Some(false) { restarting.push(short_name(d)) }
     }
-    Shown { captcha, passwords: asked, limits: stopped, click_n_load: web_links == .NotAsked, running, restarting }
+    Shown { captcha, passwords: asked, limits: stopped, changed, busy, restarting }
 }
+
+fn short_name(d: bd.model.Download) -> str { bd.window.parts.shorten(bd.window.downloads.name_of(d), LONGEST) }
 
 fn host_of(list: [bd.model.Download], id: bd.model.DownloadId) -> str {
     for d in list {
@@ -95,12 +108,12 @@ fn host_of(list: [bd.model.Download], id: bd.model.DownloadId) -> str {
 /// The kinds of question, and which one of its kind.
 @derive(Copy, Eq)
 pub enum Question {
-    ClickNLoad
     /// All captchas are one question, so another one comes before a password that was asked for earlier: a
     /// captcha runs out of time, and a password does not.
     Captcha
     Password { id: u64 }
     Limit { id: u64 }
+    Changed { download: bd.model.DownloadId }
 }
 
 pub struct State {
@@ -108,10 +121,11 @@ pub struct State {
     order: Vec<Question> = []
     /// The one that the fields belong to.
     front: Option<Question> = .None
-    /// The user will be asked about web pages at the next start.
-    later: bool = false
     /// The questions that the user answers later: they stay out of the way until [[bring_back]].
     put_off: Vec<Question> = []
+    /// The downloads that the user leaves as they are, although their file has changed. One that is tried again and has
+    /// changed once more is asked about again.
+    left: Vec<bd.model.DownloadId> = []
     answer: ui.TextField = ui.TextField {}
     password: ui.TextField = ui.TextField {}
     /// The picture that the desktop was asked to load last.
@@ -141,9 +155,8 @@ pub enum Msg {
     SkipArchive
     UnpackAnyway
     LeaveArchive
-    Allow
-    DoNotAllow
-    Later
+    StartOver
+    LeaveChanged
     /// Puts the captcha or password question out of the way, so that the whole view can be used.
     AnswerLater
     Keep
@@ -163,8 +176,8 @@ pub enum Request {
     UnpackAnyway { id: u64 }
     /// The user does not want this archive unpacked.
     LeaveArchive { id: u64 }
-    /// Whether web pages may send links from now on.
-    WebLinks { allow: bool }
+    /// Throw away what this download has, and start it from the beginning: `bd.runner.reset`.
+    StartOver { download: bd.model.DownloadId }
 }
 
 /// The largest size at which a captcha's picture is shown.
@@ -178,16 +191,19 @@ const CROSS: f32 = 21.0
 const CAPTCHA_PANEL_H: f32 = 168.0
 const PASSWORD_PANEL_H: f32 = 148.0
 const LIMIT_PANEL_H: f32 = 136.0
-const CLICK_N_LOAD_PANEL_H: f32 = 118.0
+const CHANGED_PANEL_H: f32 = 112.0
 const NAMES_SHOWN: u64 = 5
 
 /// The engine has sent a new [[Shown]]. Asks the desktop for what it takes to draw it.
 pub fn arrived(mut s: State, shown: Shown, mut desktop: Vec<bd.window.Desktop>) {
     let waiting: Vec<Question> = []
-    if shown.click_n_load { waiting.push(.ClickNLoad) }
     if shown.captcha is .Some(_) { waiting.push(.Captcha) }
     for p in shown.passwords { waiting.push(.Password { id: p.id }) }
     for a in shown.limits { waiting.push(.Limit { id: a.id }) }
+    s.left = [id for id in s.left if shown.has_changed(id)]
+    for c in shown.changed {
+        if !s.left.contains(c.download) { waiting.push(.Changed { download: c.download }) }
+    }
     let order = [q for q in s.order if waiting.contains(q)]
     for q in waiting {
         if !order.contains(q) { order.push(q) }
@@ -208,10 +224,17 @@ pub fn arrived(mut s: State, shown: Shown, mut desktop: Vec<bd.window.Desktop>) 
     }
 }
 
+fn Shown.has_changed(shown: Shown, id: bd.model.DownloadId) -> bool {
+    for c in shown.changed {
+        if c.download == id { return true }
+    }
+    false
+}
+
 /// The question that is shown.
 fn State.first(s: State) -> Option<Question> {
     for q in s.order {
-        if !(q == .ClickNLoad && s.later) && !s.put_off.contains(q) { return .Some(q) }
+        if !s.put_off.contains(q) { return .Some(q) }
     }
     .None
 }
@@ -239,19 +262,18 @@ fn State.follow_front(mut s: State) {
 
 /// How many questions wait, counting every captcha.
 fn State.count(s: State, shown: Shown) -> u64 {
-    let n = shown.passwords.len() + shown.limits.len()
+    let n = shown.passwords.len() + shown.limits.len() + shown.changed.len() - s.left.len()
     if shown.captcha is .Some(c) { n += c.left }
-    if shown.click_n_load && !s.later { n += 1 }
     n
 }
 
 /// How much of the window's height the question takes. 0 if there is none.
 pub fn height(_shown: Shown, s: State) -> f32 {
     match s.first() {
-        .Some(.ClickNLoad) => CLICK_N_LOAD_PANEL_H,
         .Some(.Captcha) => CAPTCHA_PANEL_H,
         .Some(.Password { .. }) => PASSWORD_PANEL_H,
         .Some(.Limit { .. }) => LIMIT_PANEL_H,
+        .Some(.Changed { .. }) => CHANGED_PANEL_H,
         .None => 0.0,
     }
 }
@@ -265,7 +287,6 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         v.rect("edge", ui.Box { h: .Fixed(2.0), style: edge })
         v.col("question", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             match first {
-                .ClickNLoad => click_n_load(shown, s, look, mut v),
                 .Captcha => if shown.captcha is .Some(asked) { captcha(asked, shown, s, look, mut v) },
                 .Password { id } => {
                     for p in shown.passwords {
@@ -275,6 +296,11 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
                 .Limit { id } => {
                     for a in shown.limits {
                         if a.id == id { limit(a, shown, s, look, mut v) }
+                    }
+                },
+                .Changed { download } => {
+                    for c in shown.changed {
+                        if c.download == download { changed(c, shown, s, look, mut v) }
                     }
                 },
             }
@@ -287,21 +313,12 @@ fn title_line(title: str, beside: str, own: u64, shown: Shown, s: State, look: b
     let others = s.count(shown).saturating_sub(own)
     v.row("head", ui.Box { gap: 16.0, align: .Center }) { mut v =>
         bd.window.parts.heading(mut v, "title", title, look)
+        // It comes by itself, so it does not take the focus: the user may be typing somewhere else.
         v.space()
         let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
         if !beside.is_empty() { v.text("beside", beside, soft) }
         if others == 1 { v.text("others", "1 more question waits", soft) }
         if others > 1 { v.text("others", "$others more questions wait", soft) }
-    }
-}
-
-fn click_n_load(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    title_line("May web pages send links?", "", 1, shown, s, look, mut v)
-    bd.window.parts.soft(mut v, "what", "Pages open in your browser could then hand links to this app on this computer (Click'n'Load). The app does not listen for them before you answer.", look)
-    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-        bd.window.parts.button(mut v, "allow", "Allow", .Plain, look, .Allow)
-        bd.window.parts.button(mut v, "refuse", "Do not allow", .Plain, look, .DoNotAllow)
-        bd.window.parts.button(mut v, "later", "Ask me later", .Quiet, look, .Later)
     }
 }
 
@@ -457,16 +474,24 @@ fn limit(asked: LimitAsked, shown: Shown, s: State, look: bd.window.parts.Look, 
     }
 }
 
+fn changed(asked: ChangedAsked, shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    title_line("The file on the server has changed", "", 1, shown, s, look, mut v)
+    v.text("what", "${asked.name} cannot go on with what it has. If you start over, ${bd.window.parts.bytes(asked.bytes)} would be thrown away.", ui.StyleId.none())
+    v.row_at("changed", asked.download.n, ui.Box { gap: 8.0 }) { mut v =>
+        bd.window.parts.button(mut v, "over", "Start over", .Plain, look, .StartOver)
+        // The download list has a button of this name too.
+        v.describe_label("Start over ${asked.name}")
+        bd.window.parts.button(mut v, "leave", "Leave it", .Plain, look, .LeaveChanged)
+        bd.window.parts.button(mut v, "later", "Answer later", .Quiet, look, .AnswerLater)
+    }
+}
+
 /// The dialogs of this view, over the whole window.
-pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+pub fn draw_over(shown: Shown, s: State, status: bd.window.Status, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     if !s.closing { return }
     bd.window.parts.dialog(mut v, "close", "Close bDownloader?", look, .Keep, { mut v =>
-        let running = match shown.running {
-            0 => "No downloads are running any more.",
-            1 => "1 download is running.",
-            n => "$n downloads are running.",
-        }
-        v.text("running", running, ui.StyleId.none())
+        // The same numbers as in the line at the bottom of the window.
+        v.text("running", status.words(), ui.StyleId.none())
         if !shown.restarting.is_empty() {
             v.text("cannot", "These cannot resume and would start over:", ui.StyleId.none())
             for i in 0..std.num.min(shown.restarting.len(), NAMES_SHOWN) {
@@ -486,7 +511,11 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
 
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match move msg {
-        .CloseAsked => if shown.running == 0 { out.cmds.quit() } else { s.closing = true },
+        .CloseAsked => if !shown.busy { out.cmds.quit() } else {
+            s.closing = true
+            // Nothing in the window was pressed for it, so the focus is somewhere behind it.
+            out.cmds.focus(ui.key("layers").child("questions-over").child("close").child("panel").child("buttons").child("keep"))
+        },
         .Keep => s.closing = false,
         .Close => out.cmds.quit(),
         .PictureLoaded { image } => s.image = .Some(image),
@@ -528,11 +557,13 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
         .SkipArchive => if s.front is .Some(.Password { id }) { out.requests.push(.SkipArchive { id }) },
         .UnpackAnyway => if s.front is .Some(.Limit { id }) { out.requests.push(.UnpackAnyway { id }) },
         .LeaveArchive => if s.front is .Some(.Limit { id }) { out.requests.push(.LeaveArchive { id }) },
-        .Allow => out.requests.push(.WebLinks { allow: true }),
-        .DoNotAllow => out.requests.push(.WebLinks { allow: false }),
-        .Later => {
-            s.later = true
-            s.follow_front()
+        .StartOver => if s.front is .Some(.Changed { download }) { out.requests.push(.StartOver { download }) },
+        .LeaveChanged => {
+            if s.front is .Some(.Changed { download }) {
+                s.left.push(download)
+                s.order = [q for q in s.order if q != .Changed { download }]
+                s.follow_front()
+            }
         },
         .AnswerLater => {
             if s.front is .Some(front) { s.put_off.push(front) }

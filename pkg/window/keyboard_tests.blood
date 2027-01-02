@@ -134,7 +134,6 @@ test "Tab reaches every control of every view once, in reading order, and each h
 }
 
 test "the same holds after all app data is deleted" {
-    // A new installation, which asks about web pages.
     let deleted = "Privacy, button;Your data, button;Delete all app data, button;Delete the data, button"
     let w = go(full(), deleted.split(";").view_of())?
     assert w.says("All app data was deleted")
@@ -192,17 +191,18 @@ test "the same holds with our own title bar" {
 /// Puts a question of this kind into the engine.
 fn ask(mut e: bd.window.StandIn, kind: str) {
     match kind {
-        "web pages" => {
-            let values = e.settings.values()
-            values.click_n_load = .NotAsked
-            e.settings.change(move values) ?? ()
-        },
         "captcha to type" | "captcha to click" => {
             let ids = e.put("Concert", ["https://files.test/concert.mkv"])
             bd.window.questions.need_captcha(mut e, ids[0], "4821", if kind == "captcha to type" { .Text } else { .Click })
         },
         "limit" => bd.window.questions.need_limit(mut e, "Manuals", "camera.zip", .Entries, bd.extract.Limits {}, 5000),
         "password" => bd.window.questions.need_password(mut e, "Manuals", "camera.rar"),
+        "changed file" => {
+            // The list is full of running downloads, so that one of them has to be it.
+            for d in e.downloads() {
+                if d.state.phase == .Running && d.link.url.ends_with("mountains.mkv") { e.apply(d.id, .Pause { reason: .FileChanged }) }
+            }
+        },
         _ => {},
     }
 }
@@ -244,14 +244,6 @@ fn with_question(asked: Asked) -> Vec<str> {
     found
 }
 
-test "with the question about web pages open, everything is in reach, or it can be put off" {
-    none(with_question(Asked {
-        kind: "web pages",
-        controls: ["Allow, button", "Do not allow, button", "Ask me later, button"],
-        later: "Ask me later, button",
-    }))
-}
-
 test "with a captcha to type open, everything is in reach, or it can be put off" {
     none(with_question(Asked {
         kind: "captcha to type",
@@ -284,6 +276,26 @@ test "with a question about a limit open, everything is in reach, or it can be p
     }))
 }
 
+test "with a question about a changed file open, everything is in reach, or it can be put off" {
+    none(with_question(Asked {
+        kind: "changed file",
+        controls: ["Start over mountains.mkv, button", "Leave it, button", "Answer later, button"],
+        later: "Answer later, button",
+    }))
+}
+
+test "a question that comes by itself leaves the focus where the user types" {
+    for kind in ["captcha to type", "captcha to click", "password", "limit", "changed file"] {
+        let w = go(full(), ["Settings, button", "Limits, button"])?
+        assert w.tab_to("Downloads at once")
+        let before = w.focused()
+        ask(mut w.engine, kind)
+        w.refresh()
+        assert w.says("Answer later, button")
+        assert w.focused() == before
+    }
+}
+
 test "a question that was put off comes back when a view is opened" {
     let e = full()
     ask(mut e, "password")
@@ -310,6 +322,7 @@ fn read(file: str) -> str {
 }
 
 fn every_dialog() -> Vec<Opened> {
+    let pages = "Take links from web pages (Click'n'Load), switch"
     let plug = "Plugins, button;Add a plugin, button"
     let add = "Accounts, button;Add account, button"
     let cloud = "$add;Example Cloud, button;Agree and continue, button"
@@ -339,6 +352,7 @@ fn every_dialog() -> Vec<Opened> {
         Opened { steps: "$add;Example Box, button;Agree and continue, button", after: "Add account, button" },
         Opened { steps: "$add;Example Box, button;Agree and continue, button;wait", after: "Add account, button" },
         Opened { steps: "Accounts, button;Remove, button", after: "Remove, button" },
+        Opened { steps: "Settings, button;$pages", after: pages.clone() },
     ]
 }
 
@@ -349,10 +363,23 @@ fn dialog_open(w: bd.window.TestWindow) -> bool {
     false
 }
 
-/// Tab stays in the dialog and reaches all of it, Escape closes it, and the focus is where it came from.
+/// Whether what has the focus belongs to the open dialog, which is the last thing on the window.
+fn focus_is_in_dialog(w: bd.window.TestWindow) -> bool {
+    let on = w.focused()
+    let words = w.words()
+    for i in 0..words.len() {
+        if words[i].ends_with(", dialog") { return words.slice(i + 1, words.len()).contains(on) }
+    }
+    false
+}
+
+/// The dialog opens with the focus in it. Tab stays in the dialog and reaches all of it, Escape closes it, and the focus is where it came from.
 fn dialog_problems(mut w: bd.window.TestWindow, after: str) -> Vec<str> {
     if !dialog_open(w) { return ["no dialog is open"] }
+    let on = w.focused()
+    let inside = focus_is_in_dialog(w)
     let found = problems(mut w)
+    if !inside { found.push("it opens with the focus on `$on`, which is not in it") }
     w.key(.Escape)
     if dialog_open(w) { found.push("Escape leaves it open") }
     if w.focused() != after { found.push("after Escape the focus is on `${w.focused()}`, not `$after`") }
@@ -404,10 +431,10 @@ test "a list that is as tall as its rows shows the last one whole" {
 
 test "after a question is answered or skipped for good, the focus is on the open tab" {
     for (kind, answer) in [
-        ("web pages", "Allow, button"),
-        ("web pages", "Do not allow, button"),
         ("captcha to type", "Skip captcha, button"),
         ("password", "Skip archive, button"),
+        ("changed file", "Start over mountains.mkv, button"),
+        ("changed file", "Leave it, button"),
     ] {
         let e = full()
         ask(mut e, kind)

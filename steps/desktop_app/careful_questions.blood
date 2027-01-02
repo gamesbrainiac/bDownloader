@@ -148,3 +148,60 @@ pub fn download_still_runs(mut w: World) fails { haemo.Mismatch } {
 pub fn download_is_paused(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the user has paused it", w.window.engine.downloads()[0].state.phase == .Paused { reason: .User })?
 }
+
+/// @given a running download at 50 of 100 MiB
+pub fn running_at_half(mut w: World) fails { haemo.Mismatch } {
+    let id = put_film(mut w)
+    w.window.engine.write(id, 50 * 1048576)
+    w.window.refresh()
+    let d = w.window.engine.downloads()[0].clone()
+    haemo.is_true("it runs", d.state.phase == .Running)?
+    haemo.equal("its size", d.link.size ?? 0, 100 * 1048576)?
+    haemo.equal("its bytes", d.progress.total(), 50 * 1048576)?
+}
+
+/// @when the app finds that the file on the server has changed
+pub fn app_finds_changed_file(mut w: World) {
+    let id = w.window.engine.downloads()[0].id
+    w.window.engine.apply(id, .Pause { reason: .FileChanged })
+    w.window.refresh()
+}
+
+/// @then the window asks whether to start over, and says that 50 MiB would be thrown away
+pub fn window_asks_about_changed_file(mut w: World) fails { haemo.Mismatch } {
+    for part in [
+        "The file on the server has changed, heading",
+        "film.mkv cannot go on with what it has. If you start over, 50 MiB would be thrown away., text",
+        "Start over film.mkv, button",
+        "Leave it, button",
+    ] {
+        haemo.contains("the window", w.window.words(), part)?
+    }
+}
+
+/// @then the download is paused, and keeps its 50 MiB
+pub fn paused_with_its_bytes(mut w: World) fails { haemo.Mismatch } {
+    let d = w.window.engine.downloads()[0].clone()
+    haemo.is_true("it is paused because the file changed", d.state.phase == .Paused { reason: .FileChanged })?
+    haemo.equal("its bytes", d.progress.total(), 50 * 1048576)?
+}
+
+/// @given the question about a file that changed on the server
+pub fn question_about_changed_file(mut w: World) fails { haemo.Mismatch } {
+    running_at_half(mut w)?
+    app_finds_changed_file(mut w)
+    window_asks_about_changed_file(mut w)?
+}
+
+/// @when the user presses `Start over`
+pub fn user_presses_start_over(mut w: World) fails { bd.window.NotShown } {
+    // The button shows `Start over`, and its name for a screen reader also has the file.
+    w.window.press("Start over film.mkv, button")?
+}
+
+/// @then the download runs again, from the beginning
+pub fn download_runs_from_beginning(mut w: World) fails { haemo.Mismatch } {
+    let d = w.window.engine.downloads()[0].clone()
+    haemo.is_true("it runs", d.state.phase == .Running)?
+    haemo.equal("its bytes", d.progress.total(), 0)?
+}

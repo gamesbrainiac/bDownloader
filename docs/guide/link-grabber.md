@@ -13,7 +13,7 @@ New links wait in the **Link grabber**. Nothing is downloaded before you start i
 |---|---|
 | **online** | The file is there. |
 | **offline** | The file is gone. |
-| **unknown** | The server did not say. You can still try. |
+| **unknown** | It could not be found out. Pick the link, and the line above the list says why if the app knows. You can still try. |
 | **a page, not a file** | The link leads to a web page. See [your first download](first-download.md#download-a-file). |
 | **already downloaded** | You have downloaded this link before. |
 | **private address, checked once you start it** | The link leads to a device in your own network, such as your router, and you did not add it yourself. bDownloader does not contact it until you start it. |

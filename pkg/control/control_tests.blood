@@ -400,3 +400,69 @@ test "only folders that the app uses are opened" {
         }
     }
 }
+
+test "a file that has changed on the server is asked about, and starts over if the user wants that" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let d = link(1, "https://direct.test/a.bin")
+            d.state.phase = .Paused { reason: .FileChanged }
+            bd.runner.Runner.add(.{ id: .{ n: 1 }, name: "Work", folder: DL, downloads: [d.id] }, [d.clone()])
+            assert [q.download for q in c.questions(bd.runner.Runner.snapshot()).changed] == [d.id]
+            c.serve(.Questions { request: .StartOver { download: d.id } })
+            assert !(phase(1) is .Some(.Paused { .. }))
+            assert c.questions(bd.runner.Runner.snapshot()).changed.is_empty()
+        }
+    }
+}
+
+test "the window gets the folders that are used while none is set, and why a link could not be checked" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let snapshots: std.sync.Channel<bd.window.Snapshot> = std.sync.Channel.new(2)
+            defer std.sync.Channel.release(move snapshots)
+            c.intake.add(bd.grabber.Batch { text: "https://direct.test/a.zip", source: .User })
+            let id = c.intake.unchecked()[0].id
+            c.take(.Checked { found: bd.grabber.Checked { id: .{ n: id.n + CHECK_IDS }, state: .Unknown, why: .Some(.Server { status: 503 }) } })
+            c.show(snapshots)
+            let .Ok(first) = snapshots.try_recv() else { fail std.NotFound {} }
+            assert first.settings is .Some(s) && s.usual.downloads == DL && s.usual.watch == places().watch
+            assert first.grabber is .Some(g) && g.packages[0].links[0].why == .Some(.Server { status: 503 })
+        }
+    }
+}
+
+test "the port for links from web pages opens only for a change that the user made in the settings" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            assert c.settings.values().click_n_load == .NotAsked
+            let values = c.settings.values()
+            values.downloads_at_once = 5
+            c.serve(.Settings { request: .Change { values: values.clone() } })
+            assert c.orders.web_links.is_none()
+            values.click_n_load = .Allowed
+            c.serve(.Settings { request: .Change { values } })
+            assert c.orders.web_links == .Some(.Allowed)
+        }
+    }
+}

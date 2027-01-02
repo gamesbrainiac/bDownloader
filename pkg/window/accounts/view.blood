@@ -60,6 +60,9 @@ pub enum Request {
 
 const TOOLS_H: f32 = 46.0
 const DETAIL_H: f32 = 56.0
+/// How many services are named, and the longest name that is shown whole. The dialog for adding one lists all.
+const SERVICES_NAMED: u64 = 4
+const SERVICE_CHARS: u64 = 15
 const ROW_H: f32 = 36.0
 const NAME_W: f32 = 210.0
 const KIND_W: f32 = 120.0
@@ -73,6 +76,15 @@ fn picked_at(shown: Shown, s: State) -> Option<u64> {
         if shown.accounts[i].id == s.picked { return .Some(i) }
     }
     .Some(0)
+}
+
+/// The services that an account can be added for, as many as fit on the line.
+fn Shown.known_services(shown: Shown) -> str {
+    let named = std.num.min(shown.services.len(), SERVICES_NAMED)
+    let names = [bd.window.parts.shorten(shown.services[i].name, SERVICE_CHARS) for i in 0..named]
+    let more = shown.services.len() - named
+    let all = std.text.join(names, ", ")
+    "If you pay for one of these services, add your account: ${if more == 0 { all } else { "$all and $more more" }}."
 }
 
 fn Shown.service(shown: Shown, id: str) -> Option<Service> {
@@ -116,7 +128,8 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
             bd.window.parts.soft(mut v, "order", "Downloads try the accounts from the top.", look)
             if shown.accounts[at].last is .Some(words) { v.text("last", "Last check: $words", ui.StyleId.none()) }
         } else {
-            bd.window.parts.soft(mut v, "none", "No accounts yet. Add one to download with what you pay for.", look)
+            v.text("none", "No accounts yet. Most links need none.", ui.StyleId.none())
+            if !shown.services.is_empty() { bd.window.parts.soft(mut v, "services", shown.known_services(), look) }
         }
     }
     if picked.is_none() { return }
@@ -420,6 +433,8 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 if f.hidden { s.fields[i].set("") }
             }
             send(mut s, it.id, move secrets, mut out)
+            // The button that stays, whatever the service answers.
+            out.cmds.focus(dialog_id("add", ["buttons", "close"]))
         },
         .Again => {
             if s.dialog.clone() is .Some(.SignIn { service, .. }) { start_sign_in(mut s, service, shown, mut out) }

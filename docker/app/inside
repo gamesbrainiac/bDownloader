@@ -43,13 +43,15 @@ start_all() { click 140 67; }
 parts() { find "$downloads" -name '*.part' -size +100k 2>/dev/null | grep -q .; }
 # A file is asked for in four parts, each from its start. After that, only what goes on is asked for from elsewhere.
 asked_for_rest() { get /log | tr '{' '\n' | grep slow.bin | grep -Eq '"range":"bytes=[0-9]*[1-9][0-9]{0,5}-'; }
-# What the servers of files.js were asked.
-files_log() {
+# What files.js answers. In HTTP/1.0, as it would send HTTP/1.1 in chunks.
+from_files() {
     exec 3<>/dev/tcp/files.test/8000 || return 1
-    printf 'GET /log HTTP/1.1\r\nHost: files.test\r\nConnection: close\r\n\r\n' >&3
+    printf 'GET %s HTTP/1.0\r\nHost: files.test\r\nConnection: close\r\n\r\n' "$1" >&3
     sed '1,/^\r$/d' <&3
     exec 3>&-
 }
+# What the servers of files.js were asked.
+files_log() { from_files /log; }
 asked() { files_log | grep -q "$1"; }
 not_asked_for() { ! asked "$1"; }
 not_asked() { ! get /log | grep -q "$1"; }
@@ -66,7 +68,6 @@ ok "the app opens"
 before=$(sent)
 sleep 8
 check "a new app that nobody uses sends nothing" test "$(sent)" = "$before"
-click 129 546 # Do not allow web pages
 
 paste_link "$direct/files/3000000/first.bin"
 start_all
@@ -121,6 +122,23 @@ start_all
 check "  which is downloaded like the others" within 20 same typed.bin 60000
 cli nonsense >/dev/null 2>&1 && code=0 || code=$?
 check "  and is told of a wrong command with 2" test "$code" = 2
+
+# A file that becomes another one on the server while it is downloaded.
+paste_link "http://files.test:8000/changing.bin"
+start_all
+begun() { find "$downloads" -name 'changing.bin*.part' -size +100k | grep -q .; }
+check "a file that will change is being downloaded" within 20 begun
+sleep 2
+new=$(from_files /change)
+stopped() { /app/bdownloader list | grep changing.bin | grep -q paused; }
+check "  when it changes, its download stops" within 60 stopped
+sleep 3
+import -window "$win" /out/changed.png
+check "  and waits for the user" stopped
+check "  and nothing passes for the file" test ! -e "$downloads/changing.bin"
+click 56 535 # Start over
+is_new() { [ -f "$downloads/changing.bin" ] && [ "$(sha256sum <"$downloads/changing.bin" | cut -d' ' -f1)" = "$new" ]; }
+check "  and Start over gets the whole new file" within 30 is_new
 
 paste_link "http://files.test:8000/open.zip"
 start_all
@@ -199,7 +217,10 @@ click_n_load() { # the first line of the answer to a page that sends this link
 nobody_listens() { ! (exec 3<>/dev/tcp/127.0.0.1/9666) 2>/dev/null; }
 check "nobody listens for web pages without consent" nobody_listens
 click 492 22
-click 257 121
+click 257 121 # The app asks first, with the focus on Cancel.
+sleep 2
+check "  nor before the question is answered" nobody_listens
+xdotool key Tab Return # Allow
 sleep 2
 click_n_load "$direct/files/1000/sent.bin" | grep -q ' 200 ' && ok "a web page can send a link with consent" || bad "a web page can send a link with consent"
 check "  which is downloaded" downloaded sent.bin

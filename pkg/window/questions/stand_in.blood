@@ -47,8 +47,7 @@ pub fn show(mut engine: bd.window.StandIn) -> Shown {
         .Ask { download, kind, .. } => .Some(made_picture(engine.for_questions.codes.lookup(download) ?? "", kind)),
         _ => .None,
     }
-    let settings = engine.settings.values()
-    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), engine.for_questions.limits.view_of(), settings.click_n_load, engine.downloads().view_of())
+    Shown.of(turn, move picture, engine.for_questions.passwords.view_of(), engine.for_questions.limits.view_of(), engine.downloads().view_of())
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
@@ -87,12 +86,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             close_archive(mut engine, id)
         },
         .LeaveArchive { id } => close_archive(mut engine, id),
-        .WebLinks { allow } => {
-            let values = engine.settings.values()
-            values.click_n_load = if allow { .Allowed } else { .Refused }
-            // Only the values that are already in use go back with it, so they are allowed.
-            engine.settings.change(move values) ?? ()
-        },
+        .StartOver { download } => bd.window.downloads.queue_afresh(mut engine, [download]),
     }
 }
 
@@ -191,10 +185,13 @@ pub fn sample(mut engine: bd.window.StandIn, picture: str) {
             let limits = bd.extract.Limits { max_entries: 10000 }
             need_limit(mut engine, "Holiday films", "photos.zip", .Size, limits, limits.max_bytes)
         },
-        "question-click-n-load" => {
-            let values = engine.settings.values()
-            values.click_n_load = .NotAsked
-            engine.settings.change(move values) ?? ()
+        "question-changed" => {
+            for d in engine.downloads() {
+                if d.state.phase == .Running && d.progress.total() > 0 {
+                    engine.apply(d.id, .Pause { reason: .FileChanged })
+                    return
+                }
+            }
         },
         "question-closing" => {
             // Two of those that the download list has running.

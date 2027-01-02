@@ -121,16 +121,6 @@ test "a question that arrives leaves the focus and the typing where they are" {
     assert w.state.questions.password.value == "halfway"
 }
 
-test "web pages are allowed or refused, and asking later leaves the setting open" {
-    for (words, setting) in [("Allow, button", bd.model.WebLinks.Allowed), ("Do not allow, button", .Refused), ("Ask me later, button", .NotAsked)] {
-        let w = bd.window.TestWindow.open(bd.window.StandIn.first_start())
-        w.press(words)?
-        w.refresh()
-        assert !w.says("May web pages send links?")
-        assert w.engine.settings.values().click_n_load == setting
-    }
-}
-
 test "without running downloads the window closes at once" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     w.send(.CloseAsked)
@@ -153,6 +143,18 @@ test "the question before closing names five downloads and counts the rest" {
     assert w.says("and 3 more, text")
     assert w.says("e.bin, text")
     assert !w.says("f.bin, text")
+}
+
+test "the question before closing counts what the line at the bottom counts" {
+    let engine = bd.window.StandIn.new()
+    engine.queue = bd.engine.Queue.new(bd.engine.Limits.at_once(2))
+    let _ = engine.put("all", ["https://files.test/a.bin", "https://files.test/b.bin", "https://files.test/c.bin"])
+    let w = bd.window.TestWindow.open(engine)
+    assert w.says("2 running, 1 waiting")
+    w.send(.CloseAsked)
+    assert w.says("2 downloads are running and 1 is waiting., text")
+    assert (bd.window.Status { running: 0, waiting: 2 }).words() == "No downloads are running and 2 are waiting."
+    assert (bd.window.Status { running: 1, waiting: 0 }).words() == "1 download is running."
 }
 
 test "closing asked twice keeps the question, which Escape and Keep downloading close" {
@@ -219,4 +221,55 @@ test "the question about a limit can be put off" {
     let w = stopped_at(.Size)
     w.press("Answer later, button")?
     assert !w.says("Unpack anyway") && w.says("1 question put off")
+}
+
+/// A window with two downloads whose files have changed on the server, at 50 and 20 of 100 MiB.
+fn two_changed() -> (bd.window.TestWindow, Vec<bd.model.DownloadId>) {
+    let engine = bd.window.StandIn.new()
+    let ids = engine.put("films", ["https://files.test/a.mkv", "https://files.test/b.mkv"])
+    let mib: [u64; 2] = [50, 20]
+    for i in 0..ids.len() {
+        engine.write(ids[i], mib[i] * 1048576)
+        engine.apply(ids[i], .Pause { reason: .FileChanged })
+    }
+    (bd.window.TestWindow.open(move engine), ids)
+}
+
+test "changed files are asked about one after the other, and only the answered one starts over" {
+    let (w, ids) = two_changed()
+    assert w.says("a.mkv cannot go on with what it has. If you start over, 50 MiB would be thrown away.")
+    assert w.says("1 more question waits")
+    w.press("Start over a.mkv, button")?
+    assert w.says("b.mkv cannot go on with what it has. If you start over, 20 MiB would be thrown away.")
+    assert !w.says("more question")
+    assert w.engine.queue.get(ids[0])?.state.phase == .Running
+    assert w.engine.queue.get(ids[1])?.state.phase == .Paused { reason: .FileChanged }
+}
+
+test "a changed file that is left stays as it is, and is asked about again only if it changes again" {
+    let (w, ids) = two_changed()
+    w.press("Leave it, button")?
+    w.press("Leave it, button")?
+    w.refresh()
+    w.press("Settings, button")?
+    assert !w.says("The file on the server has changed") && !w.says("put off")
+    assert w.engine.queue.get(ids[0])?.state.phase == .Paused { reason: .FileChanged }
+    // The user starts it from the list, and it ends in the same way.
+    w.engine.apply(ids[0], .Start)
+    w.engine.start_waiting()
+    w.refresh()
+    assert !w.says("The file on the server has changed")
+    w.engine.apply(ids[0], .Pause { reason: .FileChanged })
+    w.refresh()
+    assert w.says("a.mkv cannot go on with what it has.") && !w.says("more question")
+}
+
+test "a disabled download is not asked about, and one that is removed takes its question with it" {
+    let (w, ids) = two_changed()
+    w.engine.apply(ids[0], .Disable)
+    w.refresh()
+    assert w.says("b.mkv cannot go on") && !w.says("more question")
+    w.engine.apply(ids[1], .Disable)
+    w.refresh()
+    assert !w.says("The file on the server has changed")
 }
