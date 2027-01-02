@@ -1,0 +1,163 @@
+/// The steps of features/transfers/slow_disk.feature, and a test of the same disk. The engine is the app's own. The server
+/// is the scripted one of `bd.engine`, and the files are in the suite's file system.
+namespace acceptance.steps.transfers
+
+pub struct SlowDiskWorld {
+    /// The bytes of the file.
+    pub size: u64
+    /// What the disk got to do for it.
+    pub happened: Happened
+    /// How often the app's progress had a byte that was not flushed.
+    pub too_early: u64
+    /// The most bytes that the app counted as saved while the download ran.
+    pub saved: u64
+}
+
+pub fn SlowDiskWorld.new() -> SlowDiskWorld {
+    SlowDiskWorld { size: 0, happened: Happened.new(), too_early: 0, saved: 0 }
+}
+
+/// What a disk got to do for one file.
+pub struct Happened {
+    written: bd.model.Progress
+    /// What a power cut would leave.
+    flushed: bd.model.Progress
+    /// The flushes that have begun.
+    flushes: u64
+    /// How many bytes were written when the first flush ended.
+    at_first_flush: Option<u64>
+    /// The most bytes that were written and not flushed.
+    most_unflushed: u64
+}
+
+fn Happened.new() -> Happened {
+    Happened { written: bd.model.Progress.new(), flushed: bd.model.Progress.new(), flushes: 0, at_first_flush: .None, most_unflushed: 0 }
+}
+
+/// How slow the disk is, and what it got to do.
+pub shareable service Flushes {
+    /// From now on a flush ends only when nothing was written for this long. What happened before is forgotten.
+    fn end_after_quiet(ms: u64)
+    fn happened() -> Happened
+    fn wrote(at: u64, bytes: u64)
+    /// Waits as long as the flush takes, and then counts what was written before it as flushed.
+    fn flush()
+}
+
+struct Slow {
+    quiet_ms: u64
+    happened: Happened
+}
+
+/// A disk that flushes at once, until it is made slow.
+pub layer Flushes.Memory: Flushes {
+    let slow: std.sync.Shared<std.sync.Mutex<Slow>> = std.sync.Shared.new_mutex<Slow>(Slow { quiet_ms: 0, happened: Happened.new() })
+    fn end_after_quiet(ms: u64) { std.sync.Shared.with_mutex(slow) { mut s => s = Slow { quiet_ms: ms, happened: Happened.new() } } }
+    fn happened() -> Happened { std.sync.Shared.with_mutex(slow) { mut s => s.happened.clone() } }
+    fn wrote(at: u64, bytes: u64) {
+        std.sync.Shared.with_mutex(slow) { mut s =>
+            s.happened.written.add(at, at + bytes)
+            s.happened.most_unflushed = std.num.max(s.happened.most_unflushed, s.happened.written.total() - s.happened.flushed.total())
+        }
+    }
+    fn flush() {
+        let (covers, quiet_ms) = std.sync.Shared.with_mutex(slow) { mut s =>
+            s.happened.flushes += 1
+            (s.happened.written.clone(), s.quiet_ms)
+        }
+        // Nobody sets it: only the time passes.
+        let never = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move never)
+        let before = covers.total()
+        while quiet_ms > 0 {
+            let _ = never.wait_timeout(quiet_ms * 1_000_000)
+            let now = std.sync.Shared.with_mutex(slow) { mut s => s.happened.written.total() }
+            if now == before { break }
+            before = now
+        }
+        std.sync.Shared.with_mutex(slow) { mut s =>
+            if s.happened.at_first_flush.is_none() { s.happened.at_first_flush = .Some(s.happened.written.total()) }
+            s.happened.flushed = covers
+        }
+    }
+}
+
+/// The file system below, whose flushes take as long as [[Flushes]] says.
+pub layer SlowDisk: std.sys.Fs needs { std.sys.Fs, Flushes } {
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let written = std.sys.Fs.write_at(fd, at, bytes)?
+        Flushes.wrote(at, written)
+        written
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.sync(fd, how)?
+        Flushes.flush()
+    }
+    ..
+}
+
+/// Whether all of `some` is in `all`.
+fn is_within(some: bd.model.Progress, all: bd.model.Progress) -> bool {
+    let both = all.clone()
+    for range in some.ranges() { both.add(range.start, range.end) }
+    both.total() == all.total()
+}
+
+/// As slow as a disk can be. The flush of a file to which nobody writes takes `QUIET_MS`.
+///
+/// @given a disk whose flush ends only when the app stops writing
+pub fn disk_flushes_slowly(mut w: World) needs { Flushes } fails { haemo.Mismatch } {
+    Flushes.end_after_quiet(QUIET_MS)
+    Flushes.flush()
+    haemo.equal("flushes that ended after the writing did", Flushes.happened().at_first_flush, .Some(0))?
+    Flushes.end_after_quiet(QUIET_MS)
+}
+
+/// An app that goes on writes again much sooner, also on a busy computer.
+const QUIET_MS: u64 = 1_000
+
+/// @when the app downloads a file of {int} MiB
+pub fn downloads_to_slow_disk(mut w: World, size: u64)
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, Flushes } fails { haemo.Mismatch } {
+    w.slow.size = size * MIB
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: URL, source: .User })
+    download.apply(.Run) catch { _ => fail haemo.Mismatch { what: "a new download", want: "can run", got: "refused" } }
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, URL)
+    let shared_gate = std.sync.Shared.new_mutex(gate)
+    defer std.sync.Shared.release_mutex(move shared_gate)
+    let no_limit = std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move no_limit)
+    let fetch = bd.engine.Fetch.new(download, .{ connections: 4, retries: 0 })
+    provide { bd.engine.Transfer.Fake } {
+        bd.engine.Transfer.FakeControl.serve(URL, .{ bytes: Vec.filled(w.slow.size, 7u8) })
+        fetch.run(shared_gate, no_limit, .{ folder: FOLDER, if_taken: .Number }) { now =>
+            let progress = now.download().progress.clone()
+            if !is_within(progress, Flushes.happened().flushed) { w.slow.too_early += 1 }
+            w.slow.saved = std.num.max(w.slow.saved, progress.total())
+            true
+        }
+    }
+    haemo.is_true("the download has finished", fetch.download().state.phase is .Finished { .. })?
+    w.slow.happened = Flushes.happened()
+}
+
+/// @then all {int} MiB are written before the first flush ends
+pub fn written_before_first_flush_ends(mut w: World, size: u64) fails { haemo.Mismatch } {
+    haemo.equal("bytes written when the first flush ended", w.slow.happened.at_first_flush, .Some(size * MIB))?
+}
+
+/// Until then it does not wait, and after that it writes nothing more.
+///
+/// @then the app waits for the disk once {int} to {int} MiB are written and not flushed
+pub fn waits_with_this_unflushed(mut w: World, least: u64, most: u64) fails { haemo.Mismatch } {
+    haemo.is_true("the file is larger than that", w.slow.size > most * MIB)?
+    let found = w.slow.happened.most_unflushed
+    haemo.is_true("the most was $found bytes, of $least to $most MiB", found >= least * MIB && found <= most * MIB)?
+}
+
+/// @then the app never counts a byte as saved before its flush has ended
+pub fn never_saved_too_early(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the app counted bytes as saved during the download", w.slow.saved > 0)?
+    haemo.equal("times that it counted one that was not flushed", w.slow.too_early, 0)?
+}

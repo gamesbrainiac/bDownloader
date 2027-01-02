@@ -1,0 +1,72 @@
+/// The flush that runs beside a [[Fetch]], in a task of its own.
+namespace bd.engine
+
+/// The flush that was asked for, and what came of it. Whoever has the lock does the flush, so to take the lock is to
+/// wait for one that runs, also if the scope was cancelled.
+linear struct Flusher {
+    /// The `.part` file to flush, until somebody begins with it.
+    asked: Option<std.sync.Shared<std.os.Fd>>
+    /// Until the download hears it.
+    came: Option<Fetch.Event>
+}
+
+fn Flusher.new() -> std.sync.Shared<std.sync.Mutex<Flusher>> {
+    std.sync.Shared.new_mutex(Flusher { asked: .None, came: .None })
+}
+
+fn Flusher.release(move flusher: std.sync.Shared<std.sync.Mutex<Flusher>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move flusher) { move left =>
+        let Flusher { asked, .. } = move left
+        close_part(move asked)
+    }
+}
+
+/// Does the flush that was asked for, if nobody has done it.
+fn Flusher.work(mut flusher: Flusher) needs { std.sys.Fs } {
+    if move std.mem.replace(mut flusher.asked, .None) is .Some(file) {
+        flusher.came = .Some(sync(file))
+        close_shared(move file)
+    }
+}
+
+/// Flushes the file as soon as [[Flusher.run]] gets to it. None may be under way.
+fn start_flush(
+    flusher: std.sync.Shared<std.sync.Mutex<Flusher>>,
+    bell: std.sync.Channel<()>,
+    part: Option<std.sync.Shared<std.os.Fd>>,
+) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(flusher) { mut f =>
+        match part {
+            .Some(file) => close_part(std.mem.replace(mut f.asked, .Some(std.sync.Shared.share(file)))),
+            .None => f.came = .Some(.FlushFailed { full: false }),
+        }
+    }
+    let _ = bell.send(())
+}
+
+/// Waits for the flush that was asked for, and does it here if its task has not begun. Says what came of it, once.
+fn end_flush(flusher: std.sync.Shared<std.sync.Mutex<Flusher>>) -> Option<Fetch.Event> needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(flusher) { mut f =>
+        f.work()
+        std.mem.replace(mut f.came, .None)
+    }
+}
+
+/// What came of the flush that was asked for, once, or `.None` if it has not ended.
+fn flush_result(flusher: std.sync.Shared<std.sync.Mutex<Flusher>>) -> Option<Fetch.Event> {
+    let found: Option<Option<Fetch.Event>> = std.sync.Shared.try_with_mutex(flusher) { mut f => std.mem.replace(mut f.came, .None) }
+    found ?? .None
+}
+
+/// Flushes when the bell rings, and tells with a `FlushEnded` that it is done, until the scope is cancelled.
+fn Flusher.run(
+    flusher: std.sync.Shared<std.sync.Mutex<Flusher>>,
+    bell: std.sync.Channel<()>,
+    news: std.sync.Channel<Connection.News>,
+) needs { std.sys.Fs } {
+    loop {
+        bell.recv() catch { std.sync.ChannelClosed {} => return }
+        std.sync.Shared.with_mutex(flusher) { mut f => f.work() }
+        let _ = news.send(Connection.News { connection: 0, what: .FlushEnded })
+    }
+}

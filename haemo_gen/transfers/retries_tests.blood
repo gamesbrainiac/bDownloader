@@ -25,7 +25,7 @@ priv fn case_5() needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure
 
 @tag("transfers")
 test "Retries > Connection lost" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/transfers/retries.feature:5")) }
     }
 }
@@ -54,7 +54,7 @@ priv fn case_10() needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailur
 
 @tag("transfers")
 test "Retries > Server asks for a wait" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/transfers/retries.feature:10")) }
     }
 }
@@ -79,7 +79,7 @@ priv fn case_16() needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailur
 
 @tag("transfers")
 test "Retries > File not found" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_16()? } catch { e => std.test.fail_msg(e.report("features/transfers/retries.feature:16")) }
     }
 }
@@ -104,7 +104,7 @@ priv fn case_21() needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailur
 
 @tag("transfers")
 test "Retries > Retries run out" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_21()? } catch { e => std.test.fail_msg(e.report("features/transfers/retries.feature:21")) }
     }
 }
@@ -130,7 +130,7 @@ priv fn case_26() needs { std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailur
 
 @tag("transfers")
 test "Retries > Progress between interruptions" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_26()? } catch { e => std.test.fail_msg(e.report("features/transfers/retries.feature:26")) }
     }
 }

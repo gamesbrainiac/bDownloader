@@ -22,7 +22,7 @@ priv fn case_6() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "Safe names and places > Name with a path" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_6()? } catch { e => std.test.fail_msg(e.report("features/transfers/names.feature:6")) }
     }
 }
@@ -48,7 +48,7 @@ priv fn case_11() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "Safe names and places > Name already taken" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_11()? } catch { e => std.test.fail_msg(e.report("features/transfers/names.feature:11")) }
     }
 }
@@ -73,7 +73,7 @@ priv fn case_16() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "Safe names and places > Name from the header" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_16()? } catch { e => std.test.fail_msg(e.report("features/transfers/names.feature:16")) }
     }
 }
@@ -98,7 +98,7 @@ priv fn case_21() needs { std.sys.Fs } fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "Safe names and places > Name that is too long" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_21()? } catch { e => std.test.fail_msg(e.report("features/transfers/names.feature:21")) }
     }
 }

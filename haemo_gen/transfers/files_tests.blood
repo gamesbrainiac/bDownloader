@@ -26,7 +26,7 @@ priv fn case_6() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { ha
 
 @tag("transfers")
 test "Correct files > Simple download" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_6()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:6")) }
     }
 }
@@ -49,7 +49,7 @@ priv fn case_11() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Correct files > Unfinished file is recognisable" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_11()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:11")) }
     }
 }
@@ -76,7 +76,7 @@ priv fn case_15() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Correct files > Empty file" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_15()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:15")) }
     }
 }
@@ -103,7 +103,7 @@ priv fn case_20() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Correct files > Server sends too little" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_20()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:20")) }
     }
 }
@@ -129,7 +129,7 @@ priv fn case_25() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Correct files > Unknown size" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_25()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:25")) }
     }
 }
@@ -160,7 +160,7 @@ priv fn case_30() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Correct files > Length not confirmed" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_30()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:30")) }
     }
 }
@@ -184,7 +184,7 @@ priv fn case_36() needs { acceptance.steps.transfers.DiskSpace, std.sys.Clock, s
 
 @tag("transfers")
 test "Correct files > Disk is full" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_36()? } catch { e => std.test.fail_msg(e.report("features/transfers/files.feature:36")) }
     }
 }

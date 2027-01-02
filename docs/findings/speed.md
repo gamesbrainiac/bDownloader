@@ -20,6 +20,16 @@ limits what the app may write: to 200 MB/s, or to 120 operations a second as on 
 The flushes are the whole difference. The app waits for the disk after each 32 MiB, and nothing is written or read in the meantime. Without
 that, the last byte comes as fast as JDownloader's on GitHub (0.18 s). The file is not done sooner on a slow disk: all of it has to get there.
 
+**Since then** the disk flushes beside the download, until 128 MiB are written and not flushed:
+
+| | Last byte before | Now | Done before | Now |
+|---|---|---|---|---|
+| Fast disk | 0.36 s (0.33-0.37) | 0.23 s (0.22-0.26) | 0.49 s (0.46-0.52) | 0.36 s (0.34-0.38) |
+| 200 MB/s | 1.15 s (1.13-1.33) | 0.70 s (0.68-0.70) | 1.34 s (1.34-1.48) | 1.35 s (1.34-1.36) |
+
+Processor time and memory are the same. On the slow disk the app waits once 128 MiB are not flushed. A higher limit would bring the last byte
+sooner and not the file, and a pause or a power cut would cost more.
+
 ## 50 files of 100 kB
 
 | | Last byte | Done |

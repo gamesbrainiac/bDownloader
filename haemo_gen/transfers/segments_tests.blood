@@ -27,7 +27,7 @@ priv fn case_5() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { ha
 
 @tag("transfers")
 test "Several connections > Four connections" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/transfers/segments.feature:5")) }
     }
 }
@@ -55,7 +55,7 @@ priv fn case_10() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Several connections > Ranges not supported" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/transfers/segments.feature:10")) }
     }
 }
@@ -79,7 +79,7 @@ priv fn case_15() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Several connections > Small file" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_15()? } catch { e => std.test.fail_msg(e.report("features/transfers/segments.feature:15")) }
     }
 }
@@ -102,7 +102,7 @@ priv fn case_20() fails { haemo.StepFailure } {
 
 @tag("transfers")
 test "Several connections > Slow connection is helped" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_20()? } catch { e => std.test.fail_msg(e.report("features/transfers/segments.feature:20")) }
     }
 }
@@ -127,7 +127,7 @@ priv fn case_25() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Several connections > Server refuses extra connections" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_25()? } catch { e => std.test.fail_msg(e.report("features/transfers/segments.feature:25")) }
     }
 }

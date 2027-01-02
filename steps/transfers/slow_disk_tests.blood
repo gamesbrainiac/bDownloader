@@ -1,0 +1,76 @@
+/// What the app counts as saved on a disk of any speed, which can break.
+namespace acceptance.steps.transfers
+
+/// What the disk keeps of the one file if the power goes off now.
+struct Kept {
+    written: bd.model.Progress
+    safe: bd.model.Progress
+    flushes: u64
+    running: bool
+}
+
+/// Each flush takes `ms`, and the one with the number `fails` does not work.
+layer TimedDisk(kept: std.sync.Shared<std.sync.Mutex<Kept>>, ms: u64, fails: u64): std.sys.Fs needs { std.sys.Fs, std.tasks.Tasks } {
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(kept) { mut k => k.written.add(at, at + bytes.len()) }
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        let (covers, number) = std.sync.Shared.with_mutex(kept) { mut k =>
+            k.flushes += 1
+            k.running = true
+            (k.written.clone(), k.flushes)
+        }
+        let _ = try std.tasks.sleep(std.time.millis(ms.to_i64()))
+        std.sync.Shared.with_mutex(kept) { mut k =>
+            k.running = false
+            if number != fails { k.safe = covers }
+        }
+        if number == fails { fail std.sys.io_of(std.os.ENOSPC, "") }
+        std.sys.Fs.sync(fd, how)?
+    }
+    ..
+}
+
+test "the app never counts a byte as saved that a power cut could take, on a disk of any speed" (seed: u64, mut t: std.Tape) {
+    let kept = std.sync.Shared.new_mutex(Kept { written: bd.model.Progress.new(), safe: bd.model.Progress.new(), flushes: 0, running: false })
+    defer std.sync.Shared.release_mutex(move kept)
+    let flush_ms = t.uint_span(1, 4_000)
+    let fails = t.uint_span(0, 8)
+    let piece: u64 = 8_192
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic, TimedDisk(kept, flush_ms, fails) } {
+        let bytes = content(t.uint_span(1, 12 * piece))
+        bd.engine.Transfer.FakeControl.serve(URL, .{ bytes: bytes.clone() })
+        let download = bd.model.Download.new(.{ n: 1 }, .{ url: URL, source: .User })
+        download.apply(.Run)?
+        let gate = bd.consent.Gate.new()
+        gate.add_link(1, URL)
+        let shared_gate = std.sync.Shared.new_mutex(gate)
+        defer std.sync.Shared.release_mutex(move shared_gate)
+        // A piece each second, so that there are several flushes.
+        let limiter = std.sync.Shared.new_mutex(bd.engine.SpeedLimiter.new(piece))
+        defer std.sync.Shared.release_mutex(move limiter)
+        let f = bd.engine.Fetch.new(download, .{ connections: t.uint_span(1, 5), retries: 0, smallest_part: piece, read_bytes: piece / 4 })
+        let asked: u64 = 0
+        let too_early: u64 = 0
+        // In half of the runs it is stopped somewhere.
+        let stop_at = if t.uint_span(0, 2) == 0 { std.u64.MAX } else { t.uint_span(1, 150) }
+        f.run(shared_gate, limiter, .{ folder: FOLDER, if_taken: .Number }) { now =>
+            let progress = now.download().progress.clone()
+            if !std.sync.Shared.with_mutex(kept, |mut k: Kept| { is_within(progress, k.safe) }) { too_early += 1 }
+            asked += 1
+            asked < stop_at
+        }
+        assert too_early == 0
+        let ended = f.download().to_owned()
+        assert std.sync.Shared.with_mutex(kept) { mut k => !k.running && is_within(ended.progress, k.safe) }
+        let flushes = std.sync.Shared.with_mutex(kept) { mut k => k.flushes }
+        match ended.state.phase {
+            .Finished { .. } => assert std.sys.Fs.read("$FOLDER/$NAME")? == bytes,
+            // It was stopped.
+            .Running => assert asked >= stop_at,
+            .Paused { reason } => assert reason == .DiskFull && flushes >= fails,
+            _ => assert false,
+        }
+    }
+}

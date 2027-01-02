@@ -6,7 +6,7 @@ layers = ["std.sys.MemFs", "acceptance.steps.privacy.Kill.Memory", "acceptance.s
 
 [suites.transfers]
 world = "acceptance.steps.transfers.World"
-layers = ["std.sys.MemFs", "std.sys.Clock.Fixed", "std.tasks.PoolTasks", "acceptance.steps.transfers.DiskSpace.Memory", "acceptance.steps.transfers.LimitedDisk"]
+layers = ["std.sys.MemFs", "std.sys.Clock.Fixed", "std.tasks.PoolTasks", "acceptance.steps.transfers.DiskSpace.Memory", "acceptance.steps.transfers.LimitedDisk", "acceptance.steps.transfers.Flushes.Memory", "acceptance.steps.transfers.SlowDisk"]
 
 [suites.queue]
 world = "acceptance.steps.queue.World"

@@ -20,9 +20,12 @@ pub fn read_bytes_for(connections: u64) -> u64 {
 /// What was written is flushed this often. The list is saved as often, and only flushed bytes are in it.
 pub const FLUSH_EVERY_MS: u64 = 1_000
 
-/// Or as soon as this much was written. It limits what is requested again after a power cut on a fast line, and how
-/// long one flush can keep a slow disk busy.
+/// Or as soon as this much was written and no flush is running.
 pub const FLUSH_BYTES: u64 = 33_554_432
+
+/// The download goes on during a flush, until one more read could make more than this unflushed. Then it waits for the
+/// disk. It limits what is requested again after a power cut, and how long a slow disk can hold up a pause.
+pub const MOST_UNFLUSHED_BYTES: u64 = 134_217_728
 
 /// After this much progress, the count of retries starts again.
 pub const PROGRESS_FOR_RETRIES: u64 = 8_388_608
@@ -52,7 +55,12 @@ pub enum Fetch.Command {
     Prepare { wanted: str }
     /// Write what this connection just received to the `.part` file, from byte `at`.
     Write { connection: u64, at: u64 }
-    /// Flush what was written to the disk.
+    /// Begin to flush what was written so far, and go on. What came of it is told once: at `AwaitFlush`, or
+    /// when it has ended and there are no commands.
+    StartFlush
+    /// Wait until the flush that `StartFlush` began has ended.
+    AwaitFlush
+    /// Flush what was written to the disk, and wait for it. No other flush is running.
     Flush
     /// Compare the complete `.part` file with the checksum of the link. This reads all of it.
     Check
@@ -87,8 +95,9 @@ pub enum Fetch.Event {
     Written { connection: u64, bytes: u64 }
     /// [[FLUSH_EVERY_MS]] milliseconds have passed since the last flush, and there are no commands.
     FlushDue
+    /// What was written before the flush began is on the disk.
     Flushed
-    /// Nothing written since the last flush counts.
+    /// Nothing written since the last flush that worked counts.
     FlushFailed { full: bool }
     /// The checksum was compared. The caller that wants to stop says `Halted` instead.
     Checked { fits: bool }
@@ -199,12 +208,14 @@ pub struct Fetch {
     priv segments: Segments
     /// The address that had the file.
     priv found: Place
-    /// What was written since the last flush. Only then does it go to the saved progress.
+    /// What was written since the last flush began. Only once it is flushed does it go to the saved progress.
     priv unflushed: bd.model.Progress
+    /// What the flush that runs beside the download covers. `.None` if none runs.
+    priv in_flush: Option<bd.model.Progress>
     priv after_flush: AfterFlush
     /// The checksum was compared and fits.
     priv checked: bool
-    /// A `Flush` is among the commands.
+    /// A `Flush` or an `AwaitFlush` is among the commands.
     priv flushing: bool
     /// What the caller has still to do.
     priv commands: Vec<Fetch.Command>
@@ -236,6 +247,7 @@ pub fn Fetch.new(move download: bd.model.Download, limits: Fetch.Limits) -> Fetc
         segments: Segments.new([], 1, MIN_PART_BYTES),
         found,
         unflushed: bd.model.Progress.new(),
+        in_flush: .None,
         after_flush: .GoOn,
         checked: false,
         flushing: false,
@@ -268,7 +280,7 @@ pub fn Fetch.into_download(move f: Fetch) -> bd.model.Download {
 
 /// The bytes of the file that are there, with those that are not flushed yet.
 pub fn Fetch.shown(f: Fetch) -> Shown {
-    let bytes = f.download.progress.total() + f.unflushed.total()
+    let bytes = f.download.progress.total() + f.not_flushed()
     // The size of such a file is only known once all of it is there.
     let untold = f.arriving is .Whole { end: .None }
     let percent: Option<u64> = match f.download.link.size {
@@ -280,6 +292,15 @@ pub fn Fetch.shown(f: Fetch) -> Shown {
     Shown { bytes, percent }
 }
 
+/// The bytes that were written and are not known to be on the disk.
+fn Fetch.not_flushed(f: Fetch) -> u64 {
+    let in_flush: u64 = match f.in_flush {
+        .Some(covered) => covered.total(),
+        .None => 0,
+    }
+    in_flush + f.unflushed.total()
+}
+
 /// Why the download waits and how much longer, if it is waiting to try again.
 pub fn Fetch.waiting(f: Fetch) -> Option<Waiting> {
     f.waiting
@@ -288,6 +309,11 @@ pub fn Fetch.waiting(f: Fetch) -> Option<Waiting> {
 /// The next command. `.None` if there is nothing to do until a connection has news.
 pub fn Fetch.next(mut f: Fetch) -> Option<Fetch.Command> {
     let first: Option<Fetch.Command> = try f.commands.remove(0)
+    if first is .Some(.StartFlush) {
+        // In the meantime the download may have come to its end, which flushes by itself.
+        if !(f.after_flush is .GoOn) || f.in_flush.is_some() || f.unflushed.total() == 0 { return f.next() }
+        f.in_flush = .Some(std.mem.replace(mut f.unflushed, bd.model.Progress.new()))
+    }
     first
 }
 
@@ -308,18 +334,12 @@ pub fn Fetch.on(mut f: Fetch, event: Fetch.Event) {
         .Written { connection, bytes } => f.written(connection, bytes),
         .Ended { connection } => f.body_ended(connection),
         .Lost { connection, error } => f.lost(connection, error),
-        .FlushDue => if f.unflushed.total() > 0 { f.flush_then(.GoOn) },
-        .Flushed => {
-            f.gained += f.unflushed.total()
-            for range in f.unflushed.ranges() {
-                f.download.progress.add(range.start, range.end)
-            }
-            f.unflushed = bd.model.Progress.new()
-            f.flushing = false
-            f.proceed()
-        },
+        .FlushDue => if f.in_flush.is_none() && f.unflushed.total() > 0 { f.commands.push(.StartFlush) },
+        .Flushed => f.flushed(),
         .FlushFailed { full } => {
             f.flushing = false
+            // What was written during the flush may be lost as well: the system tells of an error only once.
+            f.in_flush = .None
             f.unflushed = bd.model.Progress.new()
             match f.after_flush {
                 .Halt | .End { .. } => f.proceed(),
@@ -433,10 +453,32 @@ fn Fetch.first_answer(mut f: Fetch, c: u64, head: Transfer.Head) {
     }
 }
 
+/// The flush that was running has ended, or else the one that the download waited for.
+fn Fetch.flushed(mut f: Fetch) {
+    let covered = std.mem.replace(mut f.in_flush, .None) ?? std.mem.replace(mut f.unflushed, bd.model.Progress.new())
+    f.gained += covered.total()
+    for range in covered.ranges() {
+        f.download.progress.add(range.start, range.end)
+    }
+    f.flushing = false
+    if !(f.after_flush is .GoOn) {
+        let next = f.after_flush
+        f.flush_then(next)
+    } else if f.unflushed.total() >= FLUSH_BYTES {
+        f.commands.push(.StartFlush)
+    }
+}
+
 /// Starts the file from nothing, with the body that the connection has open.
 fn Fetch.begin_file(mut f: Fetch, c: u64, head: Transfer.Head, arriving: Arriving) {
     f.arriving = arriving
     let size = head.size()
+    if f.in_flush.is_some() {
+        // It was for what the file had before. Nothing of that counts any more.
+        f.in_flush = .Some(bd.model.Progress.new())
+        f.flushing = true
+        f.commands.push(.AwaitFlush)
+    }
     // The `.part` file starts empty, so what was there before no longer counts.
     f.download.progress = bd.model.Progress.new()
     f.unflushed = bd.model.Progress.new()
@@ -568,8 +610,11 @@ fn Fetch.written(mut f: Fetch, c: u64, bytes: u64) {
     let at = f.rest(c).start
     f.unflushed.add(at, at + bytes)
     f.segments.advance(c, bytes)
-    if f.unflushed.total() >= FLUSH_BYTES {
-        f.flush_then(.GoOn)
+    if f.in_flush.is_none() {
+        if f.unflushed.total() >= FLUSH_BYTES { f.commands.push(.StartFlush) }
+    } else if f.not_flushed() + f.read_bytes > MOST_UNFLUSHED_BYTES && !f.flushing {
+        f.flushing = true
+        f.commands.push(.AwaitFlush)
     }
     f.read_on(c)
 }
@@ -624,7 +669,7 @@ fn Fetch.refused_by_status(mut f: Fetch, c: u64, head: Transfer.Head, reason: bd
 /// No connection is left. If the failure is temporary and there are retries left, what was written is
 /// saved, and the download waits and tries again.
 fn Fetch.all_failed(mut f: Fetch, reason: bd.model.FailReason, temporary: bool) {
-    if f.arriving is .InParts && f.gained + f.unflushed.total() >= PROGRESS_FOR_RETRIES {
+    if f.arriving is .InParts && f.gained + f.not_flushed() >= PROGRESS_FOR_RETRIES {
         f.retries_left = f.retries
     }
     f.gained = 0
@@ -689,18 +734,19 @@ fn Fetch.stop_after(mut f: Fetch, last: AfterFlush) {
     f.flush_then(last)
 }
 
+/// Does `next` once all that was written is on the disk. Until then nothing more is written.
 fn Fetch.flush_then(mut f: Fetch, next: AfterFlush) {
     f.after_flush = next
-    if f.unflushed.total() == 0 {
+    if f.in_flush.is_none() && f.unflushed.total() == 0 {
         f.proceed()
     } else if !f.flushing {
         f.flushing = true
-        f.commands.push(.Flush)
+        f.commands.push(if f.in_flush.is_some() { .AwaitFlush } else { .Flush })
     }
 }
 
 fn Fetch.proceed(mut f: Fetch) {
-    match f.after_flush {
+    match std.mem.replace(mut f.after_flush, .GoOn) {
         .GoOn => {},
         .Place => f.commands.push(if f.download.link.checksum.is_some() { .Check } else { .Place }),
         .Retry => f.wait_on(),

@@ -22,8 +22,9 @@ pub struct Fetch.Target {
 /// Every request and every redirect gets its own permit from `gate`. All connections together are one
 /// transfer for `limiter`, so a download gets no larger share of the speed by having more of them.
 ///
-/// The connections are tasks, which only move bytes. The task that calls this decides, writes and asks
-/// `go_on`. When it returns, whatever the reason, the other tasks have ended and nothing is open.
+/// The connections are tasks, which only move bytes, and another task flushes while the download goes on. The task
+/// that calls this decides, writes and asks `go_on`. When it returns, whatever the reason, the other tasks have
+/// ended and nothing is open.
 pub fn Fetch.run(
     mut f: Fetch,
     gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
@@ -40,10 +41,16 @@ pub fn Fetch.run(
     for _ in 0..f.lines.len() { orders.push_linear(std.sync.Channel.unbounded<Connection.Order>()) }
     let gathered = Gathered.new(f.lines.len())
     defer std.sync.Shared.release_mutex(move gathered)
+    let flusher = Flusher.new()
+    defer Flusher.release(move flusher)
+    let bell: std.sync.Channel<()> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move bell)
     scope {
         let connections = fork { Connection.run_all(orders, news, gathered, limiter, ticket) }
         defer connections.cancel()
-        f.lead(gate, orders, news, gathered, target, go_on)
+        let flushes = fork { Flusher.run(flusher, bell, news) }
+        defer flushes.cancel()
+        f.lead(gate, orders, news, gathered, flusher, bell, target, go_on)
     }
 }
 
@@ -58,10 +65,13 @@ fn Fetch.lead(
     orders: Vec<std.sync.Channel<Connection.Order>>,
     news: std.sync.Channel<Connection.News>,
     gathered: std.sync.Shared<std.sync.Mutex<Gathered>>,
+    flusher: std.sync.Shared<std.sync.Mutex<Flusher>>,
+    bell: std.sync.Channel<()>,
     target: Fetch.Target,
     go_on: |Fetch| -> bool,
 ) needs { std.sys.Fs, std.sys.Clock } {
-    let part: Option<std.os.Fd> = .None
+    // The [[Flusher]] has it too while it flushes.
+    let part: Option<std.sync.Shared<std.os.Fd>> = .None
     defer close_part(move part)
     // What was received last. It is written before there is other news.
     let data: Vec<u8> = []
@@ -118,6 +128,7 @@ fn Fetch.lead(
                     reading[connection] = false
                     f.on(.Lost { connection, error })
                 },
+                .FlushEnded => if flush_result(flusher) is .Some(came) { f.on(came) },
                 // Nothing may come from a silent server, so the caller is asked now and then.
                 .Tick => if go_on(f) { early = 0 } else { f.on(.Halted) },
             }
@@ -161,6 +172,11 @@ fn Fetch.lead(
                 f.on(came)
             },
             .Write { connection, at } => f.on(write(part, connection, at, data)),
+            .StartFlush => {
+                start_flush(flusher, bell, part)
+                flushed_at = std.sys.Clock.now()
+            },
+            .AwaitFlush => if end_flush(flusher) is .Some(came) { f.on(came) },
             .Flush => {
                 f.on(flush(part))
                 flushed_at = std.sys.Clock.now()
@@ -212,16 +228,21 @@ fn permit_redirect(
 }
 
 /// Closes the `.part` file, if it is open.
-fn close_part(move part: Option<std.os.Fd>) needs { std.sys.Fs } {
+fn close_part(move part: Option<std.sync.Shared<std.os.Fd>>) needs { std.sys.Fs } {
     match move part {
-        .Some(fd) => std.sys.Fs.close_quiet(move fd),
+        .Some(file) => close_shared(move file),
         .None => {},
     }
 }
 
+/// Closes the file once nobody has it any more.
+fn close_shared(move file: std.sync.Shared<std.os.Fd>) needs { std.sys.Fs } {
+    std.sync.Shared.release_with(move file) { move fd => std.sys.Fs.close_quiet(move fd) }
+}
+
 /// Opens the `.part` file that is there from before, and puts it in `part`.
 fn reopen(
-    mut part: Option<std.os.Fd>,
+    mut part: Option<std.sync.Shared<std.os.Fd>>,
     download: bd.model.Download,
     target: Fetch.Target,
     size: u64,
@@ -233,7 +254,7 @@ fn reopen(
         errdefer std.sys.Fs.close_quiet(move fd)
         let bytes = std.sys.Fs.size(fd)?
         if bytes > size { std.sys.Fs.truncate(fd, size)? }
-        close_part(std.mem.replace(mut part, .Some(move fd)))
+        close_part(std.mem.replace(mut part, .Some(std.sync.Shared.new(move fd))))
         .Reopened { bytes: std.num.min(bytes, size) }
     } catch {
         error => .DiskFailed { full: is_full(error) },
@@ -243,7 +264,7 @@ fn reopen(
 /// Makes an empty `.part` file, and puts it in `part`, unless `go_on` says no.
 fn Fetch.prepare(
     mut f: Fetch,
-    mut part: Option<std.os.Fd>,
+    mut part: Option<std.sync.Shared<std.os.Fd>>,
     target: Fetch.Target,
     wanted: str,
     go_on: |Fetch| -> bool,
@@ -257,7 +278,7 @@ fn Fetch.prepare(
                 let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
                 errdefer std.sys.Fs.close_quiet(move fd)
                 std.sys.Fs.truncate(fd, 0)?
-                close_part(std.mem.replace(mut part, .Some(move fd)))
+                close_part(std.mem.replace(mut part, .Some(std.sync.Shared.new(move fd))))
                 return .Prepared { name: name.clone() }
             }
         }
@@ -272,7 +293,7 @@ fn Fetch.prepare(
                 if error.kind is .Exists { continue }
                 fail error
             } }
-            close_part(std.mem.replace(mut part, .Some(move fd)))
+            close_part(std.mem.replace(mut part, .Some(std.sync.Shared.new(move fd))))
             // Or one that had the name has finished since then, and its `.part` file made way for this one.
             if target.if_taken != .Replace && std.sys.Fs.exists(path_in(target.folder, name))? {
                 close_part(std.mem.replace(mut part, .None))
@@ -286,17 +307,25 @@ fn Fetch.prepare(
     }
 }
 
-fn write(part: Option<std.os.Fd>, connection: u64, at: u64, data: Vec<u8>) -> Fetch.Event needs { std.sys.Fs } {
+fn write(part: Option<std.sync.Shared<std.os.Fd>>, connection: u64, at: u64, data: Vec<u8>) -> Fetch.Event needs { std.sys.Fs } {
     // Nothing is received before the file is open.
-    let .Some(fd) = part else { return .DiskFailed { full: false } }
-    let bytes = std.sys.Fs.write_at(fd, at, data) catch { error => return .DiskFailed { full: is_full(error) } }
-    .Written { connection, bytes }
+    let .Some(file) = part else { return .DiskFailed { full: false } }
+    std.sync.Shared.with(file) { fd =>
+        let bytes = std.sys.Fs.write_at(fd, at, data) catch { error => return .DiskFailed { full: is_full(error) } }
+        .Written { connection, bytes }
+    }
 }
 
-fn flush(part: Option<std.os.Fd>) -> Fetch.Event needs { std.sys.Fs } {
-    let .Some(fd) = part else { return .FlushFailed { full: false } }
-    std.sys.Fs.sync(fd, .Stable) catch { error => return .FlushFailed { full: is_full(error) } }
-    .Flushed
+fn flush(part: Option<std.sync.Shared<std.os.Fd>>) -> Fetch.Event needs { std.sys.Fs } {
+    let .Some(file) = part else { return .FlushFailed { full: false } }
+    sync(file)
+}
+
+fn sync(file: std.sync.Shared<std.os.Fd>) -> Fetch.Event needs { std.sys.Fs } {
+    std.sync.Shared.with(file) { fd =>
+        std.sys.Fs.sync(fd, .Stable) catch { error => return .FlushFailed { full: is_full(error) } }
+        .Flushed
+    }
 }
 
 /// Compares the complete `.part` file with the checksum, unless `go_on` says no or the scope is cancelled.

@@ -25,7 +25,7 @@ priv fn case_5() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { ha
 
 @tag("transfers")
 test "Checksums > Checksum fits" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/transfers/checksums.feature:5")) }
     }
 }
@@ -52,7 +52,7 @@ priv fn case_10() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Checksums > Checksum does not fit" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/transfers/checksums.feature:10")) }
     }
 }

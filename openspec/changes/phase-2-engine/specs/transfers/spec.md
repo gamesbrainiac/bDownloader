@@ -65,6 +65,20 @@ A download SHALL use up to the set number of connections if the server supports 
 - **WHEN** the file is downloaded
 - **THEN** the rest is downloaded with 2 connections, and the file is identical to the server's
 
+### Requirement: A slow disk does not hold up the network
+The app SHALL go on with a download while the disk flushes what was written before, until 128 MiB of it are written and not flushed. Then it SHALL wait for the disk. Only flushed bytes count as saved.
+
+#### Scenario: Disk flushes slowly
+- **GIVEN** a disk whose flush ends only when the app stops writing
+- **WHEN** the app downloads a file of 40 MiB
+- **THEN** all 40 MiB are written before the first flush ends
+
+#### Scenario: Disk falls far behind
+- **GIVEN** a disk whose flush ends only when the app stops writing
+- **WHEN** the app downloads a file of 200 MiB
+- **THEN** the app waits for the disk once 127 to 128 MiB are written and not flushed
+- **AND** the app never counts a byte as saved before its flush has ended
+
 ### Requirement: Resume
 A paused or interrupted download SHALL continue from its saved progress if the file on the server is unchanged.
 

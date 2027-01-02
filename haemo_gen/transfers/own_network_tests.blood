@@ -20,7 +20,7 @@ priv fn case_6() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { ha
 
 @tag("transfers")
 test "The user's own network > Link to the user's own server" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_6()? } catch { e => std.test.fail_msg(e.report("features/transfers/own_network.feature:6")) }
     }
 }
@@ -42,7 +42,7 @@ priv fn case_10() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "The user's own network > Redirect into the user's network" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/transfers/own_network.feature:10")) }
     }
 }

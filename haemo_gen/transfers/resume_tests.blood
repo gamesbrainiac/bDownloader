@@ -27,7 +27,7 @@ priv fn case_6() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { ha
 
 @tag("transfers")
 test "Resume > Pause and continue" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_6()? } catch { e => std.test.fail_msg(e.report("features/transfers/resume.feature:6")) }
     }
 }
@@ -55,7 +55,7 @@ priv fn case_11() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Resume > File changed on the server" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_11()? } catch { e => std.test.fail_msg(e.report("features/transfers/resume.feature:11")) }
     }
 }
@@ -84,7 +84,7 @@ priv fn case_16() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Resume > Partial file changed on disk" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_16()? } catch { e => std.test.fail_msg(e.report("features/transfers/resume.feature:16")) }
     }
 }
@@ -111,7 +111,7 @@ priv fn case_21() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { h
 
 @tag("transfers")
 test "Resume > Server cannot resume" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk, acceptance.steps.transfers.Flushes.Memory, acceptance.steps.transfers.SlowDisk } {
         try { case_21()? } catch { e => std.test.fail_msg(e.report("features/transfers/resume.feature:21")) }
     }
 }

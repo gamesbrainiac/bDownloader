@@ -19,6 +19,8 @@ enum Connection.Arrived {
     End
     /// The request or the body failed. There is nothing more to read.
     Failed(Transfer.Error)
+    /// A flush beside the download has ended. It is about no connection.
+    FlushEnded
     /// Only time has passed. It is about no connection.
     Tick
 }

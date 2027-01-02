@@ -83,10 +83,101 @@ test "progress has only what was flushed" {
     assert take(mut f, 0, FLUSH_BYTES - 1) == [READ]
     assert f.download().progress.total() == 0
     assert f.shown() == .{ bytes: FLUSH_BYTES - 1, percent: .Some(33) }
-    assert take(mut f, 0, 1) == [.Flush, READ]
+    assert take(mut f, 0, 1) == [.StartFlush, READ]
     assert f.download().progress.total() == 0
+    // What is written while the flush runs is not in it.
+    assert take(mut f, 0, 1_000) == [READ]
+    assert f.shown().bytes == FLUSH_BYTES + 1_000
     assert after(mut f, .Flushed).is_empty()
+    assert f.download().progress.ranges() == [.{ start: 0, end: FLUSH_BYTES }]
+    assert f.shown().bytes == FLUSH_BYTES + 1_000
+}
+
+/// A fetch whose first flush runs, with `more` bytes written since it began.
+fn in_a_flush(size: u64, more: u64) -> Fetch fails { bd.model.Refused } {
+    let f = prepared(size, 3)?
+    assert take(mut f, 0, FLUSH_BYTES) == [.StartFlush, READ]
+    if more > 0 { let _ = take(mut f, 0, more) }
+    f
+}
+
+test "the download waits for a flush only when too much is unflushed" {
+    let f = in_a_flush(10 * FLUSH_BYTES, FLUSH_BYTES)?
+    let rest = MOST_UNFLUSHED_BYTES - READ_BYTES - 2 * FLUSH_BYTES
+    assert take(mut f, 0, rest) == [READ]
+    // A second flush does not begin beside the first.
+    assert after(mut f, .FlushDue).is_empty()
+    assert take(mut f, 0, 1) == [.AwaitFlush, READ]
+    // All that has come since then goes into the next one.
+    assert after(mut f, .Flushed) == [.StartFlush]
     assert f.download().progress.total() == FLUSH_BYTES
+    assert after(mut f, .Flushed).is_empty()
+    assert f.download().progress.total() == MOST_UNFLUSHED_BYTES - READ_BYTES + 1
+}
+
+test "a download that ends during a flush waits for it, and then flushes the rest" {
+    let f = in_a_flush(10 * FLUSH_BYTES, 60)?
+    assert after(mut f, .Halted) == [.AwaitFlush]
+    assert after(mut f, .Flushed) == [.Flush]
+    assert f.download().progress.total() == FLUSH_BYTES
+    assert after(mut f, .Flushed) == [.Stop]
+    assert f.download().progress.total() == FLUSH_BYTES + 60
+
+    f = in_a_flush(FLUSH_BYTES + 60, 60)?
+    assert after(mut f, .Ended { connection: 0 }) == closed([.AwaitFlush])
+    assert after(mut f, .Flushed) == [.Flush]
+    assert after(mut f, .Flushed) == [.Place]
+}
+
+test "a file that is complete before its flush has begun is flushed once" {
+    let f = prepared(FLUSH_BYTES, 3)?
+    let _ = after(mut f, .Received { connection: 0, bytes: FLUSH_BYTES })
+    f.on(.Written { connection: 0, bytes: FLUSH_BYTES })
+    f.on(.Ended { connection: 0 })
+    assert to_do(mut f) == [READ, .Close { connection: 0 }, .Flush]
+    assert after(mut f, .Flushed) == [.Place]
+    assert f.download().progress.total() == FLUSH_BYTES
+}
+
+test "after a flush that failed, nothing counts that was written during it" {
+    for full in [true, false] {
+        let f = in_a_flush(10 * FLUSH_BYTES, 60)?
+        assert after(mut f, .FlushFailed { full }) == [.Stop]
+        assert f.download().progress.total() == 0
+        let want: bd.model.Phase = if full { .Paused { reason: .DiskFull } } else { .Failed { reason: .CannotWrite } }
+        assert phase(f) == want
+
+        f = in_a_flush(10 * FLUSH_BYTES, 60)?
+        assert after(mut f, .Halted) == [.AwaitFlush]
+        assert after(mut f, .FlushFailed { full }) == [.Stop]
+        assert f.download().progress.total() == 0
+        assert phase(f) == .Running
+    }
+}
+
+test "a retry waits for the flush that runs" {
+    let f = in_a_flush(10 * FLUSH_BYTES, 60)?
+    assert after(mut f, .Lost { connection: 0, error: .TimedOut }) == closed([.AwaitFlush])
+    assert after(mut f, .Flushed) == [.Flush]
+    assert after(mut f, .Flushed)[0] is .Wait { .. }
+}
+
+test "a file that starts over during a flush gets nothing from it" {
+    let size = 10 * FLUSH_BYTES
+    let f = Fetch.new(continued(size, [.{ start: 0, end: 100 }])?, .{ connections: 1, retries: 3 })
+    assert to_do(mut f) == [.Reopen { size }]
+    let _ = after(mut f, .Reopened { bytes: 100 })
+    let _ = after(mut f, .Answered { connection: 0, head: part_head(100, 2 * FLUSH_BYTES, size, "v1") })
+    assert take(mut f, 0, FLUSH_BYTES)[0] == .StartFlush
+    // The server ends this answer early, and then it sends the whole file.
+    let _ = take(mut f, 0, FLUSH_BYTES - 100)
+    let whole = ok_head(size)
+    whole.headers.push(.{ name: "ETag", value: "\"v1\"" })
+    let then = after(mut f, .Answered { connection: 0, head: whole })
+    assert then[0] == .AwaitFlush
+    assert then[1] is .Prepare { .. }
+    assert after(mut f, .Flushed).is_empty()
+    assert f.download().progress.total() == 0
 }
 
 test "bytes that could not be flushed do not count" {
