@@ -2217,3 +2217,36 @@ Add links in a field of several lines, open the speed limit with a click on the 
 
 verify: scenarios and unit tests pass, and `docker/app/run` exits 0
 
+### P4AP-506 Let a captcha whose time runs out wait for the user: ask the host for a new…
+status: ready
+depends: P4AP-505, P6DA-501
+group: phase-4-accounts-plugins
+x-model: opus
+x-openspec: phase-4-accounts-plugins#5.6
+
+Let a captcha whose time runs out wait for the user: ask the host for a new one only when the user wants it, and nothing while nobody is there. Change "Captcha runs out" in the spec to that
+
+verify: a test with a fake clock shows no request for hours, and one after the user asks
+
+### P6DA-504 Keep only the newest 5,000 requests in the activity list, and say so in the…
+status: ready
+depends: P6DA-501
+group: phase-6-desktop-app
+x-model: sonnet
+x-openspec: phase-6-desktop-app#5.4
+
+Keep only the newest 5,000 requests in the activity list, and say so in the Privacy view when older ones were left out
+
+verify: a scenario, and the list's memory stays the same after 100,000 requests
+
+### P8PS-502 Run plugin files on Windows in an AppContainer without capabilities, in a job…
+status: ready
+depends: P8PS-501, P7R-113
+group: phase-8-plugin-sdk
+x-model: opus
+x-openspec: phase-8-plugin-sdk#5.2
+
+Run plugin files on Windows in an AppContainer without capabilities, in a job that allows no child process. First a hostile probe on a runner; if it gets out, they stay off there. Add them to the installer and the guide
+
+verify: the hostile modules and the tutorial's plugin run in the Windows trial
+
