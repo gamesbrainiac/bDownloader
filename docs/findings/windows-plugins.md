@@ -1,8 +1,8 @@
 # Plugin files on Windows: does the worker get out?
 
-**State: the app takes no plugin files on Windows yet.** In the fourth run `tight` held against all attempts but one row, the worker's other handles, for the administrator
-and for an ordinary user. We think that what it found there is harmless, and the fifth run has to confirm it. That run also asks the same of the worker as the app starts it, and uses plugin
-files in the installed app. They stay off until it is clean.
+**State: the app takes no plugin files on Windows yet.** In the fifth run nothing got out, neither from `tight` nor from a worker that the app's own code started, for the administrator
+and for an ordinary user. The installed app took the good files and refused the hostile ones. Not shown yet: a link that a plugin file works on in the app, and that nothing is left of the containers
+after removing it. The sixth run asks that.
 
 On Linux and macOS a worker takes its own rights away before it opens a plugin file ([wasm.md](wasm.md)). Windows has no
 such call, so the app has to start the worker without them. The probe is the worker alone, without the app. It
@@ -104,6 +104,16 @@ now, also the ban on the window system, for programs that do not need it. One th
 The fifth run counts such an object as the worker's own only if all of this is so: the worker closed it, its name is then gone, and it lay in the part of its own container, whose SID
 the worker reads from its own token. Any other error or place still counts as got out. Each handle now has a line of its own, with its whole name.
 
+**Fifth run:** [53353453049](https://github.com/gamesbrainiac/bDownloader/actions/runs/53353453049), the same day and system, the first with the app's side.
+
+- **Nothing got out** of `tight` or of a worker that `contained.c` started, for both users. No two of nine workers shared a container.
+- **The installed app, with the engine,** took the good files and refused the hostile ones, and all 122 checks of `docker/pluginfiles` were right with its worker.
+- **Two attempts were not shown for the app's own way:** writing into the container's folder and its registry. The free process looked for a container that was not there. The sixth run gives
+  it one that is registered.
+- **The tutorial's plugin got no request,** by a mistake of the trial: only links that are surely there start by themselves, and this plugin does not say so. Its link waited in the link grabber.
+  The app on Linux does the same, and goes on after `bdownloader start`, which the trial now uses.
+- **Four tests stopped** because PowerShell makes nothing of an empty list. So it is not shown yet that nothing is left.
+
 **Not shown for the ordinary user,** who cannot do these freely either:
 - the raw disk and a new Windows service: such a user has no right to them that a worker could take;
 - Explorer: the second user of the test has none running. As the administrator, whose free process reached it, the worker was refused, in the second run by COM itself (80070005).
@@ -146,7 +156,7 @@ Built, and not yet run on Windows. **The engine is not in the program for plugin
 
 - The worker looks for itself too (`pkg/wasm/rights.c`): outside a container without capabilities and a job with one process, it opens no file.
 
-**What the fifth run asks of it,** beside the two ways above:
+**What the fifth and the sixth run ask of it,** beside the two ways above:
 
 - **All attempts once more, against a worker that `contained.c` itself has started.** "As the app starts it" in the report.
 - **No two workers share a container.** Nine run at once, one of them from another app, and no two may have the same SID. This matters because a worker can
@@ -162,9 +172,9 @@ Built, and not yet run on Windows. **The engine is not in the program for plugin
 **In Wine,** with stand-ins for the calls that it lacks, `contained.c` passes all its rows about starting and ending, and the sharing row fails if the stand-in gives all workers one container. The engine, built
 for Windows by Blood, passes all 122 checks of `docker/pluginfiles`; for that the worker's look at its own rights was taken out, because Wine has no containers. So this says nothing about safety.
 Two mistakes are corrected: a container that could not be taken away blocked every new worker; and a worker that Windows could not end within 5 seconds gave its number free, so that the
-next one could have got the same container. It now keeps both as long as the app runs. No test makes a process that cannot be ended.
+next one could have got the same container. It now keeps both as long as the app runs. Nobody can make a process that does not end, so the probe tells the app's code that one does not.
 
-**Before plugin files are switched on:** a clean fifth run, and then the engine in the package for Windows.
+**Before plugin files are switched on:** a clean sixth run, and then the engine in the package for Windows.
 
 ## What decides
 

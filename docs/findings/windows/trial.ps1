@@ -1044,7 +1044,7 @@ function Get-StartLibraries([string]$File) {
     while ($next.Count) {
         $run = Invoke-Tool $dumpbin.FullName @('/nologo', '/dependents', $next.Dequeue()) 60 'libraries at the start'
         if ($run.Code -ne 0) { throw 'dumpbin failed' }
-        foreach ($name in Get-Dependents $run.Text) {
+        foreach ($name in @(Get-Dependents $run.Text)) {
             $path = Join-Path $env:SystemRoot "System32/$name"
             if ($name -notmatch '^(api|ext)-ms-' -and $known.Add($name) -and (Test-Path -LiteralPath $path)) { $next.Enqueue($path) }
         }
@@ -1149,7 +1149,8 @@ function Invoke-ContainerPart {
     }
 }
 
-# What Windows keeps of the containers for plugin files: one folder for each.
+# What Windows keeps of the containers for plugin files: one folder for each. Call it as @(Get-KeptContainers): PowerShell makes nothing of an empty list
+# that a function gives.
 function Get-KeptContainers { @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Packages') -Filter 'bdownloader.plugin.*' -Name -ErrorAction SilentlyContinue) }
 
 # The app with the engine for plugin files, which a release does not have, installed as a user has it: does it run the good files and hold the
@@ -1224,7 +1225,7 @@ function Invoke-PluginsPart {
                 $run = Invoke-Tool $com @('plugin', 'check', (Join-Path $files "$bad.wasm")) 60 "check $bad"
                 Add-Check ($run.Code -eq 1 -and $run.Text.Trim() -and $run.Text -notmatch 'do not work on Windows') "and refuses the hostile file $bad" "$($run.Text.Trim()) (code $($run.Code))" $run.Log
             }
-            $kept = Get-KeptContainers
+            $kept = @(Get-KeptContainers)
             Add-Check ($kept.Count -eq 0) 'nothing is left of their containers' ($kept -join ', ')
         }
         if ($script:checker) {
@@ -1246,7 +1247,7 @@ function Invoke-PluginsPart {
                 $left = @(& $running).Count
                 Add-Check ($seen -gt 0 -and $left -eq 0) 'its programs for plugin files end with it' "$seen before, $left after"
                 # So that the removal below has something to take back.
-                $script:kept = Get-KeptContainers
+                $script:kept = @(Get-KeptContainers)
                 Add-Result $(if ($script:kept.Count) { 'note' } else { 'unknown' }) 'what Windows keeps then' ($script:kept -join ', ')
             }
         }
@@ -1254,7 +1255,7 @@ function Invoke-PluginsPart {
         Ask 'removing' {
             $log = Join-Path $Work 'remove.log'
             $run = Invoke-Tool $msiexec @('/x', $script:msi.FullName, '/qn', '/norestart', '/l*v', $log) 120 'remove'
-            $kept = Get-KeptContainers
+            $kept = @(Get-KeptContainers)
             Add-Check ($run.Code -eq 0 -and -not (Test-Path -LiteralPath $there)) 'removing the app leaves nothing of it' "code $($run.Code)" $log
             Add-Check ($kept.Count -eq 0) 'nor of the containers' ($kept -join ', ') $log
             Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
@@ -1288,23 +1289,27 @@ function Test-TutorialPlugin([string]$Exe, [string]$Command, [string]$Worker, [s
         $within = { param([int]$Seconds, [string]$What) for ($i = 0; $i -lt $Seconds; $i++) { if ((& $log) -match $What) { return $true }; Start-Sleep -Seconds 1 }; $false }
         if (-not (& $within 20 '"requests"')) { Add-Result 'unknown' 'the fake host answers' (& $log); return }
 
-        # As when the user has chosen the file and agreed, and links that start by themselves.
+        # As when the user has chosen the file and agreed.
         New-Item -ItemType Directory -Force -Path $Data | Out-Null
-        $settings = @{ version = 1; app = '0.1.0'; data = @{ start_automatically = $true } } | ConvertTo-Json
-        Set-Content -LiteralPath (Join-Path $Data 'settings.json') -Value $settings -Encoding utf8NoBOM
         $run = Invoke-Tool $script:checker @($Worker, 'add', $Plugin, $Data) 60 'add the plugin of the tutorial' $checks
         Add-Check ($run.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Data 'plugins.json'))) 'the plugin of the tutorial is added' $run.Text.Trim() $run.Log
         $tool = Start-Tool $Exe
         Start-Sleep -Seconds 4
+        # What the app says of itself. Its plugins it shows only in the window, so this is their file, which it has read at its start.
+        $state = { @(foreach ($what in 'status', 'list') { "${what}: $((Invoke-Tool $Command @($what, '--json') 30 "$what with the plugin").Text.Trim())" }) -join '; ' }
         $run = Invoke-Tool $Command @('add', 'https://fakehost.test/f/1') 30 'add a link of the tutorial'
-        if ($run.Code -ne 0) { Add-Result 'unknown' 'the link of the tutorial' "$($run.Text.Trim()) (code $($run.Code))" $run.Log }
+        Add-Check ($run.Code -eq 0) 'the app takes a link of the tutorial' "$($run.Text.Trim()) (code $($run.Code)); $(& $state)" $run.Log
+        Add-Result 'note' 'the plugins of the app' (Get-Content -Raw -LiteralPath (Join-Path $Data 'plugins.json'))
+        # "Start all", as the tutorial says. This plugin does not say whether a file is there, and only links that are surely there start by themselves.
+        $run = Invoke-Tool $Command @('start') 30 'start the link of the tutorial'
+        Add-Check ($run.Code -eq 0) 'and starts it' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
         $asked = & $within 30 '/f/1/free'
         $workers = @(Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue).Count
-        Add-Check $asked 'in the installed app the plugin of the tutorial asks for the page of its link' "$workers programs for plugin files; $((Invoke-Tool $Command @('list') 30 'list with the plugin').Text.Trim())"
-        Add-Check (& $within 60 '/captcha/') 'waits, and then asks for the captcha' (& $log)
+        Add-Check $asked 'in the installed app the plugin of the tutorial asks for the page of its link' "$workers programs for plugin files; $(& $state)"
+        Add-Check (& $within 60 '/captcha/') 'waits, and then asks for the captcha' "$(& $state); $(& $log)"
 
         # Killed while it has a program for plugin files, and started again. A file of ours in the container's folder shows whether that is a new one.
-        $kept = Get-KeptContainers
+        $kept = @(Get-KeptContainers)
         $marks = @($kept | ForEach-Object { Join-Path $env:LOCALAPPDATA "Packages\$_\mark-of-the-trial" })
         foreach ($mark in $marks) { Set-Content -LiteralPath $mark -Value 'x' }
         $tool.Process.Kill($false)
@@ -1321,7 +1326,7 @@ function Test-TutorialPlugin([string]$Exe, [string]$Command, [string]$Worker, [s
         [void]$tool.Process.CloseMainWindow()
         $run = Wait-Tool $tool 30 'the app with a plugin'
         $tool = $null
-        $kept = Get-KeptContainers
+        $kept = @(Get-KeptContainers)
         Add-Check ($run.Code -eq 0 -and $kept.Count -eq 0) 'the app ends, and nothing is left of its containers' "$($run.Text.Trim()) (code $($run.Code)) $($kept -join ', ')" $run.Log
     } finally {
         foreach ($one in $tool, $host2, $host1) { if ($one) { [void](Wait-Tool $one 0 'end what the tutorial needed') } }
@@ -1366,6 +1371,13 @@ function Invoke-ReportPart {
     foreach ($log in $failed) {
         $lines = @(Get-Content -LiteralPath (Join-Path $Logs $log) -Tail 40 | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) + '…' } else { $_ } })
         [void]$text.AppendLine("### $log`n`n~~~~~~text`n$($lines -join "`n")`n~~~~~~`n")
+    }
+    # Last, because a long log is cut at its start or in its middle.
+    [void]$text.AppendLine("## Sums`n")
+    foreach ($name in $parts) {
+        $mine = @($rows | Where-Object { $_.part -eq $name })
+        $sums = @('yes', 'no', 'unknown' | ForEach-Object { $a = $_; "$(@($mine | Where-Object { $_.answer -eq $a }).Count) $a" }) -join ', '
+        [void]$text.AppendLine("- ${name}: $sums$(if (-not ($mine | Where-Object { $_.answer -eq 'end' })) { ', NOT FINISHED' })")
     }
     $report = $text.ToString()
     Set-Content -LiteralPath (Join-Path $Out 'report.md') -Value $report -Encoding utf8NoBOM

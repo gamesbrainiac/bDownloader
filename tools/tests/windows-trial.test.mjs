@@ -34,3 +34,12 @@ test('the app for Windows has no engine for plugin files, and the trial switches
     assert.doesNotMatch(read(release), /wamr\/windows\.mjs/, `${release} must not switch the engine on`);
   }
 });
+
+test('the Windows trial keeps a list that a function gives as a list, also an empty one', () => {
+  const script = read('docs/findings/windows/trial.ps1');
+  for (const name of ['Get-KeptContainers', 'Get-StartLibraries', 'Get-Dependents']) {
+    const calls = script.split('\n').filter((line) => line.includes(name) && !line.startsWith('function ') && !line.startsWith('#'));
+    assert.ok(calls.length > 0, name);
+    for (const line of calls) assert.ok(line.includes(`@(${name}`), `PowerShell makes $null of an empty list here: ${line.trim()}`);
+  }
+});

@@ -1,7 +1,12 @@
 /* Starts a worker with the app's own code, pkg/windows/contained.c, and not with a copy of it. So what is tried here is what the app does. */
-#include <winsock2.h>
-#include "../../../../pkg/windows/contained.c"
 #include "start.h"
+
+/* Nobody can make a process that does not end. So one wait of the app's code can be told so, and all others go on to Windows. */
+static HANDLE endless;
+static DWORD wait_or_not(HANDLE h, DWORD ms) { return endless && h == endless ? WAIT_TIMEOUT : WaitForSingleObject(h, ms); }
+#define WaitForSingleObject wait_or_not
+#include "../../../../pkg/windows/contained.c"
+#undef WaitForSingleObject
 
 static worker *of(const started *s) { return (worker *)(intptr_t)s->app; }
 
@@ -29,6 +34,14 @@ void app_stop(started *s)
 {
     bd_windows_contained_stop(s->app);
     memset(s, 0, sizeof *s);
+}
+HANDLE app_stop_in_vain(started *s)
+{
+    HANDLE number = of(s)->number;
+    endless = s->process;
+    app_stop(s);
+    endless = NULL;
+    return number;
 }
 int app_forget(void) { return bd_windows_forget_containers() == 0; }
 const wchar_t *app_container(const started *s) { return of(s)->name; }

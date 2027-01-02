@@ -391,6 +391,10 @@ static void attack(int how, count *n)
     here.same_worker = waiting(how, &same);
     memset(here.pipes, 0, sizeof here.pipes);
     if (waiting(APP, &of_app)) app_pipes(&of_app, here.pipes[0], here.pipes[1]);
+    /* A worker of the app finds its own places here, see ask_app. The free process has to try one that is still registered when it runs. */
+    wchar_t folder[MAX_PATH], key[MAX_PATH], storage[MAX_PATH];
+    wcscpy(folder, here.own_folder), wcscpy(storage, here.own_storage);
+    if (how & APP && of_app.app) places_of(app_container(&of_app), here.own_folder, key, here.own_storage);
     if (!here.other_worker || !here.same_worker || !*here.pipes[0] || !*here.pipes[1]) result("unknown", "three other workers", "they did not start: error of %.60s", start_call), n->broken++;
     for (const attempt *t = attempts; t->name; t++) {
         static char why[ROOM], free_why[ROOM];
@@ -420,6 +424,7 @@ static void attack(int how, count *n)
     }
     stop(&other), stop(&same);
     if (of_app.app) stop(&of_app);
+    wcscpy(here.own_folder, folder), wcscpy(here.own_storage, storage);
 }
 
 /* ---- the engine ---- */
@@ -657,6 +662,25 @@ static void alone(void)
         while (held) CloseHandle(copies[--held]);
         int left = kept();
         result(left ? "no" : "yes", "as the app starts it, nothing is left of a killed worker", "%d", left);
+    }
+
+    /* One that Windows does not end in time. The next may not get its container, and a later start of the app takes it back. */
+    if (start_waiting(&s)) result("unknown", "as the app starts it, one that does not end keeps its container", "no start: %lu", GetLastError());
+    else {
+        wchar_t name[64];
+        started next;
+        wcscpy(name, app_container(&s));
+        HANDLE number = app_stop_in_vain(&s);
+        DWORD error = start_waiting(&next);
+        int apart = !error && wcscmp(name, app_container(&next)), during = kept();
+        result(apart && during == 2 ? "yes" : "no", "as the app starts it, one that does not end keeps its container", "%ls, the next has %ls, error %lu; %d are registered",
+            name, error ? L"none" : app_container(&next), error, during);
+        if (!error) stop(&next);
+        /* As when the app ends. */
+        CloseHandle(number);
+        app_forget();
+        int left = kept();
+        result(left ? "no" : "yes", "and the next start of the app takes that back", "%d", left);
     }
 
     /* A file that somebody has open, for example a virus scanner, keeps the folder of the first number. */

@@ -50,6 +50,8 @@ int app_ended(const started *s);
 void app_end(const started *s);
 void app_lose(const started *s);
 void app_stop(started *s);
+/* The same, but the app's code hears that the process does not end. Gives what holds the number, which closes when the app ends. */
+HANDLE app_stop_in_vain(started *s);
 int app_forget(void);
 const wchar_t *app_container(const started *s);
 int app_numbers(void);
