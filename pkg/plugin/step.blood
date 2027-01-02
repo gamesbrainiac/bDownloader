@@ -49,7 +49,8 @@ pub enum Event {
     Typed { text: str }
     /// Where the user clicked, in the picture's own pixels from its top left corner.
     Clicked { x: u64, y: u64 }
-    /// The captcha is no longer valid. Show a new one, with `wrong: false`.
+    /// The captcha is no longer valid. Show a new one, with `wrong: false`. If the site gives one only with a
+    /// new page or another wait, start over as for `Start`.
     CaptchaExpired
 }
 
@@ -101,7 +102,8 @@ pub enum Step {
     /// at most 60. To look again later, use `Wait`. Return this once only.
     ShowCode { page: str, code: str, seconds: u64, then: str }
     /// Show a captcha. The app gets the picture, which counts as a request. `wrong` says that the
-    /// user's last answer was wrong. `seconds` is how long the captcha is valid, if that is known.
+    /// user's last answer was wrong. `seconds` is how long the captcha is valid from now on, if that is known.
+    /// Take off the time that the user has already waited, if the site counts that too.
     Captcha { picture: Request, kind: CaptchaKind, wrong: bool, seconds: Option<u64>, then: str }
     /// The end of `Download`.
     Ready { file: File }
@@ -193,7 +195,8 @@ pub struct File {
     pub request: Request
     /// The file's name, if the site says it. Without it, the app names the file after the user's link.
     pub name: Option<str> = .None
-    /// In bytes, if the site says. 0 counts as not said.
+    /// In bytes, if the site says. 0 counts as not said. It may be rounded: the app shows it until the download
+    /// starts, and then takes the size that the file's server gives.
     pub size: Option<u64> = .None
     /// The most connections that the site allows for this file.
     pub connections: Option<u64> = .None

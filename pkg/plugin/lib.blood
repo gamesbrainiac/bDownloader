@@ -40,7 +40,8 @@ pub struct Manifest {
     /// The hosts whose links it takes, with their subdomains. Empty for a service that takes links to
     /// other hosts, which it lists itself when asked to [[Task.ListHosts]].
     pub links: Vec<str> = []
-    /// The hosts that its requests may go to, as `host` or `host:port`. Subdomains are not included.
+    /// The hosts that its requests may go to, as `host` or `host:port`. Subdomains are not included: name
+    /// `img.example.com` too if the pictures are there. The host of the user's own link is always allowed.
     /// Secrets and cookies go to these hosts only.
     pub hosts: Vec<str>
     /// The ways to sign in, the best one first. Empty if it has no accounts.

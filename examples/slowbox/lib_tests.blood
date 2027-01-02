@@ -1,0 +1,152 @@
+/// Tests with the saved pages of the site.
+namespace slowbox
+
+const LINK: str = "https://slowbox.test/AbC123"
+const OLD_LINK: str = "https://www.slowbox.test/file.php?id=AbC123"
+const FILE_URL: str = "https://dl7.slowbox-cdn.test/x9/Holiday%20%26%20Beach.zip"
+
+const FILE_PAGE: str = """
+    <h2 id="fname">Holiday &amp; Beach.zip</h2> <span class="fsize">734.2 MB</span>
+    <form method="POST"><input type="hidden" name="op" value="slow"><input type="hidden" name="rand" value="aa11">
+    <button>Slow download</button></form>
+    """
+
+const WAIT_PAGE: str = """
+    Please wait <b id="cnt">45</b> seconds.
+    <form method="POST"><input type="hidden" name="op" value="final"><input type="hidden" name="id" value="AbC123">
+    <input type="hidden" name="rand" value="bb22"><img src="//img.slowbox.test/c/5501.jpg"><input name="code"></form>
+    """
+
+const WRONG_PAGE: str = """
+    <div class="err">Wrong captcha</div>
+    <form method="POST"><input type="hidden" name="op" value="final"><input type="hidden" name="id" value="AbC123">
+    <input type="hidden" name="rand" value="cc33"><img src="//img.slowbox.test/c/5502.jpg"><input name="code"></form>
+    """
+
+const MISSING_PAGE: str = "<div class=\"err\">The file was removed or never existed.</div>"
+const LIMIT_PAGE: str = "<div class=\"err\">You have reached the limit. Please wait 43 minutes, 10 seconds.</div>"
+
+fn run(link: str, replies: Vec<bd.plugin.Scripted>, user: Vec<bd.plugin.UserDoes>) -> bd.plugin.Played
+    needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
+    let plugin = bd.plugin.Plugin { manifest: MANIFEST, step }
+    let job = bd.plugin.Job { task: .Download { url: link.clone() }, link: 1 }
+    bd.plugin.test_play(plugin, move job, bd.plugin.Script { replies: replies.clone(), user: user.clone() })?
+}
+
+/// The redirect to the file after the right answer.
+fn redirect_to_file() -> bd.plugin.Scripted {
+    bd.plugin.reply_redirect("POST $LINK", FILE_URL)
+}
+
+fn assert_file(played: bd.plugin.Played) needs { std.test.Asserts } {
+    let .Ready { download } = played.outcome else { assert false; return }
+    assert download.url.expose() == FILE_URL
+    assert download.name == .Some("Holiday & Beach.zip")
+    assert download.size == .Some(769_864_499)
+    assert download.connections == .Some(1)
+}
+
+test "a download with the wait and the captcha" {
+    let played = run(
+        LINK,
+        [
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("POST $LINK", 200, WAIT_PAGE),
+            bd.plugin.reply("GET https://img.slowbox.test/c/5501.jpg", 200, "a picture"),
+            redirect_to_file(),
+        ],
+        [.Types { text: "k7 x" }],
+    )?
+    assert played.shown == ["wait 45", "captcha text"]
+    assert played.sent[1].body == "op=slow&rand=aa11"
+    assert played.sent[3].body == "op=final&id=AbC123&rand=bb22&code=k7+x"
+    assert_file(played)
+}
+
+test "the old form of a link" {
+    let played = run(
+        OLD_LINK,
+        [
+            bd.plugin.reply_redirect("GET $OLD_LINK", LINK),
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("POST $LINK", 200, WAIT_PAGE),
+            bd.plugin.reply("GET https://img.slowbox.test/c/5501.jpg", 200, "a picture"),
+            redirect_to_file(),
+        ],
+        [.Types { text: "k7" }],
+    )?
+    assert_file(played)
+}
+
+test "a wrong answer brings another captcha without a wait" {
+    let played = run(
+        LINK,
+        [
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("POST $LINK", 200, WAIT_PAGE),
+            bd.plugin.reply("GET https://img.slowbox.test/c/5501.jpg", 200, "a picture"),
+            bd.plugin.reply("POST $LINK", 200, WRONG_PAGE),
+            bd.plugin.reply("GET https://img.slowbox.test/c/5502.jpg", 200, "a picture"),
+            redirect_to_file(),
+        ],
+        [.Types { text: "no" }, .Types { text: "k7" }],
+    )?
+    assert played.shown == ["wait 45", "captcha text", "captcha text"]
+    assert played.sent[5].body == "op=final&id=AbC123&rand=cc33&code=k7"
+    assert_file(played)
+}
+
+test "a captcha that expires starts over" {
+    let played = run(
+        LINK,
+        [
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("POST $LINK", 200, WAIT_PAGE),
+            bd.plugin.reply("GET https://img.slowbox.test/c/5501.jpg", 200, "a picture"),
+            bd.plugin.reply("GET $LINK", 200, FILE_PAGE),
+            bd.plugin.reply("POST $LINK", 200, WAIT_PAGE),
+            bd.plugin.reply("GET https://img.slowbox.test/c/5501.jpg", 200, "a picture"),
+            redirect_to_file(),
+        ],
+        [.TooLate, .Types { text: "k7" }],
+    )?
+    assert played.shown == ["wait 45", "captcha text", "wait 45", "captcha text"]
+    assert_file(played)
+}
+
+test "how long a captcha is valid, and whether it is marked as wrong" {
+    let info = Info { name: "a.zip", size: .None }
+    let waits = captcha_page(info, bd.plugin.Answer { status: 200, url: LINK, body: WAIT_PAGE }, false)
+    let .Wait { seconds: 45, then } = waits else { assert false; return }
+    let shown = step(bd.plugin.Call { task: .Download { url: LINK }, event: .Waited, then })
+    assert shown is .Captcha { wrong: false, seconds: .Some(75), .. }
+
+    let refused = final_answer(info, bd.plugin.Answer { status: 200, url: LINK, body: WRONG_PAGE })
+    assert refused is .Captcha { wrong: true, seconds: .Some(120), .. }
+}
+
+test "sizes and times in words" {
+    assert bytes("3,481 KB") == .Some(3_564_544)
+    assert bytes("unknown") is .None
+    assert duration("Try again in 1 hour 5 minutes.") == .Some(3_900)
+    assert duration("Try again later.") is .None
+}
+
+test "a file that is gone, with status 200" {
+    let played = run(LINK, [bd.plugin.reply("GET $LINK", 200, MISSING_PAGE)], [])?
+    assert played.outcome == .Failed { reason: .Gone }
+}
+
+test "the limit of one file in an hour" {
+    let played = run(
+        LINK,
+        [bd.plugin.reply("GET $LINK", 200, FILE_PAGE), bd.plugin.reply("POST $LINK", 200, LIMIT_PAGE)],
+        [],
+    )?
+    assert played.outcome == .Failed { reason: .Limit { seconds: .Some(2590) } }
+}
+
+test "a page that has changed" {
+    let played = run(LINK, [bd.plugin.reply("GET $LINK", 200, "<h1>Our new design</h1>")], [])?
+    assert played.outcome == .Failed { reason: .OutOfDate { missing: "the file's name" } }
+}

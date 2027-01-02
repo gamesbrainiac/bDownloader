@@ -26,6 +26,8 @@
 <p class="small"><strong>In development.</strong> bDownloader has no release yet. This page is for when there is one.</p>
 <nav aria-label="On this page">
 <ul>
+<li><a href="#what-you-need">What you need</a></li>
+<li><a href="#blood-in-this-tutorial">Blood in this tutorial</a></li>
 <li><a href="#1-make-the-plugin">1. Make the plugin</a></li>
 <li><a href="#2-look-at-the-site">2. Look at the site</a></li>
 <li><a href="#3-say-which-hosts">3. Say which hosts</a></li>
@@ -38,7 +40,38 @@
 </ul>
 </nav>
 <p>A plugin teaches bDownloader one file host. This tutorial goes from nothing to a plugin for the <strong>fake host</strong>, a file host for trying things out. It makes its users wait 30 seconds and type a captcha, as many real ones do.</p>
-<p>You need Blood 0.0.30, Clang and <code>wasm-ld</code>. You do not need the source of bDownloader.</p>
+<p>You do not need the source of bDownloader, and you need not know Blood, the language of plugins: what this page uses is <a href="#blood-in-this-tutorial">explained below</a>.</p>
+<h2 id="what-you-need">What you need</h2>
+<p>A Mac with an Apple chip, or Linux. Plugin files do not work on Windows yet. Install these:</p>
+<table>
+<thead><tr><th scope="col">What</th><th scope="col">How</th><th scope="col">Try it</th></tr></thead>
+<tbody>
+<tr><td>bDownloader</td><td><a href="https://github.com/gamesbrainiac/bdownloader/blob/main/docs/guide/install.md">Install</a></td><td><code>bdownloader --help</code></td></tr>
+<tr><td><a href="https://github.com/anomalyco/blood">Blood</a> 0.0.30</td><td>The command below</td><td><code>blood --version</code></td></tr>
+<tr><td>Git, Clang and <code>wasm-ld</code></td><td>Ubuntu 24.04: <code>sudo apt install git clang lld</code>. macOS: <code>xcode-select --install</code>, and then <code>brew install llvm lld</code></td><td><code>git --version</code>, <code>clang --version</code>, <code>wasm-ld --version</code></td></tr>
+</tbody>
+</table>
+<p><code>curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30</code> installs Blood into <code>~/.blood</code>. So that the terminal finds it, add the line <code>export PATH="$HOME/.blood/bin:$PATH"</code> to the file <code>~/.zshrc</code> on macOS, or <code>~/.bashrc</code> on Ubuntu, and open a new terminal. If the build in step 8 says on macOS that Clang cannot make WebAssembly, run <code>export BLOOD_CC="$(brew --prefix llvm)/bin/clang"</code> first.</p>
+<p>Git fetches the plugin SDK, so the first <code>blood pkg lock</code> needs the internet.</p>
+<h2 id="blood-in-this-tutorial">Blood in this tutorial</h2>
+<table>
+<thead><tr><th scope="col">You see</th><th scope="col">It means</th></tr></thead>
+<tbody>
+<tr><td><code>.Failed { reason: .Gone }</code></td><td>One of the forms of a type. Blood knows the type from the place, so its name can be left out: here it is <code>bd.plugin.Step.Failed</code></td></tr>
+<tr><td>The last line of a function, without <code>return</code></td><td>What the function returns</td></tr>
+<tr><td><code>Option&lt;str&gt;</code>, <code>.Some(x)</code>, <code>.None</code></td><td>A text, or nothing</td></tr>
+<tr><td><code>let .Some(x) = f() else { return ... }</code></td><td>Take <code>x</code> out. If there is none, leave the function</td></tr>
+<tr><td><code>if f() is .Some(x) { ... }</code></td><td>The same, for one block only</td></tr>
+<tr><td><code>a ?? b</code></td><td>What <code>a</code> has, and <code>b</code> if it has nothing</td></tr>
+<tr><td><code>let x: Option&lt;u64&gt; = try f()</code></td><td><code>f</code> can fail, and then <code>x</code> is <code>.None</code>. Always write the type: without it you get something else, or an error</td></tr>
+<tr><td><code>f()?</code></td><td><code>f</code> can fail, and then this function fails too. It says so with <code>fails</code></td></tr>
+<tr><td><code>needs { std.test.Asserts }</code></td><td>The function uses <code>assert</code>, so only a test can call it</td></tr>
+<tr><td><code>"$name"</code>, <code>"${a.b}"</code></td><td>A text with a value in it. <code>\"</code> is a quotation mark, and <code>"""</code> is a text of several lines</td></tr>
+<tr><td><code>let list: Vec&lt;bd.plugin.Field&gt; = [...]</code></td><td>A list. Without the type, <code>[...]</code> has a fixed length and does not fit where a <code>Vec</code> is wanted</td></tr>
+<tr><td><code>url.clone()</code></td><td>A copy. What a function gets is only lent to it. To put it, or a part of it, into a new value, copy it. If you forget, Blood says <code>cannot move out of read parameter</code></td></tr>
+</tbody>
+</table>
+<p><code>///</code> starts the description of what follows, and <code>//</code> any other comment.</p>
 <h2 id="1-make-the-plugin">1. Make the plugin</h2>
 <pre><code>bdownloader plugin new fakehost
 cd fakehost
@@ -54,9 +87,15 @@ blood test</code></pre>
 <tr><td><code>README.md</code></td><td>the commands of this tutorial</td></tr>
 </tbody>
 </table>
-<p>In the next steps you replace most of <code>lib.blood</code> and <code>lib_tests.blood</code>. Keep their first lines with <code>namespace fakehost</code>, the functions <code>between</code> and <code>run</code>, and the three exports at the end of <code>lib.blood</code>.</p>
+<p><code>blood test</code> ends with a line that has <code>passed=3 failed=0</code>.</p>
+<p>The small plugin is for a made-up site with videos, and you now write another one in its place:</p>
+<ul>
+<li>In <code>lib.blood</code>, keep the line <code>namespace fakehost</code>, the function <code>between</code>, and all from the comment "The three functions that the app calls" to the end. Delete the rest, and write your own description in the first lines.</li>
+<li>In <code>lib_tests.blood</code>, keep the first lines with <code>namespace fakehost</code>, and delete the rest.</li>
+</ul>
+<p>All code of the next steps goes below the <code>namespace</code> line of the file that is named there, in the order of this page. The steps use functions that come later, so the plugin can be built only in step 7. The finished files are <a href="https://github.com/gamesbrainiac/bdownloader/tree/main/examples/fakehost">on GitHub</a>.</p>
 <h2 id="2-look-at-the-site">2. Look at the site</h2>
-<p>Before you write anything, go through a download in your browser and look at the source of each page. On the fake host, the link is <code>https://fakehost.test/f/1</code>. Write down what each page has, as constants at the top of <code>lib_tests.blood</code>:</p>
+<p>Before you write anything, go through a download in your browser and look at the source of each page. A plugin gets the same source, and no script of the page runs. If a script shows the wait or the captcha, look for its values in the source, such as <code>var wait = 30;</code>, and in the requests that the browser's developer tools show. On the fake host, the link is <code>https://fakehost.test/f/1</code>. Write down what each page has, as constants in <code>lib_tests.blood</code>. You cannot open this site, so here is what you would find:</p>
 <pre><code>const LINK: str = "https://fakehost.test/f/1"
 
 const FILE_PAGE: str = """
@@ -86,7 +125,7 @@ const DONE_PAGE: str = """
     &lt;a class="download" href="/dl/k7/100000/file-1.bin"&gt;Download&lt;/a&gt;
     """</code></pre>
 <h2 id="3-say-which-hosts">3. Say which hosts</h2>
-<p>The manifest in <code>lib.blood</code> is what the app knows of your plugin before it runs it. Users see the hosts and agree to them before the plugin is used, so name only those that it needs.</p>
+<p>Now to <code>lib.blood</code>, until step 7. The manifest is what the app knows of your plugin before it runs it. Users see the hosts and agree to them before the plugin is used, so name only those that it needs.</p>
 <pre><code>pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
     id: "fakehost"
     name: "Fake host"
@@ -147,7 +186,7 @@ fn ticket_page(answer: bd.plugin.Answer) -&gt; bd.plugin.Step {
     if seconds &gt; 0 { return .Wait { seconds, then } }
     show_captcha(then, answer.body.contains("class=\"captcha-wrong\""))
 }</code></pre>
-<p><code>.Ready</code> is the end: the app downloads the file, and can pause and continue it. The plugin has nothing to do with that. Without a <code>name</code>, the app names the file after the user's link, which here ends with <code>1</code>.</p>
+<p><code>.Ready</code> is the end: the app downloads the file, and can pause and continue it. The plugin has nothing to do with that. Without a <code>name</code>, the app names the file after the user's link, which here ends with <code>1</code>. A name from a link can have <code>%20</code> for a space, so take the one that the page shows if it has the whole name.</p>
 <h2 id="6-ask-the-user">6. Ask the user</h2>
 <p>The app gets the picture and shows it. The user's answer comes back as <code>.Typed</code>, and goes to the site with the ticket, as the page's own form would send it:</p>
 <pre><code>fn show_captcha(then: str, wrong: bool) -&gt; bd.plugin.Step {
@@ -183,16 +222,16 @@ fn full(answer: bd.plugin.Answer, link: str) -&gt; str {
     let found: Option&lt;std.url.Url&gt; = try std.url.resolve(answer.url, link)
     if found is .Some(url) { url.text.clone() } else { link.clone() }
 }</code></pre>
-<p><code>between</code>, which finds the text between two others, is already in <code>lib.blood</code>.</p>
+<p><code>between(text, before, after)</code>, which finds the text between two others, is already in <code>lib.blood</code>: you kept it.</p>
 <h2 id="7-test-it">7. Test it</h2>
-<p>A test gives the site's answers and what the user does. The plugin runs with the app's own rules, but without a network and without real waits. Change <code>run</code> in <code>lib_tests.blood</code> so that it also takes the user's answers:</p>
+<p>A test gives the site's answers and what the user does. The plugin runs with the app's own rules, but without a network and without real waits. Back in <code>lib_tests.blood</code>, this function runs it with the site's and the user's answers:</p>
 <pre><code>fn run(replies: Vec&lt;bd.plugin.Scripted&gt;, user: Vec&lt;bd.plugin.UserDoes&gt;) -&gt; bd.plugin.Played
     needs { std.test.Asserts } fails { bd.plugin.ScriptError } {
     let plugin = bd.plugin.Plugin { manifest: MANIFEST, step }
     let job = bd.plugin.Job { task: .Download { url: LINK }, link: 1 }
     bd.plugin.test_play(plugin, move job, bd.plugin.Script { replies: replies.clone(), user: user.clone() })?
 }</code></pre>
-<p>Then replace the three tests with these:</p>
+<p>And these are the tests:</p>
 <pre><code>test "a free download" {
     let played = run(
         [
@@ -238,6 +277,7 @@ test "a page that has changed" {
 <pre><code>blood test
 blood check
 blood lint</code></pre>
+<p><code>blood test</code> now ends with <code>passed=4 failed=0</code>, and the other two with <code>ok</code>.</p>
 <p>If the plugin asks for something that the test does not expect, the test fails and shows both requests:</p>
 <pre><code>the plugin made another request than the script has
   made:    GET https://fakehost.test/f/1/free
@@ -246,7 +286,7 @@ blood lint</code></pre>
 <pre><code>BLOOD_CPU=-mno-simd128 blood build fakehost --target wasm32-unknown-unknown --emit cdylib --opt s -o fakehost.wasm
 bdownloader plugin check fakehost.wasm</code></pre>
 <p>The first command makes one file, without the SIMD instructions that the app does not run. The second says what the app will say about it: its name, version and hosts, or why it would be refused.</p>
-<p>Add <code>fakehost.wasm</code> to the plugins in the app, and agree to its hosts. From then on, links of <code>fakehost.test</code> go to your plugin.</p>
+<p>In the app, open <strong>Plugins</strong>, press <strong>Add a plugin</strong>, give the path of <code>fakehost.wasm</code>, and agree to its hosts. From then on, links of <code>fakehost.test</code> go to your plugin.</p>
 <h2 id="next">Next</h2>
 <ul>
 <li><a href="guide.html">The guide</a>: accounts, link lists, services, errors, limits and publishing</li>

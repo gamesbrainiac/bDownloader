@@ -2,6 +2,9 @@
 
 You do not need this page to use bDownloader. It is for people who like to type commands, and for scripts.
 
+**On Windows**, the installer puts the folder of bDownloader into the `PATH` of your user, so that a terminal finds the command. Open a new
+terminal after installing. Removing bDownloader takes the folder out again.
+
 The commands talk to the app that is running, and only to your own: another user of the computer gets nothing from it.
 
 Put a link into the link grabber. If bDownloader is not running, this starts it.
