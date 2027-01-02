@@ -96,6 +96,77 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **WHEN** the user clicks the row of `film.mkv`
 - **THEN** there are buttons to pause and to remove it
 
+#### Scenario: Site of a download in a wide window
+- **GIVEN** the download `film.mkv` from `files.test`
+- **WHEN** the user makes the window 1100 points wide
+- **THEN** the row of `film.mkv` shows `files.test`
+
+#### Scenario: Site of a download in a narrow window
+- **GIVEN** the download `film.mkv` from `files.test`, in a window 900 points wide
+- **WHEN** the user clicks the row of `film.mkv`
+- **THEN** the line under the list says that it is from `files.test`
+
+### Requirement: Picking several rows
+The user SHALL be able to pick several rows of the downloads and of the link grabber, with the mouse and with the keyboard. Each action SHALL be for all of them, and SHALL ask at most once.
+
+#### Scenario: Pick a second row
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user holds Ctrl and clicks the row of `c.bin`
+- **THEN** the rows of `a.bin` and `c.bin` are picked, and that of `b.bin` is not
+
+#### Scenario: Pick a range
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user holds Shift and clicks the row of `c.bin`
+- **THEN** the rows of `a.bin`, `b.bin` and `c.bin` are picked
+
+#### Scenario: Pick everything
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user presses Ctrl+A
+- **THEN** every row of the list is picked
+
+#### Scenario: Pause several downloads
+- **GIVEN** the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
+- **WHEN** the user presses the button `Pause 2`
+- **THEN** `a.bin` and `c.bin` are paused, and `b.bin` is still running
+
+#### Scenario: Remove several downloads
+- **GIVEN** the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
+- **WHEN** the user presses Delete
+- **THEN** one question asks whether to remove 2 downloads
+- **AND** `a.bin`, `b.bin` and `c.bin` are still in the list
+
+#### Scenario: Remove several links
+- **GIVEN** a question whether to remove the links `a.bin` and `c.bin` from a link grabber that also has `b.bin`
+- **WHEN** the user presses the button `Remove`
+- **THEN** the link grabber shows the file `b.bin` and no other
+
+### Requirement: Menu of a row
+The actions for what is picked SHALL also be in a menu, which the mouse and the keyboard can open and use.
+
+#### Scenario: Open the menu with the mouse
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user clicks the row of `b.bin` with the right mouse button
+- **THEN** only the row of `b.bin` is picked
+- **AND** a menu is open that has `Pause`, `Move to bottom` and `Remove`
+
+#### Scenario: Open the menu with the keyboard
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user presses Shift+F10
+- **THEN** a menu is open that has `Pause`, `Move to bottom` and `Remove`
+- **AND** the keyboard focus is on the button `Pause` of the menu
+
+#### Scenario: Move a download to the end
+- **GIVEN** the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+- **AND** the menu is open, after a right click on `a.bin`
+- **WHEN** the user chooses `Move to bottom` in the menu
+- **THEN** the list has `b.bin`, `c.bin` and `a.bin`, in this order
+
+#### Scenario: Close the menu
+- **GIVEN** the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+- **AND** the menu is open, after a right click on `a.bin`
+- **WHEN** the user presses Escape
+- **THEN** the menu is closed, and the keyboard focus is on the download list
+
 ### Requirement: Title bar
 The window SHALL always have a title bar with which the user can move, maximise, minimise and close it.
 
@@ -143,6 +214,36 @@ The user SHALL be able to add links by pasting them anywhere or through a dialog
 #### Scenario: Add dialog
 - **WHEN** the user adds links with a folder, a package name and a password
 - **THEN** the new package has all three
+
+#### Scenario: Several links in one field
+- **GIVEN** the dialog for adding links, with an empty field for the links
+- **WHEN** the user pastes three links into the field, each on a line of its own
+- **THEN** the dialog says `3 links` under the field
+
+#### Scenario: Text that is not a link
+- **GIVEN** the dialog for adding links, with an empty field for the links
+- **WHEN** the user types `https://files.test/a.bin`, and on the next line `files.test/b.bin`
+- **THEN** the dialog says that there is 1 link, and that `files.test/b.bin` is not a link
+
+### Requirement: Speed limit at hand
+The window SHALL always show the speed of all downloads, and the speed limit if there is one. A click on it SHALL let the user change the limit.
+
+#### Scenario: Open the limit from the status line
+- **GIVEN** the tab `Downloads` is open
+- **AND** the speed limit is set to 0, which means no limit
+- **WHEN** the user clicks the speed at the bottom of the window
+- **THEN** a dialog asks for the speed limit, with the keyboard focus in its field
+
+#### Scenario: Set a limit
+- **GIVEN** the dialog that asks for the speed limit, in an app without one
+- **WHEN** the user enters `2048` as the limit in KiB/s
+- **THEN** the speed limit is 2048 KiB/s
+- **AND** the lowest 30 points of the window show `0 bytes/s, limit 2 MiB/s`
+
+#### Scenario: Remove the limit
+- **GIVEN** the dialog that asks for the speed limit, in an app with a limit of 2048 KiB/s
+- **WHEN** the user presses the button `No limit`
+- **THEN** the app has no speed limit
 
 ### Requirement: Link grabber view
 The link grabber SHALL show what it collects, and SHALL say where links go when they leave it.
@@ -235,6 +336,18 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 - **GIVEN** the question about a file that changed on the server
 - **WHEN** the user presses `Start over`
 - **THEN** the download runs again, from the beginning
+
+### Requirement: Ways to sign in
+The window SHALL offer every way to sign in that a service's plugin names, in the plugin's order, and begin with the first.
+
+#### Scenario: Service with two ways to sign in
+- **WHEN** the user starts to add an account of `Example Box`
+- **THEN** the window shows the code, and offers the API key as the other way
+
+#### Scenario: Taking the other way
+- **GIVEN** the window shows a code, and offers the API key as the other way
+- **WHEN** the user takes the API key instead
+- **THEN** the window asks for the API key and offers the code, and the app no longer waits for that code
 
 ### Requirement: Passphrase for saved logins
 Where saved logins are in a file, the user SHALL be able to set, change and remove a passphrase in the window. Changing and removing it SHALL need the present one. The window SHALL never show it.

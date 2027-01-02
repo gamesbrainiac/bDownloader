@@ -155,13 +155,10 @@ pub fn request_another_host(mut w: World) fails { haemo.Mismatch } {
     send(mut w, move reason, "https://tracker.test/?device=x")
 }
 
-/// @when the app requests a link
-pub fn request_a_link(mut w: World) fails { bd.consent.Refused } {
-    w.device_name = "kestrel-macbook"
-    w.user_name = "annika.berg"
-    w.installation_id = "5f0c9a2e-7b41-4d8e-a6c3-1e90b2d47f15"
-    w.gate.add_link(7, "https://files.test/a.zip")
-    let permit = w.gate.permit(.UserLink { link: 7, url: "https://files.test/a.zip" }, "https://files.test/a.zip")?
+/// @when the app requests the link `{}`
+pub fn request_a_link(mut w: World, link: str) fails { bd.consent.Refused } {
+    w.gate.add_link(7, link)
+    let permit = w.gate.permit(.UserLink { link: 7, url: link.clone() }, link)?
     w.url = permit.url()
     w.headers = [
         "${header.name}: ${header.value}"
@@ -169,11 +166,12 @@ pub fn request_a_link(mut w: World) fails { bd.consent.Refused } {
     ]
 }
 
-/// @then the request has no device name, user name or installation ID
-pub fn no_identifying_headers(mut w: World) fails { haemo.Mismatch } {
-    let request = "${w.url}\n${std.text.join(w.headers, "\n")}"
-    haemo.is_false("the request has the device name", request.contains(w.device_name))?
-    haemo.is_false("the request has the user name", request.contains(w.user_name))?
-    haemo.is_false("the request has the installation ID", request.contains(w.installation_id))?
-    haemo.equal("headers", w.headers, ["User-Agent: bDownloader", "Accept: */*", "Accept-Encoding: identity"])?
+/// @then the request goes to `{}`
+pub fn request_goes_to(mut w: World, address: str) fails { haemo.Mismatch } {
+    haemo.equal("the address of the request", w.url, address)?
+}
+
+/// @then it has the headers `{}`, `{}` and `{}`, and no others
+pub fn has_only_the_headers(mut w: World, first: str, second: str, third: str) fails { haemo.Mismatch } {
+    haemo.equal("all headers of the request", w.headers, [first.clone(), second.clone(), third.clone()])?
 }

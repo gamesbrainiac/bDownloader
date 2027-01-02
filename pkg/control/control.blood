@@ -130,6 +130,8 @@ struct Orders {
     /// See [[let_go]].
     send_again: bool = false
     start_all: bool = false
+    /// What the user started, to be taken again once the rest is done. See [[Control.is_way_changing]].
+    later: Vec<Event> = []
 }
 
 /// Runs the app until [[Event.End]]. Then every transfer has ended and all is saved. What only the
@@ -235,6 +237,7 @@ fn run_tasks(
             // First, so that nothing that the user asked for after it goes another way.
             c.follow_proxy(proxy, way, orders)
             let_go(orders)
+            for event in orders.later { let _ = inbox.send(event.clone()) }
             if !orders.checks.is_empty() { let _ = checks.send(orders.checks.clone()) }
             if orders.web_links is .Some(setting) { let _ = web_links.send(setting) }
             for ask in orders.outside {
@@ -312,7 +315,11 @@ fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Ru
             c.intake.paste(link)
             c.changed.grabber = true
         }
-        .Line { number, command } => c.orders.replies.push(LineReply { number, reply: c.serve_line(command) }),
+        .Line { number, command } => if command is .Start { .. } && c.is_way_changing() {
+            c.orders.later.push(.Line { number, command })
+        } else {
+            c.orders.replies.push(LineReply { number, reply: c.serve_line(command) })
+        },
         .Copied { text } => if c.settings.values().clipboard_watching {
             c.intake.add(bd.grabber.Batch { text, source: .Clipboard })
             c.changed.grabber = true

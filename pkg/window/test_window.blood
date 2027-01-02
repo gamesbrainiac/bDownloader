@@ -304,8 +304,9 @@ pub fn TestWindow.focus_is_visible(w: TestWindow) -> bool {
     let clip = shown.clip[at]
     let clipped = clip.w > 0.0 && clip.h > 0.0
     let in_clip = !clipped || within(ring, clip)
-    // The status line is drawn over what reaches under the view. A dialog is over the status line.
-    let bottom = if w.in_dialog() { SMALLEST.h } else { SMALLEST.h - STATUS_H }
+    // The status line is drawn over what reaches under the view. A dialog is over the status line, and the speed is in it.
+    let in_line = shown.presented[at].y >= SMALLEST.h - STATUS_H
+    let bottom = if in_line || w.in_dialog() { SMALLEST.h } else { SMALLEST.h - STATUS_H }
     in_clip && within(ring, ui.Rect { x: 0.0, y: 0.0, w: SMALLEST.w, h: bottom })
 }
 
@@ -336,6 +337,26 @@ pub fn TestWindow.fill(mut w: TestWindow, label: str, text: str) fails { NotShow
         .Key { key: .Backspace },
         .Commit { text: text.clone() },
     ])
+}
+
+/// Clicks on what has these words, while these keys are held: with the right button of the mouse, or else with the left.
+pub fn TestWindow.click(mut w: TestWindow, words: str, right: bool, mods: ui.Mods) fails { NotShown } {
+    let .Some(at) = w.place(words) else { fail NotShown { words: words.clone() } }
+    w.now_ns += 1
+    let button = if right { 1u32 << ui.engine.BUTTON_SHIFT } else { 0u32 }
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let event = ui.engine.HostEvent {
+            kind, mods: ui.engine.mac_mod_bits(mods) | button, t_ns: w.now_ns,
+            // It counts in sixteenths of a point.
+            a: ((at.x + at.w / 2.0) * 16.0).to_i32(), b: ((at.y + at.h / 2.0) * 16.0).to_i32(),
+        }
+        let _ = ui.engine.dispatch_host_event_with(event, mut w.scene, mut w.state, draw) { mut s, move msg, move cmds =>
+            on(mut s, move msg, mut cmds)
+            move cmds
+        }
+    }
+    w.play([])
+    w.refresh()
 }
 
 /// Presses a key, with no others held.

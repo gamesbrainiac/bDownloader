@@ -17,11 +17,13 @@ Feature: Not in the way
 
   Scenario: Captcha runs out
     Given a captcha that is shown
-    When its time runs out, and nobody does anything for 10 hours
-    Then the app says that the picture has run out, and has asked its host for nothing
+    When its time runs out, and the app runs on for 10 hours without the user
+    Then its host was asked for 1 picture in all
+    And the window says `The picture has run out.`
+    And the window has the button `New picture`
 
   Scenario: New picture
     Given a captcha whose time ran out after two wrong answers
     When the user presses `New picture`
     Then its host is asked once for a new captcha, and the app shows it
-    And the one that ran out does not count as a wrong answer
+    And a third wrong answer still brings another captcha

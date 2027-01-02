@@ -168,10 +168,20 @@ fn account(body: str) -> bd.plugin.Step {
 @derive(std.Json)
 struct Services {
     directdl: Vec<str>
+    /// The other names of each host, also of those that are not in `directdl`.
+    aliases: Option<Map<str, Vec<str>>> = .None
 }
 
 fn hosts(body: str) -> bd.plugin.Step {
     let read: Option<Services> = try std.json.decode<Services>(body)
     let .Some(services) = read else { return out_of_date("the list of hosts") }
-    .Hosts { hosts: services.directdl.clone() }
+    let hosts: Vec<str> = []
+    for host in services.directdl {
+        hosts.push(host.clone())
+        if services.aliases is .Some(aliases) {
+            // The host itself may be among them.
+            for name in aliases.lookup(host) ?? [] { if !hosts.contains(name) { hosts.push(name.clone()) } }
+        }
+    }
+    .Hosts { hosts }
 }

@@ -196,6 +196,7 @@ click 690 162 # Check now
 check "a check for a newer version goes out when the user asks" within 10 asked 'api.github.com GET /repos/.*/releases/latest'
 sleep 1
 check "  once" test "$(files_log | grep -c github)" = 1
+check "  and no request named this computer or its user" names_nobody
 # For a person to look at.
 picture() { click "$2" 22; import -window "$win" "/out/view-$1.png"; }
 picture downloads 55

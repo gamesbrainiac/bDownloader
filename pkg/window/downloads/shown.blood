@@ -58,6 +58,8 @@ struct Group {
     package: u64
     /// The places of its files in `List.entries`.
     files: Vec<u64>
+    /// The site that they are from, or how many there are.
+    host: str = ""
 }
 
 /// The places of a package and of a file in it.
@@ -77,6 +79,8 @@ pub struct FileRow {
 /// What a row says. An empty text says nothing.
 pub struct Cells {
     pub name: str
+    /// The site that it is from, or how many there are.
+    pub host: str
     pub size: str
     /// `.None` while the size is not known.
     pub percent: Option<u64>
@@ -173,6 +177,21 @@ fn Shown.find_places(mut shown: Shown) {
         shown.places.insert(id, Place { package: g, file: shown.groups[g].files.len() })
         shown.groups[g].files.push(i)
     }
+    for group in mut shown.groups {
+        let hosts: Set<str> = Set.new()
+        for i in group.files { let _ = hosts.insert(host_of(shown.list.entries[i])) }
+        group.host = if hosts.len() == 1 { host_of(shown.list.entries[group.files[0]]) } else { "${hosts.len()} sites" }
+    }
+}
+
+fn host_of(e: Entry) -> str { e.download.link.host() ?? "" }
+
+/// The site that the row at `line` is from, or how many there are.
+fn Shown.host(shown: Shown, line: Line) -> str {
+    match line {
+        .Package { package } => shown.groups[package].host.clone(),
+        .File { package, file } => host_of(shown.entry(package, file)),
+    }
 }
 
 pub fn Shown.hold(shown: Shown) -> bd.engine.Queue.Hold { shown.list.hold }
@@ -198,7 +217,7 @@ pub fn Shown.folder(shown: Shown, package: u64) -> str {
 
 /// The words of a package's row: the sums of its files, and the state of the most telling one.
 pub fn Shown.package(shown: Shown, package: u64) -> Cells {
-    shown.sum(package).cells(shown.list.packages[shown.groups[package].package].name)
+    shown.sum(package).cells(shown.list.packages[shown.groups[package].package].name, shown.groups[package].host)
 }
 
 /// What can be done to at least one file of a package.
@@ -269,6 +288,15 @@ fn Shown.is_top(shown: Shown, line: Line) -> bool {
             let files = shown.groups[package].files
             package == 0 && files[files.len() - 1] + 1 == files.len()
         },
+    }
+}
+
+/// Whether the files of a package, or one of them, are the last of the list.
+fn Shown.is_bottom(shown: Shown, line: Line) -> bool {
+    let all = shown.list.entries.len()
+    match line {
+        .File { package, file } => shown.groups[package].files[file] + 1 == all,
+        .Package { package } => shown.groups[package].files[0] + shown.groups[package].files.len() == all,
     }
 }
 
@@ -397,7 +425,7 @@ fn file_cells(e: Entry, amount: Amount) -> Cells {
         ),
         .None => (bytes_so_far(amount.done, amount.state), all, ""),
     }
-    Cells { name: name_of(e.download), size, percent, speed: speed_words(amount.speed), left, mark, state }
+    Cells { name: name_of(e.download), host: host_of(e), size, percent, speed: speed_words(amount.speed), left, mark, state }
 }
 
 /// What the files of a package come to, one after the other.
@@ -455,7 +483,7 @@ fn Sum.add(mut s: Sum, move a: Amount) {
 
 /// The row of a package. Sizes and percent are of the files whose size is known, and a `+` says that there are
 /// more. The time left is of the files that are running or waiting, if all their sizes are known.
-fn Sum.cells(s: Sum, name: str) -> Cells {
+fn Sum.cells(s: Sum, name: str, host: str) -> Cells {
     let some_known = s.unknown < s.files
     let percent: Option<u64> = if s.finished == s.files {
         .Some(100)
@@ -477,7 +505,7 @@ fn Sum.cells(s: Sum, name: str) -> Cells {
         .Some(a) => state_of_rank(a, s.retry_ms),
         .None => (bd.window.parts.Mark.Waiting, ""),
     }
-    Cells { name: name.clone(), size, percent, speed: speed_words(s.speed), left, mark, state }
+    Cells { name: name.clone(), host: host.clone(), size, percent, speed: speed_words(s.speed), left, mark, state }
 }
 
 /// The state of a package whose most telling file is this one.

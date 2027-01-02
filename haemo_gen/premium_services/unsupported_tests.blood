@@ -33,3 +33,33 @@ test "Direct links from a service > Unsupported host" {
         try { case_5()? } catch { e => std.test.fail_msg(e.report("features/premium_services/unsupported.feature:5")) }
     }
 }
+
+// acceptance.steps.premium_services.link_is_downloaded needs bd.secrets.SystemStore.
+// acceptance.steps.premium_services.link_is_downloaded needs crypto.Crypto.
+// acceptance.steps.premium_services.link_is_downloaded needs std.sys.Clock.
+// acceptance.steps.premium_services.link_is_downloaded needs std.sys.Fs.
+// acceptance.steps.premium_services.link_is_downloaded needs std.sys.Random.
+// acceptance.steps.premium_services.link_is_downloaded needs std.tasks.Tasks.
+priv fn case_10() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { haemo.StepFailure } {
+    let w = acceptance.steps.premium_services.World.new()
+    // 11: Given a TorBox account, and TorBox's list of hosts names `github.com`
+    try { acceptance.steps.premium_services.torbox_lists_site(mut w, "github.com")? } catch {
+        e => fail haemo.step_failure("features/premium_services/unsupported.feature:11", 0, "$e")
+    }
+    // 12: When a link to `github.com` is downloaded
+    try { acceptance.steps.premium_services.link_is_downloaded(mut w, "github.com")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/premium_services/unsupported.feature:12", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/premium_services/unsupported.feature:12", 1, "failed with std.sys.IoError or bd.accounts.Error or bd.secrets.Error")
+    }
+    // 13: Then the file is downloaded from `github.com`, and TorBox does not get the link
+    try { acceptance.steps.premium_services.downloaded_from_site(mut w, "github.com")? } catch {
+        e => fail haemo.step_failure("features/premium_services/unsupported.feature:13", 2, "$e")
+    }
+}
+
+@tag("premium-services")
+test "Direct links from a service > Site that the app can download from itself" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
+        try { case_10()? } catch { e => std.test.fail_msg(e.report("features/premium_services/unsupported.feature:10")) }
+    }
+}

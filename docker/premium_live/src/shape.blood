@@ -1,0 +1,130 @@
+/// What an answer looks like, without what it says: the names and types of its fields.
+namespace premium_live
+
+/// The fields whose values are the same for everyone, or say only how far a file is.
+const OPEN_FIELDS: Vec<str> = [
+    "success", "status", "error", "code", "data.error", "data.download_state", "data.download_present",
+    "data.download_finished", "data.cached", "data.active", "data.progress", "content[].size", "data.files[].size",
+]
+
+/// Each path in an answer, with the kinds of value that were there.
+struct Shape {
+    priv paths: Map<str, Vec<str>>
+}
+
+fn Shape.new() -> Shape { Shape { paths: Map.new() } }
+
+fn Shape.lines(s: Shape) -> Vec<str> {
+    let lines: Vec<str> = []
+    for path in s.paths.keys_view() { lines.push("$path: ${std.text.join(s.paths.lookup(path) ?? [], ", ")}") }
+    lines
+}
+
+fn Shape.note(mut s: Shape, path: str, kind: str) {
+    let kinds = s.paths.lookup(path) ?? []
+    if kinds.contains(kind) || kinds.len() >= 8 { return }
+    kinds.push(kind.clone())
+    s.paths.insert(path.clone(), kinds)
+}
+
+fn Shape.read(mut s: Shape, path: str, value: std.json.Value) {
+    match value {
+        .Null => s.note(path, "null"),
+        .Bool { value: flag } => s.note(path, if OPEN_FIELDS.contains(path) { "$flag" } else { "bool" }),
+        .Number { .. } => {
+            if OPEN_FIELDS.contains(path) { s.note(path, value.encode()) } else { s.note(path, number_kind(value)) }
+        }
+        .Str { value: text } => {
+            let open = OPEN_FIELDS.contains(path) && is_word(text)
+            s.note(path, if open { "`$text`" } else { text_kind(text) })
+        }
+        .List { items } => {
+            s.note(path, if items.len() == 0 { "empty list" } else { "list" })
+            for i in 0..items.len() { s.read("$path[]", items[i]) }
+        }
+        .Object { keys, values } => {
+            s.note(path, "object")
+            for i in 0..keys.len() {
+                // A name that is not a plain word may be data itself, such as a host or a number.
+                let name = if is_word(keys[i]) { keys[i].clone() } else { "{}" }
+                s.read(if path.is_empty() { name } else { "$path.$name" }, values[i])
+            }
+        }
+    }
+}
+
+fn number_kind(value: std.json.Value) -> str {
+    if value.as_u64().is_some() { return "whole number" }
+    if value.as_i64().is_some() { "negative number" } else { "number with a fraction" }
+}
+
+/// Dates are told by their form, with each digit as 9.
+fn text_kind(text: str) -> str {
+    if text.is_empty() { return "empty text" }
+    if text.starts_with("https://") || text.starts_with("http://") { return "address" }
+    let digits: u64 = 0
+    let form = ""
+    for byte in std.bytes.of_str(text) {
+        if byte >= '0' && byte <= '9' {
+            digits += 1
+            form.push("9")
+        } else {
+            form.push(match byte {
+                '-' => "-",
+                ':' => ":",
+                'T' => "T",
+                'Z' => "Z",
+                '+' => "+",
+                '.' => ".",
+                ' ' => " ",
+                _ => return "text",
+            })
+        }
+    }
+    if digits >= 8 && form.contains("-") { "date like $form" } else { "text" }
+}
+
+/// Letters and `_` only, and not long: a code, a state or the name of a field.
+fn is_word(text: str) -> bool {
+    if text.is_empty() || text.len() > 40 { return false }
+    for byte in std.bytes.of_str(text) {
+        if !(byte >= 'a' && byte <= 'z') && !(byte >= 'A' && byte <= 'Z') && byte != '_' { return false }
+    }
+    true
+}
+
+/// A message of a service, with every word left out that could be a name, a number, an address or a key.
+fn plain_words(message: str) -> str {
+    let out: Vec<str> = []
+    for word in message.split(" ") {
+        if out.len() == 40 { break }
+        let bare = word.replace(",", "").replace(".", "").replace("!", "").replace(":", "").replace("'", "")
+        // Inside a sentence, a capital is the start of a name.
+        let first = if bare.is_empty() { '0' } else { bare.byte(0) }
+        let name = !out.is_empty() && first >= 'A' && first <= 'Z'
+        out.push(if is_word(bare) && bare.len() <= 16 && !name { word.clone() } else { "(..)" })
+    }
+    std.text.join(out, " ")
+}
+
+test "a shape has no values but those of open fields" {
+    let text = "{\"success\":true,\"error\":null,\"detail\":\"x\",\"data\":{\"email\":\"a@example.test\",\"plan\":2,\"premium_expires_at\":\"2030-01-02T00:00:00Z\",\"download_state\":\"downloading\",\"progress\":0.5,\"hosts\":{\"a.test\":[1,-2,0.5]},\"link\":\"https://a.test/1\"}}"
+    let shape = Shape.new()
+    shape.read("", std.json.Value.parse(text)?)
+    assert shape.lines() == [
+        ": object", "success: true", "error: null", "detail: text", "data: object", "data.email: text",
+        "data.plan: whole number", "data.premium_expires_at: date like 9999-99-99T99:99:99Z",
+        "data.download_state: `downloading`", "data.progress: 0.5", "data.hosts: object", "data.hosts.{}: list",
+        "data.hosts.{}[]: whole number, negative number, number with a fraction", "data.link: address",
+    ]
+}
+
+test "a code that could be a secret is not shown" {
+    let shape = Shape.new()
+    shape.read("", std.json.Value.parse("{\"error\":\"abc123\",\"code\":\"NO_AUTH\"}")?)
+    assert shape.lines() == [": object", "error: text", "code: `NO_AUTH`"]
+}
+
+test "messages keep only plain words" {
+    assert plain_words("The key abc123 of a@example.test, by Someone, is not valid.") == "The key (..) of (..) by (..) is not valid."
+}

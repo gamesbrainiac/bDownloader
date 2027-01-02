@@ -7,11 +7,12 @@ You need an account only for sites that ask for one. Most direct links work with
 | Service | How you sign in |
 |---|---|
 | **Real-Debrid** | With a code: the app shows a page and a code, and you enter the code there in your browser. |
+| **TorBox** | With a code, in the same way, or with an API key from your TorBox settings |
 | **Premiumize** | With the API key of your account page |
 
 These services download from many file hosts for you. You need a paid account with them; bDownloader sells nothing and is not connected with them.
 
-**TorBox is not there yet.** We have written the part for it, and wait for TorBox's permission.
+TorBox first gets the file itself. Until it has it, the download waits and shows how far TorBox is.
 
 A [plugin file](plugins.md) can add other sites.
 
@@ -20,14 +21,14 @@ A [plugin file](plugins.md) can add other sites.
 1. Open **Accounts** and press **Add account**.
 2. Choose the service.
 3. Read what the service will see, and press **Agree and continue** or **Cancel**.
-4. Sign in as the window says.
+4. Sign in as the window says. If the service has another way, a button below offers it, such as **Use an API key**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/accounts-notice-dark.png">
   <img alt="What the app says before you add an account: the service will see the links that it supports" src="../findings/ui/views/accounts-notice-light.png" width="720">
 </picture>
 
-The service sees the links that are sent to it. Links to hosts that it does not support are not sent.
+The service sees the links that are sent to it. Links to hosts that it does not support are not sent. Neither are links to sites that bDownloader can download from itself, such as GitHub or archive.org, even if the service offers them.
 
 ## With more than one account
 

@@ -2196,9 +2196,10 @@ Log:
 - 2027-01-02T01:42:25Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-502 Pick several rows with mouse and keyboard, act on all of them, and offer the…
-status: ready
+status: done
 depends: P6DA-501
 group: phase-6-desktop-app
+updated: 2027-01-02T18:28:36Z
 x-model: opus
 x-openspec: phase-6-desktop-app#5.2
 
@@ -2206,10 +2207,14 @@ Pick several rows with mouse and keyboard, act on all of them, and offer the act
 
 verify: scenarios and unit tests pass with 10,000 rows, and `docker/app/run` exits 0
 
+Log:
+- 2027-01-02T18:28:36Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-503 Add links in a field of several lines, open the speed limit with a click on…
-status: ready
+status: done
 depends: P6DA-502
 group: phase-6-desktop-app
+updated: 2027-01-02T18:43:25Z
 x-model: opus
 x-openspec: phase-6-desktop-app#5.3
 
@@ -2217,10 +2222,14 @@ Add links in a field of several lines, open the speed limit with a click on the 
 
 verify: scenarios and unit tests pass, and `docker/app/run` exits 0
 
+Log:
+- 2027-01-02T18:43:25Z board-sync: moved to done: ticked in tasks.md
+
 ### P4AP-506 Let a captcha whose time runs out wait for the user: ask the host for a new…
-status: ready
+status: done
 depends: P4AP-505, P6DA-501
 group: phase-4-accounts-plugins
+updated: 2027-01-02T18:28:36Z
 x-model: opus
 x-openspec: phase-4-accounts-plugins#5.6
 
@@ -2228,16 +2237,23 @@ Let a captcha whose time runs out wait for the user: ask the host for a new one 
 
 verify: a test with a fake clock shows no request for hours, and one after the user asks
 
+Log:
+- 2027-01-02T18:28:36Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-504 Keep only the newest 5,000 requests in the activity list, and say so in the…
-status: ready
+status: done
 depends: P6DA-501
 group: phase-6-desktop-app
+updated: 2027-01-02T18:28:36Z
 x-model: sonnet
 x-openspec: phase-6-desktop-app#5.4
 
 Keep only the newest 5,000 requests in the activity list, and say so in the Privacy view when older ones were left out
 
 verify: a scenario, and the list's memory stays the same after 100,000 requests
+
+Log:
+- 2027-01-02T18:28:36Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-502 Run plugin files on Windows in an AppContainer without capabilities, in a job…
 status: ready

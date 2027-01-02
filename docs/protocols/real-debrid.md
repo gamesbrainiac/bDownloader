@@ -42,6 +42,8 @@ Traffic: `GET /traffic` gives, per limited host: `left`, `bytes`, `links`, `limi
 ## Supported hosts
 `GET /hosts/domains` (domain list) and `GET /hosts/regex` (link patterns), both without sign-in.
 `GET /hosts/status` gives per host `supported` (0/1) and `status` ("up", "down", "unsupported").
+On 2027-01-02 the list of domains had no site such as `github.com`, whose files the app can download itself, so
+nothing is left out.
 
 ## Link to direct link
 1. Match the host list. If unsupported, send nothing.

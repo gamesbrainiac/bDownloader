@@ -55,6 +55,14 @@ from_files() {
 # What the servers of files.js were asked.
 files_log() { from_files /log; }
 asked() { files_log | grep -q "$1"; }
+# The servers of files.js were asked for something, and no request had the name of this computer or user, nor a header that
+# is not on this list. Prints what should not be there.
+names_nobody() {
+    from_files /headers >/tmp/headers
+    grep -q '^User-Agent: ' /tmp/headers || { echo "no request was seen"; return 1; }
+    ! grep -iE "$(hostname)|$USER" /tmp/headers &&
+        ! grep -vxE 'address /.*|Host: [a-z.]+(:8000)?|User-Agent: bDownloader|Accept: [*]/[*]|Accept-Encoding: identity|(If-)?Range: .*|Connection: (close|keep-alive)' /tmp/headers
+}
 not_asked_for() { ! asked "$1"; }
 not_asked() { ! get /log | grep -q "$1"; }
 # Every connection and packet that a program began. The system's own, such as ARP, do not count.

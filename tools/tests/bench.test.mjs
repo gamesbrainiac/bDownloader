@@ -5,6 +5,7 @@ import { ENTRIES, LOADS, NETWORKS, SAME, load } from '../../bench/cases.mjs';
 import { compare, median, quantile, report } from '../../bench/report.mjs';
 import { pictures } from '../../bench/pictures.mjs';
 import { redact } from '../../bench/redact.mjs';
+import { waitsAt, works } from '../../bench/windows.mjs';
 import { expected } from '../../bench/server.mjs';
 
 test('bench: every load has files with names of their own, and both apps get the same settings', () => {
@@ -86,4 +87,24 @@ test('bench: a picture that went through a log comes back as it was', () => {
   const lines = ['=== picture as-measured begin', ...bytes.toString('base64').match(/.{1,100}/g), '=== picture as-measured end'];
   const log = ['something', ...lines.map((line) => `job\tstep\t2027-01-02T00:00:00.1Z [as-measured] ${line}`), 'after'].join('\n');
   assert.deepEqual(pictures(log).get('as-measured'), bytes);
+});
+
+// The windows of run 53333927191, where every program waited at a question about the tray.
+const window_ = (title, width, height, shown = true) => ({ title, width, height, shown });
+const TRAY_ERROR = [window_('Error', 228, 78), window_('Content window', 228, 78)];
+
+test('bench: a way without a window works when its API answers, and one with a window needs the window too', () => {
+  const main = [window_('JDownloader 2', 1024, 728)];
+  assert.equal(works('no-window', '200', []), true);
+  assert.equal(works('no-window', 'ECONNREFUSED', []), false);
+  assert.equal(works('as-measured', '200', main), true);
+  assert.equal(works('as-measured', '200', []), false);
+  assert.equal(works('as-measured', '200', TRAY_ERROR), false);
+  assert.equal(works('as-measured', 'ECONNREFUSED', main), false);
+});
+
+test('bench: a question that a program waits at is named by the title of its window', () => {
+  assert.equal(waitsAt(TRAY_ERROR), 'it shows the window "Error"');
+  assert.equal(waitsAt([window_('JDownloader 2', 1024, 728), window_('stalonetray', 24, 24), window_('', 300, 200), window_('Hidden', 300, 200, false)]), '');
+  assert.equal(waitsAt([window_('Update', 300, 90), window_('Error', 228, 78)]), 'it shows the windows "Update", "Error"');
 });

@@ -207,15 +207,18 @@ test "text without a link is said in the dialog, and what was typed stays" {
     w.fill("Package name", "Weekend")?
     w.press("Add, button")?
     assert w.says("Links, Problem: no links found")
-    assert w.state.grabber.dialog.map({ move d => "${d.links.value}/${d.name.value}" }) == .Some("just words/Weekend")
+    assert w.state.grabber.dialog.map({ move d => "${d.links.text()}/${d.name.value}" }) == .Some("just words/Weekend")
     assert w.engine.grabber.len() == 0
 }
 
-test "Enter in a field adds, with empty fields left to the grabber" {
+test "Ctrl+Enter in the field for links adds, with empty fields left to the grabber" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     w.press("Add links, button")?
     w.fill("Links", TWO)?
     w.key(.Enter)
+    // That began a line.
+    assert w.state.grabber.dialog is .Some(d) && d.links.text() == "$TWO\n"
+    w.input([.Key { key: .Enter, mods: ui.Mods { cmd: true } }])
     assert w.state.grabber.dialog.is_none()
     let packages = w.engine.grabber.packages()
     assert packages.len() == 2 && packages[0].folder == ""
@@ -244,7 +247,7 @@ test "pasting in the dialog's field goes into the field and adds nothing by itse
         w.input([.Key { key: .Tab, mods: ui.Mods { shift: true } }])
     }
     w.paste("not used")
-    assert w.state.grabber.dialog.map({ move d => d.links.value.clone() }) == .Some("https://files.test/copied.bin")
+    assert w.state.grabber.dialog.map({ move d => d.links.text().to_owned() }) == .Some("https://files.test/copied.bin")
     assert w.desktop.is_empty()
     assert w.engine.grabber.len() == 0
 }
@@ -528,4 +531,61 @@ test "a link whose check failed says why once it is picked, and says nothing if 
     assert w.says("The check failed. The server could not be reached. You can still start it., text")
     w.key(.Down)
     assert !w.says("The check failed.")
+}
+
+test "several links are removed after one question, and several packages start at once" {
+    let w = open_with("https://files.test/a.bin https://files.test/b.bin https://files.test/c.bin")
+    to_list(mut w)
+    w.input([.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }])
+    assert w.says("Start 3 packages, button") && w.says("Move 3 links, button")
+    w.key(.Delete)
+    assert w.says("Remove 3 links?") && w.engine.grabber.len() == 3
+    w.key(.Escape)
+    assert !w.says(", dialog") && w.engine.grabber.len() == 3
+    w.input([.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }])
+    assert w.says("Actions for 3 links, dialog") && w.focused() == "Start 3 packages, button"
+    w.key(.Enter)
+    assert w.engine.grabber.len() == 0 && w.says("3 links went to Downloads.")
+}
+
+test "picked links move to another package together" {
+    let w = open_with("https://files.test/a.bin https://files.test/b.bin https://files.test/c.bin")
+    to_list(mut w)
+    w.input([.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }])
+    w.press("Move 3 links, button")?
+    w.key(.Down)
+    w.press("Move here, button")?
+    let packages = w.engine.grabber.packages()
+    assert packages.len() == 1 && packages[0].name == "b" && packages[0].downloads.len() == 3
+    assert w.says("Remove 3 links, button")
+}
+
+test "the count says how many links there are, and what is none" {
+    for (text, words) in [
+        ("", ""),
+        ("  \n\n", ""),
+        ("https://files.test/a.bin", "1 link"),
+        ("https://files.test/a.bin https://files.test/b.bin\nhttps://files.test/c.bin\n", "3 links"),
+        ("A film: https://files.test/a.bin", "1 link"),
+        ("https://files.test/a.bin\nfiles.test/b.bin", "1 link. Not a link: files.test/b.bin"),
+        ("one\ntwo\nthree", "0 links. Not a link: one, and 2 more"),
+    ] {
+        assert counted(text) == words
+    }
+}
+
+test "the wheel and Page Up go through many links, and the caret goes along" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("Add links, button")?
+    w.fill("Links", std.text.join(["https://files.test/$n.bin" for n in 0..40], "\n"))?
+    assert w.says("Links, 40 links")
+    let at = w.place("Links, 40 links") ?? ui.Rect.zero()
+    // From the last five lines, 35 to 39, three up: then the caret is in line 32.
+    w.input([.Wheel { x: at.x + 20.0, y: at.y + 20.0, dy: -30.0 }, .Commit { text: "X" }])
+    assert w.state.grabber.dialog is .Some(d) && d.links.text().contains("31.bin\nXhttps://files.test/32.bin")
+    w.key(.PageUp)
+    w.key(.PageUp)
+    w.input([.Wheel { x: at.x + 20.0, y: at.y + 20.0, dy: 30.0 }, .Commit { text: "Y" }])
+    // Ten up and three down: lines 25 to 29 can be seen, with the caret in the last.
+    assert w.state.grabber.dialog is .Some(d) && d.links.text().contains("28.bin\nYhttps://files.test/29.bin")
 }

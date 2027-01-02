@@ -1,5 +1,5 @@
 // The servers that docker/app/run needs beside the fake host:
-//   8000  the files of /www; /log has one line for each request to any of these servers. /changing.bin is sent slowly,
+//   8000  the files of /www; /log has one line for each request to any of these servers, and /headers all that came with them. /changing.bin is sent slowly,
 //         until /change puts another file of the same size there and ends the connections that still send the first
 //   443   with the certificate in /tls: sample.test, the site of the sample plugin; cdn.test, which
 //         has its file; and api.github.com
@@ -11,6 +11,12 @@ const net = require("net");
 const path = require("path");
 
 const log = [];
+// Each header of each request that is not the test's own, as it came: /headers has one line for each.
+const headers = [];
+const keep = (request) => {
+    headers.push(`address ${request.url}`);
+    for (let i = 0; i < request.rawHeaders.length; i += 2) headers.push(`${request.rawHeaders[i]}: ${request.rawHeaders[i + 1]}`);
+};
 const LOGIN = `Basic ${Buffer.from("ann:proxy-pass").toString("base64")}`;
 
 // Every 8 bytes name their version and their place, so that no part of one can pass for a part of the other.
@@ -48,11 +54,13 @@ http.createServer((request, response) => {
         for (const one of changing.sending) one.destroy();
         return response.end(require("crypto").createHash("sha256").update(changing.B).digest("hex"));
     }
+    if (request.url === "/log") return response.end(`${log.join("\n")}\n`);
+    if (request.url === "/headers") return response.end(`${headers.join("\n")}\n`);
+    keep(request);
     if (request.url === "/changing.bin") {
         log.push(`files ${request.url} ${changing.now}`);
         return sendChanging(request, response);
     }
-    if (request.url === "/log") return response.end(`${log.join("\n")}\n`);
     log.push(`files ${request.url}`);
     fs.readFile(path.join("/www", path.basename(request.url)), (error, data) => {
         response.writeHead(error ? 404 : 200, { "Content-Type": "application/octet-stream" });
@@ -63,6 +71,7 @@ http.createServer((request, response) => {
 https
     .createServer({ key: fs.readFileSync("/tls/key.pem"), cert: fs.readFileSync("/tls/cert.pem") }, (request, response) => {
         const host = request.headers.host;
+        keep(request);
         log.push(`${host} ${request.method} ${request.url}`);
         if (host === "api.github.com") {
             response.writeHead(200, { "Content-Type": "application/json" });

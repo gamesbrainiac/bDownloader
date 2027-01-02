@@ -153,6 +153,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let asked_h = bd.window.questions.height(s.shown.questions, s.questions)
     let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - told_height(s) - asked_h - STATUS_H, 0.0) }
     let look = bd.window.parts.Look.new(s.theme(), room)
+    look.top = v.height() - STATUS_H - room.h
     look.dialogs = s.dialogs
     look.notifications = s.notifications
     look.web_links = s.shown.settings.values.click_n_load == .Allowed
@@ -178,7 +179,10 @@ fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Ms
         v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
             bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
         }
-        if s.message.is_none() { status_line(s, look, mut v) }
+        v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center }) { mut v =>
+            if s.message.is_none() { status_line(s, look, mut v) } else { v.space() }
+            speed_button(s, look, mut v)
+        }
     }
 }
 
@@ -216,6 +220,9 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         v.scope("settings-over", |move msg: bd.window.settings.Msg| -> Msg { .Settings { msg } }) { mut v =>
             bd.window.settings.draw_over(s.settings, look, mut v)
         }
+    }
+    v.scope("limit-over", |move msg: bd.window.settings.Msg| -> Msg { .Settings { msg } }) { mut v =>
+        bd.window.settings.draw_limit(s.shown.settings, s.settings, look, mut v)
     }
     v.scope("questions-over", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
         bd.window.questions.draw_over(s.shown.questions, s.questions, s.shown.status, look, mut v)
@@ -286,6 +293,8 @@ fn status_line(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         color: .Some(look.paint(look.colours.text)),
         pad: ui.Insets.xy(STATUS_PAD, 0.0),
     })
+    // The speed is a button, so a message must not cover it.
+    let w = look.room.w - speed_width(s, mut v)
     let soft = v.style(ui.Style { color: .Some(look.paint(if s.message.is_some() { look.colours.text } else { look.colours.soft })) })
     let counts = "${status.running} running, ${status.waiting} waiting"
     // Opening a view shows it again.
@@ -294,26 +303,55 @@ fn status_line(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         1 => "1 question put off",
         n => "$n questions put off",
     }
-    let speed = bd.window.parts.speed(status.speed)
     let locked = if s.shown.passphrase.protection == .Locked { "Accounts are locked" } else { "" }
-    v.row("status", ui.Box { h: .Fixed(STATUS_H), gap: STATUS_GAP, align: .Center, style: strip }) { mut v =>
+    v.row("line", ui.Box { w: .Fixed(w), h: .Fixed(STATUS_H), gap: STATUS_GAP, align: .Center, style: strip }) { mut v =>
         v.text("counts", counts, soft)
         if !later.is_empty() { v.text("later", later, soft) }
         if !locked.is_empty() { v.text("locked", locked, soft) }
         if s.message is .Some(text) {
             let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
             let style = v.style(ui.Style { font })
-            let room = look.room.w - 2.0 * STATUS_PAD
-            for other in [counts.clone(), later.clone(), locked.clone(), speed.clone()] {
+            let room = w - 2.0 * STATUS_PAD
+            for other in [counts.clone(), later.clone(), locked.clone()] {
                 if !other.is_empty() { room -= v.measure_text(other, ui.Font.sized(13.0, ui.FACE_MEDIUM)) + STATUS_GAP }
             }
             // A little more, as each width is rounded.
             bd.window.parts.cut_text(mut v, "message", text, std.num.max<f32>(room - 4.0, 0.0), style, font)
             v.describe_live_polite()
-        } else {
-            v.space()
         }
-        v.text("speed", speed, ui.StyleId.none())
+    }
+}
+
+/// The speed of all downloads, and the limit if there is one.
+fn speed_words(s: State) -> str {
+    let (speed, limit) = (bd.window.parts.speed(s.shown.status.speed), s.shown.settings.values.speed_limit)
+    if limit == 0 { speed } else { "$speed, limit ${bd.window.parts.speed(limit)}" }
+}
+
+const SPEED_FONT: ui.Font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+const SPEED_PAD: f32 = 8.0
+/// What is free beside the button, so that its focus ring is inside the window.
+const SPEED_EDGE: f32 = 4.0
+
+fn speed_width(s: State, mut v: ui.View<Msg>) -> f32 {
+    v.measure_text(speed_words(s), SPEED_FONT).ceil() + 2.0 * (SPEED_PAD + SPEED_EDGE) + 2.0
+}
+
+/// A click on the speed opens the limit.
+fn speed_button(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let fill = look.paint(look.colours.surface)
+    let text = look.paint(look.colours.text)
+    let style = v.style(ui.Style {
+        font: SPEED_FONT, bg: .Some(fill), color: .Some(text), radius: 5.0, pad: ui.Insets.xy(SPEED_PAD, 2.0),
+        hover_bg: .Some(ui.Color.over_srgb(fill, text, 0.08)),
+        pressed_bg: .Some(ui.Color.over_srgb(fill, text, 0.14)),
+        focus_for: v.scope_id().child("fast").child("speed"),
+    })
+    let strip = v.style(ui.Style { bg: .Some(fill), pad: ui.Insets.xy(SPEED_EDGE, 0.0) })
+    let words = speed_words(s)
+    v.row("fast", ui.Box { w: .Fixed(speed_width(s, mut v)), h: .Fixed(STATUS_H), align: .Center, justify: .End, style: strip }) { mut v =>
+        v.button_box("speed", words, .Hug, .Fixed(22.0), style, .Settings { msg: .LimitAsked })
+        v.describe_label("$words. Change the limit")
     }
 }
 

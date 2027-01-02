@@ -21,6 +21,9 @@ To work without Docker, install the versions named in [openspec/config.yaml](ope
 | `scripts/website-test` | The website's scenarios in a real browser, in a pinned image. Needs npm. |
 | `scripts/side-test` | Plugins made from the template, plugins that misbehave, deleting all app data on a real disk, the command line's socket with two users, every command of the user guide, and the plugin tutorial from start to end. If `packaging/`, `apps/` or `package.lock` differ from `origin/main`, also `scripts/package-test`: it builds the release, installs its Linux packages in empty containers and downloads a file with each, which takes several minutes more. Runs on your machine, in containers. |
 
+`docker/premium_live/run` tries the Premiumize and TorBox plugins with your own account and key. Nothing runs it
+but you; read the top of the file first.
+
 The hooks run them for you. A commit checks secrets, formatting, lint (if `blood` is installed) and the
 message, which is a [Conventional Commit](https://www.conventionalcommits.org/). A push runs
 `scripts/verify --docker`, `scripts/privacy-test`, `scripts/website-test`, `scripts/side-test` and `third_party/blood-ui/apply --check`

@@ -1,10 +1,14 @@
 namespace bd.registry
 
-test "a release build has no test plugin, no TorBox and no secrets over http" {
+test "a release build has no test plugin and no secrets over http" {
     for plugin in plugins() {
         let manifest = plugin.manifest
         assert manifest.id != "fakehost"
-        assert manifest.id != "torbox"
         assert !manifest.plain_http
     }
+}
+
+test "a release build has every service" {
+    let ids = [plugin.manifest.id.clone() for plugin in plugins()]
+    for service in ["premiumize", "realdebrid", "torbox"] { assert ids.contains(service) }
 }

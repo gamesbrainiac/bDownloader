@@ -41,11 +41,13 @@ Waiting captchas SHALL NOT block other downloads. When a captcha's time is over,
 
 #### Scenario: Captcha runs out
 - **GIVEN** a captcha that is shown
-- **WHEN** its time runs out, and nobody does anything for 10 hours
-- **THEN** the app says that the picture has run out, and has asked its host for nothing
+- **WHEN** its time runs out, and the app runs on for 10 hours without the user
+- **THEN** its host was asked for 1 picture in all
+- **AND** the window says `The picture has run out.`
+- **AND** the window has the button `New picture`
 
 #### Scenario: New picture
 - **GIVEN** a captcha whose time ran out after two wrong answers
 - **WHEN** the user presses `New picture`
 - **THEN** its host is asked once for a new captcha, and the app shows it
-- **AND** the one that ran out does not count as a wrong answer
+- **AND** a third wrong answer still brings another captcha

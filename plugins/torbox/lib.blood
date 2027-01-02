@@ -2,8 +2,7 @@
 /// is from docs/protocols/torbox.md.
 ///
 /// TorBox gets the file itself first: the link is added to the account, asked about until the file is there,
-/// and then turned into a direct link. Release builds leave this plugin out until TorBox's written permission is
-/// recorded, see tools/registry.mjs.
+/// and then turned into a direct link.
 namespace bd.plugins.torbox
 
 pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
@@ -18,6 +17,14 @@ const API: str = "https://api.torbox.app/v1/api"
 const KEY: str = "api_key"
 /// The connections for one file. TorBox states none, so this is our choice.
 const CONNECTIONS: u64 = 4
+/// The states of a web download whose file will not come, besides those that start with `failed`.
+const GONE_STATES: Vec<str> = ["missing", "expired", "reported missing"]
+/// Sites that TorBox lists and that give their files to everybody at a plain address. The app can download those
+/// itself, and sending a link would only tell TorBox what the user downloads.
+const GENERAL_SITES: Vec<str> = [
+    "archive.org", "catbox.moe", "cdn.discordapp.com", "github.com", "huggingface.co", "imgur.com", "modelscope.ai",
+    "modelscope.cn",
+]
 /// The shortest and longest time between two questions whether the user has entered the code.
 const SHORTEST_POLL: u64 = 5
 const LONGEST_POLL: u64 = 60
@@ -33,6 +40,9 @@ struct State {
     device_code: str = ""
     interval: u64 = 0
     left: u64 = 0
+    /// The one file of the web download, if it has only one.
+    name: Option<str> = .None
+    size: Option<u64> = .None
 }
 
 pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
@@ -172,13 +182,16 @@ fn list_hosts(call: bd.plugin.Call) -> bd.plugin.Step {
     .Hosts { hosts }
 }
 
+/// The domains that links are taken for.
 fn domains(hoster: std.json.Value) -> Vec<str> {
     let .Some(view) = hoster.get_view("domains") else { return [] }
     let list = view.to_owned()
     let found: Vec<str> = []
     for i in 0..list.len() {
         let .Some(domain) = list.at_view(i) else { continue }
-        if domain.to_owned().as_str() is .Some(name) { found.push(std.text.ascii_lower_str(name)) }
+        let .Some(name) = domain.to_owned().as_str() else { continue }
+        let host = std.text.ascii_lower_str(name)
+        if !GENERAL_SITES.contains(host) { found.push(host) }
     }
     found
 }
@@ -222,12 +235,14 @@ fn download(call: bd.plugin.Call, url: str) -> bd.plugin.Step {
         },
         .Answered { answer } => {
             let .Some(state) = recall(call.then) else { return lost() }
+            // An item can say that its file is there, and go back to being processed.
+            if state.at == "link" && error_code(answer) == "DOWNLOAD_NOT_CACHED" { return not_ready(.None, state.item) }
             let data = data_of(answer, false) catch { step => return step }
             match state.at {
                 "hosts" => if unusable(data, url) is .Some(end) { end.clone() } else { add(url) },
                 "add" => added(data),
                 "item" => item(data, state.item),
-                _ => direct(data),
+                _ => direct(data, state),
             }
         },
         _ => lost(),
@@ -250,8 +265,9 @@ fn added(data: std.json.Value) -> bd.plugin.Step {
 
 fn ask_item(item: u64) -> bd.plugin.Step {
     let request = bd.plugin.Request {
-        url: "$API/webdl/mylist",
-        query: [bd.plugin.text("id", "$item")],
+        url: "$API/webdl/myitem",
+        // Without this, TorBox repeats an old answer for minutes, also after the file is there.
+        query: [bd.plugin.text("id", "$item"), bd.plugin.text("bypass_cache", "true")],
         headers: [bd.plugin.bearer(KEY)],
     }
     ask(move request, State { at: "item", item })
@@ -259,9 +275,15 @@ fn ask_item(item: u64) -> bd.plugin.Step {
 
 /// How far TorBox is with the file, and the request for the direct link once it has it.
 fn item(data: std.json.Value, number: u64) -> bd.plugin.Step {
+    // TorBox answers this, as a success, for an item that it does not have.
+    if data.is_null() { return .Failed { reason: .TryLater { message: "TorBox no longer has the file." } } }
     let failure = text_at(data, "error") ?? ""
     if !failure.is_empty() { return .Failed { reason: item_failed(failure) } }
-    if flag_at(data, "download_present") == .Some(true) { return ask_direct_link(number) }
+    if flag_at(data, "download_present") == .Some(true) { return ask_direct_link(number, data) }
+    let state = text_at(data, "download_state") ?? ""
+    if state.starts_with("failed") || GONE_STATES.contains(state) {
+        return .Failed { reason: .TryLater { message: "TorBox could not get the file: $state" } }
+    }
     let percent: Option<u64> = match data.get_view("progress") {
         .Some(progress) => if progress.to_owned().as_f64() is .Some(part) {
             .Some(std.f64.to_u64(std.f64.max(std.f64.min(part, 1.0), 0.0) * 100.0))
@@ -270,24 +292,47 @@ fn item(data: std.json.Value, number: u64) -> bd.plugin.Step {
         },
         .None => .None,
     }
-    // The app chooses how long to wait, longer each time.
-    .NotReady { percent, seconds: 0, then: std.json.encode(State { at: "item", item: number }) }
+    not_ready(percent, number)
 }
 
-/// The user's key goes in the address here, and the app puts it in.
-fn ask_direct_link(item: u64) -> bd.plugin.Step {
+/// The app chooses how long to wait, longer each time.
+fn not_ready(percent: Option<u64>, item: u64) -> bd.plugin.Step {
+    .NotReady { percent, seconds: 0, then: std.json.encode(State { at: "item", item }) }
+}
+
+/// The user's key goes in the address here, and the app puts it in. TorBox wants to know which file, or that
+/// it has to put all of them into one archive.
+fn ask_direct_link(item: u64, data: std.json.Value) -> bd.plugin.Step {
+    let state = State { at: "link", item }
+    let which = bd.plugin.text("zip_link", "true")
+    if data.get_view("files") is .Some(list) && list.to_owned().len() == 1 {
+        if list.to_owned().at_view(0) is .Some(view) {
+            let file = view.to_owned()
+            let .Some(id) = number_at(file, "id") else { return out_of_date("the number of the file") }
+            which = bd.plugin.text("file_id", "$id")
+            state.name = text_at(file, "short_name")
+            state.size = number_at(file, "size")
+        }
+    }
     let request = bd.plugin.Request {
         url: "$API/webdl/requestdl",
-        query: [bd.plugin.secret("token", KEY), bd.plugin.text("web_id", "$item")],
+        query: [bd.plugin.secret("token", KEY), bd.plugin.text("web_id", "$item"), which],
         headers: [bd.plugin.bearer(KEY)],
     }
-    ask(move request, State { at: "link", item })
+    ask(move request, state)
 }
 
-fn direct(data: std.json.Value) -> bd.plugin.Step {
+fn direct(data: std.json.Value, state: State) -> bd.plugin.Step {
     let url = data.as_str() ?? ""
     if !url.starts_with("https://") { return out_of_date("the direct link") }
-    .Ready { file: bd.plugin.File { request: bd.plugin.Request { url }, connections: .Some(CONNECTIONS) } }
+    .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url },
+            name: state.name.clone(),
+            size: state.size,
+            connections: .Some(CONNECTIONS),
+        }
+    }
 }
 
 // Answers and errors.

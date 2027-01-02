@@ -54,11 +54,12 @@ servers() { # servers NETWORK
         docker run "${quiet[@]}" --name "$1-proxy" --network-alias proxy.test \
             -v "$root/docker/fakehost/proxy.js:/proxy.js:ro" "${IMAGE:-bdownloader-dev}" node /proxy.js
 }
+# The app runs on a computer and as a user with names that `names_nobody` (./inside) would find in a request.
 part() { # part PART: 0 all passed, 1 a check failed, 2 could not run
     local net=$name-$1
     mkdir "$work/out/$1"
     servers "$net" >"$work/up-$1.log" 2>&1 || { cat "$work/up-$1.log"; return 2; }
-    timeout 900 docker run --rm --init --name "$net-app" --network "$net" -e PATH=/app/bin:/usr/local/bin:/usr/bin:/bin --user "$(id -u):$(id -g)" \
+    timeout 900 docker run --rm --init --name "$net-app" --network "$net" --hostname kestrel-macbook -e USER=annika.berg -e LOGNAME=annika.berg -e PATH=/app/bin:/usr/local/bin:/usr/bin:/bin --user "$(id -u):$(id -g)" \
         -v "$work/app/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro" -v "$work/app:/app:ro" -v "$work/out/$1:/out" \
         bd-window-desktop bash /app/inside "$1" || return 1
 }

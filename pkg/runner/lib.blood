@@ -278,6 +278,14 @@ pub fn reset(ids: Vec<bd.model.DownloadId>) needs { Runner } {
     Runner.changed()
 }
 
+/// Moves these downloads to the top of the list, or to its end. They keep their order.
+pub fn move_all(ids: Vec<bd.model.DownloadId>, to_top: bool) needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.desk) { mut d => d.queue.move_all(ids, to_top) }
+    Runner.changed()
+}
+
 /// Records what happens to an archive, and saves the list before it returns. False if that failed: then the
 /// unpacking must not go on, see `bd.extract.Unpacker.finished`. It waits for the disk, so no window calls it.
 pub fn record_unpacking(step: bd.model.UnpackStep) -> bool needs { Runner, std.sys.Fs } {

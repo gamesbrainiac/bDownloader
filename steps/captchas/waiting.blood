@@ -94,26 +94,44 @@ pub fn captcha_shown(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Re
     haemo.equal("pictures that its host was asked for", w.pictures, 1)?
 }
 
-/// The app looks at the captchas again and again meanwhile.
+/// The app looks at the captchas every minute. If it has one renewed, the plugin asks the host for it, as in the app.
 ///
-/// @when its time runs out, and nobody does anything for {int} hours
-pub fn nobody_there(mut w: World, hours: u64) {
+/// @when its time runs out, and the app runs on for {int} hours without the user
+pub fn runs_on_without_the_user(mut w: World, hours: u64) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
     w.now_ms += VALID_SECONDS.to_i64() * 1000
     for _ in 0..hours * 60 {
         w.now_ms += 60_000
-        let _ = w.captchas.show(w.queue, w.now_ms)
+        if w.captchas.show(w.queue, w.now_ms) is .Loading { download, .. } {
+            let next = w.runs[download.n - 1].captcha_expired()
+            w.follow(download, move next)?
+        }
     }
 }
 
-/// @then the app says that the picture has run out, and has asked its host for nothing
-pub fn says_run_out(mut w: World) fails { haemo.Mismatch } {
+/// @then its host was asked for {int} picture in all
+pub fn host_was_asked_for(mut w: World, count: u64) fails { haemo.Mismatch } {
+    haemo.equal("pictures that its host was asked for", w.pictures, count)?
+}
+
+/// Every text and control of the app's window, as a screen reader gets them.
+fn read_window(mut w: World) -> Vec<str> {
     let window = open_window(mut w)
-    let words = window.words()
-    let wanted = take_back(mut w, move window)
-    haemo.is_true("the window says that the picture has run out", words.view_of().any({ said => said.starts_with("The picture has run out.") }))?
-    haemo.is_true("the window has the button for a new one", words.contains("New picture, button"))?
-    haemo.equal("new captchas that the app wants", wanted.len(), 0)?
-    haemo.equal("pictures that its host was asked for, with the first one", w.pictures, 1)?
+    let all = window.words()
+    let _ = take_back(mut w, move window)
+    all
+}
+
+/// @then the window says `{}`
+pub fn window_says(mut w: World, sentence: str) fails { haemo.Mismatch } {
+    let texts = read_window(mut w)
+    haemo.is_true("the window says: $sentence", texts.view_of().any({ text => text.starts_with(sentence) }))?
+}
+
+/// @then the window has the button `{}`
+pub fn window_has_button(mut w: World, name: str) fails { haemo.Mismatch } {
+    let texts = read_window(mut w)
+    let buttons = [text.replace(", button", "") for text in texts if text.ends_with(", button")]
+    haemo.contains("the buttons of the window", buttons, name)?
 }
 
 /// @given a captcha whose time ran out after two wrong answers
@@ -157,10 +175,10 @@ pub fn asked_once_and_shown(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the window takes an answer to it", words.contains("Characters in the picture, text field"))?
 }
 
-/// Each of three wrong answers brings a new captcha, and the fourth ends it. Two were given before the time ran out.
+/// Each of three wrong answers brings a new captcha, and the fourth ends it. So the one that ran out was not counted.
 ///
-/// @then the one that ran out does not count as a wrong answer
-pub fn does_not_count(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+/// @then a third wrong answer still brings another captcha
+pub fn third_wrong_answer_brings_another(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
     w.type_in(bd.model.DownloadId { n: 1 }, "wrong")?
-    haemo.is_true("a third wrong answer still brings a captcha", w.captchas.show(w.queue, w.now_ms) is .Ask { .. })?
+    haemo.is_true("another captcha is shown", w.captchas.show(w.queue, w.now_ms) is .Ask { .. })?
 }

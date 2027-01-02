@@ -59,8 +59,9 @@ Each outbound request SHALL be tied to a link the user added, an account the use
 - **THEN** it is refused before any connection is opened
 
 #### Scenario: No identifying headers
-- **WHEN** the app requests a link
-- **THEN** the request has no device name, user name or installation ID
+- **WHEN** the app requests the link `https://files.test/a.zip`
+- **THEN** the request goes to `https://files.test/a.zip`
+- **AND** it has the headers `User-Agent: bDownloader`, `Accept: */*` and `Accept-Encoding: identity`, and no others
 
 ### Requirement: No log
 The app SHALL write no log. Nothing that the running app writes to standard output, to standard error or to the crash file SHALL have a link, a password or a token. When it or a worker crashes, its memory SHALL NOT be written to a file, and on Linux no other program of the user SHALL be able to read its memory. Links SHALL be saved only in the download list and the link grabber, in files that only the user can read.

@@ -1,0 +1,25 @@
+Package {
+    name: "premium_live"
+    entry: "premium_live.main"
+    src: "src"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bd.accounts", caps: [] }
+        Dep { name: "bd.consent", caps: [] }
+        Dep { name: "bd.engine", caps: [] }
+        Dep { name: "bd.model", caps: [] }
+        Dep { name: "bd.plugin", caps: [] }
+        Dep { name: "bd.pluginhost", caps: [] }
+        Dep { name: "bd.plugins.premiumize", caps: [] }
+        Dep { name: "bd.plugins.torbox", caps: [] }
+        Dep { name: "bd.secrets", caps: [] }
+        Dep { name: "bd.worker", caps: [] }
+        Dep { name: "bd.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bd.curl", caps: [], allow_ffi: true }
+        Dep { name: "crypto", source: .Blood, caps: [] }
+        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true, caps: [.Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+}
