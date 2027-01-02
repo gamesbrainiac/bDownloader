@@ -75,6 +75,8 @@ const ROW_H: f32 = 36.0
 const NAME_W: f32 = 260.0
 const VERSION_W: f32 = 90.0
 const AUTHOR_W: f32 = 220.0
+/// The narrowest window whose rows have the author.
+const WITH_AUTHOR_W: f32 = 800.0
 const HOST_ROW_H: f32 = 28.0
 const HOST_ROWS: u64 = 5
 /// The width in a dialog, and of a host beside the word for a new one.
@@ -172,6 +174,9 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         { offset => .Scrolled { offset } },
         { at, offset => .Picked { at, offset } },
     ) { i, mut v => plugin_row(shown.plugins[i], look, mut v) }
+    // Only while the list has the focus, so that a text field keeps its keys. A Mac's delete key sends Backspace.
+    v.on_key(.Delete, ui.Mods {}, .AskRemove)
+    v.on_key(.Backspace, ui.Mods {}, .AskRemove)
 }
 
 fn message(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -200,7 +205,8 @@ fn plugin_row(row: Row, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let regular = ui.Font.sized(13.0, ui.FACE_REGULAR)
     bd.window.parts.cut_text(mut v, "name", row.name, NAME_W, bold, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
     bd.window.parts.cut_text(mut v, "version", row.version, VERSION_W, soft, regular)
-    bd.window.parts.cut_text(mut v, "author", "by ${row.author}", AUTHOR_W, soft, regular)
+    // In a narrow window the state counts more, and the details have the author.
+    if look.room.w >= WITH_AUTHOR_W { bd.window.parts.cut_text(mut v, "author", "by ${row.author}", AUTHOR_W, soft, regular) }
     let (mark, word) = row.state.mark()
     bd.window.parts.mark(mut v, "state", mark, word, look)
 }

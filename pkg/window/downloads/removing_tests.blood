@@ -137,7 +137,7 @@ test "removing everything leaves the empty list, with the line about the file" {
     w.press("Remove, button")?
     assert w.says("Removed from the list. The file stays in /downloads.")
     assert w.says("No downloads yet.")
-    assert w.says("Remove, button, dimmed") && w.says("Open folder, button, dimmed")
+    assert !w.says("Remove, button") && !w.says("Open folder, button")
 }
 
 test "a package is enabled if any of its files is disabled, and else disabled" {

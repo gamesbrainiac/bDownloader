@@ -47,7 +47,6 @@ pub struct State {
 
 pub enum Msg {
     Open { tab: Tab }
-    ChangeTheme
     Downloads { msg: bd.window.downloads.Msg }
     Grabber { msg: bd.window.grabber.Msg }
     Accounts { msg: bd.window.accounts.Msg }
@@ -139,6 +138,8 @@ pub fn State.take_desktop(mut s: State) -> Vec<Desktop> {
 }
 
 const TABS_H: f32 = 44.0
+/// The narrowest window with room for a button beside the tabs.
+const UNLOCK_W: f32 = 750.0
 const STATUS_H: f32 = 30.0
 /// What a message says when nothing is left to do. It goes when something is again.
 pub const ALL_FINISHED: str = "All downloads are finished."
@@ -262,14 +263,15 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     v.row("tabs", ui.Box { h: .Fixed(TABS_H), gap: 4.0, align: .Center, style: strip }) { mut v =>
         for i in 0..TABS.len() {
             let tab = TABS[i]
+            // Few people import twice. After that, the settings lead there.
+            if tab == .Importing && s.shown.importing.ever_imported && s.tab != .Importing { continue }
             bd.window.parts.tab(mut v, tab.title(), tab == s.tab, look, .Open { tab })
         }
         v.space()
-        if s.shown.passphrase.protection == .Locked {
+        // Without room for it, the tab Accounts still has one, and the line at the end says that they are locked.
+        if s.shown.passphrase.protection == .Locked && look.room.w >= UNLOCK_W {
             bd.window.parts.button(mut v, "unlock", "Unlock accounts", .Plain, look, .Passphrase { msg: .Open { dialog: .Unlock } })
         }
-        let other = if s.theme() is .Dark { "Light colours" } else { "Dark colours" }
-        bd.window.parts.button(mut v, "theme", other, .Quiet, look, .ChangeTheme)
     }
 }
 
@@ -319,12 +321,8 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
     match move sent {
         .Open { tab } => {
             s.tab = tab
+            if tab != .Grabber { s.grabber.sent = [] }
             bd.window.questions.bring_back(mut s.questions)
-        },
-        .ChangeTheme => {
-            let values = s.shown.settings.values.clone()
-            values.theme = if values.theme == .Dark { .Light } else { .Dark }
-            s.requests.push(.Settings { request: .Change { values } })
         },
         .PasteAsked => s.desktop.push(.ReadClipboard),
         .Pasted { text } => {

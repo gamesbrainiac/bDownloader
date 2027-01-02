@@ -17,15 +17,15 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Kind, look: 
     button_if(mut v, key, label, kind, true, look, move msg)
 }
 
-/// A [[button]] that may be unusable now. Then it is faded, is said to be dimmed, sends nothing and
-/// Tab passes over it.
+/// A [[button]] that may be unusable now. Then it is faded and nearly without an edge, is said to be dimmed, sends
+/// nothing and Tab passes over it.
 pub fn button_if<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Kind, usable: bool, look: Look, move msg: Msg) {
     let c = look.colours
-    let (back, front, edge) = match kind {
+    let (back, front, edge) = if !usable { (c.back, c.soft, c.line) } else { match kind {
         .Main => (c.text, c.back, c.text),
         .Plain => (c.surface, c.text, c.soft),
         .Quiet => (c.surface, c.soft, c.surface),
-    }
+    } }
     let fill = look.paint(back)
     let style = v.style(ui.Style {
         font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center),
@@ -37,7 +37,7 @@ pub fn button_if<Msg>(mut v: ui.View<Msg>, key: str, label: str, kind: Kind, usa
         border_w: 1.0,
         radius: 6.0,
         pad: ui.Insets.xy(12.0, 5.0),
-        opacity: if usable { 1.0 } else { 0.45 },
+        opacity: if usable { 1.0 } else { 0.55 },
         focus_for: v.scope_id().child(key),
     })
     v.button_box(key, label, .Hug, .Fixed(BUTTON_H), style, move msg)

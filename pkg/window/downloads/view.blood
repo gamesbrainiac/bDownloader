@@ -35,10 +35,12 @@ pub enum Msg {
     Scrolled { offset: f32 }
     /// The user wants to add links.
     Add
+    /// The user wants to import from JDownloader.
+    Import
     PauseAll
     StartAll
-    /// The row at this place in the list, and the scroll offset at which all of it can be seen.
-    Pick { row: u64, offset: f32 }
+    /// The user picked a row of the list, or used its arrow.
+    Pick { press: bd.window.parts.Press }
     /// For the picked row.
     Do { act: Act }
     /// Queues the failed files of the picked row again.
@@ -79,8 +81,8 @@ const NOTE_H: f32 = 24.0
 const HEAD_H: f32 = 24.0
 /// The line under the list, which explains the picked row. It is always there, so that the rows stay where they are.
 const EXPLAINED_H: f32 = 28.0
-/// How wide the button for adding links is.
-const ADD_W: f32 = 87.0
+/// Narrower than this, the buttons for the picked row are in two lines.
+const ONE_LINE_W: f32 = 850.0
 const ROW_H: f32 = 40.0
 const EDGE: f32 = 12.0
 const GAP: f32 = 12.0
@@ -94,7 +96,23 @@ const LEFT_W: f32 = 104.0
 const STATE_W: f32 = 226.0
 /// How far the names of files are set in from those of packages.
 const INDENT: f32 = 16.0
-const NAME_MIN_W: f32 = 80.0
+const NAME_MIN_W: f32 = 150.0
+
+/// The columns that there is room for. In a narrow window the names count more than some of the others.
+@derive(Copy)
+struct Columns {
+    name: f32
+    size: bool
+    left: bool
+}
+
+fn Columns.of(room_w: f32) -> Columns {
+    let rest = room_w - 2.0 * EDGE - MARK_W - PROGRESS_W - SPEED_W - STATE_W - 4.0 * GAP
+    let (both, left) = (rest - SIZE_W - LEFT_W - 2.0 * GAP, rest - LEFT_W - GAP)
+    if both >= NAME_MIN_W { return Columns { name: both, size: true, left: true } }
+    if left >= NAME_MIN_W { return Columns { name: left, size: false, left: true } }
+    Columns { name: std.num.max<f32>(rest, NAME_MIN_W), size: false, left: false }
+}
 
 /// A row that is shown.
 @derive(Copy)
@@ -170,7 +188,8 @@ fn row_of(starts: [u64], line: Line) -> u64 {
 pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let line = picked_line(shown, s)
     toolbar(shown, look, mut v)
-    actions(shown, s, line, look, mut v)
+    let actions_h: f32 = if shown.len() == 0 { 0.0 } else if look.room.w < ONE_LINE_W { 2.0 * ACTIONS_H } else { ACTIONS_H }
+    if shown.len() > 0 { v.col("actions", ui.Box { h: .Fixed(actions_h) }) { mut v => actions(shown, s, line, look, mut v) } }
     let note_h: f32 = if s.note.is_empty() { 0.0 } else { NOTE_H }
     if note_h > 0.0 {
         let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
@@ -181,20 +200,17 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     if shown.len() == 0 {
         v.col("empty", ui.Box { gap: 12.0, pad: ui.Insets.all(24.0) }) { mut v =>
             v.text("words", "No downloads yet. Copy a link and paste it into this window, or use Add links.", ui.StyleId.none())
-            v.row("buttons", ui.Box {}) { mut v => bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add) }
+            v.row("buttons", ui.Box {}) { mut v => bd.window.parts.button(mut v, "import", "Import from JDownloader", .Plain, look, .Import) }
         }
         return
     }
-    let name_w = std.num.max<f32>(
-        look.room.w - 2.0 * EDGE - MARK_W - SIZE_W - PROGRESS_W - SPEED_W - LEFT_W - STATE_W - 6.0 * GAP,
-        NAME_MIN_W,
-    )
-    header(name_w, look, mut v)
+    let cols = Columns.of(look.room.w)
+    header(cols, look, mut v)
     let at = starts(shown, s.closed)
-    let h = std.num.max<f32>(look.room.h - BAR_H - ACTIONS_H - note_h - HEAD_H - EXPLAINED_H, 0.0)
+    let h = std.num.max<f32>(look.room.h - BAR_H - actions_h - note_h - HEAD_H - EXPLAINED_H, 0.0)
     let rows = bd.window.parts.Rows { count: at[at.len() - 1], row_h: ROW_H, h, offset: s.offset }
     let picked: Option<u64> = line.map({ move l => row_of(at.view_of(), l) })
-    bd.window.parts.pick_list(
+    bd.window.parts.tree_list(
         mut v,
         "list",
         "Download list",
@@ -202,14 +218,14 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         picked,
         look,
         { offset => .Scrolled { offset } },
-        { row, offset => .Pick { row, offset } },
+        { press => .Pick { press } },
     ) { i, mut v =>
         match line_at(at.view_of(), i) {
             .Package { package } => {
                 let open = !s.closed.contains(shown.package_id(package))
-                package_row(shown.package(package), open, name_w, look, mut v)
+                package_row(shown.package(package), open, cols, look, mut v)
             },
-            .File { package, file } => file_row(shown.file(package, file), name_w, look, mut v),
+            .File { package, file } => file_row(shown.file(package, file), cols, look, mut v),
         }
     }
     if line.is_some() {
@@ -242,76 +258,89 @@ fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         let some = shown.len() > 0
         let hold = shown.hold()
         let runs = hold == .Open || hold == .AfterRunning
-        // In an empty list this button is beside the words that name it, and the others stay where they are.
-        if some { bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add) } else { v.spacer("add", .Fixed(ADD_W), .Hug) }
-        bd.window.parts.button_if(mut v, "pause-all", "Pause all", .Plain, some && runs, look, .PauseAll)
-        bd.window.parts.button_if(mut v, "start-all", "Start all", .Plain, hold != .Open, look, .StartAll)
+        bd.window.parts.button(mut v, "add", "Add links", .Main, look, .Add)
+        // Without downloads there is nothing to pause, but what comes next may be held back.
+        if some { bd.window.parts.button_if(mut v, "pause-all", "Pause all", .Plain, runs, look, .PauseAll) }
+        if some || hold != .Open { bd.window.parts.button_if(mut v, "start-all", "Start all", .Plain, hold != .Open, look, .StartAll) }
         if shown.some_finished() {
             bd.window.parts.button(mut v, "clear", "Clear finished", .Plain, look, .ClearFinished)
         }
     }
 }
 
-/// The buttons for the picked row.
+/// The buttons for the picked row. Without one, their place stays free, so that a pick moves nothing.
 fn actions(shown: Shown, s: State, line: Option<Line>, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    let (can, top) = match line {
-        .Some(at) => (shown.can(at), shown.is_top(at)),
-        .None => (Can {}, true),
-    }
-    let (toggle, package_picked) = match line {
-        .Some(.Package { package }) => {
-            let closed = s.closed.contains(shown.package_id(package))
-            (if closed { "Open package" } else { "Close package" }, true)
-        },
-        .Some(.File { .. }) | .None => ("Close package", false),
-    }
     let pad = v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
-    v.row("actions", ui.Box { h: .Fixed(ACTIONS_H), gap: 8.0, align: .Center, style: pad }) { mut v =>
-        bd.window.parts.button_if(mut v, "start", "Start", .Plain, can.start, look, .Do { act: .Start })
-        bd.window.parts.button_if(mut v, "pause", "Pause", .Plain, can.pause, look, .Do { act: .Pause })
-        let (words, act): (str, Act) = if can.enable { ("Enable", .Enable) } else { ("Disable", .Disable) }
-        bd.window.parts.button_if(mut v, "disable", words, .Plain, can.enable || can.disable, look, .Do { act })
-        bd.window.parts.button_if(mut v, "over", "Start over", .Plain, can.start_over, look, .Do { act: .StartOver })
-        bd.window.parts.button_if(mut v, "top", "Move to top", .Plain, !top, look, .Do { act: .ToTop })
-        bd.window.parts.button_if(mut v, "retry", "Try again", .Plain, can.retry, look, .RetryPicked)
-        bd.window.parts.button_if(mut v, "remove", "Remove", .Plain, line.is_some(), look, .Remove)
-        bd.window.parts.button_if(mut v, "folder", "Open folder", .Plain, line.is_some(), look, .OpenFolder)
-        bd.window.parts.button_if(mut v, "toggle", toggle, .Plain, package_picked, look, .Toggle)
+    let .Some(at) = line else {
+        v.row("hint", ui.Box { h: .Fixed(ACTIONS_H), align: .Center, style: pad }) { mut v =>
+            bd.window.parts.soft(mut v, "words", "Pick a package or a file to see what you can do with it.", look)
+        }
+        return
+    }
+    let box = ui.Box { h: .Fixed(ACTIONS_H), gap: 8.0, align: .Center, style: pad }
+    if look.room.w < ONE_LINE_W {
+        v.row("first", box) { mut v => first_actions(shown, at, look, mut v) }
+        v.row("second", box) { mut v => more_actions(shown, s, at, look, mut v) }
+    } else {
+        v.row("all", box) { mut v =>
+            first_actions(shown, at, look, mut v)
+            more_actions(shown, s, at, look, mut v)
+        }
     }
 }
 
-fn header(name_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn first_actions(shown: Shown, line: Line, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let can = shown.can(line)
+    bd.window.parts.button_if(mut v, "start", "Start", .Plain, can.start, look, .Do { act: .Start })
+    bd.window.parts.button_if(mut v, "pause", "Pause", .Plain, can.pause, look, .Do { act: .Pause })
+    let (words, act): (str, Act) = if can.enable { ("Enable", .Enable) } else { ("Disable", .Disable) }
+    bd.window.parts.button_if(mut v, "disable", words, .Plain, can.enable || can.disable, look, .Do { act })
+    bd.window.parts.button_if(mut v, "over", "Start over", .Plain, can.start_over, look, .Do { act: .StartOver })
+    bd.window.parts.button_if(mut v, "top", "Move to top", .Plain, !shown.is_top(line), look, .Do { act: .ToTop })
+}
+
+fn more_actions(shown: Shown, s: State, line: Line, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    bd.window.parts.button_if(mut v, "retry", "Try again", .Plain, shown.can(line).retry, look, .RetryPicked)
+    bd.window.parts.button(mut v, "remove", "Remove", .Plain, look, .Remove)
+    bd.window.parts.button(mut v, "folder", "Open folder", .Plain, look, .OpenFolder)
+    if line is .Package { package } {
+        let closed = s.closed.contains(shown.package_id(package))
+        bd.window.parts.button(mut v, "toggle", if closed { "Open package" } else { "Close package" }, .Plain, look, .Toggle)
+    }
+}
+
+fn header(cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)), pad: ui.Insets.xy(EDGE, 0.0) })
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
     v.row("head", ui.Box { h: .Fixed(HEAD_H), gap: GAP, align: .Center, style }) { mut v =>
         v.spacer("mark", .Fixed(MARK_W), .Hug)
-        v.text_box("name", "Name", .Fixed(name_w), .Hug, soft)
-        v.text_box("size", "Size", .Fixed(SIZE_W), .Hug, soft)
+        v.text_box("name", "Name", .Fixed(cols.name), .Hug, soft)
+        if cols.size { v.text_box("size", "Size", .Fixed(SIZE_W), .Hug, soft) }
         v.text_box("progress", "Progress", .Fixed(PROGRESS_W), .Hug, soft)
         v.text_box("speed", "Speed", .Fixed(SPEED_W), .Hug, soft)
-        v.text_box("left", "Time left", .Fixed(LEFT_W), .Hug, soft)
+        if cols.left { v.text_box("left", "Time left", .Fixed(LEFT_W), .Hug, soft) }
         v.text_box("state", "State", .Fixed(STATE_W), .Hug, soft)
     }
 }
 
-fn package_row(c: Cells, open: bool, name_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn package_row(c: Cells, open: bool, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let mark = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
     v.text_box("open", if open { "▾" } else { "▸" }, .Fixed(MARK_W), .Hug, mark)
     v.describe_label(if open { "open" } else { "closed" })
     let font = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
     let bold = v.style(ui.Style { font })
-    bd.window.parts.cut_text(mut v, "name", c.name, name_w, bold, font)
-    cells(c, look, mut v)
+    bd.window.parts.cut_text(mut v, "name", c.name, cols.name, bold, font)
+    cells(c, cols, look, mut v)
     v.row("state", ui.Box { w: .Fixed(STATE_W), align: .Center }) { mut v =>
         bd.window.parts.mark(mut v, "mark", c.mark, c.state, look)
     }
 }
 
-fn file_row(f: FileRow, name_w: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn file_row(f: FileRow, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let plain = v.style(ui.Style {})
     v.spacer("open", .Fixed(MARK_W + INDENT), .Hug)
-    bd.window.parts.cut_text(mut v, "name", f.cells.name, name_w - INDENT, plain, ui.Font {})
-    cells(f.cells, look, mut v)
+    bd.window.parts.cut_text(mut v, "name", f.cells.name, cols.name - INDENT, plain, ui.Font {})
+    cells(f.cells, cols, look, mut v)
     v.row("state", ui.Box { w: .Fixed(STATE_W), gap: 4.0, align: .Center }) { mut v =>
         bd.window.parts.mark(mut v, "mark", f.cells.mark, f.cells.state, look)
         if f.retry is .Some(words) {
@@ -323,9 +352,9 @@ fn file_row(f: FileRow, name_w: f32, look: bd.window.parts.Look, mut v: ui.View<
 }
 
 /// The columns between the name and the state.
-fn cells(c: Cells, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn cells(c: Cells, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    cell(mut v, "size", c.size, SIZE_W, soft)
+    if cols.size { cell(mut v, "size", c.size, SIZE_W, soft) }
     v.row("progress", ui.Box { w: .Fixed(PROGRESS_W), gap: 8.0, align: .Center }) { mut v =>
         v.col("bar", ui.Box { w: .Fixed(BAR_W) }) { mut v =>
             if c.percent is .Some(percent) {
@@ -338,7 +367,7 @@ fn cells(c: Cells, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         cell(mut v, "percent", percent, PERCENT_W, soft)
     }
     cell(mut v, "speed", c.speed, SPEED_W, soft)
-    cell(mut v, "left", c.left, LEFT_W, soft)
+    if cols.left { cell(mut v, "left", c.left, LEFT_W, soft) }
 }
 
 /// A column's text. An empty one only keeps the room, so that nothing is said.
@@ -354,14 +383,15 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
     if !(msg is .Scrolled { .. }) { s.note = "" }
     match move msg {
         .Scrolled { offset } => s.offset = offset,
+        .Import => out.go = .Some(.Tab { tab: .Importing }),
         .Add => out.go = .Some(.AddLinks),
         .PauseAll => ask_or_stop(mut s, shown, .Pause, true, mut out),
         .StartAll => out.requests.push(.StartAll),
-        .Pick { row, offset } => {
+        .Pick { press } => {
             let at = starts(shown, s.closed)
-            if row >= at[at.len() - 1] { return }
-            s.offset = offset
-            let line = line_at(at.view_of(), row)
+            if press.row >= at[at.len() - 1] { return }
+            s.offset = press.offset
+            let line = line_at(at.view_of(), press.row)
             let before = s.picked
             s.picked = .Some(match line {
                 .Package { package } => .Package { id: shown.package_id(package) },
@@ -371,6 +401,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             // elsewhere by then.
             let words = shown.explanation(line)
             if s.picked != before && !words.is_empty() { out.desktop.push(.Speak { words }) }
+            if press.folds { toggle(mut s) }
         },
         .Do { act } => {
             match act {
@@ -398,11 +429,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             out.requests.push(.Control { ids, action: .Start })
         },
         .Retry { id } => out.requests.push(.Control { ids: [id], action: .Start }),
-        .Toggle => {
-            if s.picked is .Some(.Package { id }) {
-                if !s.closed.remove(id) { let _ = s.closed.insert(id) }
-            }
-        },
+        .Toggle => toggle(mut s),
         .Close => {
             if s.picked is .Some(.Package { id }) { let _ = s.closed.insert(id) }
         },
@@ -420,6 +447,13 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             s.asking = .None
             focus_list(mut out)
         },
+    }
+}
+
+/// Closes the picked package, or opens it again.
+fn toggle(mut s: State) {
+    if s.picked is .Some(.Package { id }) {
+        if !s.closed.remove(id) { let _ = s.closed.insert(id) }
     }
 }
 

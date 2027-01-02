@@ -77,7 +77,7 @@ pub struct Added {
 /// The words that the user sees.
 pub fn Added.words(a: Added) -> str {
     if a.found == 0 { return "no links found" }
-    let words = "${a.found} links found, ${a.added.len()} added"
+    let words = "${a.found} ${if a.found == 1 { "link" } else { "links" }} found, ${a.added.len()} added"
     if a.left_out { words.push(", some left out") }
     if a.had_login { words.push(". A user name and password in a link are not supported, so they were taken out") }
     words

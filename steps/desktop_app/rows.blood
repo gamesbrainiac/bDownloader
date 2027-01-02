@@ -1,0 +1,54 @@
+namespace acceptance.steps.desktop_app
+
+/// @given a package `Films` with the file `film.mkv`
+pub fn package_films(mut w: World) fails { haemo.Mismatch } {
+    let _ = put_film(mut w)
+    w.window.refresh()
+    haemo.is_true("the row of Films is shown", w.window.says("Films, text"))?
+    haemo.is_true("the row of film.mkv is shown", w.window.says("film.mkv, text"))?
+}
+
+/// @when the user clicks the arrow in the row of `Films`
+pub fn user_clicks_the_arrow(mut w: World) fails { bd.window.NotShown } {
+    let .Some(name) = w.window.place("Films, text") else { fail bd.window.NotShown { words: "Films, text" } }
+    // The arrow is 16 points from the left edge of the window, before the name.
+    w.window.input([.Down { x: 16.0, y: name.y + 2.0 }, .Up { x: 16.0, y: name.y + 2.0 }])
+}
+
+/// @then the row of `film.mkv` is hidden
+pub fn film_is_hidden(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_false("the row of film.mkv is shown", w.window.says("film.mkv, text"))?
+}
+
+/// @then the row of `Films` is still shown
+pub fn films_is_still_shown(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the row of Films is shown", w.window.says("Films, text"))?
+}
+
+/// @given a list in which no row is picked
+pub fn list_without_a_pick(mut w: World) fails { haemo.Mismatch } {
+    let _ = put_film(mut w)
+    w.window.refresh()
+    haemo.is_true("the row of film.mkv is shown", w.window.says("film.mkv, text"))?
+    haemo.is_false("a row is picked", w.window.says("list item, selected"))?
+}
+
+/// @then there is no button to pause or to remove a row
+pub fn no_buttons_for_a_row(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the row of film.mkv is shown", w.window.says("film.mkv, text"))?
+    haemo.is_false("there is a button Pause", w.window.says("Pause, button"))?
+    haemo.is_false("there is a button Remove", w.window.says("Remove, button"))?
+}
+
+/// @when the user clicks the row of `film.mkv`
+pub fn user_clicks_film(mut w: World) fails { bd.window.NotShown } {
+    pick_row(mut w, "film.mkv")?
+}
+
+/// A button that cannot be used now would be said as `Pause, button, dimmed`.
+///
+/// @then there are buttons to pause and to remove it
+pub fn buttons_for_the_row(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the window", w.window.words(), "Pause, button")?
+    haemo.contains("the window", w.window.words(), "Remove, button")?
+}

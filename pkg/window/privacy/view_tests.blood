@@ -167,7 +167,9 @@ test "after the data is deleted the app is as new, and nothing typed is left" {
     declare_consents(mut engine)
     engine.gate.answer("update-check", .Yes, 0)?
     let w = bd.window.TestWindow.open(engine)
-    w.press("Light colours, button")?
+    w.press("Settings, button")?
+    w.press("Colours, button")?
+    w.press("Light, radio button")?
     w.press("Import, button")?
     w.fill("JDownloader folder", "/home/you/secret")?
     w.press("Privacy, button")?

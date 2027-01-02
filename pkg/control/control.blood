@@ -95,6 +95,8 @@ struct Control {
     last_archive: u64 = 0
     /// The downloads that had ended at the last look.
     finished: Set<u64>
+    /// Whether something was ever imported from JDownloader.
+    imported: bool
     import_reads: u64 = 0
     import_stage: bd.window.importing.Stage = .Folder { wrong: "" }
     import_preview: Option<bd.importer.Preview> = .None
@@ -146,7 +148,7 @@ pub fn run(
     bd.extract.SevenZip, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock,
     std.sys.Random, std.tasks.Tasks, bd.store.Marks,
 } fails { std.sys.IoError, bd.store.Newer } {
-    let Start { places, settings, suggested, checks, notices, .. } = start.clone()
+    let Start { places, settings, suggested, imported, checks, notices, .. } = start.clone()
     read_proxy_password(settings.values(), proxy)
     if locked() {
         let held = Ways.held()
@@ -156,7 +158,7 @@ pub fn run(
     let folders = in_use(places, settings.values())
     let intake = bd.intake.Intake.open(places.state, folders.downloads, folders.watch, folders.unpack)?
     let c = Control {
-        places, suggested, settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices, finished: Set.new(),
+        places, suggested, imported, settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices, finished: Set.new(),
         list_version: (0, 0), checks,
     }
     // Before anything else touches the queue, which would start a download then.
