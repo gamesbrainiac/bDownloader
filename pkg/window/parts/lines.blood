@@ -16,7 +16,7 @@ pub struct Lines {
     priv top: u64 = 0
 }
 
-/// What the user does in a [[lines_field]], for [[Lines.apply]].
+/// What the user does in a [[lines_field]], for [[Lines.edit]].
 pub enum LinesChange {
     Edit { change: ui.EditorChange }
     /// Up, or else down.
@@ -33,7 +33,7 @@ pub fn Lines.new(n: u64) -> Option<Lines> {
 
 pub fn Lines.text(l: Lines) -> view str from { l } { l.doc.text() }
 
-pub fn Lines.apply(mut l: Lines, move change: LinesChange) {
+pub fn Lines.edit(mut l: Lines, move change: LinesChange) {
     match move change {
         .Edit { change: edit } => {
             let _ = l.doc.apply_change(edit)

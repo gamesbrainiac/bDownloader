@@ -536,7 +536,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
         },
         .TypedLinks { change } => {
             let .Some(d) = std.mem.take(mut s.dialog) else { return }
-            d.links.apply(move change)
+            d.links.edit(move change)
             d.wrong = ""
             d.counted = counted(d.links.text())
             s.dialog = .Some(move d)
