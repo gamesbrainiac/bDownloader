@@ -207,7 +207,7 @@ fn folder_of(package: bd.model.Package, download_folder: str) -> str {
     if package.folder == "" {
         download_folder.clone()
     } else {
-        std.path.join(download_folder, package.folder)
+        std.path.join_in(std.path.host_flavor(), download_folder, package.folder)
     }
 }
 

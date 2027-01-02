@@ -268,3 +268,9 @@ test "agreeing makes the changes that were shown, and leaves a setting that the 
         assert settings.values().downloads_at_once == 2 && settings.values().speed_limit == 1_000_000
     }
 }
+
+test "on Windows a folder from JDownloader has no name that Windows reserves or changes" {
+    for path in ["D:\\films", "D:/films/new", "\\\\server\\share\\films"] { assert is_safe_folder_on(.Windows, path) && is_safe_folder_on(.Linux, path) }
+    for path in ["D:\\NUL", "D:\\a:b", "\\\\?\\D:\\films", "\\\\.\\D:\\films"] { assert !is_safe_folder_on(.Windows, path) }
+    for path in ["D:\\films\\..\\x", "films", "D:films"] { assert !is_safe_folder_on(.Windows, path) && !is_safe_folder_on(.Linux, path) }
+}

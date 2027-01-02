@@ -104,15 +104,16 @@ fn packages_of(entries: Vec<(Place, std.json.Value)>, wrapped: bool, mut notes: 
 }
 
 /// A full path without `..`, which is what a folder may be.
-fn is_safe_folder(path: str) -> bool {
+fn is_safe_folder(path: str) -> bool { is_safe_folder_on(std.os.target(), path) }
+
+fn is_safe_folder_on(os: std.os.Os, path: str) -> bool {
     if path.len() > 4096 || has_control(path) { return false }
-    // The second and third are Windows: `C:\` or `C:/`, and `\\server\share`.
-    let full = path.starts_with("/")
-        || path.starts_with("\\\\")
-        || (path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\'))
-    if !full { return false }
-    for part in path.replace("\\", "/").split("/") {
-        if part == ".." { return false }
+    if !bd.model.is_full_path(path) { return false }
+    let parts = path.replace("\\", "/").split("/")
+    for i in 0..parts.len() {
+        if parts[i] == ".." { return false }
+        // The first is the drive, as `C:`, or empty.
+        if os is .Windows && i > 0 && !parts[i].is_empty() && !bd.model.fits_windows(parts[i]) { return false }
     }
     true
 }

@@ -451,6 +451,19 @@ function New-TrialZip([string]$File, [string[]]$Names) {
 }
 
 # Our own packages, with the layers that the app gets on Windows.
+# The root of a drive that Windows is not on, or else its own.
+function Get-OtherDrive {
+    $drives = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady -and $_.DriveFormat -eq 'NTFS' -and $_.AvailableFreeSpace -gt 1GB })
+    $other = $drives | Where-Object { $_.Name -ne "$env:SystemDrive\" } | Select-Object -First 1
+    if ($other) { return $other.Name }
+    Add-Result 'note' 'another drive' 'the machine has none, so the folders are on the one of Windows'
+    "$env:SystemDrive\"
+}
+
+# What the app writes beside a file from the internet, and what a file has.
+$FromInternet = "[ZoneTransfer]`r`nZoneId=3`r`n"
+function Get-Mark([string]$File) { Get-Content -LiteralPath $File -Stream 'Zone.Identifier' -Raw -ErrorAction SilentlyContinue }
+
 function Invoke-PartsPart {
     $script:partsExe = $null
     Ask 'build the parts' {
@@ -549,6 +562,25 @@ function Invoke-PartsPart {
                 $run = Invoke-Tool $exe @('unpack', $files, $name) 60 "unpack $name"
                 Add-Check ($run.Text -match $want[$name]) "the archive $name ends as $($want[$name])" $run.Text $run.Log
             }
+        }
+
+        Ask 'folders that the user chooses' {
+            $there = Join-Path (Get-OtherDrive) 'bdownloader-trial'
+            try {
+                $run = Invoke-Tool $exe @('folder', "$there\new films") 30 'choose a folder on another drive'
+                Add-Check ($run.Text -match ': it can be used' -and (Test-Path -LiteralPath "$there\new films")) 'a folder on another drive can be chosen, and is made' $run.Text.Trim() $run.Log
+                # This computer as a server, with the share that Windows makes for administrators.
+                $share = "\\localhost\$($there.Replace(':', '$'))\share"
+                $run = Invoke-Tool $exe @('folder', $share) 60 'choose a folder on a server'
+                Add-Check ($run.Text -match ': it can be used' -and (Test-Path -LiteralPath "$there\share")) 'a folder on a server can be chosen' $run.Text.Trim() $run.Log
+                foreach ($bad in 'films', '\films', "$there\NUL", "$there\a:b", "\\?\$there\x", "\\.\$there\x", "\\.\pipe\x") {
+                    $run = Invoke-Tool $exe @('folder', $bad) 30 'choose a bad folder'
+                    Add-Check ($run.Text -match 'is not a full path|does not allow') "the folder $bad is refused" $run.Text.Trim() $run.Log
+                }
+                $file = "$there\new films\made-up.exe"
+                $run = Invoke-Tool $exe @('mark', $file) 30 'mark a file'
+                Add-Check ((Get-Mark $file) -ceq $FromInternet) 'a file is marked as one from the internet, also after it was renamed' "$($run.Text.Trim()); $(Get-Mark $file)" $run.Log
+            } finally { Remove-Item -LiteralPath $there -Recurse -Force -ErrorAction SilentlyContinue }
         }
 
         Ask 'a crash' {
@@ -679,6 +711,21 @@ function Use-OurCurl([string]$Folder) {
     Set-Content -LiteralPath $file -Value $new -Encoding utf8NoBOM
 }
 
+# Microsoft's "hybrid" runtime: the universal C runtime is a part of Windows, and the small rest goes into the program.
+# Blood names msvcrt.lib and vcruntime.lib itself, and refuses flags for the linker in a package. So a folder that the
+# linker looks into first has the static libraries under these names. Gives what LINK has to say for it, which the
+# linker reads before its own arguments.
+function New-StaticRuntime {
+    $lib = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\lib\x64\libvcruntime.lib" -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if (-not $lib) { throw 'libvcruntime.lib was not found' }
+    $to = (New-Item -ItemType Directory -Force -Path (Join-Path $Work 'crt')).FullName
+    Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $to 'vcruntime.lib')
+    Copy-Item -LiteralPath (Join-Path $lib.DirectoryName 'libcmt.lib') -Destination (Join-Path $to 'msvcrt.lib')
+    # C code asks the DLL for these by another name, which alone does not take them out of the static library.
+    $take = 'memchr', 'strchr', 'strrchr', 'strstr', 'wcschr', 'wcsrchr', 'wcsstr' | ForEach-Object { "/INCLUDE:$_" }
+    "/LIBPATH:`"$to`" /NODEFAULTLIB:libucrt /NODEFAULTLIB:libvcruntime $($take -join ' ')"
+}
+
 function Invoke-CurlPart {
     $source = Join-Path $Work "curl-$CurlVersion"
     Ask 'libcurl source' {
@@ -772,6 +819,21 @@ function Invoke-AppPart {
         Add-Run 'the app builds' $run
         if ($run.Code -eq 0) { Add-Measure 'the app' $exe; $script:appExe = $exe }
     }
+    Ask 'the app without the DLLs of Visual C++' {
+        if (-not $script:appExe) { return }
+        $alone = Join-Path $folder 'alone.exe'
+        $before = $env:LINK
+        $env:LINK = New-StaticRuntime
+        try { $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $alone) 600 'build the app alone' $folder } finally { $env:LINK = $before }
+        # Only a note: if it fails, the DLLs are shipped.
+        Add-Result 'note' 'the app links with the static part of the C runtime' $(if ($run.Code -eq 0) { 'yes' } else { "no, code $($run.Code)" }) $run.Log
+        if ($run.Code -ne 0) { return }
+        Add-Measure 'the app with the static part' $alone
+        $help = Invoke-Tool $alone @('--help') 30 'app alone help'
+        # Then everything below is asked of this one.
+        if ($help.Code -eq 0) { $script:appExe = $alone; Add-Result 'note' 'the app that is tried below' 'the one with the static part' }
+        else { Add-Result 'note' 'the app that is tried below' "the one with the DLLs, as the other ends with $($help.Code)" $help.Log }
+    }
     $exe = $script:appExe
     if (-not $exe) { return }
     $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
@@ -818,6 +880,74 @@ function Invoke-AppPart {
             Add-Check (-not (Test-Path -Path (Join-Path $data 'crash*'))) 'and leaves no crash file' (@(Get-ChildItem -LiteralPath $data -Name -ErrorAction SilentlyContinue) -join ', ')
             Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+    Ask 'a download to another drive' {
+        $there = Join-Path (Get-OtherDrive) 'bdownloader-trial'
+        $site = New-Item -ItemType Directory -Force -Path (Join-Path $Work 'site')
+        $bytes = [byte[]]::new(3000000); [System.Random]::new(1).NextBytes($bytes)
+        [System.IO.File]::WriteAllBytes((Join-Path $site 'data.bin'), $bytes)
+        Set-Content -LiteralPath (Join-Path $site 'inside.txt') -Value 'what was inside'
+        Compress-Archive -LiteralPath (Join-Path $site 'inside.txt') -DestinationPath (Join-Path $site 'pack.zip') -Force
+        # The folder as if the user had chosen it, and links that start by themselves.
+        New-Item -ItemType Directory -Force -Path $data | Out-Null
+        $settings = @{ version = 1; app = '0.1.0'; data = @{ download_folder = "$there\films"; start_automatically = $true } } | ConvertTo-Json
+        Set-Content -LiteralPath (Join-Path $data 'settings.json') -Value $settings -Encoding utf8NoBOM
+        $server = Start-FileServer $site.FullName 8099
+        $tool = Start-Tool $exe
+        try {
+            Start-Sleep -Seconds 4
+            foreach ($name in 'data.bin', 'pack.zip') {
+                $run = Invoke-Tool $exe @('add', "http://127.0.0.1:8099/$name") 30 "app add $name"
+                if ($run.Code -ne 0) { Add-Result 'unknown' "the link of $name" "$($run.Text.Trim()) (code $($run.Code))" $run.Log }
+            }
+            $found = @{}
+            for ($i = 0; $i -lt 60 -and $found.Count -lt 3; $i++) {
+                Start-Sleep -Seconds 1
+                foreach ($name in 'data.bin', 'pack.zip', 'inside.txt') {
+                    $file = Get-ChildItem -LiteralPath $there -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($file) { $found[$name] = $file.FullName }
+                }
+            }
+            $list = (Invoke-Tool $exe @('list') 30 'app list').Text.Trim()
+            $same = $found['data.bin'] -and (Get-FileHash -LiteralPath $found['data.bin']).Hash -eq (Get-FileHash -LiteralPath (Join-Path $site 'data.bin')).Hash
+            Add-Check ([bool]$same) 'the app downloads a file to another drive, unchanged' "$($found['data.bin']); $list"
+            Add-Check ([bool]$found['inside.txt']) 'and unpacks an archive there' "$($found['inside.txt'])"
+            foreach ($name in 'data.bin', 'inside.txt') {
+                if ($found[$name]) { Add-Check ((Get-Mark $found[$name]) -ceq $FromInternet) "$name is marked as a file from the internet, without its link" "$(Get-Mark $found[$name])" }
+            }
+            $tool.Process.Refresh()
+            [void]$tool.Process.CloseMainWindow()
+        } finally {
+            $run = Wait-Tool $tool 30 'run the app on another drive'
+            Stop-Job $server; Remove-Job $server -Force
+            Remove-Item -LiteralPath $there, $data -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# A web server with the files of one folder, on this computer only.
+function Start-FileServer([string]$Folder, [int]$Port) {
+    Start-ThreadJob -ArgumentList $Folder, $Port -ScriptBlock {
+        param($folder, $port)
+        $listener = [System.Net.HttpListener]::new()
+        $listener.Prefixes.Add("http://127.0.0.1:$port/")
+        $listener.Start()
+        try {
+            while ($true) {
+                # Not one endless wait, so that the job can be stopped.
+                $next = $listener.GetContextAsync()
+                while (-not $next.Wait(200)) { }
+                $context = $next.Result
+                $file = Join-Path $folder ([System.IO.Path]::GetFileName($context.Request.Url.AbsolutePath))
+                try {
+                    if (Test-Path -LiteralPath $file -PathType Leaf) {
+                        $bytes = [System.IO.File]::ReadAllBytes($file)
+                        $context.Response.ContentLength64 = $bytes.Length
+                        if ($context.Request.HttpMethod -ne 'HEAD') { $context.Response.OutputStream.Write($bytes, 0, $bytes.Length) }
+                    } else { $context.Response.StatusCode = 404 }
+                } catch { Write-Host "the web server: $($_.Exception.Message)" } finally { try { $context.Response.Close() } catch { } }
+            }
+        } finally { $listener.Close() }
     }
 }
 

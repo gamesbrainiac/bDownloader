@@ -29,6 +29,21 @@ test "a command line has each word in quotes, and none that quotes cannot hold" 
     for bad in ["a\"b", "C:\\x\\", "a\0b"] { assert command_line(path, [bad.clone()]) is .None }
 }
 
+test "a file from the internet gets a mark without its link, and elsewhere nothing happens" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/films")?
+        std.sys.write_text("/films/a.exe", "x")?
+        for system in [std.os.Os.Linux, .MacOs] { assert !mark_on(system, "/films/a.exe") }
+        assert std.sys.Fs.list("/films")?.len() == 1
+        // Twice, as after a download that was done again.
+        for _ in 0..2 { assert mark_on(.Windows, "/films/a.exe") }
+        // The test disk has no streams, but files of that name.
+        assert std.sys.Fs.read_text("/films/a.exe:Zone.Identifier")? == "[ZoneTransfer]\r\nZoneId=3\r\n"
+        assert std.sys.Fs.read_text("/films/a.exe")? == "x"
+        assert !mark_on(.Windows, "/nowhere/a.exe")
+    }
+}
+
 test "credentials are kept for each account, whatever its name holds" {
     provide { std.sys.MemFs, OpenSeal } {
         provide { SealedStore(FOLDER.clone()) } {

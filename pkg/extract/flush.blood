@@ -37,7 +37,7 @@ fn flush_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 fn flush_above(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let at = path.clone()
     loop {
-        let parent = std.path.parent(at) ?? ""
+        let parent = std.path.parent_in(std.path.host_flavor(), at) ?? ""
         if parent == "" || parent == at { break }
         at = parent
         flush_folder(at) catch { std.sys.IoError { kind, path: bad } => {

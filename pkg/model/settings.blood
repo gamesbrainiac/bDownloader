@@ -203,7 +203,8 @@ fn check_folder(mut out: Vec<NotAllowed>, setting: str, folder: Option<str>) {
     }
 }
 
-fn is_full_path(path: str) -> bool {
+/// Of any system. Whether a folder can be used on this one is for the app to find out.
+pub fn is_full_path(path: str) -> bool {
     // The second and third are Windows: `C:\` or `C:/`, and `\\server\share`.
     path.starts_with("/")
         || path.starts_with("\\\\")

@@ -24,7 +24,7 @@ fn safe_path_on(os: std.os.Os, name: str) -> Option<str> {
         if part == "" || part == "." {
             continue
         }
-        if part == ".." || part.len() > MAX_NAME_BYTES || is_drive(part) || (os is .Windows && !fits_windows(part)) {
+        if part == ".." || part.len() > MAX_NAME_BYTES || is_drive(part) || (os is .Windows && !bd.model.fits_windows(part)) {
             return .None
         }
         parts.push(part.clone())
@@ -33,15 +33,6 @@ fn safe_path_on(os: std.os.Os, name: str) -> Option<str> {
         return .None
     }
     .Some(std.text.join(parts, "/"))
-}
-
-/// Whether Windows makes a file of exactly this name: no device, no stream of another file (`a:b`), and no end that it
-/// drops.
-fn fits_windows(part: str) -> bool {
-    for byte in std.bytes.of_str(part) {
-        if byte == '<' || byte == '>' || byte == ':' || byte == '"' || byte == '|' || byte == '?' || byte == '*' { return false }
-    }
-    !part.ends_with(".") && !part.ends_with(" ") && !bd.model.is_device_name(part)
 }
 
 fn is_drive(part: str) -> bool {

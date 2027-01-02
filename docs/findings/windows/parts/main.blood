@@ -9,6 +9,9 @@
 ///     trialparts get DIR            0 if this user can read the credentials that `all` left, 4 if not
 ///     trialparts erase HOME DATA    deletes all app data, and says how it ended
 ///     trialparts next HOME DATA     what the next start does about a deletion that was not finished
+///     trialparts folder PATH        says whether the app would take this folder
+///     trialparts mark FILE          leaves a file that is marked as one from the internet
+///     trialparts crash FILE         crashes, and another process writes into FILE what it heard of it
 ///     trialparts worker             a worker with one plugin
 ///
 /// Each answer is a line `RESULT yes|no|note <question>: <detail>`, which trial.ps1 collects.
@@ -40,6 +43,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad } {
                     "serve" => serve(args[1], std.num.parse_u64(args[2]) ?? 0),
                     "ask" => provide { bd.windows.Pipe(args[1].clone()) } { return ask(args[2]) },
                     "get" => return get(args[1]),
+                    "folder" => folder(args[1]),
+                    "mark" => mark(args[1])?,
                     "crash" => crash(args[1])?,
                     "hear" => hear(args[1])?,
                     "erase" | "next" => erase(args[0], args[1], args[2]),
@@ -207,6 +212,22 @@ fn unpack(dir: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Cloc
         std.text.show(result)
     }
     std.sys.Stdio.write_out("$text\n") ?? ()
+}
+
+// Folders that the user chooses, and the files in them.
+
+/// Whether the app would take this folder, in the words of its settings.
+fn folder(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let why = bd.store.folder_problem(path) ?? "it can be used"
+    std.sys.Stdio.write_out("$path: $why\n") ?? ()
+}
+
+/// Downloads nothing, but leaves a file as a download does: marked under its first name, and then renamed.
+fn mark(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.write_text("$path.part", "made up")?
+    let marked = bd.windows.mark_from_internet("$path.part")
+    std.sys.Fs.rename("$path.part", path)?
+    std.sys.Stdio.write_out("marked: $marked\n") ?? ()
 }
 
 // Crashes.

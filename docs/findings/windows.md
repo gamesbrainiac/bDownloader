@@ -63,6 +63,8 @@ Written after the first run and tried in the second. "Wine" means only in Wine 9
 | 7-Zip | Only from `Program Files` or `Program Files (x86)`, where its installer puts it, and not from the `PATH` | Run: a fault, fixed since, see above. Wine: the fix. |
 | Names in archives | Reserved names, `a:b`, the characters `<>"?*` and a pipe, and a dot or space at the end are refused, as what Windows cannot keep | Run |
 | The data folder | The claim, a second start, and its name in other letter case | Run |
+| Folders that the user chooses | On a drive (`D:\films`) or a server (`\\server\share`). Refused: relative ones, `\films`, `\\.\` and `\\?\`, and names that Windows reserves or changes. Folders in a `.crawljob` or from JDownloader follow the same rule for names. Before, every folder on Windows was refused. | Wine: the whole app downloaded to drive D: and unpacked there. Not tried on Windows. |
+| Files from the internet | `bd.windows.mark_from_internet` writes `Zone.Identifier` with only "zone 3", and no link. It is not called by the downloads and the unpacking yet. | Linux, with a test disk. Wine has no streams. |
 | Deleting all app data | The app keeps its own claim open until the end. Blood asks Windows to remove an open file's name at once, which Windows 10 1809 and later can do on NTFS. | Run: nothing is left |
 | The app | `apps/bdownloader/windows.blood` puts these parts together: credentials, the pipe, files in use, `%LOCALAPPDATA%\bdownloader` for the data. Other tasks wake the window with an event of Blood's window host, `blood_ui_post_event`. | Run, but for the event: Linux only |
 | A crash | The crash watch gets the app's standard error through a pipe (`bd.windows.heard_by`). A crash file names Windows' exception, or the place for an error of our own program. The steps are only addresses, as the program has no symbols beside it. | Wine: the whole app crashed on purpose and left the file, and none after a normal end |
@@ -74,8 +76,11 @@ Two mistakes were found in this way and are fixed: the app could not make its da
 Still missing: the program `bdownloader-cli.exe` and "experimental" in the window's title. `bdownloader.exe` is a console program until then: it can print, but Windows opens a console for it when it is started with a double click.
 
 ## What the installer has to know
-- **`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` have to be shipped.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. A licensed user of Visual Studio may copy the files below `VC\redist` beside a program, unmodified, under the "Distributable Code" section of its licence: [list for Visual Studio 2026](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution), [the ways to do it](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). Microsoft recommends its own installer instead, because it then updates the files. **We have not read the licence itself**, and somebody has to before the first release.
+- **`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` have to be shipped.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. A possible way out, which the trial's part `app` now tries: the linker reads the variable `LINK`, which can lead it to Microsoft's static `libvcruntime.lib` while the universal C runtime stays a part of Windows. Blood passes it on. If that works, no DLL has to be shipped. The library is then inside the program, which the same licence covers. A licensed user of Visual Studio may copy the files below `VC\redist` beside a program, unmodified, under the "Distributable Code" section of its licence: [list for Visual Studio 2026](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution), [the ways to do it](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). Microsoft recommends its own installer instead, because it then updates the files. We could not read the licence itself from here, see below.
 - **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.
+
+## For the owner, before the first Windows release
+- Read the "Distributable Code" section of the Visual Studio licence, and its REDIST list: for the two DLLs, or for `libvcruntime.lib` and `libcmt.lib` inside the program.
 
 ## libcurl
 | | |
@@ -95,11 +100,11 @@ Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at t
 | Part | Questions |
 |---|---|
 | `install` | Does Blood install and start? Which Clang and graphics does the runner have? |
-| `parts` | Our own packages as the app uses them: credentials, also copied to another user, the pipe, saving while another program has the file open, the claim of the data folder, a crash, names, long paths, archives with and without 7-Zip, workers, and deleting all app data. |
+| `parts` | Our own packages as the app uses them: credentials, also copied to another user, the pipe, saving while another program has the file open, the claim of the data folder, folders on another drive and on a server, the mark of files from the internet, a crash, names, long paths, archives with and without 7-Zip, workers, and deleting all app data. |
 | `programs` | File locks, renames, long and odd file names, who can open a private file. Starting, limiting and killing a worker, also when the app itself is killed. The pipe and the encrypted credentials, each also tried by a second user. HTTPS with Blood's client. |
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
 | `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
-| `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, rest while nobody uses it, and end when its window is closed? It needs the libcurl of `curl`. |
+| `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, rest while nobody uses it, and end when its window is closed? Does it need no DLLs of Visual C++ if it is linked with the static part? Does it download to another drive, unpack there, and mark the files? It needs the libcurl of `curl`. |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? The tests of `bd.curl` need the libcurl of `curl`. |
 
 Each program's size and the DLLs it needs are in the report too. A question that fails does not stop the others. "Unknown" in the report means that the test itself failed.
