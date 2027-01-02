@@ -94,8 +94,8 @@ What [the review](review.md) found and is still open on Windows. The mark of the
   Wine: the three ways end the small program, and the app crashes in the first two from inside, with a crash file only after the first. Wine writes no dumps, so whether one is left only Windows can say: the part `app` of the trial asks, and is not run yet.
 
 ## What the installer has to know
-- **The program needs no DLL of Visual C++.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. But the linker reads the variable `LINK`, and Blood passes it on. [`packaging/windows/runtime.ps1`](../../packaging/windows/runtime.ps1) uses it to put Microsoft's small static `libvcruntime.lib` and `libcmt.lib` into the program, while the universal C runtime stays a part of Windows. This is the only way that the app is built now: 10.03 MB instead of 10.00. `packaging/windows.sh` refuses a program that needs `VCRUNTIME140`. For the record: these libraries come with Visual Studio, so its licence applies to them. We could not read it from here.
-- **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.
+- **The program needs no DLL of Visual C++.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. But the linker reads the variable `LINK`, and Blood passes it on. `New-StaticRuntime` in [`packaging/windows/functions.ps1`](../../packaging/windows/functions.ps1) uses it to put Microsoft's small static `libvcruntime.lib` and `libcmt.lib` into the program, while the universal C runtime stays a part of Windows. This is the only way that the app is built now: 10.03 MB instead of 10.00. `packaging/windows.sh` refuses a program that needs `VCRUNTIME140`. For the record: these libraries come with Visual Studio, so its licence applies to them. We could not read it from here.
+- **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. The release is built for `x86-64-v2` ([`packaging/windows/build.ps1`](../../packaging/windows/build.ps1)), as on Linux. Read: nothing here checks a Windows program for newer instructions, as `packaging/check.sh` does for Linux.
 
 ## libcurl
 | | |
@@ -105,7 +105,7 @@ What [the review](review.md) found and is still open on Windows. The mark of the
 | Licence | curl's own, `COPYING`, similar to MIT |
 | TLS | The same AWS-LC 5.19.0 that `tls.awslc` links. Windows archive: `8abe41202f62287f19b816838cccf3aa258d0e39f399bf1a2a77abac702524b3` |
 
-**Recommended:** build it from this source on every platform, against Blood's AWS-LC. Confirmed on Linux x86-64: [`curl/options.cmake`](windows/curl/options.cmake) gives a static library with only HTTP and HTTPS, and [`curl/probe.c`](windows/curl/probe.c) used it for a TLS 1.2 request. That also answers an open point in [curl.md](curl.md).
+**Recommended:** build it from this source on every platform, against Blood's AWS-LC. Confirmed on Linux x86-64: [`options.cmake`](../../packaging/libcurl/options.cmake) gives a static library with only HTTP and HTTPS, and [`curl/probe.c`](windows/curl/probe.c) used it for a TLS 1.2 request. That also answers an open point in [curl.md](curl.md).
 
 On Windows, the run built it with AWS-LC and with Windows' own TLS (Schannel). Both downloaded over TLS 1.2, with Windows' own certificates, and refused a certificate for another name. So AWS-LC can stay the only TLS library on every platform.
 

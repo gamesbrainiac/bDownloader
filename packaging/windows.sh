@@ -6,7 +6,7 @@
 # Installs for the current user only, so it needs no administrator rights. Builds with WiX 5.0.2,
 # downloaded from nuget.org and checked by its SHA-256. BD_TEST=1 marks a test. BD_LICENSES names
 # the bundled licences. BD_DRY_RUN=1 prints the tool calls and leaves the staged files in the
-# output folder. windows/runtime.ps1 says how the program is built.
+# output folder. app/build builds the program.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=common.sh
@@ -27,7 +27,7 @@ stage=$work/stage
 mkdir -p "$stage"
 cp "$program" "$stage/bdownloader.exe"
 # It would not start on a computer without Visual C++, and the .msi does not bring these DLLs.
-if grep -aqi 'vcruntime140' "$program"; then die "the program needs a DLL of Visual C++: build it as windows/runtime.ps1 says"; fi
+if grep -aqi 'vcruntime140' "$program"; then die "the program needs a DLL of Visual C++: build it as windows/build.ps1 does"; fi
 copy_licences "$(dirname "$here")" "$stage/licenses"
 # A stand-in has no window, and is good for both.
 node "$here/windows/console.mjs" "$stage/bdownloader.exe" "$stage/bdownloader.com" ||

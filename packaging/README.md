@@ -10,6 +10,8 @@
 | All of the above for Linux, Ubuntu only, before a push | `scripts/package-test` (`scripts/side-test` runs it) |
 | Check a commit and print how to publish it | `scripts/prepare-release VERSION` |
 | macOS `.dmg` | `BD_LICENSES=OUT/licenses packaging/macos.sh OUT/bdownloader VERSION DIST` |
+| Windows `.msi`, in Git Bash | `BD_LICENSES=OUT/licenses packaging/windows.sh OUT/bdownloader.exe VERSION DIST` |
+| Install it, download a file and remove it | `packaging/app/build-fakehost HOST`, then `packaging/test-windows.sh DIST HOST/fakehost.exe` |
 
 Every file is made with a `.sha256` beside it. The build stops if a part of the app has no known licence, and the
 packaging scripts refuse a file that lacks a licence or holds the fake host or its plugin (`check.sh`).

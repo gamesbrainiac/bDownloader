@@ -3,7 +3,7 @@
 #
 #   packaging/app/build OUT [--test-plugins]
 #
-# OUT gets the program `bdownloader`, on Linux `bdownloader.symbols`, and the folder `licenses`, with the
+# OUT gets the program `bdownloader` (on Windows `bdownloader.exe`), on Linux `bdownloader.symbols`, and the folder `licenses`, with the
 # licence of everything that is in it; licenses/bundled.txt says which file is for what. Give the folder to the packaging scripts as
 # BD_LICENSES. A part without a known licence stops the build (licences.mjs).
 #
@@ -12,7 +12,8 @@
 #
 # The app's libcurl is ours (../libcurl). Linux builds in containers, against the oldest glibc that we
 # support (Dockerfile) and needs Docker, Node and curl. macOS builds directly and needs Blood on PATH,
-# clang, cmake, gpg, git, Node and curl.
+# clang, cmake, gpg, git, Node and curl. Windows builds directly too, in Git Bash, by ../windows/build.ps1,
+# which says what it needs besides Node.
 #
 # HTTPS_PROXY and BUILD_CA_FILE (or SSL_CERT_FILE) are used if set.
 #
@@ -32,11 +33,18 @@ case ${2:-} in
 esac
 # The newest glibc that a release may need: that of Ubuntu 22.04.
 GLIBC_LIMIT=2.35
+program=bdownloader
 case "$(uname -sm)" in
-    "Darwin arm64") awslc='' cpu='' ;;
+    "Darwin arm64") system=macos awslc='' cpu='' ;;
+    "MINGW64_NT"*" x86_64") # ../windows/build.ps1 has the processor and AWS-LC
+        system=windows awslc='' cpu='' program=bdownloader.exe
+        # The folder that a runner gives has no short names with a ~ in its path.
+        [ -z "${RUNNER_TEMP:-}" ] || TMPDIR=$(cygpath -u "$RUNNER_TEMP")
+        export TMPDIR
+        ;;
     # Not Blood's default of x86-64-v3, which asks for AVX2: processors without it are still in use.
-    "Linux x86_64") awslc=linux-x64 cpu=x86-64-v2 ;;
-    "Linux aarch64") awslc=linux-arm64 cpu=generic ;; # any arm64 processor
+    "Linux x86_64") system=linux awslc=linux-x64 cpu=x86-64-v2 ;;
+    "Linux aarch64") system=linux awslc=linux-arm64 cpu=generic ;; # any arm64 processor
     *) cannot "no release for $(uname -sm)" ;;
 esac
 
@@ -64,9 +72,14 @@ fi
 # The released program does not look for libraries in /usr/local/lib.
 change "$ws/blood-ui/ui/package.blood" 's|, "-Wl,-rpath,/usr/local/lib"||'
 "$here/sdk-commit" "$root" "$ws/apps/bdownloader" || exit 2
-"$root/packaging/wamr/add" "$ws/pkg/wasm" || exit 2
-libcurl=$("$root/packaging/libcurl/build") || exit 2
-"$root/packaging/libcurl/link" "$ws/pkg/curl" "$libcurl"
+# Plugin files do not work on Windows, and nothing of their engine is in the app there.
+[ "$system" = windows ] || "$root/packaging/wamr/add" "$ws/pkg/wasm" || exit 2
+if [ "$system" = windows ]; then
+    libcurl=$work/windows # windows/build.ps1 builds and links it
+else
+    libcurl=$("$root/packaging/libcurl/build") || exit 2
+    "$root/packaging/libcurl/link" "$ws/pkg/curl" "$libcurl"
+fi
 # The members are the app's and not the tests' and examples' of the checkout.
 sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' -e 's|third_party/blood-ui/src/|blood-ui/|' "$root/workspace.blood" >"$ws/workspace.blood"
 
@@ -92,6 +105,11 @@ if [ -n "$awslc" ]; then
     [ -z "$ca" ] || online+=(-v "$ca:/run/ca.crt:ro" -e SSL_CERT_FILE=/run/ca.crt -e GIT_SSL_CAINFO=/run/ca.crt)
     "${inside[@]}" "${online[@]}" bd-app-build sh -c 'blood pkg lock && blood pkg fetch' >"$work/fetch.log" 2>&1 ||
         { cat "$work/fetch.log" >&2; cannot "the Blood packages cannot be fetched"; }
+elif [ "$system" = windows ]; then
+    # Fetches the packages and builds the program, which is refused below if a package is another one.
+    pwsh -NoProfile -File "$(cygpath -w "$root/packaging/windows/build.ps1")" -Workspace "$(cygpath -w "$ws")" \
+        -Work "$(cygpath -w "$libcurl")" -Program "$(cygpath -w "$ws/$program")" >"$work/build.log" 2>&1 ||
+        { cat "$work/build.log" >&2; cannot "the app does not build"; }
 else
     (cd "$ws" && blood pkg lock && blood pkg fetch) >"$work/fetch.log" 2>&1 ||
         { cat "$work/fetch.log" >&2; cannot "the Blood packages cannot be fetched"; }
@@ -114,19 +132,21 @@ if [ -n "$awslc" ]; then
     docker cp "$id:/usr/local/lib/libwgpu_native.a" "$work/wgpu/"
     docker rm "$id" >/dev/null
 else
-    (cd "$ws" && blood build bd.app.main -o "$ws/bdownloader") >"$work/build.log" 2>&1 ||
-        { cat "$work/build.log" >&2; cannot "the app does not build"; }
     blood_home=$(dirname "$(command -v blood)")
+    if [ "$system" = windows ]; then
+        blood_home=$(dirname "$blood_home") # the program is in bin/
+    else
+        (cd "$ws" && blood build bd.app.main -o "$ws/bdownloader") >"$work/build.log" 2>&1 ||
+            { cat "$work/build.log" >&2; cannot "the app does not build"; }
+    fi
     mkdir -p "$work/blood"
     cp "$blood_home/LICENSE" "$blood_home/THIRD-PARTY-NOTICES.md" "$blood_home/UNICODE-LICENSE.txt" "$work/blood/"
 fi
 
 rm -rf "$out/licenses"
-system=linux
-[ -n "$awslc" ] || system=macos
 node "$here/licences.mjs" "$system" "$ws" "$root" "$libcurl/licenses" "$work/blood" "$out/licenses" ${awslc:+"$work/wgpu/libwgpu_native.a"}
-cp "$ws/bdownloader" "$out/bdownloader"
+cp "$ws/$program" "$out/$program"
 # The same program with its names, which check.sh reads. It is not shipped.
 rm -f "$out/bdownloader.symbols"
 [ -z "$awslc" ] || cp "$ws/bdownloader.symbols" "$out/bdownloader.symbols"
-ls -l "$out/bdownloader"
+ls -l "$out/$program"

@@ -1,9 +1,9 @@
-// The scenarios of "Archives". A Haemoglobin step can neither read a built file nor open a container, so they
-// are tested here, on the scripts that build and check the releases. The real runs are packaging/app/build,
+// The scenarios of "Archives", and two of "Installers". A Haemoglobin step can neither run a script, read a built file
+// nor open a container, and Blood would not run it again after a change to a script. So they are tested here, on the scripts that build and check the releases. The real runs are packaging/app/build,
 // packaging/linux.sh and packaging/test-app.sh, which installers.yml runs; they need Docker.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -59,10 +59,12 @@ test('[distribution] Licences are complete', (t) => {
   assert.match(archive(dir, program, none).stderr, /libcurl is not in the list/);
 
   // What is bundled is read from the packages: every one of the app's has a known licence today.
-  for (const system of ['linux', 'macos']) {
+  for (const system of ['linux', 'macos', 'windows']) {
     const { parts, problems } = partsOf(repo, system);
     assert.deepEqual(problems, []);
-    for (const part of ['bd.app', 'ui', 'http', 'Public Suffix List', 'WebAssembly Micro Runtime']) assert.ok(parts.has(part), part);
+    for (const part of ['bd.app', 'ui', 'http', 'Public Suffix List']) assert.ok(parts.has(part), part);
+    // Plugin files do not work on Windows, so their engine is not in the app there.
+    assert.equal(parts.has('WebAssembly Micro Runtime'), system !== 'windows', system);
   }
   // A new package or library without one stops the build, and so does a new crate in wgpu-native.
   const ws = join(dir, 'ws');
@@ -91,34 +93,36 @@ test('[distribution] Test parts are left out', (t) => {
   assert.match(withHost.stderr, /a test part is in it/);
 });
 
-// Plays Docker for packaging/test-app.sh, as tools/privacy's test does for its harness.
-const DOCKER = `#!/bin/sh
+// Plays Docker for packaging/test-app.sh, as tools/privacy's test does for its harness. $ROOT is what the package
+// installs, and $HOME the user's folder. What is left of them, the script's own commands find out.
+const DOCKER = `#!/bin/bash
 echo "$*" >>"$LOG"
 case "$*" in
     *app-command*) echo /usr/bin/bdownloader ;;
-    *"xdotool search"*) echo 123 ;;
+    *"xdotool search"*) [ -n "$NO_WINDOW" ] || echo 123 ;;
+    *"dpkg -L bdownloader" | *"rpm -ql bdownloader") find "$ROOT" -mindepth 1 ;;
+    *"dpkg -r bdownloader" | *"rpm -e bdownloader") eval "$REMOVE" ;;
+    *"bash -c for f; do"* | *"grep -q mine"*) while [ "$1" != bash ]; do shift; done; "$@" ;;
     *"/sha256/"*) echo "$WANT" ;;
     *"sha256sum 2>/dev/null"*) echo "$GOT  -" ;;
 esac
 `;
 
-test('[distribution] Runs on an empty system', (t) => {
-  const dir = scratch(t);
+function inContainers(dir, env) {
   const bin = join(dir, 'bin');
   chmodSync(file(join(bin, 'docker'), DOCKER), 0o755);
   chmodSync(file(join(bin, 'sleep'), '#!/bin/sh\n'), 0o755);
-  const host = file(join(dir, 'fakehost'), '');
-  const run = (want, got) => {
-    const log = file(join(dir, 'log'), '');
-    const result = spawnSync('bash', [join(packaging, 'test-app.sh'), dir, join(dir, 'scratch')], {
-      encoding: 'utf8',
-      env: {
-        PATH: `${bin}:${process.env.PATH}`, LOG: log, WANT: want, GOT: got, FAKEHOST_BIN: host,
-        BD_CASES: 'ubuntu:22.04 tar.gz',
-      },
-    });
-    return { ...result, calls: readFileSync(log, 'utf8').split('\n') };
-  };
+  const log = file(join(dir, 'log'), '');
+  const result = spawnSync('bash', [join(packaging, 'test-app.sh'), dir, join(dir, 'scratch')], {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${process.env.PATH}`, LOG: log, FAKEHOST_BIN: file(join(dir, 'fakehost'), ''), ...env },
+  });
+  return { ...result, calls: readFileSync(log, 'utf8').split('\n') };
+}
+
+test('[distribution] Runs on an empty system', (t) => {
+  const dir = scratch(t);
+  const run = (want, got) => inContainers(dir, { WANT: want, GOT: got, BD_CASES: 'ubuntu:22.04 tar.gz' });
   const good = run('a'.repeat(64), 'a'.repeat(64));
   assert.equal(good.status, 0, good.stderr);
   assert.match(good.stdout, /downloads a file from the fake host/);
@@ -134,4 +138,41 @@ test('[distribution] Runs on an empty system', (t) => {
   const bad = run('a'.repeat(64), 'b'.repeat(64));
   assert.equal(bad.status, 1, bad.stdout);
   assert.match(bad.stderr, /not there, or differs/);
+});
+
+test('[distribution] Linux package', (t) => {
+  const dir = scratch(t);
+  const root = join(dir, 'usr');
+  const home = join(dir, 'home');
+  const sum = 'a'.repeat(64);
+  const run = (kind, env = {}) => {
+    for (const path of ['bin/bdownloader', 'share/doc/bdownloader/licence']) file(join(root, path), 'x');
+    for (const name of ['mine', 'first.bin']) file(join(home, 'Downloads', name), 'mine');
+    return inContainers(dir, {
+      WANT: sum, GOT: sum, ROOT: root, HOME: home, BD_CASES: `an-empty-one ${kind}`,
+      REMOVE: 'rm -r "$ROOT/bin/bdownloader" "$ROOT/share/doc/bdownloader"', ...env,
+    });
+  };
+  for (const [kind, removal] of [['deb', 'dpkg -r bdownloader'], ['rpm', 'rpm -e bdownloader']]) {
+    const good = run(kind);
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /removed, and the user's files stay/);
+    // Installed in the distribution's own image, started as a user, and only then removed.
+    const at = (wanted) => good.calls.findIndex((call) => wanted.test(call));
+    const order = [new RegExp(`an-empty-one bash /install\\.sh ${kind}$`), /--user tester .*\/usr\/bin\/bdownloader >/, /xdotool search .*'\^bDownloader\$'/,
+      new RegExp(`${removal}$`)].map(at);
+    assert.ok(order.every((n) => n >= 0), order.join());
+    assert.deepEqual(order, order.toSorted((a, b) => a - b));
+    assert.ok(!existsSync(join(root, 'bin/bdownloader')) && existsSync(join(home, 'Downloads/mine')));
+
+    const refused = (why, env) => {
+      const bad = run(kind, env);
+      assert.equal(bad.status, 1, bad.stdout);
+      assert.match(bad.stderr, why);
+    };
+    refused(/no window/, { NO_WINDOW: '1' });
+    refused(/left: .*\/usr\/bin\/bdownloader/, { REMOVE: 'rm -r "$ROOT/share/doc/bdownloader"' });
+    refused(/left: .*\/usr\/share\/doc\/bdownloader/, { REMOVE: 'rm "$ROOT/bin/bdownloader" "$ROOT/share/doc/bdownloader/licence"' });
+    refused(/a user file is gone/, { REMOVE: 'rm -r "$ROOT/bin/bdownloader" "$ROOT/share/doc/bdownloader" "$HOME/Downloads/mine"' });
+  }
 });

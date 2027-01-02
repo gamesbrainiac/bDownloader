@@ -11,7 +11,7 @@ the checksum, how to remove, where the command is on macOS, and what macOS says 
 |---|---|
 | macOS | A Mac with an Apple chip (M1 or newer) |
 | Linux | A 64-bit Intel or AMD computer from about 2009 or later (its processor needs SSE4.2 and POPCNT), or a 64-bit ARM computer. A desktop with Wayland or X11, and a graphics driver for Vulkan; Mesa's software driver is enough. The system needs glibc 2.35 or newer. We tried Ubuntu 22.04 and 24.04, Debian 13 and Fedora 44, on both kinds of processor. Debian 12 should work too. |
-| Windows, **experimental** | 64-bit Windows on Intel or AMD |
+| Windows, **experimental** | 64-bit Windows on an Intel or AMD computer from about 2009 or later. We tried it only on Windows Server 2025. |
 
 To unpack RAR and 7z archives you also need [7-Zip](unpacking.md#which-archives).
 
