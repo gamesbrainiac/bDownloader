@@ -4,7 +4,7 @@ Package {
     // The only package that reaches the host. bd.control decides what it does.
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // The app puts the crash watch behind its own standard error, see crash.blood.
-    ffi: Ffi { symbols: ["dup2"] }
+    ffi: Ffi { symbols: ["dup2", "blood_ui_post_event"] }
     deps: [
         Dep { name: "bd.accounts", caps: [] }
         Dep { name: "bd.author", caps: [] }

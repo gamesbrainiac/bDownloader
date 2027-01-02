@@ -86,12 +86,16 @@ fn system_name() -> str {
     }
 }
 
-/// `blood trap: KIND in FUNCTION at FILE:LINE: ...` or `blood crash: SIGNAL (signal N) addr=...`, without the end.
+/// `blood trap: KIND in FUNCTION at FILE:LINE: ...`, `blood crash: SIGNAL (signal N) addr=...` or, on Windows,
+/// `blood crash: exception 0xCODE ...`, without the end.
 fn crash_line(line: str) -> Option<str> {
     if line.starts_with("blood crash: ") {
         let rest = line.replace("blood crash: ", "")
-        let deep = if rest.contains("possible stack overflow") { ", and may have run out of stack" } else { "" }
-        return .Some("What: ${plain(first_word(rest))}$deep\n")
+        let deep = if rest.contains("stack overflow") { ", and may have run out of stack" } else { "" }
+        // Windows has no signals: `exception 0xCODE ...`.
+        let words = rest.split(" ")
+        let what = if first_word(rest) == "exception" { "exception ${plain(words.get(1) ?? "")}" } else { plain(first_word(rest)) }
+        return .Some("What: $what$deep\n")
     }
     let rest = line.strip_prefix("blood trap: ") catch { std.NotFound {} => return .None }
     let kind = plain(first_word(rest))
@@ -105,12 +109,13 @@ fn crash_line(line: str) -> Option<str> {
     .Some("What: $kind\nWhere: $function at ${plain(file)}:$line_number\nSteps, the last one first:\n")
 }
 
-/// `#N FUNCTION (ADDRESS)` or `#N ADDRESS`, or how often the lines above came again.
+/// `#N FUNCTION (ADDRESS)`, `#N ADDRESS` or, on Windows, `#N FUNCTION + OFFSET`, or how often the lines above came again.
 fn step_line(line: str) -> Option<str> {
     if line.contains(" frames repeated") { return .Some("... and ${digits(line)} more like these") }
     let rest = line.strip_prefix("#") catch { std.NotFound {} => return .None }
     let all = [plain(w) for w in rest.split(" ") if !w.is_empty()]
-    if all.is_empty() || all.len() > 3 || digits(all[0]) != all[0] { return .None }
+    let with_offset = all.len() == 4 && all[2] == "+" && all[3].starts_with("0x")
+    if all.is_empty() || (all.len() > 3 && !with_offset) || digits(all[0]) != all[0] { return .None }
     .Some(std.text.join(all, " "))
 }
 

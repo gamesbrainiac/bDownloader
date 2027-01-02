@@ -55,7 +55,9 @@ wait_for() {
 start_app() {
     setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest serve "$data" >/tmp/app-1001.log 2>&1 &
     app=$!
-    wait_for "$socket"
+    # Not the socket: a killed app leaves one behind.
+    for _ in $(seq 200); do grep -q "clitest: listening" /tmp/app-1001.log && return; sleep 0.05; done
+    fail "the app does not listen: $(cat /tmp/app-1001.log)"
 }
 
 ends 3 cli list

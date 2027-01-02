@@ -10,7 +10,7 @@ For the website and the user guide too. `packaging/app/build` and the checks of 
 |---|---|
 | glibc | 2.35 or newer. The build refuses a program that needs more |
 | Processor | x86-64-v2 (SSE4.2 and POPCNT, about 2009 and later; AVX is not needed), or arm64. `packaging/check.sh` refuses a release whose own code needs more |
-| Graphics | A Vulkan driver and loader. Mesa's software driver is enough, but only on a processor with F16C (about 2012 and later): see below |
+| Graphics | A Vulkan driver and loader. Mesa's software driver is enough |
 | Desktop | A Wayland or X11 session, and at least one font |
 | Other | The system's CA certificates. 7-Zip to unpack 7z and RAR; the packages recommend it |
 
@@ -21,7 +21,7 @@ For the website and the user guide too. `packaging/app/build` and the checks of 
 | arm64 | Not yet: the release workflow builds and tries it |
 | macOS arm64 | Not yet |
 
-**Software graphics on processors without F16C.** On an emulated Nehalem or Sandy Bridge, Mesa's software driver lacks a feature that the window's shader asks for, and the window stays black. Downloads and the command line work. A graphics driver with 16-bit floats is not affected. It needs a change to the shader in `third_party/blood-ui`.
+**Software graphics on processors without F16C** (before about 2012). Mesa's software driver lacks a feature there that Blood's shader asked for, and the window stayed black. `third_party/blood-ui/float16.patch` decodes 16-bit floats in the shader instead, and `docker/window/run` draws with such a processor pretended.
 
 **Why not x86-64-v3,** Blood's default: it needs AVX2, and JDownloader runs without it. On a loopback server, x86-64-v2 used from 1% less to 8% more processor time than v3 for a download, within the spread of the runs. AWS-LC chooses its faster code when it runs.
 

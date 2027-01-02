@@ -1,5 +1,5 @@
-/* What bDownloader needs of Windows and Blood does not have: encryption for one user, and a named pipe that only this
- * user can open. Each function gives a Windows error as a negative number. None keeps a caller's pointer. */
+/* What bDownloader needs of Windows and Blood does not have: encryption for one user, a named pipe that only this user
+ * can open, and another process that hears of a crash. Each function gives a Windows error as a negative number. None keeps a caller's pointer. */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -228,6 +228,66 @@ void bd_windows_pipe_close(int64_t handle)
     free(end);
 }
 
+/* Starts `command`, a whole command line in UTF-8, and from then on gives it what this process writes to its standard
+ * error. Its own standard error is the one that this process had. It gets no other handle and no window. */
+int64_t bd_windows_hear(const uint8_t *command, size_t size)
+{
+    enum { ROOM = 32767 }; /* the longest command line of Windows */
+    SECURITY_ATTRIBUTES passed_on = { sizeof passed_on, NULL, TRUE };
+    HANDLE ours = NULL, its = NULL, before = NULL, nothing = INVALID_HANDLE_VALUE, self = GetCurrentProcess();
+    LPPROC_THREAD_ATTRIBUTE_LIST list = NULL;
+    SIZE_T list_size = 0;
+    PROCESS_INFORMATION child = { 0 };
+    int64_t result = -(int64_t)ERROR_NOT_ENOUGH_MEMORY;
+    wchar_t *line = calloc(ROOM + 1, sizeof *line);
+    if (!line) return result;
+    if (size > ROOM || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)command, (int)size, line, ROOM)) {
+        free(line);
+        return -(int64_t)ERROR_INVALID_PARAMETER;
+    }
+    if (!CreatePipe(&its, &ours, NULL, 0) || !SetHandleInformation(its, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) goto failed;
+    nothing = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &passed_on, OPEN_EXISTING, 0, NULL);
+    if (nothing == INVALID_HANDLE_VALUE) goto failed;
+    /* A program without a console has no standard error. */
+    if (!DuplicateHandle(self, GetStdHandle(STD_ERROR_HANDLE), self, &before, 0, TRUE, DUPLICATE_SAME_ACCESS)) before = NULL;
+
+    HANDLE handles[] = { its, nothing, before };
+    STARTUPINFOEXW start = { .StartupInfo = { .cb = sizeof start, .dwFlags = STARTF_USESTDHANDLES,
+                                              .hStdInput = its, .hStdOutput = nothing, .hStdError = before ? before : nothing } };
+    InitializeProcThreadAttributeList(NULL, 1, 0, &list_size);
+    list = malloc(list_size);
+    if (!list) goto done;
+    if (!InitializeProcThreadAttributeList(list, 1, 0, &list_size)) {
+        free(list);
+        list = NULL;
+        goto failed;
+    }
+    if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, (before ? 3 : 2) * sizeof *handles, NULL, NULL)) goto failed;
+    start.lpAttributeList = list;
+    /* A group of its own, so that Ctrl+C in a terminal ends the app first. */
+    if (!CreateProcessW(NULL, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                        NULL, NULL, &start.StartupInfo, &child)) goto failed;
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    if (!SetStdHandle(STD_ERROR_HANDLE, ours)) goto failed;
+    ours = NULL;
+    result = 0;
+    goto done;
+failed:
+    result = last_error();
+done:
+    if (list) {
+        DeleteProcThreadAttributeList(list);
+        free(list);
+    }
+    if (ours) CloseHandle(ours);
+    if (its) CloseHandle(its);
+    if (before) CloseHandle(before);
+    if (nothing != INVALID_HANDLE_VALUE) CloseHandle(nothing);
+    free(line);
+    return result;
+}
+
 #else
 
 enum { NOT_HERE = -120 }; /* ERROR_CALL_NOT_IMPLEMENTED */
@@ -249,5 +309,6 @@ int64_t bd_windows_pipe_read(int64_t a, uint8_t *b, size_t c, uint32_t d) { retu
 int64_t bd_windows_pipe_write(int64_t a, const uint8_t *b, size_t c, uint32_t d) { return UNUSED(a), UNUSED(b), UNUSED(c), UNUSED(d), NOT_HERE; }
 void bd_windows_pipe_hang_up(int64_t a) { UNUSED(a); }
 void bd_windows_pipe_close(int64_t a) { UNUSED(a); }
+int64_t bd_windows_hear(const uint8_t *a, size_t b) { return UNUSED(a), UNUSED(b), NOT_HERE; }
 
 #endif

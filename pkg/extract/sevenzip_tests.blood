@@ -1,5 +1,12 @@
 namespace bd.extract
 
+/// This listing as the 7-Zip of this system prints it. 7-Zip for Windows writes `\\` for the `/` in a name.
+fn printed(listing: str) -> Vec<u8> {
+    if !(std.os.target() is .Windows) { return std.bytes.of_str(listing) }
+    let lines = [if line.starts_with("Path = ") { line.replace("/", "\\") } else { line.clone() } for line in listing.split("\n")]
+    std.bytes.of_str(std.text.join(lines, "\r\n"))
+}
+
 /// A 7-Zip that answers a listing and an extraction with fixed texts.
 layer Canned(listing: str, content: str, ran: Ran): SevenZip {
     fn installed() -> bool {
@@ -7,8 +14,8 @@ layer Canned(listing: str, content: str, ran: Ran): SevenZip {
     }
 
     fn run(args: Vec<str>, input: str, timeout_ns: u64, sink: |[u8]| -> bool) -> Ran fails { std.sys.IoError } {
-        let out = if args[0] == "l" { listing.clone() } else { content.clone() }
-        let _ = sink(std.bytes.of_str(out).view_of())
+        let out = if args[0] == "l" { printed(listing) } else { std.bytes.of_str(content) }
+        let _ = sink(out.view_of())
         ran.clone()
     }
 }
@@ -110,7 +117,7 @@ layer Without(codecs: str): SevenZip {
             return FINE
         }
         if args[0] == "l" {
-            let _ = sink(std.bytes.of_str("----------\nPath = a\nSize = 1\n").view_of())
+            let _ = sink(printed("----------\nPath = a\nSize = 1\n").view_of())
             return FINE
         }
         .Done { code: 2, errors: "ERROR: Unsupported Method : a" }

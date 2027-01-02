@@ -26,6 +26,8 @@ Steps, the last one first:
 "
     let deep = crash_words("blood crash: SIGSEGV (signal 11) addr=0x7fff (possible stack overflow)", "1") ?? ""
     assert deep.contains("What: SIGSEGV, and may have run out of stack")
+    let on_windows = crash_words("blood crash: exception 0xC00000FD (stack overflow) pc=0x7ff6\n  #0 f + 0x12\n  #1 a b c d\n  #2 app.exe+0x1\n", "1") ?? ""
+    assert on_windows.contains("What: exception 0xC00000FD, and may have run out of stack\n0 f + 0x12\n2 app.exe+0x1\n")
     // Where it was built is nobody's business, and a name is a name.
     let built = crash_words("blood trap: x in f at /home/ann/src/a.blood:7: /home/ann", "1") ?? ""
     assert built.contains("Where: f at a.blood:7") && !built.contains("ann")

@@ -11,7 +11,7 @@
 namespace bd.app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Ends, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.windows.Sys, bd.windows.Seal.Dpapi, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ends, Waker, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, bd.windows.Sys, bd.windows.Seal.Dpapi, bd.wasm.Sys, bd.curl.Sys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, bd.window.desktop.System.Live } {
         let args = std.os.args()
         // First, so that a plugin's process never opens anything of the user's.
         let mode = if args.is_empty() { "" } else { args[0].clone() }
@@ -101,7 +101,7 @@ fn open_app(
     link: Option<str>,
 ) -> u8 needs {
     bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
-    std.sys.Signals, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, bd.windows.Sys, bd.windows.Seal, ui.WindowHost, ui.WaylandHost,
+    std.sys.Signals, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, Waker, bd.windows.Sys, bd.windows.Seal, ui.WindowHost, ui.WaylandHost,
     ui.desktop.CredentialHost, ui.desktop.Host, bd.window.desktop.System,
 } {
     // The lock on the data goes to the task that looks for links, and comes back at the end.
@@ -110,6 +110,8 @@ fn open_app(
     give(lock, move running)
     let (ring, woken) = bell() catch { e => return stop("no sockets: ${e.kind}") }
     defer hang_up(move ring, move woken)
+    let door = std.sync.Shared.new_mutex<Door>(Door {})
+    defer std.sync.Shared.release_mutex(move door)
     let inbox: std.sync.Channel<bd.control.Event> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move inbox)
     // Two, so that a window that is busy gets the last state soon, and no pile of old ones.
@@ -123,7 +125,7 @@ fn open_app(
     let stop: std.sync.Channel<()> = std.sync.Channel.new(1)
     defer std.sync.Channel.release(move stop)
     let shown = false
-    provide { Bell(ring) } {
+    provide { Bell(ring, door) } {
         scope {
             let work = fork {
                 run_engine(start, program, proxy, inbox, outside, snapshots, replies) catch {
@@ -134,7 +136,7 @@ fn open_app(
                 }
             }
             let handed = fork { serve_others(lock, start.folder(), stop, inbox, replies) }
-            shown = show_window(woken, signals, inbox, outside, snapshots)
+            shown = show_window(woken, door, signals, inbox, outside, snapshots)
             let _ = inbox.send(.End)
             std.sync.Channel.close(stop)
             work.join_ok()

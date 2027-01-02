@@ -336,8 +336,10 @@ fn framed_length(bytes: [u8]) -> Option<u64> {
 
 /// Where the socket is. Listening first makes it in a folder beside it, whose path is longer, so that
 /// is what has to fit: both sides then refuse the same data folders.
-fn socket_path(data_folder: str) -> str fails { LineError } {
-    if !(std.os.target() is .Linux | .MacOs) {
+fn socket_path(data_folder: str) -> str fails { LineError } { socket_path_on(std.os.target(), data_folder)? }
+
+fn socket_path_on(os: std.os.Os, data_folder: str) -> str fails { LineError } {
+    if !(os is .Linux | .MacOs) {
         fail .Broken { why: "Commands to the running app are not there yet on this system." }
     }
     let inbox = std.path.join(data_folder, bd.store.HANDOVER)
