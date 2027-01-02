@@ -28,3 +28,4 @@
 ## 5. Gate
 
 - [x] 5.1 [model:opus] [after:1.2,2.4,3.5,3.6,4.1,phase-6-desktop-app#4.2] Attack the sandbox and the checks of plugin files, fix what is found, and run a plugin file on macOS and Windows on a runner, and try plugin files and the worker without rights on a macOS runner; verify: `scripts/verify --docker` exits 0 with trace strict for this change
+- [ ] 5.2 [model:opus] [after:5.1,phase-7-release#1.13] Run plugin files on Windows in an AppContainer without capabilities, in a job that allows no child process. First a hostile probe on a runner; if it gets out, they stay off there. Add them to the installer and the guide; verify: the hostile modules and the tutorial's plugin run in the Windows trial

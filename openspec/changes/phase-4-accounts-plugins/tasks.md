@@ -31,6 +31,7 @@
 - [x] 5.3 [model:sonnet] [after:1.2,1.3] Write the TorBox plugin. Cover "Link through TorBox" and "File is not ready yet"; verify: they pass with recorded answers
 - [x] 5.4 [model:sonnet] [after:1.2,1.3] Write the Premiumize plugin. Cover "Link through Premiumize"; verify: it passes with recorded answers
 - [x] 5.5 [model:sonnet] [after:5.3] Leave the TorBox plugin out of release builds until `docs/protocols/torbox.md` records TorBox's written permission; verify: a release build without that record has no TorBox plugin, and a test build has it
+- [ ] 5.6 [model:opus] [after:5.5,phase-6-desktop-app#5.1] Let a captcha whose time runs out wait for the user: ask the host for a new one only when the user wants it, and nothing while nobody is there. Change "Captcha runs out" in the spec to that; verify: a test with a fake clock shows no request for hours, and one after the user asks
 
 ## 6. Gate
 

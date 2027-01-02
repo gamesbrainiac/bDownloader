@@ -33,3 +33,4 @@
 - [x] 5.1 [model:opus] [after:4.2] Close a package with its arrow, say where started links went, let Delete work in every list, show row actions only for a pick, and fit small windows; verify: scenarios and unit tests pass, and `docker/window/run` exits 0
 - [ ] 5.2 [model:opus] [after:5.1] Pick several rows with mouse and keyboard, act on all of them, and offer the actions in a menu on right-click; verify: scenarios and unit tests pass with 10,000 rows, and `docker/app/run` exits 0
 - [ ] 5.3 [model:opus] [after:5.2] Add links in a field of several lines, open the speed limit with a click on the speed, and move the theme into the settings; verify: scenarios and unit tests pass, and `docker/app/run` exits 0
+- [ ] 5.4 [model:sonnet] [after:5.1] Keep only the newest 5,000 requests in the activity list, and say so in the Privacy view when older ones were left out; verify: a scenario, and the list's memory stays the same after 100,000 requests
