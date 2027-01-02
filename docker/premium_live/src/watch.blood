@@ -1,0 +1,200 @@
+/// Sits between the app and its network. It says what was asked and what kind of answer came, and stops what must
+/// not happen in a test with somebody's real account.
+namespace premium_live
+
+/// The most requests to the service, and the most bytes from everywhere, in one run of this program.
+const MOST_REQUESTS: u64 = 18
+const MOST_BYTES: u64 = 50_000_000
+
+/// What an answer said about the item that this run made, for deleting it again.
+@derive(Copy)
+struct Made {
+    id: Option<u64> = .None
+    /// When the service says that it was made, in nanoseconds since 1970.
+    at_ns: Option<i64> = .None
+}
+
+/// One answer of the service while it arrives.
+struct Arriving {
+    path: str
+    status: u16
+    from_ns: u64
+    bytes: std.bytes.Bytes
+}
+
+shareable service Watch {
+    fn made() -> Made
+    fn requests() -> u64
+    fn bytes() -> u64
+}
+
+struct Notes {
+    made: Made = Made {}
+    requests: u64 = 0
+    bytes: u64 = 0
+    open: Map<u64, Arriving>
+}
+
+fn Notes.new() -> Notes { Notes { open: Map.new() } }
+
+/// `api` is the only host that may get `key`.
+layer Watched(api: str, key: std.Redacted<str>): bd.engine.Transfer, Watch
+    needs { bd.engine.Transfer, std.sys.Clock, std.sys.Stdio } {
+    let notes: std.sync.Mutex<Notes> = std.sync.Mutex.new<Notes>(Notes.new())
+
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let host = request.permit.host()
+        let to_api = host == api
+        if !to_api && holds(request, key) { fail .Invalid { detail: "the key would go to another host" } }
+        let allowed = std.sync.Mutex.with(notes, |mut n: Notes| {
+            if to_api { n.requests += 1 }
+            n.requests <= MOST_REQUESTS && n.bytes <= MOST_BYTES
+        })
+        if !allowed { fail .Invalid { detail: "this test has asked enough" } }
+        let method = if request.method is .Get { "GET" } else { "POST" }
+        let place = if to_api { "$host${path_of(request.permit.url())}" } else { "file host ${wide_host(host)}" }
+        let from_ns = std.sys.Clock.now()
+        let (head, body) = bd.engine.Transfer.open(request) catch {
+            error => {
+                say("$method $place: no answer: $error")
+                fail error
+            }
+        }
+        say("$method $place: ${head.status} after ${(std.sys.Clock.now() - from_ns) / 1_000_000} ms")
+        say_headers(head)
+        if to_api {
+            let arriving = Arriving { path: path_of(request.permit.url()), status: head.status, from_ns, bytes: std.bytes.Bytes.new() }
+            let id = body.id()
+            std.sync.Mutex.with(notes, |mut n: Notes| { n.open.insert(id, arriving) })
+        }
+        (head, move body)
+    }
+
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        let part = bd.engine.Transfer.read(mut body, max_bytes)?
+        let id = body.id()
+        let enough = std.sync.Mutex.with(notes, |mut n: Notes| {
+            if part is .Some(data) {
+                n.bytes += data.len()
+                if n.open.remove(id) is .Some(known) {
+                    let more = known
+                    more.bytes.push_bytes(data)
+                    n.open.insert(id, more)
+                }
+            }
+            n.bytes > MOST_BYTES
+        })
+        if enough { fail .Invalid { detail: "this test has loaded enough" } }
+        part
+    }
+
+    fn close(move body: bd.engine.Transfer.Body) {
+        let id = body.id()
+        bd.engine.Transfer.close(move body)
+        let done = std.sync.Mutex.with(notes, |mut n: Notes| { n.open.remove(id) })
+        let .Some(answer) = done else { return }
+        let read: Option<std.json.Value> = try std.json.Value.parse_bytes(answer.bytes)
+        say_answer(answer, read)
+        if read is .Some(json) {
+            std.sync.Mutex.with(notes, |mut n: Notes| { n.made.learn(answer.path, json) })
+        }
+    }
+
+    fn made() -> Made { std.sync.Mutex.with(notes, |mut n: Notes| { n.made }) }
+    fn requests() -> u64 { std.sync.Mutex.with(notes, |mut n: Notes| { n.requests }) }
+    fn bytes() -> u64 { std.sync.Mutex.with(notes, |mut n: Notes| { n.bytes }) }
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+/// Whether the key is in the address, a header or the body, as it is or as a form writes it.
+fn holds(request: bd.engine.Transfer.Request, key: std.Redacted<str>) -> bool {
+    let plain = key.expose().to_owned()
+    let encoded = ""
+    std.url.encode_component(mut encoded, plain)
+    let all: Vec<str> = [request.permit.url()]
+    for header in request.headers { all.push(header.value.clone()) }
+    if request.method is .Post { body } { all.push(std.text.from_utf8_lossy(body)) }
+    for text in all {
+        if text.contains(plain) || text.contains(encoded) { return true }
+    }
+    false
+}
+
+fn path_of(url: str) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    if parsed is .Some(u) { u.path.clone() } else { "" }
+}
+
+/// Names of all headers, and the values of those about limits and the kind of answer.
+fn say_headers(head: bd.engine.Transfer.Head) needs { std.sys.Stdio } {
+    let names: Vec<str> = []
+    for header in head.headers {
+        let name = std.text.ascii_lower_str(header.name)
+        let open = name == "retry-after" || name == "content-type" || name == "content-length" || name == "accept-ranges" || name.contains("ratelimit")
+        names.push(if open { "$name=${header.value}" } else { name })
+    }
+    say("    headers: ${std.text.join(names, " ")}")
+}
+
+fn say_answer(answer: Arriving, read: Option<std.json.Value>) needs { std.sys.Stdio, std.sys.Clock } {
+    say("    ${answer.bytes.len()} bytes, all there after ${(std.sys.Clock.now() - answer.from_ns) / 1_000_000} ms")
+    let .Some(json) = read else {
+        say("    not JSON")
+        return
+    }
+    let shape = Shape.new()
+    shape.read("", json)
+    for line in shape.lines() { say("    $line") }
+    // What is said about the user stays out.
+    if answer.path.contains("/user/") || answer.path.contains("/account/") {
+        if answer.status < 400 { return }
+    }
+    for name in ["detail", "message"] {
+        if json.get_view(name) is .Some(text) {
+            if text.to_owned().as_str() is .Some(words) { say("    $name says: ${plain_words(words)}") }
+        }
+    }
+}
+
+/// Takes the number of a web download from TorBox's answer to adding it, and its time from the answer about it.
+fn Made.learn(mut made: Made, path: str, json: std.json.Value) {
+    let .Some(data) = json.get_view("data") else { return }
+    let item = data.to_owned()
+    if path.ends_with("/webdl/createwebdownload") {
+        if item.get_view("webdownload_id") is .Some(id) { made.id = id.to_owned().as_u64() }
+    }
+    if path.ends_with("/webdl/myitem") {
+        if item.get_view("created_at") is .Some(at) { made.at_ns = time_of(at.to_owned().as_str() ?? "") }
+    }
+}
+
+/// A time without a zone counts as UTC.
+fn time_of(text: str) -> Option<i64> {
+    let given: Option<std.time.Timestamp> = try std.time.parse_rfc3339(text)
+    if given is .Some(time) { return .Some(time.ns) }
+    let utc: Option<std.time.Timestamp> = try std.time.parse_rfc3339("${text}Z")
+    if utc is .Some(time) { .Some(time.ns) } else { .None }
+}
+
+test "the key is found wherever it stands" {
+    let gate = bd.consent.Gate.new()
+    gate.add_link(1, "https://a.test/?token=made%2Bup")
+    let permit = gate.permit(.UserLink { link: 1, url: "https://a.test/?token=made%2Bup" }, "https://a.test/?token=made%2Bup")?
+    let request = bd.engine.Transfer.Request.new(permit)
+    assert holds(request, std.Redacted.new("made+up"))
+    assert !holds(request, std.Redacted.new("another"))
+    request.headers.push(bd.consent.Header { name: "Authorization", value: "Bearer another" })
+    assert holds(request, std.Redacted.new("another"))
+    request.method = .Post { body: std.bytes.of_str("key=third") }
+    assert holds(request, std.Redacted.new("third"))
+}
+
+test "what was made is learned from the answers" {
+    let made = Made {}
+    made.learn("/v1/api/webdl/createwebdownload", std.json.Value.parse("{\"data\":{\"webdownload_id\":7}}")?)
+    made.learn("/v1/api/webdl/myitem", std.json.Value.parse("{\"data\":{\"created_at\":\"1970-01-01T00:00:01\"}}")?)
+    assert made.id == .Some(7)
+    assert made.at_ns == .Some(1_000_000_000)
+}

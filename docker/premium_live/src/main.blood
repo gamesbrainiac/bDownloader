@@ -1,0 +1,365 @@
+/// The real plugins against the real services, through the app's own accounts, worker processes, network and
+/// engine. Only ./run starts it, by hand, with the key of the person who runs it. It shows neither the key nor
+/// anything about the account.
+///
+///   premium_live SERVICE account              adds the account, and checks it again
+///   premium_live SERVICE wrong-key            adds an account with a made-up key, once
+///   premium_live SERVICE hosts                lists the hosts that the service supports
+///   premium_live SERVICE link URL [SHA256]    finds the file of a link and downloads it, and then deletes what the
+///                                             service made for it
+///   premium_live worker                       a worker process for plugins
+///
+/// SERVICE is `premiumize` or `torbox`. Exit: 0 as it should be, 1 not, 2 could not run.
+namespace premium_live
+
+const MEMORY: u64 = 536_870_912
+const STATE: str = "/state"
+const MADE_UP_KEY: str = "made-up-key-of-a-bdownloader-test"
+/// How long the service may take to get the file.
+const LONGEST_WAIT_MS: u64 = 300_000
+/// So that there are requests left to delete what was made.
+const MOST_BEFORE_CLEANING: u64 = 12
+
+struct Service {
+    manifest: bd.plugin.Manifest
+    /// The name of the environment's variable, and of the plugin's secret.
+    variable: str
+    secret: str
+    /// The one host that gets the key.
+    api: str
+}
+
+fn service(name: str) -> Option<Service> {
+    match name {
+        "premiumize" => .Some(Service {
+            manifest: bd.plugins.premiumize.MANIFEST.clone(), variable: "PM_API_KEY", secret: "key", api: "www.premiumize.me",
+        }),
+        "torbox" => .Some(Service {
+            manifest: bd.plugins.torbox.MANIFEST.clone(), variable: "TB_API_KEY", secret: "api_key", api: "api.torbox.app",
+        }),
+        _ => .None,
+    }
+}
+
+fn plugins() -> Vec<bd.plugin.Plugin> {
+    [
+        bd.plugin.Plugin { manifest: bd.plugins.premiumize.MANIFEST, step: bd.plugins.premiumize.step },
+        bd.plugin.Plugin { manifest: bd.plugins.torbox.MANIFEST, step: bd.plugins.torbox.step },
+    ]
+}
+
+/// The app's parts for one account.
+struct App {
+    service: Service
+    list: bd.accounts.List
+    vault: bd.secrets.Vault
+}
+
+/// Adds the account as the app does when the user has typed the key and agreed. The key is checked by the service.
+fn add(mut app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>) -> bd.accounts.Verdict needs {
+    bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore,
+} fails { bd.accounts.Error } {
+    let manifest = app.service.manifest.clone()
+    let typed: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: app.service.secret.clone(), value: key.clone() }]
+    let pending = std.sync.Shared.with_mutex(gate) { mut g => bd.accounts.start_adding(manifest.clone()).agree(mut app.list, mut g, typed.clone()) }
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let outcome = bd.pluginhost.drive(mut pending.run, manifest, gate, cookies)
+    let verdict: Result<bd.accounts.Verdict, bd.accounts.Error> = std.sync.Shared.with_mutex(gate) { mut g =>
+        try app.list.finish_add(mut app.vault, mut g, move pending, outcome)
+    }
+    verdict?
+}
+
+fn check_again(mut app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>) -> bd.accounts.Verdict needs {
+    bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore,
+} fails { bd.accounts.Error } {
+    let manifest = app.service.manifest.clone()
+    let pending = app.list.begin_check(app.vault, app.list.accounts()[0].id, manifest.clone())?
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let outcome = bd.pluginhost.drive(mut pending.run, manifest, gate, cookies)
+    app.list.finish_check(mut app.vault, move pending, outcome)?
+}
+
+/// Says what the app makes of the account, without what the service says about it.
+fn say_verdict(what: str, verdict: bd.accounts.Verdict) needs { std.sys.Stdio, std.sys.Clock } {
+    match verdict {
+        .Valid { account } => {
+            let end = match account.until {
+                .None => "without an end",
+                .Some(at) => if at > std.time.wall_ns() / 1_000_000_000 { "with an end in the future" } else { "with an end in the past" },
+            }
+            let paid = if account.premium { "a premium account" } else { "a free account" }
+            say("$what: $paid was recognised, $end, and its kind has ${if account.kind.is_empty() { "no name" } else { "a name" }}")
+        }
+        .Rejected { reason } => say("$what: refused: ${plain_words(reason)}"),
+        .SessionEnded => say("$what: the session has ended"),
+        .Unchecked { trouble } => say("$what: could not be checked: ${trouble_words(trouble)}"),
+    }
+}
+
+fn trouble_words(trouble: bd.accounts.Trouble) -> str {
+    match trouble {
+        .Service { message } => "the service: ${plain_words(message)}",
+        .NoAnswer => "no answer",
+        .Captcha => "a captcha",
+        .PluginError => "a plugin error",
+    }
+}
+
+fn say_end(outcome: bd.plugin.Outcome) needs { std.sys.Stdio } {
+    match outcome {
+        .Hosts { hosts } => {
+            say("the plugin gives ${hosts.len()} hosts:")
+            say(std.text.join(hosts, " "))
+        }
+        .Links { links } => say("the plugin found ${links.len()} links"),
+        .Ready { .. } => say("the plugin found the file"),
+        .Account { .. } => say("the plugin gives an account"),
+        .Unreachable => say("the service did not answer"),
+        .CaptchaWrong => say("a captcha"),
+        .Broken { fault } => say("plugin error: $fault"),
+        .Failed { reason } => say("the plugin says: ${plain_words(std.text.show(reason).replace("{", " ").replace("}", " ").replace("\"", " "))}"),
+    }
+}
+
+fn hosts(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>) -> bool needs {
+    bd.plugin.Steps, bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Stdio, crypto.Crypto, bd.secrets.SystemStore,
+} fails { bd.accounts.Error } {
+    let id = app.list.accounts()[0].id.clone()
+    let secrets = app.list.secrets(app.vault, id, app.service.manifest.clone())?
+    let run = bd.plugin.Run.new(app.service.manifest.clone(), bd.plugin.Job { task: .ListHosts, account: id, secrets })
+    let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(bd.plugin.Cookies.new())
+    defer std.sync.Shared.release_mutex(move cookies)
+    let outcome = bd.pluginhost.drive(mut run, app.service.manifest, gate, cookies)
+    say_end(outcome)
+    outcome is .Hosts { .. }
+}
+
+/// Finds the file of the link with the app's accounts and downloads it with the engine.
+fn link(mut app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, url: str, sha256: str) -> bool needs {
+    bd.plugin.Steps, bd.engine.Transfer, Watch, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore,
+} {
+    std.sync.Shared.with_mutex(gate) { mut g => g.add_link(1, url) }
+    let jars: Map<str, bd.plugin.Cookies> = Map.new()
+    let services = bd.pluginhost.Services.new()
+    let request = bd.pluginhost.Request {
+        own: .None, services: [app.service.manifest.clone()], link: 1, url: url.clone(), now_ms: std.time.wall_ns() / 1_000_000,
+    }
+    let from = std.sys.Clock.now()
+    let last = ""
+    let found = bd.pluginhost.find_file(mut app.list, mut app.vault, mut jars, mut services, request, gate) { left, why =>
+        let line = "the app waits $left s: $why"
+        if last != "$why" { say(line) }
+        last = "$why"
+        (std.sys.Clock.now() - from) / 1_000_000 < LONGEST_WAIT_MS && Watch.requests() < MOST_BEFORE_CLEANING
+    }
+    match move found {
+        .Through { resolved } => {
+            let .Done { outcome: said } = resolved.halt else {
+                say("the app stopped waiting")
+                return false
+            }
+            let outcome = said.clone()
+            say_end(outcome)
+            let .Ready { download: file } = outcome else { return false }
+            say("    name: ${file.name is .Some(_)}, size: ${file.size}, connections: ${file.connections}, with the key: ${file.private}")
+            let cookies = std.sync.Shared.new_mutex<bd.plugin.Cookies>(jars.lookup(resolved.account) ?? bd.plugin.Cookies.new())
+            defer std.sync.Shared.release_mutex(move cookies)
+            let bd.pluginhost.Resolved { session, .. } = move resolved
+            arrives(move session, file, gate, cookies, url, sha256)
+        }
+        .Waits { why, .. } => {
+            say("everyone has to wait: $why")
+            false
+        }
+        .Locked => {
+            say("the accounts are locked")
+            false
+        }
+        .Direct { notices } => {
+            say("no service takes this link, ${notices.len()} notices")
+            false
+        }
+    }
+}
+
+fn arrives(
+    move session: bd.pluginhost.Session,
+    file: bd.plugin.Download,
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    cookies: std.sync.Shared<std.sync.Mutex<bd.plugin.Cookies>>,
+    url: str,
+    sha256: str,
+) -> bool needs { bd.engine.Transfer, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: url.clone(), source: .User })
+    download.apply(.Run) catch { bd.model.Refused { .. } => return false }
+    bd.pluginhost.take_file(mut download, file)
+    let limiter = std.sync.Shared.new_mutex<bd.engine.SpeedLimiter>(bd.engine.SpeedLimiter.new(0))
+    defer std.sync.Shared.release_mutex(move limiter)
+    let fetch = bd.engine.Fetch.new(move download, bd.pluginhost.file_limits(.{ connections: 4, retries: 0 }, file))
+    provide { bd.pluginhost.FetchFile(move session, file.clone(), gate, cookies) } {
+        fetch.run(gate, limiter, .{ folder: "$STATE/downloads", if_taken: .Number }) { _ => true }
+    }
+    let ended = bd.engine.Fetch.into_download(move fetch)
+    let name = ended.file_name ?? ""
+    if !(ended.state.phase is .Finished { .. }) || name.is_empty() {
+        say("the file did not arrive: ${match ended.state.phase {
+            .Failed { reason } => reason.words(),
+            _ => "it did not finish",
+        }}")
+        return false
+    }
+    let bytes: Vec<u8> = std.sys.Fs.read("$STATE/downloads/$name") ?? []
+    let hash = std.enc.hex_str(std.crypto.sha256(bytes))
+    say("the file arrived: ${bytes.len()} bytes, SHA-256 $hash")
+    if file.size is .Some(size) { say("    the plugin's size is right: ${size == bytes.len()}") }
+    sha256.is_empty() || sha256 == hash
+}
+
+/// Deletes the web download that this run made at TorBox, and asks about it once more. Something that is older
+/// than this run was the owner's before, and stays.
+fn clean_up(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>, started_ns: i64) needs { bd.engine.Transfer, Watch, std.sys.Clock, std.sys.Stdio } {
+    let made = Watch.made()
+    let .Some(id) = made.id else { return }
+    let .Some(at) = made.at_ns else {
+        say("LEFT: the web download of this run, because its age is not known")
+        return
+    }
+    if at < started_ns - 60_000_000_000 {
+        say("the web download was there before this run, so it stays")
+        return
+    }
+    let api = "https://${app.service.api}/v1/api/webdl"
+    let body = "{\"webdl_id\":$id,\"operation\":\"delete\"}"
+    // One that TorBox still works on can be there again after it was deleted.
+    for seconds in [5i64, 30] {
+        let _ = ask(app, gate, key, "$api/controlwebdownload", .Some(body.clone()))
+        std.sys.Clock.sleep(std.time.seconds(seconds))
+        if ask(app, gate, key, "$api/myitem?id=$id&bypass_cache=true", .None) == .Some(404) {
+            say("the web download of this run was deleted, and TorBox does not have it any more")
+            return
+        }
+    }
+    say("LEFT: the web download of this run is still at TorBox. Delete it on the website")
+}
+
+/// A request of this test itself, with the key in a header. The answer is shown as any other.
+fn ask(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>, url: str, body: Option<str>) -> Option<u16> needs { bd.engine.Transfer } {
+    let account = app.list.accounts()[0].id.clone()
+    let permit: Option<bd.consent.Permit> = std.sync.Shared.with_mutex(gate) { mut g => try g.permit(.Account { account: account.clone() }, url) }
+    let .Some(allowed) = permit else { return .None }
+    let request = bd.engine.Transfer.Request.new(allowed)
+    request.headers.push(bd.consent.Header { name: "Authorization", value: "Bearer ${key.expose()}" })
+    if body is .Some(text) {
+        request.headers.push(bd.consent.Header { name: "Content-Type", value: "application/json" })
+        request.method = .Post { body: std.bytes.of_str(text) }
+    }
+    let status: Option<u16> = try {
+        let (head, answer) = bd.engine.Transfer.open(request)?
+        defer bd.engine.Transfer.close(move answer)
+        while bd.engine.Transfer.read(mut answer, 65_536)? is .Some(_) {}
+        head.status
+    }
+    status
+}
+
+fn run(service: Service, key: std.Redacted<str>, args: Vec<str>) -> bool needs {
+    bd.plugin.Steps, bd.engine.Transfer, Watch, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore,
+} fails { bd.accounts.Error, bd.secrets.Error, std.sys.IoError } {
+    let started_ns = std.time.wall_ns()
+    let .Some(place) = bd.secrets.Place.of(.Linux) else { return false }
+    let first = bd.consent.Gate.new()
+    first.add_plugin(service.manifest.id, service.manifest.hosts)
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(first)
+    defer std.sync.Shared.release_mutex(move gate)
+    let app = App { service: service.clone(), list: bd.accounts.List.new(), vault: bd.secrets.open(place, "$STATE/credentials")?.vault.clone() }
+    let wrong = args[1] == "wrong-key"
+    let verdict = add(mut app, gate, if wrong { std.Redacted.new(MADE_UP_KEY.clone()) } else { key.clone() })?
+    say_verdict("adding the account", verdict)
+    if wrong { return verdict is .Rejected { .. } }
+    if !(verdict is .Valid { .. }) { return false }
+    match args[1] {
+        "account" => {
+            let again = check_again(mut app, gate)?
+            say_verdict("checking it again", again)
+            again is .Valid { .. }
+        }
+        "hosts" => hosts(app, gate)?,
+        _ => {
+            std.sys.Fs.make_dir_all("$STATE/downloads")?
+            let arrived = link(mut app, gate, args[2], if args.len() > 3 { args[3] } else { "" })
+            clean_up(app, gate, key, started_ns)
+            arrived
+        }
+    }
+}
+
+fn watched_run(service: Service, key: std.Redacted<str>, args: Vec<str>, worker: bd.worker.WorkerCommand) -> bool needs {
+    bd.engine.Transfer, Watch, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, crypto.Crypto,
+} {
+    let ended: Option<bool> = .None
+    provide { bd.secrets.SystemStore.Absent, bd.worker.Programs.Live, bd.worker.Pace.Live, bd.worker.InWorkers(worker.clone()) } {
+        ended = try run(service, key, args)
+    }
+    if ended.is_none() { say("the app could not use its accounts or its disk") }
+    say("${Watch.requests()} requests to ${service.api}, ${Watch.bytes()} bytes in all")
+    ended ?? false
+}
+
+/// The proxy of `HTTPS_PROXY`, as `http://host:port`. An app's user would type it into the settings.
+fn proxy() -> Option<bd.engine.Transfer.Proxy> needs { std.sys.Env } {
+    let .Some(address) = std.sys.Env.var_non_empty("HTTPS_PROXY") else { return .None }
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    let .Some(url) = parsed else { return .None }
+    let port: Option<u16> = if url.port is .Some(p) { .Some(p) } else { .None }
+    .Some(bd.engine.Transfer.Proxy { kind: .Http, host: url.host.clone(), port: port ?? 80 })
+}
+
+fn is_right(args: Vec<str>) -> bool {
+    if args.len() < 2 { return false }
+    match args[1] {
+        "account" | "wrong-key" | "hosts" => args.len() == 2,
+        "link" => args.len() == 3 || args.len() == 4,
+        _ => false,
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "worker" {
+            bd.worker.serve(plugins())?
+            return 0
+        }
+        if !is_right(args) {
+            std.sys.Stdio.eprintln("premium_live: see docker/premium_live/run")
+            return 2
+        }
+        let .Some(service) = service(args[0]) else { return 2 }
+        let .Some(typed) = std.sys.Env.var_non_empty(service.variable) else {
+            std.sys.Stdio.eprintln("premium_live: ${service.variable} is not set")
+            return 2
+        }
+        let key = std.Redacted.new(typed)
+        let .Some(roots_file) = std.sys.Env.var_non_empty("ROOTS") else { return 2 }
+        let roots = std.sys.Fs.read(roots_file)?
+        let worker = bd.worker.WorkerCommand { program: "/work/premium_live", args: ["worker"], memory: MEMORY }
+        let ok = false
+        // As the app is wired in apps/bdownloader, with the watcher outside.
+        provide { bd.curl.Sys, bd.curl.Live(.{ roots }), bd.engine.CurlTransfer.Over, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup } {
+            provide { http.Client.Reactor(bd.net.own_network_config()), bd.net.OwnNetwork.Over } {
+                provide { http.Client.Reactor(bd.net.reactor_config()), bd.net.Native(.{}), crypto.awslc.Sys, crypto.awslc.Live } {
+                    provide { bd.engine.Transfer.Routed } {
+                        provide { bd.engine.Transfer.Through(proxy()) } {
+                            provide { Watched(service.api.clone(), key.clone()) } { ok = watched_run(service, key, args, worker) }
+                        }
+                    }
+                }
+            }
+        }
+        say(if ok { "premium live: as it should be" } else { "premium live: NOT as it should be" })
+        if ok { 0 } else { 1 }
+    }
+}

@@ -7,7 +7,7 @@ const TOKEN: str = "made-up-key-123456"
 
 const HOSTERS: str = "GET https://api.torbox.app/v1/api/webdl/hosters"
 const ADD: str = "POST https://api.torbox.app/v1/api/webdl/createwebdownload"
-const ITEM: str = "GET https://api.torbox.app/v1/api/webdl/mylist?id=7"
+const ITEM: str = "GET https://api.torbox.app/v1/api/webdl/myitem?id=7&bypass_cache=true"
 const ME: str = "GET https://api.torbox.app/v1/api/user/me"
 
 fn success(data: str) -> str { "{\"success\":true,\"error\":null,\"detail\":\"ok\",\"data\":$data}" }
@@ -38,17 +38,19 @@ fn play(move job: bd.plugin.Job, move replies: Vec<bd.plugin.Scripted>) -> bd.pl
 }
 
 test "a link is added, waited for and turned into a direct link" {
-    let direct = "GET https://api.torbox.app/v1/api/webdl/requestdl?token=$TOKEN&web_id=7"
+    let direct = "GET https://api.torbox.app/v1/api/webdl/requestdl?token=$TOKEN&web_id=7&file_id=0"
     let played = play(download_job(), [
         bd.plugin.reply(HOSTERS, 200, hosters()),
         bd.plugin.reply(ADD, 200, success("{\"webdownload_id\":7}")),
         bd.plugin.reply(ITEM, 200, success("{\"progress\":0.4,\"download_state\":\"downloading\",\"eta\":60,\"download_present\":false}")),
-        bd.plugin.reply(ITEM, 200, success("{\"progress\":1,\"download_present\":true,\"error\":null}")),
+        bd.plugin.reply(ITEM, 200, success("{\"progress\":1,\"download_present\":true,\"error\":null,\"files\":[{\"id\":0,\"name\":\"made-up/file.bin\",\"short_name\":\"file.bin\",\"size\":1048576}]}")),
         bd.plugin.reply(direct, 200, success("\"$FILE_URL\"")),
     ])?
     assert played.outcome is .Ready { .. }
     let .Ready { download } = played.outcome else { return }
     assert download.url.expose().to_owned() == FILE_URL
+    assert download.name == .Some("file.bin")
+    assert download.size == .Some(1048576)
     assert download.connections == .Some(4)
     assert !download.private
     assert played.shown == ["not ready 40% 10"]
@@ -173,6 +175,58 @@ test "a web download that failed, and a link that is not one" {
     assert odd.outcome == .Failed { reason: .OutOfDate { missing: "an answer that can be read" } }
     let down = play(download_job(), [bd.plugin.reply(HOSTERS, 502, "bad gateway")])?
     assert down.outcome == .Failed { reason: .TryLater { message: "TorBox answered with status 502." } }
+}
+
+/// What a download ends in when TorBox says this of the web download, with this status.
+fn item_says(status: u16, body: str) -> bd.plugin.Outcome fails { bd.plugin.ScriptError } {
+    play(download_job(), [
+        bd.plugin.reply(HOSTERS, 200, hosters()),
+        bd.plugin.reply(ADD, 200, success("{\"webdownload_id\":7}")),
+        bd.plugin.reply(ITEM, status, body),
+    ])?.outcome.clone()
+}
+
+test "a web download that is no longer there is not waited for" {
+    // TorBox calls this a success, and a failure at the same time.
+    let gone = "{\"success\":true,\"error\":\"ITEM_NOT_FOUND\",\"detail\":\"No web downloads found.\",\"data\":null}"
+    assert item_says(404, gone)? == .Failed { reason: .TryLater { message: "TorBox no longer has the file." } }
+}
+
+test "a web download whose state says that it failed is not waited for" {
+    for state in ["failed (Bighost Download)", "missing", "expired", "reported missing"] {
+        let body = success("{\"progress\":0,\"download_state\":\"$state\",\"error\":null,\"download_present\":false}")
+        assert item_says(200, body)? == .Failed { reason: .TryLater { message: "TorBox could not get the file: $state" } }
+    }
+}
+
+test "a file that is not there yet after all is waited for" {
+    let direct = "GET https://api.torbox.app/v1/api/webdl/requestdl?token=$TOKEN&web_id=7&file_id=3"
+    let there = success("{\"progress\":1,\"download_state\":\"completed\",\"download_present\":true,\"files\":[{\"id\":3,\"short_name\":\"a.bin\",\"size\":1}]}")
+    let played = play(download_job(), [
+        bd.plugin.reply(HOSTERS, 200, hosters()),
+        bd.plugin.reply(ADD, 200, success("{\"webdownload_id\":7}")),
+        bd.plugin.reply(ITEM, 200, there),
+        bd.plugin.reply(direct, 404, failure("DOWNLOAD_NOT_CACHED", "This web download has no files to request.")),
+        bd.plugin.reply(ITEM, 200, success("{\"progress\":1,\"download_state\":\"processing\",\"download_present\":false,\"files\":[]}")),
+        bd.plugin.reply(ITEM, 200, there),
+        bd.plugin.reply(direct, 200, success("\"$FILE_URL\"")),
+    ])?
+    assert played.outcome is .Ready { .. }
+    assert played.shown == ["not ready 10", "not ready 100% 12"]
+}
+
+test "several files of one link come as one archive" {
+    let zip = "GET https://api.torbox.app/v1/api/webdl/requestdl?token=$TOKEN&web_id=7&zip_link=true"
+    let played = play(download_job(), [
+        bd.plugin.reply(HOSTERS, 200, hosters()),
+        bd.plugin.reply(ADD, 200, success("{\"webdownload_id\":7}")),
+        bd.plugin.reply(ITEM, 200, success("{\"download_present\":true,\"files\":[{\"id\":0,\"short_name\":\"a.bin\",\"size\":1},{\"id\":1,\"short_name\":\"b.bin\",\"size\":2}]}")),
+        bd.plugin.reply(zip, 200, success("\"$FILE_URL\"")),
+    ])?
+    assert played.outcome is .Ready { .. }
+    let .Ready { download } = played.outcome else { return }
+    assert download.name == .None
+    assert download.size == .None
 }
 
 test "without an account nothing is asked" {

@@ -4,13 +4,13 @@ namespace acceptance.steps.premium_services
 
 const TORBOX_HOSTERS: str = "https://api.torbox.app/v1/api/webdl/hosters"
 const TORBOX_ADD: str = "https://api.torbox.app/v1/api/webdl/createwebdownload"
-const TORBOX_ITEM: str = "https://api.torbox.app/v1/api/webdl/mylist?id=7"
+const TORBOX_ITEM: str = "https://api.torbox.app/v1/api/webdl/myitem?id=7&bypass_cache=true"
 const TORBOX_KEY: str = "made-up-torbox-key"
 const TORBOX_DIRECT: str = "https://cdn.example.test/f/abc123"
 
 /// The address that TorBox is asked at for the direct link.
 fn torbox_link_request() -> str {
-    "https://api.torbox.app/v1/api/webdl/requestdl?token=$TORBOX_KEY&web_id=7"
+    "https://api.torbox.app/v1/api/webdl/requestdl?token=$TORBOX_KEY&web_id=7&file_id=0"
 }
 
 /// What TorBox answers with this `data`.
@@ -63,7 +63,7 @@ fn torbox_plays(task: bd.plugin.Task, answers: Vec<(str, str)>) -> bd.plugin.Pla
 ///
 /// @given a TorBox account that supports `{word}`
 pub fn torbox_account_supports(mut w: World, host: str) fails { haemo.Mismatch, bd.plugin.ScriptError } {
-    let answers = torbox_script(host, ["{\"progress\":1,\"download_present\":true}"])
+    let answers = torbox_script(host, ["{\"progress\":1,\"download_present\":true,\"files\":[{\"id\":0}]}"])
     let account = torbox_account(host, answers)
     let listed = torbox_plays(.ListHosts, [answers[0].clone()])?
     haemo.equal("the hosts that the account supports", listed.outcome, .Hosts { hosts: [host.clone()] })?
@@ -89,7 +89,7 @@ pub fn service_fetches_first(mut w: World) fails { haemo.Mismatch, bd.plugin.Scr
     let answers = torbox_script("bighost.test", [
         "{\"progress\":0.4,\"download_state\":\"downloading\",\"download_present\":false}",
         "{\"progress\":0.75,\"download_state\":\"downloading\",\"download_present\":false}",
-        "{\"progress\":1,\"download_state\":\"completed\",\"download_present\":true}",
+        "{\"progress\":1,\"download_state\":\"completed\",\"download_present\":true,\"files\":[{\"id\":0}]}",
     ])
     let link: bd.plugin.Task = .Download { url: "https://bighost.test/f/1" }
     let played = torbox_plays(link, answers)?
