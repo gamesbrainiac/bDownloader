@@ -68,13 +68,14 @@ const char *bd_wasm_give_up_rights(void)
 #elif defined(__APPLE__)
 
 /* Apple marks this function as deprecated, and has no other for a process outside an app sandbox. It takes back no file
- * that is open: bd.worker starts a worker with its two pipes and /dev/null. */
+ * that is open: bd.worker starts a worker with its two pipes and /dev/null.
+ * The second rule refuses memory that can be written and run at once. packaging/wamr/add keeps WAMR from asking for it. */
 int sandbox_init(const char *profile, unsigned long long flags, char **error);
 
 const char *bd_wasm_give_up_rights(void)
 {
     char *error = 0;
-    return sandbox_init("(version 1)(deny default)", 0, &error) ? "the process cannot give up its rights" : 0;
+    return sandbox_init("(version 1)(deny default)(deny dynamic-code-generation)", 0, &error) ? "the process cannot give up its rights" : 0;
 }
 
 #else

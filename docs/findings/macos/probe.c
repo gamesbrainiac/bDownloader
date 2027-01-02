@@ -203,8 +203,8 @@ int main(int argc, char **argv)
 {
     static const struct { const char *name, *text; unsigned long long flags; } profiles[] = {
         { "no profile", 0, 0 },
-        { "deny default (ours)", "(version 1)(deny default)", 0 },
-        { "and deny dynamic code", "(version 1)(deny default)(deny dynamic-code-generation)", 0 },
+        { "deny default", "(version 1)(deny default)", 0 },
+        { "and deny dynamic code (ours)", "(version 1)(deny default)(deny dynamic-code-generation)", 0 },
         { "pure-computation (Apple's)", "pure-computation", 1 },
     };
     enum { PROFILES = sizeof profiles / sizeof *profiles, ACTIONS = sizeof actions / sizeof *actions };

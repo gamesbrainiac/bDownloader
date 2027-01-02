@@ -8,14 +8,15 @@
 # probe    what sandbox_init takes away, with our profile and with others, also in a signed program; and whether
 #          files get the mark of the internet
 # packages `blood check` and every unit test
-# plugins  hostile plugin files and the attempts to break out, in our engine; also with a ban on new code,
-#          signed with the hardened runtime, as a release is; and what a worker gets open
+# plugins  hostile plugin files and the attempts to break out, in our engine, also signed with the hardened runtime, as
+#          a release is; and what a worker gets open
 # sdk      whether an author can build a plugin on a Mac
 # worker   built-in plugins that misbehave, and how long a start takes
 # app      whether the app builds, opens its window, answers a terminal, and ends without leaving a process; and whether
 #          the Keychain keeps, replaces and removes a secret, in a Keychain of its own
 # erase    deleting all app data, with links, a second disk, kills, and names in another letter case
 # report   OUT/report.md, from the results of all parts. Exit 1 if an answer is "no" or is missing.
+# Each other part ends with 1 if one of its answers is "no" or if it gave none.
 #
 # It needs Clang, Git, Node.js and curl. OUT keeps the logs. It also runs on Linux x86-64, to try the script.
 set -uo pipefail
@@ -132,27 +133,15 @@ plugins() {
     echo hello >"$files/text.wasm"
     : >"$files/empty.wasm"
     node "$root/docker/pluginfiles/attacks.mjs" "$files" || answer no "the attacks can be written"
-    # ours: as it ships. no_new_code: the same, but WAMR takes its memory without the flag MAP_JIT, which it does not need
-    # as nothing in that memory is ever run, and the profile forbids new code by name.
-    local way dir
-    for way in ours no_new_code; do
-        dir=$work/plugins-$way
-        "$root/docker/pluginfiles/workspace" "$dir" >"$out/logs/plugins-$way-workspace.txt" 2>&1 ||
-            { answer no "$way: the workspace can be made"; continue; }
-        case $way in
-            no_new_code)
-                replace "$dir/pkg/wasm/wamr/core/shared/platform/common/posix/posix_memmap.c" ' | MAP_JIT;' ';' &&
-                    replace "$dir/pkg/wasm/rights.c" '(deny default)' '(deny default)(deny dynamic-code-generation)' ;;
-        esac || { answer no "$way: the source has the line to change"; continue; }
-        (cd "$dir" && blood pkg fetch) >>"$out/logs/plugins-$way-workspace.txt" 2>&1
-        ask "plugins-$way-build" 600 "$way: the engine builds" "$dir/check/build" program || continue
-        answer note "$way: the program has $(wc -c <"$dir/files_check" | tr -d ' ') bytes"
-        try_plugins "$way" "$dir/files_check"
-        if [ "$(uname)" = Darwin ]; then
-            cp "$dir/files_check" "$dir/signed"
-            ask_sign "plugins-$way-sign" "$way: it can be signed with the hardened runtime" "$dir/signed" && try_plugins "$way-signed" "$dir/signed"
-        fi
-    done
+    local dir=$work/plugins
+    "$root/docker/pluginfiles/workspace" "$dir" >"$out/logs/plugins-workspace.txt" 2>&1 || { answer no "the workspace can be made"; return; }
+    (cd "$dir" && blood pkg fetch) >>"$out/logs/plugins-workspace.txt" 2>&1
+    ask plugins-build 600 "the engine builds" "$dir/check/build" program || return
+    answer note "the program has $(wc -c <"$dir/files_check" | tr -d ' ') bytes"
+    try_plugins unsigned "$dir/files_check"
+    [ "$(uname)" = Darwin ] || return 0
+    cp "$dir/files_check" "$dir/signed"
+    ask_sign plugins-sign "it can be signed with the hardened runtime" "$dir/signed" && try_plugins signed "$dir/signed"
 }
 try_plugins() { # NAME PROGRAM
     rm -rf /tmp/state
@@ -251,11 +240,14 @@ report() {
             [ "$name" != probe ] || [ ! -f "$out/logs/probe-signed.txt" ] || { printf '\nSigned, with the hardened runtime:\n\n'; cat "$out/logs/probe-signed.txt"; }
         done
         printf '\n## What failed\n'
+        # Every "no", also one that was not asked with a command and so has no log.
+        awk -F '\t' '$2 == "no" { printf "- %s: %s\n", $1, $3 }' "$out/results.tsv"
+        for name in $parts; do grep -q "^$name	" "$out/results.tsv" || echo "- $name: did not run"; missing=1; done
+        [ "$missing" = 1 ] || grep -q '	no	' "$out/results.tsv" || echo "Nothing."
         [ ! -f "$out/failed.txt" ] || { echo '```'; cat "$out/failed.txt"; echo '```'; }
     } >"$out/report.md"
     cat "$out/report.md"
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$out/report.md" >>"$GITHUB_STEP_SUMMARY"
-    for name in $parts; do grep -q "^$name	" "$out/results.tsv" || missing=1; done
     [ "$missing" = 0 ] && ! grep -q '	no	' "$out/results.tsv"
 }
 
@@ -265,5 +257,7 @@ case " $parts report " in
 esac
 "$part"
 code=$?
-[ "$part" = report ] || ! grep -q "^$part	no	" "$out/results.tsv" || code=1
-exit "$code"
+[ "$part" != report ] || exit "$code"
+# What the last command of a part says means nothing: only the answers count.
+grep -q "^$part	" "$out/results.tsv" || answer no "the part gave an answer"
+! grep -q "^$part	no	" "$out/results.tsv"

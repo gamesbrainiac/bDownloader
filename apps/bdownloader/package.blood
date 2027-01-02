@@ -10,6 +10,8 @@ Package {
             c_sources: ["own.c"]
             c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-O2"]
         }
+        // No console beside the window. For terminals there is a second file, see bd.control.app_beside.
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [
         Dep { name: "bd.accounts", caps: [] }

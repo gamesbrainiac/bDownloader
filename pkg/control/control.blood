@@ -370,7 +370,7 @@ fn Control.tell(mut c: Control, words: str) {
 
 /// Whether the app saves something in this folder, by the settings or by a package of the list.
 fn Control.knows_folder(c: Control, path: str) -> bool needs { bd.runner.Runner } {
-    if !path.starts_with("/") { return false }
+    if !bd.model.is_full_path(path) { return false }
     if path == c.folders.downloads || c.folders.watch == .Some(path.clone()) || c.folders.unpack == .Some(path.clone()) { return true }
     bd.runner.Runner.snapshot().packages.view_of().any({ p => p.folder == path })
 }

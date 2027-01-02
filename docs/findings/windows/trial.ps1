@@ -8,7 +8,7 @@
   (the test itself did not work, so it says nothing about Windows).
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'report')][string]$Part,
+    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi', 'report')][string]$Part,
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$Work
 )
@@ -451,6 +451,19 @@ function New-TrialZip([string]$File, [string[]]$Names) {
 }
 
 # Our own packages, with the layers that the app gets on Windows.
+# The root of a drive that Windows is not on, or else its own.
+function Get-OtherDrive {
+    $drives = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady -and $_.DriveFormat -eq 'NTFS' -and $_.AvailableFreeSpace -gt 1GB })
+    $other = $drives | Where-Object { $_.Name -ne "$env:SystemDrive\" } | Select-Object -First 1
+    if ($other) { return $other.Name }
+    Add-Result 'note' 'another drive' 'the machine has none, so the folders are on the one of Windows'
+    "$env:SystemDrive\"
+}
+
+# What the app writes beside a file from the internet, and what a file has.
+$FromInternet = "[ZoneTransfer]`r`nZoneId=3`r`n"
+function Get-Mark([string]$File) { Get-Content -LiteralPath $File -Stream 'Zone.Identifier' -Raw -ErrorAction SilentlyContinue }
+
 function Invoke-PartsPart {
     $script:partsExe = $null
     Ask 'build the parts' {
@@ -549,6 +562,25 @@ function Invoke-PartsPart {
                 $run = Invoke-Tool $exe @('unpack', $files, $name) 60 "unpack $name"
                 Add-Check ($run.Text -match $want[$name]) "the archive $name ends as $($want[$name])" $run.Text $run.Log
             }
+        }
+
+        Ask 'folders that the user chooses' {
+            $there = Join-Path (Get-OtherDrive) 'bdownloader-trial'
+            try {
+                $run = Invoke-Tool $exe @('folder', "$there\new films") 30 'choose a folder on another drive'
+                Add-Check ($run.Text -match ': it can be used' -and (Test-Path -LiteralPath "$there\new films")) 'a folder on another drive can be chosen, and is made' $run.Text.Trim() $run.Log
+                # This computer as a server, with the share that Windows makes for administrators.
+                $share = "\\localhost\$($there.Replace(':', '$'))\share"
+                $run = Invoke-Tool $exe @('folder', $share) 60 'choose a folder on a server'
+                Add-Check ($run.Text -match ': it can be used' -and (Test-Path -LiteralPath "$there\share")) 'a folder on a server can be chosen' $run.Text.Trim() $run.Log
+                foreach ($bad in 'films', '\films', "$there\NUL", "$there\a:b", "\\?\$there\x", "\\.\$there\x", "\\.\pipe\x") {
+                    $run = Invoke-Tool $exe @('folder', $bad) 30 'choose a bad folder'
+                    Add-Check ($run.Text -match 'is not a full path|does not allow') "the folder $bad is refused" $run.Text.Trim() $run.Log
+                }
+                $file = "$there\new films\made-up.exe"
+                $run = Invoke-Tool $exe @('mark', $file) 30 'mark a file'
+                Add-Check ((Get-Mark $file) -ceq $FromInternet) 'a file is marked as one from the internet, also after it was renamed' "$($run.Text.Trim()); $(Get-Mark $file)" $run.Log
+            } finally { Remove-Item -LiteralPath $there -Recurse -Force -ErrorAction SilentlyContinue }
         }
 
         Ask 'a crash' {
@@ -679,6 +711,21 @@ function Use-OurCurl([string]$Folder) {
     Set-Content -LiteralPath $file -Value $new -Encoding utf8NoBOM
 }
 
+# Microsoft's "hybrid" runtime: the universal C runtime is a part of Windows, and the small rest goes into the program.
+# Blood names msvcrt.lib and vcruntime.lib itself, and refuses flags for the linker in a package. So a folder that the
+# linker looks into first has the static libraries under these names. Gives what LINK has to say for it, which the
+# linker reads before its own arguments.
+function New-StaticRuntime {
+    $lib = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\lib\x64\libvcruntime.lib" -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if (-not $lib) { throw 'libvcruntime.lib was not found' }
+    $to = (New-Item -ItemType Directory -Force -Path (Join-Path $Work 'crt')).FullName
+    Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $to 'vcruntime.lib')
+    Copy-Item -LiteralPath (Join-Path $lib.DirectoryName 'libcmt.lib') -Destination (Join-Path $to 'msvcrt.lib')
+    # C code asks the DLL for these by another name, which alone does not take them out of the static library.
+    $take = 'memchr', 'strchr', 'strrchr', 'strstr', 'wcschr', 'wcsrchr', 'wcsstr' | ForEach-Object { "/INCLUDE:$_" }
+    "/LIBPATH:`"$to`" /NODEFAULTLIB:libucrt /NODEFAULTLIB:libvcruntime $($take -join ' ')"
+}
+
 function Invoke-CurlPart {
     $source = Join-Path $Work "curl-$CurlVersion"
     Ask 'libcurl source' {
@@ -772,6 +819,21 @@ function Invoke-AppPart {
         Add-Run 'the app builds' $run
         if ($run.Code -eq 0) { Add-Measure 'the app' $exe; $script:appExe = $exe }
     }
+    Ask 'the app without the DLLs of Visual C++' {
+        if (-not $script:appExe) { return }
+        $alone = Join-Path $folder 'alone.exe'
+        $before = $env:LINK
+        $env:LINK = New-StaticRuntime
+        try { $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $alone) 600 'build the app alone' $folder } finally { $env:LINK = $before }
+        # Only a note: if it fails, the DLLs are shipped.
+        Add-Result 'note' 'the app links with the static part of the C runtime' $(if ($run.Code -eq 0) { 'yes' } else { "no, code $($run.Code)" }) $run.Log
+        if ($run.Code -ne 0) { return }
+        Add-Measure 'the app with the static part' $alone
+        $help = Invoke-Tool $alone @('--help') 30 'app alone help'
+        # Then everything below is asked of this one.
+        if ($help.Code -eq 0) { $script:appExe = $alone; Add-Result 'note' 'the app that is tried below' 'the one with the static part' }
+        else { Add-Result 'note' 'the app that is tried below' "the one with the DLLs, as the other ends with $($help.Code)" $help.Log }
+    }
     $exe = $script:appExe
     if (-not $exe) { return }
     $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
@@ -819,6 +881,155 @@ function Invoke-AppPart {
             Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    Ask 'a download to another drive' {
+        $there = Join-Path (Get-OtherDrive) 'bdownloader-trial'
+        try { Test-Download $exe $exe $there $data 'the app' } finally { Remove-Item -LiteralPath $there, $data -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Downloads a file and an archive with the app, by commands, and compares them. Ends the app, and leaves all files.
+function Test-Download([string]$Exe, [string]$Command, [string]$There, [string]$Data, [string]$Name) {
+    $site = New-Item -ItemType Directory -Force -Path (Join-Path $Work 'site')
+    $bytes = [byte[]]::new(3000000); [System.Random]::new(1).NextBytes($bytes)
+    [System.IO.File]::WriteAllBytes((Join-Path $site 'data.bin'), $bytes)
+    Set-Content -LiteralPath (Join-Path $site 'inside.txt') -Value 'what was inside'
+    Compress-Archive -LiteralPath (Join-Path $site 'inside.txt') -DestinationPath (Join-Path $site 'pack.zip') -Force
+    # The folder as if the user had chosen it, and links that start by themselves.
+    New-Item -ItemType Directory -Force -Path $Data | Out-Null
+    $settings = @{ version = 1; app = '0.1.0'; data = @{ download_folder = "$There\films"; start_automatically = $true } } | ConvertTo-Json
+    Set-Content -LiteralPath (Join-Path $Data 'settings.json') -Value $settings -Encoding utf8NoBOM
+    $server = Start-FileServer $site.FullName 8099
+    $tool = Start-Tool $Exe
+    try {
+        Start-Sleep -Seconds 4
+        foreach ($file in 'data.bin', 'pack.zip') {
+            $run = Invoke-Tool $Command @('add', "http://127.0.0.1:8099/$file") 30 "$Name add $file"
+            if ($run.Code -ne 0) { Add-Result 'unknown' "the link of $file" "$($run.Text.Trim()) (code $($run.Code))" $run.Log }
+        }
+        $found = @{}
+        for ($i = 0; $i -lt 60 -and $found.Count -lt 3; $i++) {
+            Start-Sleep -Seconds 1
+            foreach ($file in 'data.bin', 'pack.zip', 'inside.txt') {
+                $path = Get-ChildItem -LiteralPath $There -Recurse -File -Filter $file -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($path) { $found[$file] = $path.FullName }
+            }
+        }
+        $list = (Invoke-Tool $Command @('list') 30 "$Name list").Text.Trim()
+        $same = $found['data.bin'] -and (Get-FileHash -LiteralPath $found['data.bin']).Hash -eq (Get-FileHash -LiteralPath (Join-Path $site 'data.bin')).Hash
+        Add-Check ([bool]$same) "$Name downloads a file to $There, unchanged" "$($found['data.bin']); $list"
+        Add-Check ([bool]$found['inside.txt']) "$Name unpacks an archive there" "$($found['inside.txt'])"
+        foreach ($file in 'data.bin', 'inside.txt') {
+            if ($found[$file]) { Add-Check ((Get-Mark $found[$file]) -ceq $FromInternet) "$Name marks $file as a file from the internet, without its link" "$(Get-Mark $found[$file])" }
+        }
+        $tool.Process.Refresh()
+        [void]$tool.Process.CloseMainWindow()
+    } finally {
+        $run = Wait-Tool $tool 30 "$Name while it downloads"
+        Add-Check ($run.Code -eq 0) "$Name ends after its downloads" "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+        Stop-Job $server; Remove-Job $server -Force
+    }
+}
+
+# The installer, made of the app that the part 'app' built, as a user has it. It is marked as a test.
+function Invoke-MsiPart {
+    $folder = Join-Path $Work 'app'
+    $built = @('alone.exe', 'bdownloader.exe' | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    # The one with the static part may be there and not start.
+    $program = $built | Where-Object { (Invoke-Tool $_ @('--help') 30 'msi program').Code -eq 0 } | Select-Object -First 1
+    if (-not $program) { Add-Result 'unknown' 'the installer' "the part 'app' has built no program"; return }
+    $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
+    $there = Join-Path $env:LOCALAPPDATA 'Programs\bDownloader'
+    if ((Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $there)) { Add-Result 'unknown' 'the installer' 'bDownloader is installed or was used here, and this test would delete it'; return }
+    $files = Join-Path $Work 'msi-files'
+    $script:msi = $null
+    Ask 'the installer is made' {
+        # Not the bash of Windows, which wants a Linux.
+        $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+        $env:BD_TEST = '1'
+        if ((Split-Path -Leaf $program) -ne 'alone.exe') {
+            $redist = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140_1.dll" -ErrorAction SilentlyContinue | Select-Object -Last 1
+            if ($redist) { $env:BD_RUNTIME = $redist.DirectoryName.Replace('\', '/') }
+        }
+        try { $run = Invoke-Tool $bash @('packaging/windows.sh', $program.Replace('\', '/'), '0.1.0', (Join-Path $Work 'dist').Replace('\', '/')) 300 'make the installer' $Root }
+        finally { $env:BD_TEST = $null; $env:BD_RUNTIME = $null }
+        Add-Run 'the installer is made' $run
+        $script:msi = Get-ChildItem -Path (Join-Path $Work 'dist') -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($script:msi) { Add-Result 'note' 'size of the installer' ('{0:n2} MB, of {1}' -f ($script:msi.Length / 1MB), (Split-Path -Leaf $program)) }
+    }
+    if (-not $script:msi) { return }
+    $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+    $exe = Join-Path $there 'bdownloader.exe'; $com = Join-Path $there 'bdownloader.com'
+    $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\bDownloader (experimental).lnk'
+    $userPath = { [string][Environment]::GetEnvironmentVariable('Path', 'User') }
+    try {
+        Ask 'installing' {
+            $log = Join-Path $Work 'install.log'
+            $run = Invoke-Tool $msiexec @('/i', $script:msi.FullName, '/qn', '/norestart', '/l*v', $log) 120 'install'
+            Add-Check ($run.Code -eq 0 -and (Test-Path -LiteralPath $exe)) 'it installs without a question' "code $($run.Code)" $log
+            Add-Check (Test-Path -LiteralPath $link) 'the app is in the start menu' $link
+            Add-Check ((& $userPath) -like "*$there*") 'its folder is in the PATH of the user' (& $userPath)
+        }
+        if (-not (Test-Path -LiteralPath $exe)) { return }
+        Ask 'the installed command' {
+            # As a new terminal looks for it: `bdownloader` alone.
+            $before = $env:Path; $env:Path = "$before;$(& $userPath)"
+            try { $run = Invoke-Tool (Join-Path $env:SystemRoot 'System32\cmd.exe') @('/d', '/c', 'where bdownloader & bdownloader status') 30 'command by name' } finally { $env:Path = $before }
+            $first = ($run.Text -split "`r?`n")[0]
+            Add-Check ($first -eq $com -and $run.Text -match 'not running') '`bdownloader` in a terminal is the program for terminals, and it prints there' $run.Text.Trim() $run.Log
+            # It starts the app, which stays when the command has ended.
+            $run = Invoke-Tool $com @('add', 'https://example.com/a.bin') 60 'add without the app'
+            $app = @(Get-Process -Name 'bdownloader' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
+            Add-Check ($run.Code -eq 0 -and $app) 'a command starts the app, and ends without it' "$($run.Text.Trim()) (code $($run.Code)), $($app.Count) processes" $run.Log
+            for ($i = 0; $i -lt 20; $i++) {
+                $window = $app | ForEach-Object { $_.Refresh(); $_ } | Where-Object { -not $_.HasExited -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+                if ($window) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            Add-Check ([bool]$window) 'and the app has its window' ''
+            if ($window) { [void]$window.CloseMainWindow() }
+            for ($i = 0; $i -lt 40 -and (Get-Process -Name 'bdownloader' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+            $left = @(Get-Process -Name 'bdownloader' -ErrorAction SilentlyContinue)
+            Add-Check ($left.Count -eq 0) 'no process is left after its window is closed' "$($left.Count)"
+            $left | Stop-Process -Force
+            Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Ask 'the installed app downloads' { Test-Download $exe $com $files $data 'the installed app' }
+    } finally {
+        Ask 'removing' {
+            $log = Join-Path $Work 'remove.log'
+            $run = Invoke-Tool $msiexec @('/x', $script:msi.FullName, '/qn', '/norestart', '/l*v', $log) 120 'remove'
+            Add-Check ($run.Code -eq 0 -and -not (Test-Path -LiteralPath $there)) 'removing it leaves nothing of the program' "code $($run.Code), $(@(Get-ChildItem -LiteralPath $there -Recurse -Name -ErrorAction SilentlyContinue) -join ', ')" $log
+            Add-Check (-not (Test-Path -LiteralPath $link) -and (& $userPath) -notlike "*$there*") 'nor in the start menu and the PATH' (& $userPath)
+            Add-Check ((Test-Path -LiteralPath (Join-Path $data 'settings.json')) -and (Get-ChildItem -LiteralPath $files -Recurse -File -Filter 'data.bin' -ErrorAction SilentlyContinue)) 'the user''s settings and downloads stay' ''
+            Remove-Item -LiteralPath $data, $files -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# A web server with the files of one folder, on this computer only.
+function Start-FileServer([string]$Folder, [int]$Port) {
+    Start-ThreadJob -ArgumentList $Folder, $Port -ScriptBlock {
+        param($folder, $port)
+        $listener = [System.Net.HttpListener]::new()
+        $listener.Prefixes.Add("http://127.0.0.1:$port/")
+        $listener.Start()
+        try {
+            while ($true) {
+                # Not one endless wait, so that the job can be stopped.
+                $next = $listener.GetContextAsync()
+                while (-not $next.Wait(200)) { }
+                $context = $next.Result
+                $file = Join-Path $folder ([System.IO.Path]::GetFileName($context.Request.Url.AbsolutePath))
+                try {
+                    if (Test-Path -LiteralPath $file -PathType Leaf) {
+                        $bytes = [System.IO.File]::ReadAllBytes($file)
+                        $context.Response.ContentLength64 = $bytes.Length
+                        if ($context.Request.HttpMethod -ne 'HEAD') { $context.Response.OutputStream.Write($bytes, 0, $bytes.Length) }
+                    } else { $context.Response.StatusCode = 404 }
+                } catch { Write-Host "the web server: $($_.Exception.Message)" } finally { try { $context.Response.Close() } catch { } }
+            }
+        } finally { $listener.Close() }
+    }
 }
 
 function Format-Cell([string]$Text) {
@@ -835,7 +1046,7 @@ function Invoke-ReportPart {
     [void]$text.AppendLine("Commit ``$env:GITHUB_SHA``, run $env:GITHUB_RUN_ID, $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm')) UTC.`n")
     $count = @('yes', 'no', 'unknown', 'note' | ForEach-Object { $a = $_; "$(@($answers | Where-Object { $_.answer -eq $a }).Count) $a" }) -join ', '
     [void]$text.AppendLine("$count. ``unknown`` means that the test itself did not work.`n")
-    foreach ($name in 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app') {
+    foreach ($name in 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi') {
         $mine = @($rows | Where-Object { $_.part -eq $name })
         [void]$text.AppendLine("## $name`n")
         if (-not ($mine | Where-Object { $_.answer -eq 'end' })) { [void]$text.AppendLine("**This part did not finish, so answers are missing.**`n") }
@@ -875,6 +1086,7 @@ switch ($Part) {
     'window' { Invoke-WindowPart }
     'curl' { Invoke-CurlPart }
     'app' { Invoke-AppPart }
+    'msi' { Invoke-MsiPart }
 }
 Add-Result 'end' $Part
 exit 0

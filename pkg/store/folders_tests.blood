@@ -1,0 +1,24 @@
+namespace bd.store
+
+test "on Windows a folder is on a drive or on a server" {
+    for path in ["C:\\", "D:\\films", "d:/films/new", "D:\\films\\", "\\\\server\\share", "\\\\server\\share\\new films", "//server/share/a"] {
+        assert not_a_folder(.Windows, path) is .None
+        assert not_a_folder(.Linux, path).is_some() == !path.starts_with("/")
+    }
+    for path in ["", "films", "..\\films", "D:", "D:films", "\\films", "/films", "1:\\films", "\\\\server", "\\\\server\\", "\\\\.\\C:\\films", "\\\\?\\C:\\films", "//./pipe/x", "\\??\\C:\\films"] {
+        assert not_a_folder(.Windows, path) is .Some(why) && why == "$path is not a full path"
+    }
+}
+
+test "on Windows a folder has no name that Windows reserves or changes" {
+    for name in ["NUL", "con.txt", "com1", "a:b", "what?", "a*", "ends.", "ends ", ".."] {
+        assert not_a_folder(.Windows, "D:\\films\\$name") is .Some(why) && why == "Windows does not allow \"$name\" as the name of a folder"
+        assert not_a_folder(.Windows, "\\\\server\\$name\\x") is .Some(why) && why.contains("does not allow")
+        assert not_a_folder(.Linux, "/films/$name") is .None
+    }
+}
+
+test "elsewhere a folder begins at the root" {
+    for path in ["", "films", "~/films"] { assert not_a_folder(.MacOs, path) is .Some(why) && why.contains("not a full path") }
+    assert not_a_folder(.MacOs, "/Volumes/films") is .None
+}
