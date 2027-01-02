@@ -1,0 +1,10 @@
+Package {
+    name: "bd.pluginfile"
+    entry: "bd.pluginfile.main"
+    // It talks to the app, and to nothing else.
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "bd.worker", caps: [] }
+        Dep { name: "bd.wasm", caps: [], allow_ffi: true }
+    ]
+}

@@ -4,12 +4,13 @@
 /// - [[PatientDisk]] waits a little for files that another program holds;
 /// - [[Pipe]] and [[listen]] are the way of the command line to the running app;
 /// - [[mark_from_internet]] is for what was downloaded or unpacked;
+/// - [[Contained]] runs the program for plugin files without any rights, and [[forget_containers]] tidies up after it;
 /// - [[heard_by]] starts the process that hears of a crash.
 ///
 /// [[Sys]] is the C code behind them. On other systems all of it fails, and the app does not use it.
 namespace bd.windows
 
-/// The functions in `windows.c`. They give a Windows error as a negative number.
+/// The functions in `windows.c` and `contained.c`. They give a Windows error as a negative number.
 pub shareable extern service Sys {
     priv fn seal(secret: [u8], about: [u8], mut to: [u8]) -> i64 = "bd_windows_seal"
     priv fn open(sealed: [u8], about: [u8], mut to: [u8]) -> i64 = "bd_windows_open"
@@ -22,4 +23,10 @@ pub shareable extern service Sys {
     priv fn pipe_close(pipe: i64) = "bd_windows_pipe_close"
     priv fn hear(command: [u8]) -> i64 = "bd_windows_hear"
     priv fn stream(path: [u8], name: [u8], text: [u8]) -> i64 = "bd_windows_stream"
+    priv fn contain(command: [u8], memory: u64) -> i64 = "bd_windows_contain"
+    priv fn contained_ended(worker: i64) -> i64 = "bd_windows_contained_ended"
+    priv fn contained_write(worker: i64, from: [u8]) -> i64 = "bd_windows_contained_write"
+    priv fn contained_read(worker: i64, mut to: [u8], ms: u32) -> i64 = "bd_windows_contained_read"
+    priv fn contained_stop(worker: i64) = "bd_windows_contained_stop"
+    priv fn forget_containers() -> i64 = "bd_windows_forget_containers"
 }

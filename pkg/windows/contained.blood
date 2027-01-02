@@ -1,0 +1,65 @@
+namespace bd.windows
+
+/// Programs for plugin files. Each runs in a container of its own that gives it nothing but two pipes to the app: no
+/// files, no network, no windows and no other programs. If Windows refuses any part of that, nothing is started.
+///
+/// docs/findings/windows-plugins.md has the parts, and what was tried to get out.
+pub layer Contained: bd.worker.Programs needs { Sys } {
+    /// What Windows knows each by.
+    let running: std.sync.Mutex<Map<u64, i64>> = std.sync.Mutex.new<Map<u64, i64>>(Map.new())
+    defer stop_all(move running)
+
+    fn start(command: bd.worker.WorkerCommand) -> bd.worker.Program fails { std.sys.IoError } {
+        let .Some(line) = command_line(command.program, command.args) else { fail std.sys.IoError { kind: .Invalid, path: command.program.clone() } }
+        let handle = Sys.contain(std.bytes.of_str(line), command.memory)
+        if handle < 0 { fail refused(handle, command.program) }
+        let program = bd.worker.Program.new()
+        let id = program.id()
+        std.sync.Mutex.with(running) { mut r => r.insert(id, handle) }
+        program
+    }
+
+    fn ended(mut program: bd.worker.Program) -> bool {
+        let .Some(handle) = handle_of(running, program.id()) else { return true }
+        Sys.contained_ended(handle) != 0
+    }
+
+    fn write(mut program: bd.worker.Program, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let .Some(handle) = handle_of(running, program.id()) else { fail std.sys.IoError { kind: .Invalid, path: "worker" } }
+        let wrote = Sys.contained_write(handle, bytes)
+        if wrote < 0 { fail refused(wrote, "worker") }
+        if wrote == 0 && !bytes.is_empty() { fail std.sys.IoError { kind: .WouldBlock, path: "worker" } }
+        wrote.to_u64()
+    }
+
+    fn read(mut program: bd.worker.Program, mut into: std.bytes.Bytes, timeout_ns: u64) -> u64 fails { std.sys.IoError } {
+        let .Some(handle) = handle_of(running, program.id()) else { fail std.sys.IoError { kind: .Invalid, path: "worker" } }
+        let buffer: Vec<u8> = Vec.filled(CHUNK, 0)
+        // Rounded up, so that a short wait is not none.
+        let ms = std.num.min(timeout_ns / 1_000_000 + 1, 4_000_000_000).to_u32()
+        let got = Sys.contained_read(handle, mut buffer, ms)
+        if got == TIMEOUT { fail std.sys.IoError { kind: .TimedOut, path: "worker" } }
+        if got < 0 { fail refused(got, "worker") }
+        into.push_bytes(buffer.view_of()[0..got.to_u64()])
+        got.to_u64()
+    }
+
+    fn stop(move program: bd.worker.Program) {
+        let id = bd.worker.Program.into_id(move program)
+        let found = std.sync.Mutex.with(running) { mut r => r.remove(id) }
+        if found is .Some(handle) { Sys.contained_stop(handle) }
+    }
+}
+
+/// Windows keeps a container's folder and its name after the program has ended. [[Contained]] takes them back itself, but
+/// not if the app was killed. So call this when the app starts, and when all its data is deleted. Containers in use stay.
+/// Says whether all others are gone.
+pub fn forget_containers() -> bool needs { Sys } { Sys.forget_containers() == 0 }
+
+fn handle_of(running: std.sync.Mutex<Map<u64, i64>>, id: u64) -> Option<i64> { std.sync.Mutex.with(running) { mut r => try r.get(id) } }
+
+fn refused(error: i64, what: str) -> std.sys.IoError { std.sys.IoError { kind: .Other { code: (-error).to_i32() }, path: what.clone() } }
+
+fn stop_all(move running: std.sync.Mutex<Map<u64, i64>>) needs { Sys } {
+    for (_, handle) in std.sync.Mutex.into_inner<Map<u64, i64>>(move running).entries() { Sys.contained_stop(handle) }
+}

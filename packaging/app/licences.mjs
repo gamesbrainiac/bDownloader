@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const APP = 'bd.app';
+const APP = 'bd.app'; // The program for plugin files on Windows has only parts of it.
 const BLOOD = ['blood.txt', 'blood-third-party.txt', 'blood-unicode.txt'];
 // The licence files of each native library that a package may link. None: a library of the system, which is not
 // in our files.
@@ -26,7 +26,7 @@ const LIBRARIES = {
   libssl: ['LICENSE.aws-lc', 'NOTICE.aws-lc'],
   libcrypto: ['LICENSE.aws-lc', 'NOTICE.aws-lc'],
   ...Object.fromEntries(['ws2_32', 'crypt32', 'advapi32', 'bcrypt', 'iphlpapi', 'secur32', 'user32', 'gdi32', 'shell32', 'ole32', 'oleaut32',
-    'uuid', 'd3d12', 'dxgi', 'dxguid', 'dwrite', 'dcomp', 'dwmapi', 'imm32'].map((name) => [name, []])),
+    'uuid', 'd3d12', 'dxgi', 'dxguid', 'dwrite', 'dcomp', 'dwmapi', 'imm32', 'userenv'].map((name) => [name, []])),
 };
 // Blood's own packages that link AWS-LC, which their package.blood, in Blood's cache, says.
 const FETCHED_LINKS = { 'tls.awslc': ['anomaly_awslc_ssl', 'anomaly_awslc_crypto'], 'crypto.awslc': ['anomaly_awslc_crypto', 'anomaly_argon2'] };

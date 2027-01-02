@@ -19,6 +19,7 @@ pub fn main() -> u8 {
         let mode = if args.is_empty() { "" } else { args[0].clone() }
         if mode == PLUGIN_WORKER { return worked(try bd.worker.serve(bd.registry.plugins())) }
         if mode == PLUGIN_FILE_WORKER { provide { bd.wasm.Engine } { return worked(try bd.worker.serve_file()) } }
+        if mode == FORGET_CONTAINERS { return if containers_left() is .None { 0 } else { 1 } }
         if mode == CRASH_WATCH && args.len() == 2 {
             bd.control.watch_for_crash(args[1], bd.store.APP_VERSION)
             return 0
@@ -65,6 +66,8 @@ pub fn main() -> u8 {
         let first = bd.store.start(places.state, link) catch { e => return stop("${places.state} cannot be used: ${e.kind}") }
         let .Some(running) = first else { return 0 }
         start_crash_watch(program, places.state)
+        // Of an app that was killed. Nothing of the user's is in them, so this is no reason to stop or to say anything.
+        let _ = containers_left()
         let start = load(places, system) catch {
             bd.store.Newer { file, needs_version } => {
                 running.close()

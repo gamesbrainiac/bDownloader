@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { withConsole } from '../../packaging/windows/console.mjs';
+import { librariesOf, unwelcome } from '../../packaging/windows/libraries.mjs';
 
 const packaging = fileURLToPath(new URL('../../packaging', import.meta.url));
 
@@ -112,7 +113,7 @@ test('packaging: the Windows installer is named experimental', (t) => {
   const result = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_TEST: '1' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /bdownloader-1\.2\.3-windows-x86_64-experimental-TEST-NOT-A-RELEASE\.msi/);
-  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader.com', 'bdownloader.exe', 'bdownloader.ico', 'licenses']);
+  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader-plugins.exe', 'bdownloader.com', 'bdownloader.exe', 'bdownloader.ico', 'licenses']);
   // Not without the licences, but that is not what stops it here.
   const real = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'real')], { BD_DRY_RUN: '1', BD_LICENSES: dir });
   assert.equal(real.status, 1);
@@ -129,7 +130,7 @@ const WINDOWS = {
   cygpath: 'echo "$2"',
   blood: 'exit 9',
   pwsh: `while [ $# -gt 0 ]; do case $1 in -Workspace) ws=$2 ;; -Work) work=$2 ;; -Program) program=$2 ;; esac; shift; done
-cd "$ws" && ls plugins pkg >"$LOG" && mkdir -p "$work/licenses" && echo app >"$program" || exit 1
+cd "$ws" && ls plugins pkg >"$LOG" && mkdir -p "$work/licenses" && echo app >"$program" && ls apps/pluginfile >/dev/null && echo worker >"$(dirname "$program")/bdownloader-plugins.exe" || exit 1
 for name in curl LICENSE.aws-lc NOTICE.aws-lc LICENSE.argon2; do echo terms >"$work/licenses/$name"; done
 [ -z "\${OTHER:-}" ] || sed 's/hash: "./hash: "-/' package.lock >lock && { [ ! -s lock ] || mv lock package.lock; }`,
 };
@@ -149,7 +150,7 @@ test('packaging: the build for Windows has every licence, no test part, and only
   });
   const good = build('out');
   assert.equal(good.status, 0, good.stderr);
-  assert.deepEqual(readdirSync(join(dir, 'out')).sort(), ['bdownloader.exe', 'licenses']);
+  assert.deepEqual(readdirSync(join(dir, 'out')).sort(), ['bdownloader-plugins.exe', 'bdownloader.exe', 'licenses']);
   const bundled = readFileSync(join(dir, 'out', 'licenses', 'bundled.txt'), 'utf8');
   assert.match(bundled, /^curl\tcurl$/m);
   assert.match(bundled, /^anomaly_awslc_ssl\tLICENSE\.aws-lc NOTICE\.aws-lc$/m);
@@ -183,6 +184,7 @@ test('[distribution] Experimental platform', (t) => {
   for (const name of ['bdownloader.txt', 'curl']) writeFileSync(join(licenses, name), 'terms');
   writeFileSync(join(licenses, 'bundled.txt'), 'bDownloader\tbdownloader.txt\ncurl\tcurl\n');
   writeFileSync(join(dir, 'bdownloader.exe'), program(2));
+  writeFileSync(join(dir, 'bdownloader-plugins.exe'), needing(['KERNEL32.dll']));
   const made = sh('windows.sh', [join(dir, 'bdownloader.exe'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_LICENSES: licenses });
   assert.equal(made.status, 0, made.stderr);
   const name = 'bdownloader-1.2.3-windows-x86_64-experimental.msi';
@@ -202,6 +204,50 @@ test('packaging: the program for terminals is the app, marked as one with a cons
   assert.throws(() => withConsole(program(2, { magic: 0x10b })), /64 bits/);
   assert.throws(() => withConsole(program(2, { signed: 900 })), /signed/);
   for (const other of [Buffer.alloc(0), Buffer.from('MZ'), Buffer.alloc(600)]) assert.throws(() => withConsole(other), /not a program for Windows/);
+});
+
+// The same with a list of the libraries that Windows loads for it.
+function needing(names, late = []) {
+  const file = Buffer.concat([program(3), Buffer.alloc(2000)]);
+  file.writeUInt16LE(1, 128 + 6); // one section, whose addresses are 0x1000 more than its places
+  file.writeUInt16LE(240, 128 + 20);
+  file.writeUInt32LE(16, 152 + 108);
+  const section = 152 + 240;
+  file.writeUInt32LE(2000, section + 8);
+  file.writeUInt32LE(0x1000 + 600, section + 12);
+  file.writeUInt32LE(2000, section + 16);
+  file.writeUInt32LE(600, section + 20);
+  file.fill(0, 600);
+  let text = 1600;
+  for (const [list, entry, at, size, name] of [[names, 1, 600, 20, 12], [late, 13, 1100, 32, 4]]) {
+    file.writeUInt32LE(list.length && 0x1000 + at, 152 + 112 + 8 * entry);
+    list.forEach((library, i) => {
+      file.writeUInt32LE(0x1000 + text, at + size * i + name);
+      text += file.write(`${library}\0`, text, 'latin1');
+    });
+  }
+  return file;
+}
+
+test('packaging: the program for plugin files needs no window library, which would end it at its start', (t) => {
+  assert.deepEqual(librariesOf(needing(['KERNEL32.dll', 'WS2_32.dll'], ['USER32.dll'])), ['kernel32.dll', 'ws2_32.dll', 'user32.dll']);
+  assert.deepEqual(unwelcome(['kernel32.dll', 'advapi32.dll', 'ws2_32.dll', 'api-ms-win-core-synch-l1-2-0.dll']), []);
+  for (const other of ['user32.dll', 'gdi32.dll', 'ole32.dll', 'shell32.dll', 'api-ms-win-shell-path-l1-1-0.dll', 'mine.dll']) {
+    assert.deepEqual(unwelcome(['kernel32.dll', other]), [other]);
+  }
+  for (const other of [Buffer.alloc(0), Buffer.from('MZ'), Buffer.alloc(600), needing([])]) assert.throws(() => librariesOf(other));
+
+  // The installer is not made with such a program, and not without one.
+  const dir = scratch(t);
+  writeFileSync(join(dir, 'bdownloader.exe'), program(2));
+  writeFileSync(join(dir, 'curl'), 'terms');
+  writeFileSync(join(dir, 'bundled.txt'), 'curl\tcurl\n');
+  const make = () => sh('windows.sh', [join(dir, 'bdownloader.exe'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_LICENSES: dir });
+  assert.match(make().stderr, /no program for plugin files/);
+  writeFileSync(join(dir, 'bdownloader-plugins.exe'), needing(['KERNEL32.dll', 'USER32.dll']));
+  const refused = make();
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /user32\.dll/);
 });
 
 test('packaging: a release without the bundled licences is refused', (t) => {

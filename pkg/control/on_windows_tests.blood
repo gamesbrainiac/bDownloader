@@ -19,3 +19,7 @@ test "the program for terminals knows the app beside it" {
     assert app_beside("C:\\x.com\\BDOWNLOADER.COM") == .Some("C:\\x.com\\BDOWNLOADER.exe")
     for path in ["C:\\x.com\\bdownloader.exe", "bdownloader", ""] { assert app_beside(path) is .None }
 }
+
+test "the app knows the program for plugin files beside it" {
+    assert plugins_beside("C:\\Program Files\\b\\bdownloader.exe") == "C:\\Program Files\\b\\bdownloader-plugins.exe"
+}

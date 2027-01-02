@@ -1,6 +1,8 @@
 # Builds the app for Windows as it is released, in a copy of the workspace. ../app/build makes that copy and runs this;
 # the Windows trial runs it too.
 #
+# The program for plugin files, bdownloader-plugins.exe, gets beside the app.
+#
 #   build.ps1 -Workspace <copy of the workspace> -Work <folder> -Program <bdownloader.exe>
 #
 # It builds libcurl into <folder>, unless it is there, and changes the copy so that pkg/curl links it. <folder> also gets
@@ -49,4 +51,5 @@ try {
     Invoke-Step 'blood' @('pkg', 'lock')
     Invoke-Step 'blood' @('pkg', 'fetch')
     Invoke-Step 'blood' @('build', '--release', 'bd.app.main', '-o', $Program)
+    Invoke-Step 'blood' @('build', '--release', 'bd.pluginfile.main', '-o', (Join-Path (Split-Path -Parent $Program) 'bdownloader-plugins.exe'))
 } finally { Pop-Location }

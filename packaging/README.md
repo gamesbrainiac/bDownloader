@@ -14,7 +14,8 @@
 | Install it, download a file and remove it | `packaging/app/build-fakehost HOST`, then `packaging/test-windows.sh DIST HOST/fakehost.exe` |
 
 Every file is made with a `.sha256` beside it. The build stops if a part of the app has no known licence, and the
-packaging scripts refuse a file that lacks a licence or holds the fake host or its plugin (`check.sh`).
+packaging scripts refuse a file that lacks a licence or holds the fake host or its plugin (`check.sh`). On Windows OUT also gets
+`bdownloader-plugins.exe`, which has to be beside `bdownloader.exe`.
 
 ## Linux requirements
 - glibc 2.35 or newer: Ubuntu 22.04 and later, Debian 12 and later, current Fedora

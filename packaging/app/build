@@ -3,7 +3,7 @@
 #
 #   packaging/app/build OUT [--test-plugins]
 #
-# OUT gets the program `bdownloader` (on Windows `bdownloader.exe`), on Linux `bdownloader.symbols`, and the folder `licenses`, with the
+# OUT gets the program `bdownloader` (on Windows `bdownloader.exe`, and `bdownloader-plugins.exe`, which runs plugin files), on Linux `bdownloader.symbols`, and the folder `licenses`, with the
 # licence of everything that is in it; licenses/bundled.txt says which file is for what. Give the folder to the packaging scripts as
 # BD_LICENSES. A part without a known licence stops the build (licences.mjs).
 #
@@ -56,6 +56,8 @@ ws=$work/ws
 mkdir -p "$ws/apps" "$ws/blood-ui"
 cp -R "$root/pkg" "$root/plugins" "$ws/"
 cp -R "$root/apps/bdownloader" "$ws/apps/"
+# On Windows a program of its own runs plugin files.
+[ "$system" != windows ] || cp -R "$root/apps/pluginfile" "$ws/apps/"
 cp -R "$root/third_party/blood-ui/src/ui" "$ws/blood-ui/"
 cp "$root/package.lock" "$ws/"
 change() { # FILE SED_ARGUMENT..: on both systems
@@ -147,6 +149,7 @@ fi
 rm -rf "$out/licenses"
 node "$here/licences.mjs" "$system" "$ws" "$root" "$libcurl/licenses" "$work/blood" "$out/licenses" ${awslc:+"$work/wgpu/libwgpu_native.a"}
 cp "$ws/$program" "$out/$program"
+[ "$system" != windows ] || cp "$ws/bdownloader-plugins.exe" "$out/"
 # The same program with its names, which check.sh reads. It is not shipped.
 rm -f "$out/bdownloader.symbols"
 [ -z "$awslc" ] || cp "$ws/bdownloader.symbols" "$out/bdownloader.symbols"

@@ -32,7 +32,7 @@ fn two_unfinished(state: str, other: str) needs { std.sys.Fs } fails { std.sys.I
 }
 
 /// Runs the app on what is saved there, until the user has pressed "Delete all app data" and read the answer.
-fn press_delete(state: str, vault: bd.secrets.Place) -> str
+fn press_delete(state: str, vault: bd.secrets.Place, beside: Option<str> = .None) -> str
     needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.secrets.SystemStore, Screen }
     fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
     let places = places()
@@ -60,7 +60,7 @@ fn press_delete(state: str, vault: bd.secrets.Place) -> str
         what = .Some(leaving(c))
     }
     let _ = inbox.send(.End)
-    if what is .Some(known) { delete_all(start, known, inbox, snapshots) }
+    if what is .Some(known) { delete_all(start, known, inbox, snapshots, beside) }
     match move snapshots.try_recv() {
         .Ok(shown) => std.text.join(shown.told ?? [], " "),
         .Err(_) => "",
@@ -107,5 +107,12 @@ test "delete all: unfinished downloads go, and finished files and those of other
         assert press_delete(STATE, .File)?.starts_with("Your data was deleted.")
         assert !std.sys.Fs.exists("$STATE/downloads.json")? && !std.sys.Fs.exists(PART)?
         assert std.sys.Fs.exists("$DL/done.bin")? && std.sys.Fs.exists("$DL/mine.bin.part")?
+    }
+}
+
+test "delete all: the user learns what is left beside the app's own folders" {
+    provide { Device } {
+        two_unfinished(STATE, DL)?
+        assert press_delete(STATE, .File, .Some("An empty folder is left."))?.starts_with("Your data was deleted. An empty folder is left. bDownloader ")
     }
 }

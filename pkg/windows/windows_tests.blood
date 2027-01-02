@@ -151,3 +151,24 @@ test "the pipe of a data folder has one short name, and none without the folder"
         assert name != pipe_name("/home/ann/other")?
     }
 }
+
+test "a program for plugin files runs in a container or not at all" {
+    provide { Sys } {
+        provide { Contained } {
+            let nowhere = bd.worker.WorkerCommand { program: "/nowhere/plugins.exe", args: [], memory: 536_870_912 }
+            let started: Result<bd.worker.Program, std.sys.IoError> = try bd.worker.Programs.start(nowhere)
+            // 2 is that there is no such file. Other systems have no such container, and nothing else is tried there.
+            let code = match move started {
+                .Ok(program) => {
+                    bd.worker.Programs.stop(move program)
+                    0
+                }
+                .Err(std.sys.IoError { kind: .Other { code }, .. }) => code,
+                .Err(_) => 1,
+            }
+            assert code == (if std.os.target() is .Windows { 2 } else { 120 })
+        }
+        // Nothing of it stays registered.
+        assert forget_containers()
+    }
+}

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The experimental Windows installer. Per user: no administrator rights and no custom actions.
-     Removing it takes away only the files listed here, never the user's own. -->
+<!-- The experimental Windows installer. Per user: no administrator rights.
+     Removing it takes away only the files listed here, never the user's own, and what Windows keeps of the containers for
+     plugin files: an empty folder and a name for each, if the app was killed while it used one. Only the app knows them. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!-- The UpgradeCode must never change: it is how a new version replaces an old one. -->
   <Package Name="bDownloader (experimental)" Manufacturer="bDownloader contributors"
@@ -17,6 +18,12 @@
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
+    <!-- Not when a new version replaces this one: the new one takes them back at its start. If it fails, the app is still removed. -->
+    <CustomAction Id="ForgetContainers" FileRef="App" ExeCommand="--forget-containers" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="ForgetContainers" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main">
       <ComponentGroupRef Id="App" />
       <ComponentGroupRef Id="Licences" />
@@ -24,7 +31,7 @@
 
     <ComponentGroup Id="App" Directory="INSTALLFOLDER">
       <Component>
-        <File Source="$(Stage)\bdownloader.exe" KeyPath="yes">
+        <File Id="App" Source="$(Stage)\bdownloader.exe" KeyPath="yes">
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="bDownloader (experimental)"
                     Icon="bdownloader.ico" Advertise="yes" />
         </File>
@@ -33,6 +40,10 @@
       <Component>
         <File Source="$(Stage)\bdownloader.com" KeyPath="yes" />
         <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="no" Permanent="no" />
+      </Component>
+      <!-- Runs plugin files, without any rights. The app starts it. -->
+      <Component>
+        <File Source="$(Stage)\bdownloader-plugins.exe" KeyPath="yes" />
       </Component>
     </ComponentGroup>
     <ComponentGroup Id="Licences" Directory="INSTALLFOLDER" Subdirectory="licenses">

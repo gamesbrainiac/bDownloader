@@ -1,0 +1,15 @@
+/// The program that runs a plugin file on Windows. The app starts it with `bd.windows.Contained`, without any rights.
+///
+/// The app itself cannot do this there, as it does elsewhere: it needs the window system, which is closed to this program.
+/// So this one must not need any library of that: packaging/windows/libraries.mjs looks.
+namespace bd.pluginfile
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bd.wasm.Sys } {
+        provide { bd.wasm.Engine } {
+            let ran: Option<()> = try bd.worker.serve_file()
+            // The app sees that it has ended, and says so in its own words.
+            if ran.is_some() { 0 } else { 1 }
+        }
+    }
+}

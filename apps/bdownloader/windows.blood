@@ -77,3 +77,19 @@ fn only_links(running: bd.store.Running, stop: std.sync.Channel<()>, inbox: std.
     std.sys.Stdio.eprintln("bdownloader: commands from a terminal do not work now, because there is no way for them to the app.")
     while stop.recv_timeout(1_000_000_000) is .Err(.Timeout) { take_handed(running, inbox) }
 }
+
+/// The installer runs the app with this when it removes it.
+const FORGET_CONTAINERS: str = "--forget-containers"
+
+/// The program for plugin files: this one in another mode, and on Windows the one beside it, which needs no windows. There
+/// it cannot give up its rights itself, so start it with [[bd.windows.Contained]], which gives it none.
+fn file_worker(program: str) -> bd.worker.WorkerCommand {
+    if !on_windows() { return worker(program, PLUGIN_FILE_WORKER) }
+    bd.worker.WorkerCommand { program: bd.control.plugins_beside(program), args: [], memory: WORKER_MEMORY }
+}
+
+/// For the user, if Windows still keeps something of the containers for plugin files. None on other systems.
+fn containers_left() -> Option<str> needs { bd.windows.Sys } {
+    if !on_windows() || bd.windows.forget_containers() { return .None }
+    .Some("Windows still keeps empty folders of the programs that ran your plugins. They are called bdownloader.plugin, with a number, in AppData\\Local\\Packages.")
+}

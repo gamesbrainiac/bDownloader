@@ -5,7 +5,7 @@
 #
 # Installs for the current user only, so it needs no administrator rights. Builds with WiX 5.0.2,
 # downloaded from nuget.org and checked by its SHA-256. BD_TEST=1 marks a test. BD_LICENSES names
-# the bundled licences. BD_DRY_RUN=1 prints the tool calls and leaves the staged files in the
+# the bundled licences. The program for plugin files, bdownloader-plugins.exe, is beside <program.exe>. BD_DRY_RUN=1 prints the tool calls and leaves the staged files in the
 # output folder. app/build builds the program.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -32,6 +32,14 @@ copy_licences "$(dirname "$here")" "$stage/licenses"
 # A stand-in has no window, and is good for both.
 node "$here/windows/console.mjs" "$stage/bdownloader.exe" "$stage/bdownloader.com" ||
     { [ "${BD_TEST:-}" = 1 ] && cp "$program" "$stage/bdownloader.com"; } || die "the program must have a window"
+if [ -f "$(dirname "$program")/bdownloader-plugins.exe" ]; then
+    cp "$(dirname "$program")/bdownloader-plugins.exe" "$stage/"
+    node "$here/windows/libraries.mjs" "$stage/bdownloader-plugins.exe" || die "the program for plugin files would not start without the window system"
+elif [ "${BD_TEST:-}" = 1 ]; then
+    cp "$program" "$stage/bdownloader-plugins.exe"
+else
+    die "there is no program for plugin files beside $program"
+fi
 node "$here/icon.mjs" ico "$stage/bdownloader.ico"
 # The .msi takes exactly these files, so they are what is checked.
 "$here/check.sh" "$stage" "$(licences_to_check licenses)"

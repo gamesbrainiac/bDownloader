@@ -6,8 +6,13 @@ const SDK_COMMIT: str = "SDK_COMMIT"
 
 /// Runs a command for authors of plugins in the folder that they are in. A plugin file is opened in a worker without
 /// rights, as when a user chooses it.
-fn author(program: str, task: bd.cli.PluginTask, json: bool) -> bd.cli.Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+fn author(program: str, task: bd.cli.PluginTask, json: bool) -> bd.cli.Outcome needs { bd.windows.Sys, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     provide { bd.worker.Programs.Live, bd.worker.Pace.Live } {
-        provide { bd.worker.DescribeInWorkers(worker(program, PLUGIN_FILE_WORKER)) } { bd.author.run(task, ".", SDK_COMMIT, json) }
+        if on_windows() { provide { bd.windows.Contained } { return run_author(program, task, json) } }
+        run_author(program, task, json)
     }
+}
+
+fn run_author(program: str, task: bd.cli.PluginTask, json: bool) -> bd.cli.Outcome needs { bd.worker.Pace, bd.worker.Programs, std.sys.Fs } {
+    provide { bd.worker.DescribeInWorkers(file_worker(program)) } { bd.author.run(task, ".", SDK_COMMIT, json) }
 }

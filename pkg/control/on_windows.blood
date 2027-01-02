@@ -19,3 +19,6 @@ pub fn app_beside(path: str) -> Option<str> {
     if !std.text.ascii_lower_str(path).ends_with(FOR_TERMINALS) { return .None }
     .Some("${path[0..path.len() - FOR_TERMINALS.len()]}.exe")
 }
+
+/// The program for plugin files, beside the app at `path`. Only on Windows.
+pub fn plugins_beside(path: str) -> str { "${path[0..(std.text.rfind(path, "\\") ?? 0)]}\\bdownloader-plugins.exe" }

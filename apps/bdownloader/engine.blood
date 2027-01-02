@@ -14,7 +14,7 @@ fn worked(ran: Option<()>) -> u8 { if ran.is_some() { 0 } else { 1 } }
 fn system(program: str) -> Result<bd.control.System, str> {
     let .Some(vault) = bd.secrets.Place.of(std.os.target()) else { return .Err("bDownloader has no place for credentials on this system") }
     let built_in = [p.manifest.clone() for p in bd.registry.plugins()]
-    .Ok(bd.control.System { vault, built_in, file_worker: worker(program, PLUGIN_FILE_WORKER), version: bd.store.APP_VERSION.clone() })
+    .Ok(bd.control.System { vault, built_in, file_worker: file_worker(program), version: bd.store.APP_VERSION.clone() })
 }
 
 fn worker(program: str, mode: str) -> bd.worker.WorkerCommand {
@@ -57,21 +57,43 @@ fn run_on(
     std.sys.Process, std.sys.Random, std.tasks.Tasks, crypto.awslc.Sys, bd.windows.Sys, Own,
 } fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
     let vault = bd.control.open_vault(start)?
-    let (folder, settings, gate, list) = start.saved()
     let plugins = start.plugins()
     defer std.sync.Shared.release_mutex(move plugins)
     let leaving: Option<bd.control.Leaving> = .None
     provide { crypto.awslc.Live, SystemMarks, bd.worker.Programs.Live, bd.worker.Pace.Live, bd.extract.SevenZip.Installed } {
         provide { bd.worker.InWorkers(worker(program, PLUGIN_WORKER)), bd.pluginstore.Files(plugins), bd.store.MarkFinished } {
-            let files = worker(program, PLUGIN_FILE_WORKER)
-            provide { bd.worker.DescribeInWorkers(files), bd.worker.FilesInWorkers(files) } {
-                provide { bd.runner.Runner.Live(folder, settings, move gate, list), bd.control.Ways.Live(start, move vault, plugins, inbox) } {
-                    provide { bd.control.FindFiles, bd.control.FoundFiles } {
-                        leaving = bd.control.run(start, proxy, inbox, outside, snapshots, replies)?
-                    }
-                }
+            leaving = if on_windows() {
+                provide { bd.windows.Contained } { run_with_files(start, program, move vault, plugins, proxy, inbox, outside, snapshots, replies)? }
+            } else {
+                run_with_files(start, program, move vault, plugins, proxy, inbox, outside, snapshots, replies)?
             }
         }
-        if leaving is .Some(what) { bd.control.delete_all(start, what, inbox, snapshots) }
+        // Every worker has ended.
+        if leaving is .Some(what) { bd.control.delete_all(start, what, inbox, snapshots, containers_left()) }
+    }
+}
+
+/// With the programs around it that may run plugin files.
+fn run_with_files(
+    start: bd.control.Start,
+    program: str,
+    move vault: bd.secrets.Vault,
+    plugins: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>,
+    proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
+    inbox: std.sync.Channel<bd.control.Event>,
+    outside: std.sync.Channel<bd.control.Outside>,
+    snapshots: std.sync.Channel<bd.window.Snapshot>,
+    replies: std.sync.Channel<bd.control.LineReply>,
+) -> Option<bd.control.Leaving> needs {
+    bd.control.Screen, bd.engine.Transfer, bd.extract.SevenZip, bd.plugin.Steps, bd.worker.PluginFiles, bd.secrets.SystemStore,
+    bd.store.Marks, bd.worker.Pace, bd.worker.Programs, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
+    std.sys.Random, std.tasks.Tasks,
+} fails { std.sys.IoError, bd.store.Newer } {
+    let (folder, settings, gate, list) = start.saved()
+    let files = file_worker(program)
+    provide { bd.worker.DescribeInWorkers(files), bd.worker.FilesInWorkers(files) } {
+        provide { bd.runner.Runner.Live(folder, settings, move gate, list), bd.control.Ways.Live(start, move vault, plugins, inbox) } {
+            provide { bd.control.FindFiles, bd.control.FoundFiles } { bd.control.run(start, proxy, inbox, outside, snapshots, replies)? }
+        }
     }
 }

@@ -40,6 +40,7 @@ else
 fi
 
 installer /i || { show_log; fail "install"; }
+[ -s "$folder/bdownloader-plugins.exe" ] || { show_log; fail "no program for plugin files"; }
 [ -s "$folder/licenses/bdownloader.txt" ] || { show_log; fail "no licence"; }
 
 the_app() {
@@ -68,6 +69,7 @@ if [ -n "$fakehost" ]; then
     the_app
 else
     "$folder/bdownloader.exe" | grep -q 'TEST ONLY' || fail "the installed program did not start"
+    "$folder/bdownloader-plugins.exe" | grep -q 'TEST ONLY' || fail "the program for plugin files did not start"
     "$folder/bdownloader.com" | grep -q 'TEST ONLY' || fail "the program for terminals did not start"
 fi
 

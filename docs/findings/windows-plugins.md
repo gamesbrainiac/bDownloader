@@ -118,8 +118,27 @@ which emptying the folder between two plugins does not.
 **Each worker that runs at the same time gets a container of its own.** Two in the same one can open each other with all rights, and one plugin would see
 the pages of another.
 
-**Who removes the registration:** `DeleteAppContainerProfile` does, and the second run found nothing left afterwards, neither folder nor name. The app would have to
-call it in "Delete all app data", and the installer when it removes the app. Neither is built.
+**Who removes the registration:** `DeleteAppContainerProfile` does, and the second run found nothing left afterwards, neither folder nor name. The app calls it
+- when a worker has ended, and before it registers a new one;
+- at its start, for what a killed app left, and in "Delete all app data";
+- when the installer removes the app: the installer then runs `bdownloader.exe --forget-containers`.
+
+## The app's side
+
+Built, and not yet run on Windows. **The engine is not in the program for plugin files there, so it still refuses every file.**
+
+- `pkg/windows/contained.c` starts a worker as `tight` does. If any part fails, nothing runs. `bd.windows.Contained` is the layer around it.
+- The names are `bdownloader.plugin.1` to `.64`. A worker holds its name while it runs, so no other worker of this user gets it, also not from a second app.
+- `bdownloader-plugins.exe` (`apps/pluginfile`) is the worker. The installer puts it beside the app, and is not made if that program needs a library
+  that is not on the list in `packaging/windows/libraries.mjs`.
+- The two pipes have names here, unlike in the probe, because the app must be able to stop waiting for them. Only the user and Windows may open them, and each takes one
+  connection, which the app makes itself before the worker starts.
+
+In Wine, with stand-ins for the four calls that it lacks, two workers ran side by side, took 3 MB, and left no folder and no handle. Wine has no containers, so
+this says nothing about safety.
+
+**Before plugin files are switched on:** a clean fourth run; the engine in the package for Windows; the worker's own check that it is confined
+(`container/confined.c`); and the attacks once more against a worker that the app itself has started.
 
 ## What decides
 
@@ -144,4 +163,4 @@ password entry and a registry key, and replaces the clipboard.
 - Windows 10 and 11: the runner has Windows Server 2025. ARM.
 - Keys sent to other windows (`SendInput`): Windows does not say whether they arrived. In `tight` there is no window system to send them with.
 - Services other than those named, and pipes of other programs that let everybody in.
-- The worker in the app itself, and plugins' own steps: that is the next step, if this one holds.
+- The worker as the app starts it, and plugins' own steps: that is the next step, if this one holds.
