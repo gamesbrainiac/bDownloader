@@ -79,6 +79,21 @@ test "the listed hosts are those that are up" {
     assert played.outcome == .Hosts { hosts: ["bighost.test"] }
 }
 
+test "a site that is not a file host is neither listed nor sent to TorBox" {
+    let hosters: Vec<str> = [
+        "{\"type\":\"hoster\",\"domains\":[\"bighost.test\"],\"status\":true}",
+        "{\"type\":\"hoster\",\"domains\":[\"GitHub.com\"],\"status\":true}",
+        "{\"type\":\"hoster\",\"domains\":[\"archive.org\"],\"status\":true}",
+        "{\"type\":\"stream\",\"domains\":[\"videos.test\"],\"status\":true}",
+    ]
+    let listed = success("[${std.text.join(hosters, ",")}]")
+    let played = play(account_job(.ListHosts), [bd.plugin.reply(HOSTERS, 200, listed)])?
+    assert played.outcome == .Hosts { hosts: ["bighost.test"] }
+    for host in ["github.com", "ia800100.us.archive.org", "videos.test"] {
+        assert unsent("https://$host/f", listed)? == .Failed { reason: .NotSupported { message: "TorBox does not support $host." } }
+    }
+}
+
 test "the account's plan and end, and never its address" {
     let me = success("{\"plan\":2,\"premium_expires_at\":\"2030-01-02T00:00:00Z\",\"is_subscribed\":true,\"email\":\"someone@example.test\"}")
     let played = play(account_job(.CheckAccount), [bd.plugin.reply(ME, 200, me)])?

@@ -135,3 +135,37 @@ pub fn progress_and_then_the_start(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the file was asked for once it was ready", fetched > 0)?
     haemo.is_true("the whole file arrived", account.arrived == torbox_bytes())?
 }
+
+/// What a site itself has behind its links.
+fn site_bytes() -> Vec<u8> { std.bytes.of_str("the bytes of the file, as its site has them") }
+
+/// The app does not know the account's hosts yet, so it asks TorBox for its list. TorBox would take a link to
+/// the site, and the site has the file too.
+///
+/// @given a TorBox account, and TorBox's list of hosts names `{word}`
+pub fn torbox_lists_site(mut w: World, site: str) fails { haemo.Mismatch } {
+    let answers = torbox_script(site, ["{\"progress\":1,\"download_present\":true,\"files\":[{\"id\":0}]}"])
+    let file_host = "{\"name\":\"Bighost\",\"type\":\"hoster\",\"domains\":[\"bighost.test\"],\"status\":true}"
+    let other = "{\"name\":\"Site\",\"type\":\"hoster\",\"domains\":[\"$site\"],\"status\":true}"
+    let hosters = torbox_says("[$file_host,$other]")
+    // The list is asked for once by the app, and once more by the plugin for a link that it gets.
+    answers[0] = (TORBOX_HOSTERS.clone(), hosters.clone())
+    answers.push((TORBOX_HOSTERS.clone(), hosters.clone()))
+    haemo.contains_text("TorBox's list of hosts", answers[0].1, "\"$site\"")?
+    let account = torbox_account(site, answers)
+    account.hosts = []
+    account.files.push(("https://$site/f/1", site_bytes()))
+    w.service = .Some(move account)
+}
+
+/// @then the file is downloaded from `{word}`, and TorBox does not get the link
+pub fn downloaded_from_site(mut w: World, site: str) fails { haemo.Mismatch } {
+    let account = haemo.some("the TorBox account", w.service.clone())?
+    let at_torbox = [request.url.clone() for request in account.seen if request.url.starts_with("https://api.torbox.app/")]
+    // The request for the list carries no link.
+    haemo.equal("the requests to TorBox", at_torbox, [TORBOX_HOSTERS.clone()])?
+    let elsewhere = account.seen.filter { request => !request.url.starts_with("https://api.torbox.app/") }
+    haemo.is_true("the file was asked for", !elsewhere.is_empty())?
+    for request in elsewhere { haemo.equal("where the file was asked for", request.url, "https://$site/f/1")? }
+    haemo.is_true("the file that arrived is the one of the site", account.arrived == site_bytes())?
+}

@@ -28,7 +28,7 @@ A [plugin file](plugins.md) can add other sites.
   <img alt="What the app says before you add an account: the service will see the links that it supports" src="../findings/ui/views/accounts-notice-light.png" width="720">
 </picture>
 
-The service sees the links that are sent to it. Links to hosts that it does not support are not sent.
+The service sees the links that are sent to it. Links to hosts that it does not support are not sent. Neither are links to sites that bDownloader can download from itself, such as GitHub or archive.org, even if the service offers them.
 
 ## With more than one account
 

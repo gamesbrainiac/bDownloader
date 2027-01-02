@@ -33,6 +33,7 @@ Claims without another note come from the API page. Example values are made up.
 `fairusefactor`, `aliases`, `regexpatterns` (both "Best-effort, no completeness guarantee").
 `directdl`, `queue` and `cache` have only each host's main name. `aliases` maps it to all of its names, and
 the main name is mostly among them. Some lists are empty [live]. So take the aliases of the `directdl` hosts too.
+On 2027-01-02 all 19 `directdl` hosts were file hosts, so nothing is left out.
 
 ## Link to direct link
 1. Match against `directdl` (or `queue`) with `aliases`, `regexpatterns`. If neither, send nothing.
