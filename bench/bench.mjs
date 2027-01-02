@@ -4,7 +4,7 @@
 //                  [--rounds N] [--minutes M] [--quick]
 //
 // A round has each case once. A round that would not end within `minutes` is not begun, so each case has as many results.
-// Exit: 0 all was measured and every file was right, 1 something was not, 2 could not run.
+// Exit: 0 every case has enough good rounds (see tooFew in rounds.mjs), 1 one has not, 2 could not run.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ import { BDownloader } from './apps/bdownloader.mjs';
 import { JDownloader } from './apps/jdownloader.mjs';
 import { ENTRIES, HEADLESS_ROUNDS, IDLE_LINKS, IDLE_ROUNDS, LIMITS, LOADS, NETWORKS, load } from './cases.mjs';
 import { Meter } from './meter.mjs';
+import { requestLines, tooFew, twice } from './rounds.mjs';
 import { CONGESTION, Server } from './server.mjs';
 import { now, sleep, until } from './tools.mjs';
 
@@ -45,12 +46,28 @@ mkdirSync(resolve(options.out), { recursive: true });
 writeFileSync(results, '');
 
 let failed = 0;
+const cases = [];
 const write = (row) => appendFileSync(results, `${JSON.stringify(row)}\n`);
-const problem = (where, error) => {
+const problem = (where, error, attempt) => {
   failed += 1;
-  write({ kind: 'problem', ...where, why: error.message, found: error.found });
+  write({ kind: 'problem', ...where, attempt, why: error.message, found: error.found });
   console.log(`FAIL ${Object.values(where).join(', ')}: ${error.message}${error.found ? `\n     ${JSON.stringify(error.found)}` : ''}`);
 };
+const outcome = (where, how, why) => {
+  const row = { kind: 'case', ...where, outcome: how, why };
+  cases.push(row);
+  write(row);
+};
+
+/** The log has to be enough to find the cause: every request of the failed attempt, with what was done in between. */
+async function evidence(began, error) {
+  await server.hangUp().catch(() => {});
+  await sleep(500);
+  const lines = requestLines(server.answers.filter((a) => a.path !== '/health'), began, error.marks);
+  const asked = await server.seen().then((seen) => `the server has ${seen.requests} requests since the last reset, ${seen.open} open`, () => 'the server does not answer');
+  const shown = lines.length > 60 ? [...lines.slice(0, 20), `... ${lines.length - 60} lines left out`, ...lines.slice(-40)] : lines;
+  console.log([`     ${asked}; the front logged:`, ...shown.map((line) => `     ${line}`)].join('\n'));
+}
 
 const APPS = { bdownloader: BDownloader, jdownloader: JDownloader };
 const name = `bd-bench-${process.pid}`;
@@ -85,34 +102,43 @@ let server;
 let count = 0;
 const linksOf = (folder, files) => files.map((file) => ({ url: server.url(folder, file), folder }));
 
+/** Hands the links over, and waits until the program and the server are done with that: nothing of it is part of a run. */
+async function hand(app, folder, files) {
+  await app.collect(linksOf(folder, files));
+  await server.quiet();
+  spawnSync('sync');
+  await server.resetPeak();
+  // After the reset, and with nothing on its way: what begins from here on is counted by the server and in the front's log.
+  return now();
+}
+
 async function oneRun(app, files) {
   const folder = `run-${++count}`;
   const warm = app.constructor.warm;
+  const marks = {};
   try {
-    await app.give(linksOf(folder, files));
-    spawnSync('sync');
-    const since = now();
-    await server.resetPeak();
+    const since = marks['the links are looked at, and counting begins'] = await hand(app, folder, files);
     let meter;
     if (warm) (meter = await Meter.of(app.name)).start();
     // The screen's own use, which is counted for nobody.
     const screen = app.display && await Meter.of(app.display.name);
     screen?.start();
-    const from = now();
-    await app.go();
-    // A process of its own: everything that its container has used is this run's.
-    if (!warm) (meter = await Meter.of(app.name)).start(0);
     // When the server last sent data, for an answer that does not end.
-    let sentBefore = sentBytes();
-    let lastSent = from;
+    let sentBefore = server.sentBytes();
+    let lastSent = since;
     const watch = setInterval(() => {
-      const bytes = sentBytes();
+      const bytes = server.sentBytes();
       if (bytes - sentBefore > 1000) lastSent = now();
       sentBefore = bytes;
     }, 10);
+    const was = await app.queue();
+    const from = marks['told to start'] = now();
+    await app.go();
+    // A process of its own: everything that its container has used is this run's.
+    if (!warm) (meter = await Meter.of(app.name)).start(0);
     try {
       await until('all files are there', quick ? 120 : 900, () => isDone(app.saves(folder), files), 20);
-      const done = now();
+      const done = marks['all files are there'] = now();
       // Not later: what the server sends when a connection is ended is no part of the download.
       clearInterval(watch);
       if (!warm) await app.ended();
@@ -125,21 +151,27 @@ async function oneRun(app, files) {
       // The times come from the front's log, so nothing may be missing in it.
       const { answers: all, peak, held, evidence } = await server.complete(since);
       if (held.length) console.log(`note ${held.length} answers were still open when the files were there: ${JSON.stringify(evidence)}`);
-      const answers = all.filter((a) => a.begin >= from - 1 && a.path.startsWith(`/${folder}/files/`));
+      const answers = all.filter((a) => a.path.startsWith(`/${folder}/files/`));
       // An answer that was ended here has no end of its own: then the last data that the server sent counts.
       const ends = answers.filter((a) => !held.includes(a)).map((a) => a.end);
       if (held.length) ends.push(lastSent);
       const first = Math.min(...answers.map((a) => a.begin));
       const size = files.reduce((sum, file) => sum + file.size, 0);
       const time = (Math.max(...ends) - first) / 1000;
+      // A program that asks for a file before it is told to is timed from then: `first` is then before `from`.
+      const early = first < from - 1;
+      if (early) console.log(`note it asked for files ${((from - first) / 1000).toFixed(3)} s before it was told to start`);
       const row = {
-        time_s: time, until_done_s: (done - from) / 1000, megabit_s: (size * 8) / 1e6 / time, ...load,
+        early, was, time_s: time, until_done_s: (done - (early ? first : from)) / 1000, megabit_s: (size * 8) / 1e6 / time, ...load,
         requests: answers.length, held: held.length, peak_connections: peak, sent: answers.reduce((sum, a) => sum + a.bytes, 0), size,
       };
       // Fewer bytes than the files have would mean that not all of them came from the server.
       if (row.sent < size) throw new Error(`the server sent ${row.sent} of ${size} bytes`);
       await check(app.saves(folder), files);
       return row;
+    } catch (error) {
+      error.marks = { ...marks, 'given up': now() };
+      throw error;
     } finally {
       clearInterval(watch);
       meter.stop();
@@ -161,12 +193,13 @@ async function picture(app, entry) {
 /** An app is opened, runs the case, and is closed. Where the network is fast, the first run after the start counts as `cold`. */
 async function block(where, entry, files, shape) {
   const app = adapter(entry);
+  const rows = [];
   try {
     await app.open();
     const ready = (app.readyAt - app.started) / 1000;
     if (where.network === 'fast') {
       const row = await oneRun(app, files);
-      write({ kind: 'run', ...where, state: 'cold', ready_s: ready, ...row, used: app.used, window: app.window });
+      rows.push({ kind: 'run', ...where, state: 'cold', ready_s: ready, ...row, used: app.used, window: app.window });
     } else if (app.constructor.warm) {
       // Java gets faster as it runs. This run does not count, and the network would only make it longer.
       await server.shape({});
@@ -175,7 +208,8 @@ async function block(where, entry, files, shape) {
     }
     const row = await oneRun(app, files);
     await picture(app, entry);
-    write({ kind: 'run', ...where, state: 'repeated', ...row, used: app.used, window: app.window });
+    rows.push({ kind: 'run', ...where, state: 'repeated', ...row, used: app.used, window: app.window });
+    rows.forEach(write);
     console.log(`ok   ${Object.values(where).join(', ')}: ${row.time_s.toFixed(2)} s, ${row.cpu_s.toFixed(2)} s of processor time`);
   } finally {
     await app.close();
@@ -183,9 +217,6 @@ async function block(where, entry, files, shape) {
 }
 
 // ---- other measurements ----
-
-/** The bytes that the server has sent, from the kernel. */
-const sentBytes = () => Number(/^\s*eth0:\s*(.*)$/m.exec(readFileSync(`/proc/${server.pid}/net/dev`, 'utf8'))[1].split(/\s+/)[8]);
 
 /** How long each program has its links before they start, so that it can have saved its list when it is killed. */
 const SETTLE_S = 30;
@@ -206,22 +237,23 @@ async function killed(where, entry, network) {
   try {
     await app.open();
     into = app.saves(folder);
-    await app.give(linksOf(folder, files));
-    await sleep(SETTLE_S * 1000);
-    await server.resetPeak();
-    const before = sentBytes();
-    const from = now();
-    await app.go();
-    await until('half of it is there', 600, () => sentBytes() - before > files[0].size / 2, 5);
+    const since = await hand(app, folder, files);
+    const before = server.sentBytes();
+    await app.queue();
+    // Time for it to save its list. One that downloads without being told to does not wait for that.
+    const early = await within(SETTLE_S, () => server.sentBytes() - before > 1_000_000);
+    if (early) console.log('note it downloaded before it was told to start');
+    else await app.go();
+    await until('half of it is there', 600, () => server.sentBytes() - before > files[0].size / 2, 5);
     await app.kill();
     await sleep(500);
     if (isDone(into, files)) throw new Error('it had all before it was killed');
     const said = async (when) => app.saved(when).catch((error) => ({ unreadable: String(error.message).slice(0, 100) }));
     let saved = await said('killed');
-    const atKill = sentBytes();
+    const atKill = server.sentBytes();
     // Watched from before the start: a program may go on before it can be asked anything.
     let went;
-    watch = setInterval(() => { if (!went && (sentBytes() - atKill > 64_000 || isDone(into, files))) went = now(); }, 10);
+    watch = setInterval(() => { if (!went && (server.sentBytes() - atKill > 64_000 || isDone(into, files))) went = now(); }, 10);
     const again = now();
     let pressed = false;
     try {
@@ -233,30 +265,30 @@ async function killed(where, entry, network) {
         await until('it goes on after start was pressed', 60, () => went);
       }
       // It is given up when nothing more comes, and in any case after 10 minutes.
-      let sent = sentBytes();
+      let sent = server.sentBytes();
       let moved = now();
       const end = now() + 600_000;
       await until('all files are there', 660, () => {
         if (isDone(into, files)) return true;
-        if (sentBytes() - sent > 64_000) [sent, moved] = [sentBytes(), now()];
+        if (server.sentBytes() - sent > 64_000) [sent, moved] = [server.sentBytes(), now()];
         if (now() - moved > 60_000) throw new Error('not all files are there, and nothing more has come for 60 s');
         if (now() > end) throw new Error('not all files are there within 600 s');
         return false;
       }, 20);
     } catch (error) {
       error.found = {
-        pressed, saved, sent_since_kill: sentBytes() - atKill,
+        pressed, saved, sent_since_kill: server.sentBytes() - atKill,
         on_disk: below(into).map((e) => ({ name: e.name, bytes: statSync(join(e.parentPath, e.name)).size })).slice(0, 5),
         app: await app.state().catch((wrong) => wrong.message),
       };
       throw error;
     }
     const done = now();
-    const { answers } = await server.complete(from);
+    const { answers } = await server.complete(since);
     const sent = answers.filter((a) => a.path.startsWith(`/${folder}/files/`)).reduce((sum, a) => sum + a.bytes, 0);
     await check(into, files);
     write({
-      kind: 'killed', ...where, twice: sent - files[0].size, size: files[0].size, pressed, saved,
+      kind: 'killed', ...where, early, twice: sent - files[0].size, size: files[0].size, pressed, saved,
       goes_on_s: (went - again) / 1000, until_done_s: (done - went) / 1000,
     });
     console.log(`ok   ${Object.values(where).join(', ')}: ${((sent - files[0].size) / 1e6).toFixed(1)} MB twice, ` +
@@ -343,51 +375,62 @@ try {
     const roundBegan = now();
     if ((roundBegan - began + longest) / 60_000 > Number(options.minutes)) {
       console.log(`note stopped after ${round - 1} rounds, because the time is over`);
+      write({ kind: 'stopped', after: round - 1, wanted: rounds });
       break;
     }
     // Each round begins with another app, so that none always comes after the same one.
     const entries = turned(ENTRIES, round - 1).filter((e) => e.headful || round <= HEADLESS_ROUNDS);
-    // A program that did not come up once would cost minutes in every case: its others are left out.
-    const attempt = async (where, work) => {
+    // A case that fails is tried once more. A program that did not come up once would cost minutes in every case: its
+    // others are left out. `shape` is the network that each attempt begins with.
+    const attempt = async (where, shape, work) => {
       const entry = ENTRIES.find((e) => e.id === where.entry);
       const kind = `${entry.app} ${entry.headful ? 'with' : 'without'} a window`;
-      if (down.has(kind)) return;
-      try {
+      if (down.has(kind)) return outcome(where, 'missing', `${kind} did not come up`);
+      let why;
+      let began;
+      const how = await twice(async () => {
+        await server.shape(shape);
+        began = now();
         await work();
-      } catch (error) {
-        problem({ round, ...where }, error);
+      }, async (error, nth) => {
+        why = error.message;
+        problem(where, error, nth);
+        await evidence(began, error);
         if (error.notUp) {
           down.add(kind);
           console.log(`note ${kind} did not come up: every other case of it is left out in this run`);
+        } else if (nth === 1) {
+          console.log(`note ${Object.values(where).join(', ')} is tried once more`);
         }
-      }
+      });
+      outcome(where, how, why);
     };
-    for (const network of networks) {
-      await server.shape(NETWORKS[network]);
+    // A network that is not as it should be has every one of its cases missing.
+    const without = (where, network) => outcome(where, 'missing', `the ${network} network was not as it should be`);
+    for (const network of Object.keys(NETWORKS)) {
       for (const kind of LOADS) {
         for (const entry of entries) {
           const where = { round, network, load: kind, entry: entry.id };
-          await attempt(where, () => block(where, entry, load(kind, network, quick), NETWORKS[network]));
-          await server.shape(NETWORKS[network]);
+          if (!networks.includes(network)) without(where, network);
+          else await attempt(where, NETWORKS[network], () => block(where, entry, load(kind, network, quick), NETWORKS[network]));
         }
       }
     }
-    // Only there is half way a moment that can be met. Without that network, its problem is in the report already.
-    if (networks.includes('slow')) {
-      await server.shape(NETWORKS.slow);
+    // Only there is half way a moment that can be met.
+    if ('slow' in NETWORKS) {
       for (const entry of entries) {
         const where = { round, network: 'slow', load: 'killed half way', entry: entry.id };
-        await attempt(where, () => killed(where, entry, 'slow'));
+        if (!networks.includes('slow')) without(where, 'slow');
+        else await attempt(where, NETWORKS.slow, () => killed(where, entry, 'slow'));
       }
     }
-    await server.shape({});
     if (round <= IDLE_ROUNDS) {
       // A quick run has a tenth of the links, and says so.
       for (const links of IDLE_LINKS.map((n) => (quick ? n / 10 : n))) {
         // The settings of connections change nothing while none is open.
         for (const entry of entries.filter((e) => e.settings)) {
           const where = { round, links, entry: entry.id };
-          await attempt(where, () => idle(where, entry));
+          await attempt(where, {}, () => idle(where, entry));
         }
       }
     }
@@ -400,5 +443,10 @@ try {
 } finally {
   await server?.stop();
 }
-process.exitCode ??= failed ? 1 : 0;
-console.log(failed ? `bench: ${failed} problems` : 'bench: all measured');
+// Failed attempts do not fail the run, as long as every case has enough good rounds.
+const short = tooFew(cases);
+for (const { good, needed, planned, ...where } of short) {
+  console.log(`FAIL too few rounds for ${Object.values(where).join(', ')}: ${good} of ${planned} are good, and ${needed} are needed`);
+}
+process.exitCode ??= short.length || !cases.length ? 1 : 0;
+console.log(`bench: ${failed ? `${failed} problems` : 'all measured'}${short.length ? `, and ${short.length} cases have too few rounds` : ''}`);

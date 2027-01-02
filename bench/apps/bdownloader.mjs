@@ -4,7 +4,8 @@
 // An adapter is a class with what bench.mjs calls:
 //   open()            starts the app. Until then it cannot take a download. `started` is when its container was started,
 //                     `readyAt` when it had its window and took commands, and `window` says how large that is
-//   give(links)       hands over links [{ url, folder }], ready to start
+//   collect(links)    hands over links [{ url, folder }]: the program looks at each
+//   queue()           makes them ready to start, and starts nothing. May give what state its downloading was in
 //   go()              lets them start
 //   kill(), resume()  ends the app at once; starts it again, without telling it to go on. If it does not, bench.mjs
 //                     calls press()
@@ -87,7 +88,8 @@ export class BDownloader {
     await sleep(500);
   }
 
-  give(links) { return this.collect(links); }
+  /** What waits in its link grabber goes into the download list with `go`, so there is nothing to do before. */
+  async queue() {}
 
   /** As "Start all" in its window: what waits in the link grabber, and the download list. */
   go() { return this.command('start'); }

@@ -170,15 +170,23 @@ export class JDownloader {
       found = await this.count('linkgrabberv2');
       return found.links === links.length && !(await this.call('/linkgrabberv2/isCollecting'));
     }, links.length > 2000 ? 1000 : 100);
-    return found;
+    this.collected = { ids: found.ids, links: links.length };
   }
 
-  /** From there into the download list. */
-  async give(links) {
-    const found = await this.collect(links);
+  /**
+   * From there into the download list, to be started by `go`. Its download controller is still on from an earlier run, and
+   * would take them at once: it is stopped first. What it was before is returned.
+   */
+  async queue() {
+    const state = () => this.call('/downloadcontroller/getCurrentState').then(String);
+    const was = (await state()).replace(/[^A-Z_]/g, '').slice(0, 20);
+    await this.call('/downloadcontroller/stop');
+    await until('JDownloader has stopped downloading', 60, async () => !/RUNNING|STOPPING|PAUSE/.test(await state()), 100);
     const before = (await this.count('downloadsV2')).links;
-    await this.call('/linkgrabberv2/moveToDownloadlist', [], found.ids);
-    await until('JDownloader has them in its download list', 120, async () => (await this.count('downloadsV2')).links === before + links.length, 100);
+    await this.call('/linkgrabberv2/moveToDownloadlist', [], this.collected.ids);
+    await until('JDownloader has them in its download list', 120,
+      async () => (await this.count('downloadsV2')).links === before + this.collected.links, 100);
+    return was;
   }
 
   go() { return this.call('/downloadcontroller/start'); }

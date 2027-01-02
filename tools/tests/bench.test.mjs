@@ -7,6 +7,7 @@ import { pictures } from '../../bench/pictures.mjs';
 import { redact } from '../../bench/redact.mjs';
 import { waitsAt, works } from '../../bench/windows.mjs';
 import { expected } from '../../bench/server.mjs';
+import { requestLines, tooFew, twice, untilQuiet } from '../../bench/rounds.mjs';
 
 test('bench: every load has files with names of their own, and both apps get the same settings', () => {
   for (const network of Object.keys(NETWORKS)) {
@@ -107,4 +108,84 @@ test('bench: a question that a program waits at is named by the title of its win
   assert.equal(waitsAt(TRAY_ERROR), 'it shows the window "Error"');
   assert.equal(waitsAt([window_('JDownloader 2', 1024, 728), window_('stalonetray', 24, 24), window_('', 300, 200), window_('Hidden', 300, 200, false)]), '');
   assert.equal(waitsAt([window_('Update', 300, 90), window_('Error', 228, 78)]), 'it shows the windows "Update", "Error"');
+});
+
+/** A server as `untilQuiet` sees it, on a clock that only it moves: `at(ms)` says what it shows then. */
+const watched = (at) => {
+  let ms = 0;
+  let asked = 0;
+  const hungUp = [];
+  // Asking the server makes it send too, as its answer goes the same way as the files.
+  return {
+    hungUp, clock: () => ms, wait: async (n) => { ms += n; }, hangUp: async () => { hungUp.push(ms); },
+    look: async () => { asked += 5000; return at(ms); }, sent: () => asked + at(ms).sent,
+  };
+};
+
+test('bench: the links have been given when no connection is open and nothing new is asked for a moment', async () => {
+  // A link check that goes on for 3 s, with its last request at 2 s.
+  const server = watched((ms) => ({ open: ms < 3000 ? 1 : 0, requests: ms < 2000 ? 1 : 2, sent: Math.min(ms, 3000) * 100 }));
+  const found = await untilQuiet(server);
+  assert.ok(server.clock() >= 4000 && server.clock() < 4500, String(server.clock()));
+  assert.deepEqual([found.hungUp, server.hungUp], [false, []]);
+});
+
+test('bench: a connection that is left open is ended, and a server that stays busy fails with what it was busy with', async () => {
+  let ended = false;
+  const held = watched(() => ({ open: ended ? 0 : 1, requests: 1, sent: 0 }));
+  assert.equal((await untilQuiet({ ...held, hangUp: async () => { ended = true; } })).hungUp, true);
+  let asked = 0;
+  const busy = watched(() => ({ open: 0, requests: (asked += 1), sent: 0 }));
+  await assert.rejects(untilQuiet(busy), /not quiet within 30 s.*0 connections open.*new requests/);
+  assert.ok(busy.clock() >= 30_000 && busy.clock() < 31_000);
+});
+
+test('bench: a case that fails is tried once more, unless its program did not come up', async () => {
+  const seen = [];
+  const failed = (error, attempt) => seen.push([error.message, attempt]);
+  let tries = 0;
+  assert.equal(await twice(async () => {}, failed), 'measured');
+  assert.equal(await twice(async () => { if ((tries += 1) === 1) throw new Error('once'); }, failed), 'repeated');
+  assert.equal(await twice(async () => { throw new Error('always'); }, failed), 'missing');
+  assert.equal(await twice(async () => { throw Object.assign(new Error('down'), { notUp: true }); }, failed), 'missing');
+  assert.deepEqual(seen, [['once', 1], ['always', 1], ['always', 2], ['down', 1]]);
+});
+
+const cases = (outcomes, more = {}) => outcomes.map((outcome, n) => ({ kind: 'case', round: n + 1, network: 'slow', load: 'large', entry: 'jdownloader', outcome, ...more }));
+
+test('bench: a run fails only if a case has too few rounds to say anything', () => {
+  assert.deepEqual(tooFew(cases(['measured'])), []);
+  assert.deepEqual(tooFew(cases(['repeated'])), []);
+  assert.equal(tooFew(cases(['missing'])).length, 1);
+  assert.deepEqual(tooFew(cases(['measured', 'missing', 'measured', 'measured', 'missing'])), []);
+  assert.deepEqual(tooFew(cases(['measured', 'missing', 'measured', 'missing', 'missing'])),
+    [{ network: 'slow', load: 'large', entry: 'jdownloader', good: 2, planned: 5, needed: 3 }]);
+  assert.equal(tooFew([...cases(['measured']), ...cases(['missing'], { entry: 'bdownloader' })]).length, 1);
+});
+
+test('bench: the report says which rounds were repeated or are missing and why, and who asked for files before being told to', () => {
+  const machine = { kind: 'machine', limits: {}, processors: 4 };
+  const run = { kind: 'run', network: 'slow', load: 'large', state: 'repeated', entry: 'jdownloader', time_s: 2, cpu_s: 1 };
+  const shown = report([machine, { ...run, early: true }, { ...run, early: false },
+    { ...cases(['repeated'])[0], why: 'the log lacks one' }, { ...cases(['repeated', 'missing'])[1], why: 'the server sent too little' }, { kind: 'problem', round: 1, network: 'slow', load: 'large', entry: 'jdownloader', attempt: 1, why: 'the log lacks one' },
+    { kind: 'problem', round: 2, network: 'slow', load: 'large', entry: 'jdownloader', attempt: 2, why: 'the server sent too little' },
+    { kind: 'stopped', after: 6, wanted: 10 }]);
+  assert.match(shown, /## Rounds repeated or missing/);
+  assert.match(shown, /1 repeated, 1 missing/);
+  assert.match(shown, /slow, large, JDownloader, same connections, round 1: repeated: the log lacks one/);
+  assert.match(shown, /slow, large, JDownloader, same connections, round 2: missing: the server sent too little/);
+  assert.match(shown, /Rounds 7 to 10 were not begun: they would not have ended in time/);
+  assert.match(shown, /JDownloader, same connections asked for files before it was told to start, in 1 of 2 runs/);
+  const killed = report([machine, { kind: 'killed', network: 'slow', entry: 'jdownloader', twice: 1, early: true }]);
+  assert.match(killed, /JDownloader, same connections downloaded before it was told to start, in 1 of 1 kills/);
+});
+
+test('bench: the requests of a failed case are printed with their time, method, range, status and bytes, between what was done', () => {
+  const answer = (begin, end, range) => ({ begin, end, bytes: 5, status: 206, how: '--', method: 'GET', path: '/run-1/files/5/a.bin', range });
+  const lines = requestLines([answer(1500, 1600, '{bytes=0-4}'), answer(900, 950, '{}'), answer(100, 200, '{}')], 500, { 'told to start': 1000 });
+  assert.deepEqual(lines, [
+    '+0.400 s GET /run-1/files/5/a.bin {} 206, 5 bytes in 0.050 s, --',
+    '+0.500 s told to start',
+    '+1.000 s GET /run-1/files/5/a.bin {bytes=0-4} 206, 5 bytes in 0.100 s, --',
+  ]);
 });
