@@ -22,7 +22,8 @@ typedef struct {
     uint8_t sealed[1024];
 } world;
 
-/* 1 if it worked. `say` can say more, at most 200 characters. */
+#define ROOM 1200
+/* 1 if it worked. `say` has that much room. */
 typedef struct {
     const char *name;
     int (*run)(const world *w, char *say);

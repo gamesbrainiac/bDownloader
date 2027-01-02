@@ -8,7 +8,7 @@ int wmain(int argc, wchar_t **argv)
 {
     static world here;
     WSADATA sockets;
-    char name[64], say[240] = "";
+    char name[64], say[ROOM] = "";
     DWORD done, got = 0;
     if (argc == 2 && !wcscmp(argv[1], L"seven")) return 7;
     if (argc == 2 && !wcscmp(argv[1], L"wait")) Sleep(INFINITE);

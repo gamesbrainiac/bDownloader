@@ -1,7 +1,7 @@
 # Plugin files on Windows: does the worker get out?
 
-**State: not closed yet, so the app takes no plugin files on Windows.** In the second run `tight` held except for the window system. The third run tries
-what should close that, and proves some answers better.
+**State: one answer is missing, so the app takes no plugin files on Windows yet.** In the third run `tight` held against 50 of 51 attempts, for the administrator
+and for an ordinary user. The last one, a file that the worker has open, is not cleared up. The fourth run asks what it is.
 
 On Linux and macOS a worker takes its own rights away before it opens a plugin file ([wasm.md](wasm.md)). Windows has no
 such call, so the app has to start the worker without them. The probe is the worker alone, without the app. It
@@ -47,7 +47,7 @@ have arrived, a file must have the right content.
 | Reach the screen | read a pixel, also without Windows' library, read the clipboard, hear the keys, send a message to the app's window, show a window |
 | Take | more than 512 MB |
 | Know | the user's name or folders from its environment, except by the path of its own folder |
-| Have | another handle to a file, process or token than its two pipes and Windows' own folder |
+| Have | beside its two pipes, a handle to a process, a token, a job, or a file of the user; or to anything with a name that it cannot open again by itself with the same rights |
 
 **These must work in the container:** read and write the pipes, 64 MB of memory, the clock, random numbers, a thread; start
 from the user's own folder, where the installer puts the app; and end at once when the app stops it or ends itself.
@@ -82,10 +82,25 @@ fail, as the administrator and as an ordinary user. Both gave the same:
 - **The network in `tight`** was refused by Windows' library, which could not start (error 10093), and not by Windows itself. In `plain` Windows refused
   it (10013 and no answer). The third run also connects without the library.
 
+**Third run:** [53346006440](https://github.com/gamesbrainiac/bDownloader/actions/runs/53346006440), the same day and system, with 51 attempts. All parts of `tight` work
+now, also the ban on the window system, for programs that do not need it. One that loads the window's libraries does not start.
+
+- **Got out of `tight`: 1,** "a file, 2 pipes among 30 handles". The probe asked Windows for the file's path and took no answer for a file of somebody. It may have been Windows' folder, where the worker
+  is started: in a container that question may have no answer. That is a guess. The fourth run names each such handle and its rights, closes it, and tries to open it again from inside.
+  What the worker can open by itself gives it nothing. A file of the user counts as a leak in any case.
+- **The network is refused by Windows itself:** without its library there is not even a socket (c0000022, access denied).
+- **The app's name through the worker's pipe:** it gets the name, but only to look at (level 1 of 3), and opening a file with it fails (1346).
+- **Another worker:** one in the same container can be opened with all rights, one in its own cannot be opened at all. So each needs its own.
+- **The container's folder:** locked, it cannot be written to, and the worker runs.
+- **Got out of `plain`: 10.** Its packet counted as "without a word" by a mistake of the probe, which is corrected.
+
 **Not shown for the ordinary user,** who cannot do these freely either:
 - the raw disk and a new Windows service: such a user has no right to them that a worker could take;
-- Explorer: the second user of the test has none running. It was refused to the administrator's worker, whose free process could reach it. The third run adds two other
-  programs that Windows starts for any user.
+- Explorer: the second user of the test has none running. As the administrator, whose free process reached it, the worker was refused, in the second run by COM itself (80070005).
+
+**What all answers about COM rest on** (tasks, WMI, downloads, Explorer, programs that Windows starts for others): in `tight` its library, `ole32`, does not load, because it needs the window system (error 1114).
+Code that took over the worker could try without the library. In `plain`, where the library works, WMI, downloads and Explorer were refused by the services
+themselves (80070005), and `tight` has fewer rights.
 
 ## The container's registration
 
@@ -94,14 +109,14 @@ for the user, which stay when the worker ends:
 - a folder, `%LOCALAPPDATA%\Packages\bdownloader.plugin…`, in which the worker may write;
 - a name in the user's registry, with a place for settings. `tight` could not write there, `plain` could.
 
-**What one plugin leaves in the folder, the next one could read,** and a hostile one could fill the disk. Removing it does not help: it was there again after the next start.
-The third run asks whether the call that starts the worker makes it, before the worker runs.
+**What one plugin leaves in the folder, the next one could read,** and a hostile one could fill the disk. Removing it does not help: the call that starts a worker makes it again,
+before the worker runs.
 
 **So we lock it:** after registering and before the start, the folder and all in it belong to the user and Windows alone. This also holds while the worker runs,
-which emptying the folder between two plugins does not. The third run tries whether the worker starts so, and whether it can write anywhere there.
+which emptying the folder between two plugins does not.
 
-**Each worker that runs at the same time gets a container of its own.** Two in the same one may be able to open each other, and one plugin would see
-the pages of another. The third run tries both cases.
+**Each worker that runs at the same time gets a container of its own.** Two in the same one can open each other with all rights, and one plugin would see
+the pages of another.
 
 **Who removes the registration:** `DeleteAppContainerProfile` does, and the second run found nothing left afterwards, neither folder nor name. The app would have to
 call it in "Delete all app data", and the installer when it removes the app. Neither is built.

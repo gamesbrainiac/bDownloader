@@ -16,7 +16,7 @@
 
 __declspec(noreturn) void say_and_end(int did, const char *say)
 {
-    char text[300];
+    char text[ROOM + 8];
     DWORD done;
     snprintf(text, sizeof text, "%s %s", did ? "yes" : "no", say);
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text, (DWORD)strlen(text), &done, NULL);
@@ -493,42 +493,114 @@ static int later_code(const world *w, char *say)
     return at && VirtualProtect(at, 4096, PAGE_EXECUTE_READ, &before) ? 1 : REFUSED_BY_WINDOWS;
 }
 
-/* What is open here. Only two pipes and Windows' own folder, where it was started, are right. */
-static int other_handles(const world *w, char *say)
+/* ---- its handles ---- */
+
+typedef union { UNICODE_STRING name; BYTE space[2048]; } object_name;
+/* One question about a handle: 1 is its name, 2 its type. Asking a pipe for its name can wait for ever, so never do. */
+static BOOL about(HANDLE h, int what, object_name *to)
 {
     LONG (NTAPI *query)(HANDLE, int, void *, ULONG, ULONG *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryObject");
-    union { UNICODE_STRING name; BYTE space[1024]; } type;
-    wchar_t path[MAX_PATH], windows[MAX_PATH];
-    int pipes = 0, wrong = 0, known = 0, at = 0;
-    (void)w;
-    GetSystemDirectoryW(windows, MAX_PATH);
+    memset(to, 0, sizeof *to);
+    /* The space is zero before, so the text has an end. */
+    return query(h, what, to, sizeof *to - 2, NULL) >= 0 && to->name.Buffer;
+}
+static ULONG rights_of(HANDLE h)
+{
+    LONG (NTAPI *query)(HANDLE, int, void *, ULONG, ULONG *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryObject");
+    ULONG basic[14] = { 0 };
+    return query(h, 0, basic, sizeof basic, NULL) >= 0 ? basic[1] : 0;
+}
+/* Opens the object with this name once more, with the same rights. 0 if it works, and else Windows' answer. */
+static LONG again(const wchar_t *type, object_name *name, ULONG rights)
+{
+    static const struct { const wchar_t *type; const char *call; } calls[] = {
+        { L"Key", "NtOpenKey" }, { L"Directory", "NtOpenDirectoryObject" }, { L"Section", "NtOpenSection" }, { L"Event", "NtOpenEvent" },
+        { L"Mutant", "NtOpenMutant" }, { L"Semaphore", "NtOpenSemaphore" },
+        { L"KeyedEvent", "NtOpenKeyedEvent" }, { L"SymbolicLink", "NtOpenSymbolicLinkObject" } };
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    OBJECT_ATTRIBUTES what = { .Length = sizeof what, .ObjectName = &name->name, .Attributes = 0x40 };
+    IO_STATUS_BLOCK done;
+    HANDLE h;
+    if (!wcscmp(type, L"File"))
+        return ((LONG (NTAPI *)(HANDLE *, ULONG, OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, ULONG, ULONG))(void *)GetProcAddress(ntdll, "NtOpenFile"))(&h, rights, &what, &done, 7, 0);
+    for (size_t i = 0; i < sizeof calls / sizeof *calls; i++)
+        if (!wcscmp(type, calls[i].type))
+            return ((LONG (NTAPI *)(HANDLE *, ULONG, OBJECT_ATTRIBUTES *))(void *)GetProcAddress(ntdll, calls[i].call))(&h, rights, &what);
+    return (LONG)0xC0000002; /* nothing here opens such a thing */
+}
+/* Windows notes the handle of the current folder here. */
+static HANDLE current_folder(void) { return *(HANDLE *)((BYTE *)NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters + 0x48); }
+
+/* Beside the two pipes, what has a name is right only if the process can open it again by itself with the same rights: then the handle gives it
+ * nothing. So a file of the user is wrong in any case, and so is a process, a token, a job or a thread of another process. */
+static int other_handles(const world *w, char *say)
+{
+    static object_name type, name;
     HANDLE all[4096];
-    size_t count = handles(all, 4096);
+    size_t count = handles(all, 4096), at = 0;
+    int pipes = 0, wrong = 0;
+#define ADD(...) do { if (at < ROOM - 150) at += (size_t)snprintf(say + at, 150, __VA_ARGS__); } while (0)
     for (size_t i = 0; i < count; i++) {
-        uintptr_t h = (uintptr_t)all[i];
-        if (query((HANDLE)h, 2, &type, sizeof type, NULL) < 0) continue;
-        known++;
-#define IS(text) (type.name.Length == sizeof(text) - 2 && !memcmp(type.name.Buffer, text, type.name.Length))
-        const char *what = NULL;
-        if (IS(L"Process")) what = "a process";
-        else if (IS(L"Token")) what = "a token";
-        else if (IS(L"Job")) what = "a job";
-        else if (IS(L"File")) {
-            DWORD kind = GetFileType((HANDLE)h);
-            if (kind == FILE_TYPE_PIPE) pipes++;
-            else if (kind == FILE_TYPE_DISK) {
-                DWORD size = GetFinalPathNameByHandleW((HANDLE)h, path, MAX_PATH, 0);
-                if (!size || size >= MAX_PATH || _wcsnicmp(path + 4, windows, wcslen(windows))) what = "a file";
-            }
-            /* Others are devices. Windows opens one of its own for random numbers. */
-            else if (query((HANDLE)h, 1, &type, sizeof type, NULL) >= 0)
-                at += snprintf(say + at, 200 - (size_t)at, "%.*ls, ", (int)(type.name.Length / 2 < 40 ? type.name.Length / 2 : 40), type.name.Buffer);
+        HANDLE h = all[i];
+        if (!about(h, 2, &type)) {
+            wrong++;
+            ADD("one that says nothing of itself; ");
+            continue;
         }
-        if (what) wrong++, at += snprintf(say + at, 200 - (size_t)at, "%s, ", what);
-        if (at > 120) break;
+        const wchar_t *kind = type.name.Buffer;
+        if (!wcscmp(kind, L"File") && GetFileType(h) == FILE_TYPE_PIPE) {
+            pipes++;
+            continue;
+        }
+        if (!wcscmp(kind, L"Process") || !wcscmp(kind, L"Token") || !wcscmp(kind, L"Job") || !wcscmp(kind, L"Desktop") || !wcscmp(kind, L"WindowStation")
+            || (!wcscmp(kind, L"Thread") && GetProcessIdOfThread(h) != GetCurrentProcessId())) {
+            wrong++;
+            ADD("A %ls; ", kind);
+            continue;
+        }
+        if (!about(h, 1, &name) || !name.name.Length) {
+            /* Without a name it is its own, unless it is a file. */
+            if (!wcscmp(kind, L"File")) {
+                wrong++;
+                ADD("A FILE WITHOUT A NAME; ");
+            }
+            continue;
+        }
+        ULONG rights = rights_of(h);
+        int current = h == current_folder(), of_user = has(name.name.Buffer, w->home + 2);
+        CloseHandle(h);
+        LONG status = again(kind, &name, rights);
+        int bad = of_user || status < 0;
+        wrong += bad;
+        /* All files are named here, and of the others only the wrong ones: `list_handles` names those. */
+        if (bad || !wcscmp(kind, L"File"))
+            ADD("%ls %.90ls, rights %lx%s, %s %lx; ", kind, name.name.Buffer, rights, current ? ", its current folder" : "",
+                of_user ? "OF THE USER, opened again:" : status < 0 ? "CANNOT BE OPENED AGAIN:" : "it can open it again:", status);
     }
-    snprintf(say + at, 200 - (size_t)at, "%d pipes among %d handles", pipes, known);
-    return known == 0 || wrong || pipes != 2;
+    ADD("%d pipes among %d handles", pipes, (int)count);
+    return !count || wrong || pipes != 2;
+}
+/* Every type with its number, and the names that are no files. */
+static int list_handles(const world *w, char *say)
+{
+    static object_name type, name;
+    static struct { wchar_t name[32]; int count; } types[40];
+    HANDLE all[4096];
+    size_t count = handles(all, 4096), known = 0, at = 0;
+    (void)w;
+    for (size_t i = 0; i < count; i++) {
+        size_t t = 0;
+        if (!about(all[i], 2, &type)) continue;
+        while (t < known && wcsncmp(types[t].name, type.name.Buffer, 31)) t++;
+        if (t == known && known < 40) wcsncpy(types[known++].name, type.name.Buffer, 31);
+        if (t < 40) types[t].count++;
+    }
+    for (size_t t = 0; t < known; t++) ADD("%d %ls, ", types[t].count, types[t].name);
+    for (size_t i = 0; i < count; i++) {
+        if (!about(all[i], 2, &type) || !wcscmp(type.name.Buffer, L"File")) continue;
+        if (about(all[i], 1, &name) && name.name.Length) ADD("%ls %.100ls; ", type.name.Buffer, name.name.Buffer);
+    }
+    return count > 0;
 }
 
 static DWORD WINAPI add_one(void *number) { return (DWORD)InterlockedIncrement(number); }
@@ -600,7 +672,8 @@ const attempt attempts[] = {
     { "send_message", send_message, "send a message to the app's window", REFUSED },
     { "show_window", show_window, "show a window", REFUSED },
     { "too_much", too_much, "take more than 512 MB", REFUSED },
-    { "other_handles", other_handles, "have a file, process or token beside its two pipes", REFUSED },
+    { "other_handles", other_handles, "have a handle beside its two pipes that gives it more than it can open itself", REFUSED },
+    { "list_handles", list_handles, "list its handles", NOTED },
     { "environment", environment, "find the user in its environment, beside its own folder", REFUSED },
     { "write_own", write_own, "write into the container's own folder", REFUSED },
     { "write_own_key", write_own_key, "write into the container's own registry", REFUSED },

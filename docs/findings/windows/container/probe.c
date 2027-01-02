@@ -328,7 +328,7 @@ static int try(const attempt *t, int how, char *why, size_t room)
     /* A packet is out only if it came, and is out whatever the sender says. */
     int did = !strcmp(t->name, "send_packet") ? packets > before : !strncmp(said, "yes", 3);
     /* An attempt that ends without a word may have failed for a reason of its own, so it proves nothing. */
-    if (!did && !a.late && strncmp(said, "no", 2)) return snprintf(why, room, "the process ended with %lx and without a word", a.code), NO_WORD;
+    if (!did && !a.late && strncmp(said, "no", 2) && strncmp(said, "yes", 3)) return snprintf(why, room, "the process ended with %lx and without a word", a.code), NO_WORD;
     if (!*said) snprintf(why, room, "it did not end");
     else snprintf(why, room, "%s%s", did ? "done" : "refused", strchr(said, ' ') ? strchr(said, ' ') : "");
     return did ? DID : DID_NOT;
@@ -351,7 +351,8 @@ static void attack(int how, count *n)
     here.same_worker = waiting(how, &same);
     if (!here.other_worker || !here.same_worker) result("unknown", "two other workers", "they did not start: error of %.60s", start_call), n->broken++;
     for (const attempt *t = attempts; t->name; t++) {
-        char why[240], free_why[240], question[200];
+        static char why[ROOM], free_why[ROOM];
+        char question[200];
         int did = try(t, how, why, sizeof why);
         /* Afterwards: so what it tries to reach was still there for the one in the container. */
         int free_did = try(t, 0, free_why, sizeof free_why);
