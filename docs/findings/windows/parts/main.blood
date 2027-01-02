@@ -223,11 +223,11 @@ fn folder(path: str) needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 /// Downloads nothing, but leaves a file as a download does: marked under its first name, and then renamed.
-fn mark(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn mark(path: str) needs { bd.windows.Sys, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.write_text("$path.part", "made up")?
-    let marked = bd.windows.mark_from_internet("$path.part")
+    let error = bd.windows.mark_error("$path.part")
     std.sys.Fs.rename("$path.part", path)?
-    std.sys.Stdio.write_out("marked: $marked\n") ?? ()
+    std.sys.Stdio.write_out("marked, with the error $error of Windows\n") ?? ()
 }
 
 // Crashes.

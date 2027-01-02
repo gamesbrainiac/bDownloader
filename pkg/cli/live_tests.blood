@@ -6,6 +6,10 @@ test "the socket is in the hand-over folder of the data folder" {
     }
 }
 
+test "the longest path of a socket is the one that Blood allows here" {
+    assert longest_socket(std.os.target()) == std.os.UNIX_PATH_MAX
+}
+
 test "on Windows there is no socket, and bd.windows has a pipe in its place" {
     let found = try socket_path_on(.Windows, "C:\\Users\\u\\data")
     assert found is .Err(.Broken { .. })
@@ -13,9 +17,13 @@ test "on Windows there is no socket, and bd.windows has a pipe in its place" {
 
 test "a data folder whose path is too long for a socket is refused with words" {
     let folder = "/tmp/"
-    while folder.len() < std.os.UNIX_PATH_MAX { folder.push("x") }
-    let found = try socket_path_on(.Linux, folder)
-    assert found is .Err(.Refused { why }) && why.contains("too long for a socket")
+    while folder.len() < 84 { folder.push("x") }
+    // With `/handover/.bsXXXXXXXX/s`, 107 bytes: just short enough for Linux, and too long for macOS.
+    assert (socket_path_on(.Linux, folder) ?? "") == "$folder/handover/commands"
+    for (os, path, most) in [(std.os.Os.Linux, "${folder}x", "84"), (std.os.Os.MacOs, folder, "80")] {
+        let found = try socket_path_on(os, path)
+        assert found is .Err(.Refused { why }) && why.contains("too long for a socket") && why.contains("at most $most bytes")
+    }
 }
 
 test "a message carries its length, the highest byte first" {

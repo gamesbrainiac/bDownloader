@@ -28,7 +28,8 @@ pub fn reply(request: str, status: u16, body: str) -> Scripted {
     Scripted { request: request.clone(), response: Response { status, body: std.bytes.of_str(body) } }
 }
 
-/// A scripted request that is sent somewhere else.
+/// A scripted request that is sent somewhere else, with status 302. The run follows it as the app does: a host that
+/// is not in the manifest is not followed, and the plugin gets the answer with its `Location`.
 pub fn reply_redirect(request: str, to: str) -> Scripted {
     let headers: Vec<Header> = [Header { name: "Location", value: to.clone() }]
     Scripted { request: request.clone(), response: Response { status: 302, headers } }
@@ -47,7 +48,7 @@ pub enum UserDoes {
 
 /// What happened, for the test to check.
 pub struct Played {
-    /// How the run ended.
+    /// How the run ended. `"${played.outcome}"` is it as text.
     pub outcome: Outcome
     /// The requests that the plugin made, in order.
     pub sent: Vec<Sent>
@@ -92,8 +93,9 @@ pub fn Played.secret(played: Played, name: str) -> Option<str> {
 pub enum ScriptError {
     /// The plugin made another request than the script says, or one more.
     Unexpected { got: str, want: str }
-    /// The run ended before this was used.
-    Unused { what: str }
+    /// The run ended before this was used. `ended` is its [[Outcome]], which often says why: with
+    /// [[Fault.NotAllowed]], a host is missing in the manifest.
+    Unused { what: str, ended: str }
     /// The plugin showed a captcha, but the script has no fitting answer.
     NoUserAnswer
     /// The plugin got a secret's value. Use [[Keep]] for a secret in an answer.
@@ -108,7 +110,7 @@ pub fn ScriptError.message(error: ScriptError) -> str {
             let how = if want == "nothing" { "one request more" } else { "another request" }
             "the plugin made $how than the script has\n  made:    $got\n  written: $want"
         }
-        .Unused { what } => "the run ended, but this part of the script was not used\n  $what",
+        .Unused { what, ended } => "the run ended, but this part of the script was not used\n  $what\n  ended: $ended",
         .NoUserAnswer => "the plugin showed a captcha, and the script has no fitting answer of the user",
         .SecretSeen { call } => "call $call of the plugin got the value of a secret: have the app keep it with Keep",
     }
@@ -213,9 +215,9 @@ pub fn play_with(
             }
             .Done { outcome } => {
                 if sent.len() < script.replies.len() {
-                    fail .Unused { what: script.replies[sent.len()].request.clone() }
+                    fail .Unused { what: script.replies[sent.len()].request.clone(), ended: "$outcome" }
                 }
-                if users < script.user.len() { fail .Unused { what: "an answer of the user" } }
+                if users < script.user.len() { fail .Unused { what: "an answer of the user", ended: "$outcome" } }
                 return Played { outcome, sent, shown, secrets: run.secrets(), cookies }
             }
         }

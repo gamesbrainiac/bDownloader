@@ -12,7 +12,7 @@ shareable extern service Own {
     fn give_back() -> i32 = "bd_own_give_back"
 }
 
-layer SystemMarks: bd.store.Marks needs { Own, std.sys.Fs } {
+layer SystemMarks: bd.store.Marks needs { Own, bd.windows.Sys } {
     fn mark(path: str) {
         if std.os.target() is .Windows {
             let _ = bd.windows.mark_from_internet(path)

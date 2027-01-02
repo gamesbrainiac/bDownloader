@@ -89,11 +89,22 @@ fn played_error(script: Script, move job: Job) -> Option<ScriptError> {
 test "a script fails on a request that it does not expect, and on one that is missing" {
     assert played_error(Script { replies: [] }, download([])) == .Some(.Unexpected { got: "GET $LINK", want: "nothing" })
     let more = Script { replies: [reply("GET $LINK", 404, ""), reply("GET $LINK/2", 200, "")] }
-    assert played_error(more, download([])) == .Some(.Unused { what: "GET $LINK/2" })
+    let gone = "Outcome.Failed { reason: Reason.Gone }"
+    assert played_error(more, download([])) == .Some(.Unused { what: "GET $LINK/2", ended: gone })
     let no_user = Script {
         replies: [reply("GET $LINK", 200, "wait=30"), reply("GET $LINK/captcha.png", 200, "picture")],
     }
     assert played_error(no_user, download([])) == .Some(.NoUserAnswer)
+}
+
+test "a request to a host that the manifest does not name fails the script, and the failure names the host" {
+    let plugin = sample()
+    plugin.manifest.hosts = ["api.sample.test"]
+    plugin.step = { _ => .Ask { request: Request { url: "https://img.sample.test/1.png" }, then: "" } }
+    let script = Script { replies: [reply("GET https://img.sample.test/1.png", 200, "picture")] }
+    let result: Result<Played, ScriptError> = try play(plugin, download([]), script)
+    let .Err(.Unused { ended, .. }) = result else { assert false; return }
+    assert ended == "Outcome.Broken { fault: Fault.NotAllowed { host: img.sample.test } }"
 }
 
 test "a script fails when the plugin sees a secret that it did not have the app keep" {
@@ -109,7 +120,8 @@ test "a failed test says which request the plugin made and which the script has"
     assert other.message() == "the plugin made another request than the script has\n  made:    GET https://a.test/2\n  written: GET https://a.test/1"
     let more = ScriptError.Unexpected { got: "GET https://a.test/2", want: "nothing" }
     assert more.message() == "the plugin made one request more than the script has\n  made:    GET https://a.test/2\n  written: nothing"
-    assert ScriptError.Unused { what: "GET https://a.test/3" }.message() == "the run ended, but this part of the script was not used\n  GET https://a.test/3"
+    assert ScriptError.Unused { what: "GET https://a.test/3", ended: "Outcome.Unreachable" }.message() ==
+        "the run ended, but this part of the script was not used\n  GET https://a.test/3\n  ended: Outcome.Unreachable"
     assert ScriptError.NoUserAnswer.message() == "the plugin showed a captcha, and the script has no fitting answer of the user"
     assert ScriptError.SecretSeen { call: 2 }.message() == "call 2 of the plugin got the value of a secret: have the app keep it with Keep"
 }

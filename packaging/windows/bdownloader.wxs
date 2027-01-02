@@ -34,10 +34,6 @@
         <File Source="$(Stage)\bdownloader.com" KeyPath="yes" />
         <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="no" Permanent="no" />
       </Component>
-      <?if $(Runtime) = "with" ?>
-      <Component><File Source="$(Stage)\vcruntime140.dll" KeyPath="yes" /></Component>
-      <Component><File Source="$(Stage)\vcruntime140_1.dll" KeyPath="yes" /></Component>
-      <?endif?>
     </ComponentGroup>
     <ComponentGroup Id="Licences" Directory="INSTALLFOLDER" Subdirectory="licenses">
       <Files Include="$(Stage)\licenses\**" />

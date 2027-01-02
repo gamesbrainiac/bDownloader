@@ -3,9 +3,9 @@
 How to do the things that file hosts need, one by one. Start with [the tutorial](tutorial.md). Every type and function is
 in [the reference](reference.md).
 
-The code is from four small plugins in
+The code is from five small plugins in
 [`examples/`](https://github.com/gamesbrainiac/bdownloader/tree/main/examples), which are built and tested: `fakehost` is
-the tutorial's, `locker` is a host
+the tutorial's, `slowbox` a host like many real ones, with a wait and a captcha, `locker` is a host
 with accounts, `relay` is a service that downloads from other hosts, and `shelf` has an API key and a picture to click.
 
 ## Waits and captchas
@@ -29,8 +29,10 @@ Return `.Captcha` with the request for its picture, and the app shows it:
 - With the kind `.Text`, the answer comes as `.Typed { text }`. With `.Click`, it comes as `.Clicked { x, y }`, in the
   pixels of the picture.
 - Set `wrong` if the site refused the last answer. After the fourth wrong one the app gives up.
-- If the site says how long the captcha is valid, set `seconds`. When they are over you get `.CaptchaExpired`: show a new
-  one, with `wrong: false`.
+- If the site says how long the captcha is valid, set `seconds`. They count from when the app gets the picture, and not from
+  when the site made the page: for 120 seconds with a wait of 45 before the captcha, set 75.
+- When they are over you get `.CaptchaExpired`. Show a new captcha, with `wrong: false`. If the site gives one only with a new
+  page or another wait, start over, as the tutorial does. Each new one counts for the 50 requests of a link.
 - For a captcha that is not a picture, end with the reason `CaptchaNotSupported`.
 
 A click goes to the site as text, because all values in a form or a JSON body are text:
@@ -74,12 +76,99 @@ enum Doing {
 }
 ```
 
-`std.json.encode(doing)` makes the text, and `std.json.decode<Doing>(call.then)` reads it.
+Two small functions write it into `then`, and read it:
+
+<!-- example: examples/shelf/lib.blood -->
+```blood
+fn ask(move request: bd.plugin.Request, move doing: Doing) -> bd.plugin.Step {
+    .Ask { request, then: std.json.encode(doing) }
+}
+```
+
+<!-- example: examples/slowbox/lib.blood -->
+```blood
+fn remembered(then: str) -> Option<Doing> {
+    let doing: Option<Doing> = try std.json.decode<Doing>(then)
+    doing
+}
+```
+
+Each answer then goes where it belongs:
+
+<!-- example: examples/slowbox/lib.blood -->
+```blood
+fn answered(then: str, answer: bd.plugin.Answer) -> bd.plugin.Step {
+    let .Some(doing) = remembered(then) else { return missing("its own notes") }
+    match doing {
+        .Page => file_page(answer),
+        .Slow { info } => captcha_page(info, answer, false),
+        .Final { info } => final_answer(info, answer),
+        .Captcha { .. } => missing("a step for this"),
+    }
+}
+```
+
+With `ask` you write `.Waiting { key }`, because Blood knows from it which type is meant. Directly in `std.json.encode(...)` it does
+not, so write `Doing.Waiting { key }` there.
 
 ## Reading answers
 
+Many sites answer with status 200 for everything, and write in the page that the file is gone. So look at the page too, before
+you look for what you need:
+
+<!-- example: examples/slowbox/lib.blood -->
+```blood
+    if answer.status != 200 { return .Some(.Refused { message: "Slowbox refused this (${answer.status})." }) }
+    let .Some(error) = between(answer.body, "<div class=\"err\">", "</div>") else { return .None }
+    if error.contains("removed or never existed") { return .Some(.Gone) }
+    if error.contains("reached the limit") { return .Some(.Limit { seconds: duration(error) }) }
+    .None
+```
+
+`between` is in each new plugin. `duration` reads a time in words, and `bytes` a size:
+
+<!-- example: examples/slowbox/lib.blood -->
+```blood
+/// The seconds in a text such as `Please wait 43 minutes, 10 seconds.`
+fn duration(text: str) -> Option<u64> {
+    let words = text.split(" ")
+    let total: u64 = 0
+    for i in 1..words.len() {
+        let number: Option<u64> = try std.num.parse_u64(words[i - 1])
+        if number is .Some(n) {
+            if words[i].starts_with("hour") { total = total + n * 3600 }
+            if words[i].starts_with("minute") { total = total + n * 60 }
+            if words[i].starts_with("second") { total = total + n }
+        }
+    }
+    if total == 0 { .None } else { .Some(total) }
+}
+
+/// The bytes in a text such as `734.2 MB`. The site has rounded it, and that is good enough to show.
+fn bytes(text: str) -> Option<u64> {
+    // Some sites write `3,481 KB`.
+    let words = text.replace(",", "").split(" ")
+    if words.len() != 2 { return .None }
+    let unit: u64 = match words[1] {
+        "B" => 1,
+        "KB" => 1024,
+        "MB" => 1024 * 1024,
+        "GB" => 1024 * 1024 * 1024,
+        _ => return .None,
+    }
+    let number: Option<f64> = try std.num.parse_f64(words[0])
+    let .Some(n) = number else { return .None }
+    .Some((n * unit.to_f64()).to_u64())
+}
+```
+
+`std.num.parse_u64` reads a whole number, and `std.num.parse_f64` one with a point. Blood does not turn one kind of number into
+another by itself: `.to_f64()` and `.to_u64()` do.
+
 Blood can read JSON into your own types. Fields that the type does not name are left out. If one field says which form an
-answer has, such as `{"state":"busy","retry":120}`, use an enum with a `tag`:
+answer has, such as `{"state":"busy","retry":120}`, use an enum with a `tag`. The field of a tag must be a text. For an answer such as
+`{"ok":true,"url":"..."}`, and for every field that can be missing or `null`, use a struct with `Option` fields, such as
+`url: Option<str>`. `blood show std.Json --docs` has all rules:
 
 <!-- example: examples/shelf/lib.blood -->
 ```blood
@@ -119,7 +208,8 @@ fn unescaped(html: str) -> str {
 ```
 
 To see what else Blood has, use `blood map --sig std.url` for a part of its library, and `blood show std.url.resolve --docs`
-for one function.
+for one function. What you can do with a text, such as `split`, `trim` and `contains`, is in `std.text`, and numbers are in
+`std.num`. `blood show` may refuse to answer while your code has a syntax error, so correct that first.
 
 ## Accounts
 
@@ -344,6 +434,27 @@ connections the site allows, say so:
 }
 ```
 
+A `size` that the site has rounded, such as `734.2 MB`, is fine: the app shows it until the download starts, and then takes the
+size that the file's server gives.
+
+Often the site answers the last form with a redirect to the file, on a host that is not in your manifest. The app does not
+follow such a redirect, and you get the answer with the address in its header `Location`. There is nothing to turn off:
+
+<!-- example: examples/slowbox/lib.blood -->
+```blood
+if answer.status == 302 {
+    let .Some(link) = answer.header("Location") else { return missing("the address of the file") }
+    return .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url: full(answer, link) },
+            name: .Some(info.name.clone()),
+            size: info.size,
+            connections: .Some(1),
+        }
+    }
+}
+```
+
 Secrets and headers are allowed only if the file is on a host of your manifest. The app may ask for the same link again
 later, when the address has run out. So always get a new one.
 
@@ -365,6 +476,9 @@ End with `.Failed` and the reason that fits best, because the app acts on it:
 | `CaptchaNotSupported` | Says that the captcha cannot be shown |
 | `OutOfDate` | Says that the plugin is out of date, and logs what was missing |
 | `Refused` | Shows the site's message |
+
+Only some reasons have a time. If a server with too much to do answers with status 503 and says when to come back, in the
+header `Retry-After`, end with `TooManyRequests` and that time. With `TryLater`, the app chooses the time itself.
 
 It helps to have one function for all answers that are not as hoped:
 
@@ -400,6 +514,7 @@ told about a broken connection. The app handles it.
 | What | Limit |
 |---|---|
 | Hosts | Requests go to the hosts in the manifest, and to the host of the user's link |
+| Subdomains | In `links` they are included. In `hosts` they are not, so name `img.example.com` if the pictures are there. You need not name `www.example.com` only because users have such links, but secrets and cookies go only to hosts that you name |
 | Names of hosts | Full names. No `*`, no `com`, no IP address, no name that many people share, such as `github.io` |
 | Requests | 50 for one link, with redirects and pictures; 400 when signing in |
 | Time for one step | 5 seconds |
@@ -462,14 +577,42 @@ fn signing_in() -> bd.plugin.Job {
 Write a test for each page that the site can show: the file, a file that is gone, a wrong answer, a limit, and a page that has
 changed. Use made-up names and tokens. A page that you saved while signed in can have your own data in it.
 
+`bd.plugin.reply_redirect` makes an answer that is a redirect, with status 302. So this is the end of a download from a site
+that redirects to the file:
+
+<!-- example: examples/slowbox/lib_tests.blood -->
+```blood
+/// The redirect to the file after the right answer.
+fn redirect_to_file() -> bd.plugin.Scripted {
+    bd.plugin.reply_redirect("POST $LINK", FILE_URL)
+}
+```
+
+A captcha that runs out is `.TooLate` in the script's `user`, in the place of `.Types`.
+
 `bd.plugin.reply` makes an answer without headers. To test one with a header, such as `Retry-After`, write it out:
 
 <!-- example: examples/shelf/lib_tests.blood -->
 ```blood
 let response = bd.plugin.Response { status: 429, headers: [bd.plugin.Header { name: "Retry-After", value: "60" }] }
+let played = run(with_key(.Download { url: ITEM }), bd.plugin.Script { replies: [bd.plugin.Scripted { request: DIRECT, response }] })?
 ```
 
-`Played.shown` does not say whether a captcha was marked as `wrong`. To test that, call your own function and compare the step.
+If a test fails, these help:
+
+- `the run ended, but this part of the script was not used` comes with how the run ended. `Fault.NotAllowed` means that the host
+  is missing in `hosts` of your manifest.
+- `assert` shows both sides only of texts. To see how a run ended, compare it as a text for a moment:
+  `assert "${played.outcome}" == ""`.
+
+`Played.shown` does not say whether a captcha was marked as `wrong`, nor its `seconds`. To test them, call your own function and
+look at the step:
+
+<!-- example: examples/slowbox/lib_tests.blood -->
+```blood
+let refused = final_answer(info, bd.plugin.Answer { status: 200, url: LINK, body: WRONG_PAGE })
+assert refused is .Captcha { wrong: true, seconds: .Some(120), .. }
+```
 
 ## Privacy
 
