@@ -97,6 +97,13 @@ export function report(rows) {
           lines.push(`- Against ${names[other]}. Time: ${compare(values('bdownloader', 'time_s'), values(other, 'time_s'), both)}. ` +
             `Processor time: ${compare(values('bdownloader', 'cpu_s'), values(other, 'cpu_s'), both)}.`);
         }
+        for (const e of entries) {
+          const held = values(e, 'held').filter((n) => n > 0).length;
+          if (held) {
+            lines.push(`- ${names[e]} left a connection open after it had its files, in ${held} of ${values(e, 'held').length} runs. ` +
+              'There the time ends with the last data that the server sent.');
+          }
+        }
         lines.push('');
       }
     }
@@ -113,9 +120,12 @@ export function report(rows) {
     Object.keys(names).map((e) => [e, cold.filter((r) => r.entry === e)]).filter(([, found]) => found.length)
       .map(([e, found]) => [names[e], found.length, cell(found.map((r) => r.ready_s))])));
   lines.push('## Killed half way', '', 'A program that was started again and did not go on by itself had start pressed. The time to the end ' +
-    'counts from the first bytes after the new start, however they were asked for.', '',
-    ...grouped('killed', 'network', ['MB downloaded twice', 'Start pressed', 'Seconds from the new start until it goes on', 'Seconds from there to the end'],
-      (found) => [cell(found.map((r) => r.twice), 1e-6, 1), `${found.filter((r) => r.pressed).length} of ${found.length}`,
+    'counts from the first bytes after the new start, however they were asked for. Each program had its links for 30 seconds before ' +
+    'they started. "Saved" is what it had of them after the kill: bDownloader\'s from its saved list, JDownloader\'s as it says when it ' +
+    'can first be asked after the new start.', '',
+    ...grouped('killed', 'network', ['MB downloaded twice', 'Links saved', 'MB saved', 'Start pressed', 'Seconds from the new start until it goes on', 'Seconds from there to the end'],
+      (found) => [cell(found.map((r) => r.twice), 1e-6, 1), cell(found.map((r) => r.saved?.links), 1, 0),
+        cell(found.map((r) => r.saved?.bytes), 1e-6, 1), `${found.filter((r) => r.pressed).length} of ${found.length}`,
         cell(found.map((r) => r.goes_on_s)), cell(found.map((r) => r.until_done_s))]));
   lines.push('## Idle', '', 'The links wait in each program\'s link grabber. "Memory" is what the programs hold themselves; the other column also has ' +
     'the parts of their program files and libraries that are in memory.', '',

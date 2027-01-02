@@ -5,7 +5,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // The app puts the crash watch behind its own standard error, see crash.blood.
     ffi: Ffi {
-        symbols: ["dup2", "blood_ui_post_event", "bd_own_keep_memory", "bd_own_close_folder", "bd_own_mark", "bd_own_copy_mark"]
+        symbols: ["dup2", "blood_ui_post_event", "bd_own_keep_memory", "bd_own_close_folder", "bd_own_mark", "bd_own_copy_mark", "bd_own_give_back"]
         common: Link {
             c_sources: ["own.c"]
             c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-O2"]

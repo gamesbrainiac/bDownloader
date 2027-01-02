@@ -56,6 +56,7 @@ pub fn main() -> u8 {
             .Ok(system) => system,
             .Err(why) => return stop(why),
         }
+        give_memory_back()
         // Before there is another thread, so that all of them leave these signals to the window.
         let signals = std.sys.Signals.open([.Term, .Int, .Hup]) catch { e => return stop("signals cannot be received: ${e.kind}") }
         defer std.sys.Signals.close(move signals) ?? ()

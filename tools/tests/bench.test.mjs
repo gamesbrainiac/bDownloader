@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ENTRIES, LOADS, NETWORKS, SAME, load } from '../../bench/cases.mjs';
 import { compare, median, quantile, report } from '../../bench/report.mjs';
+import { pictures } from '../../bench/pictures.mjs';
+import { redact } from '../../bench/redact.mjs';
 import { expected } from '../../bench/server.mjs';
 
 test('bench: every load has files with names of their own, and both apps get the same settings', () => {
@@ -60,11 +62,28 @@ test('bench: where packets are lost, few connections are expected to get only a 
 
 test('bench: the report says who had start pressed, what cannot be compared, and what a failed program said', () => {
   const machine = { kind: 'machine', limits: {}, processors: 4 };
-  const killed = { kind: 'killed', network: 'slow', twice: 1e6, goes_on_s: 30.5, until_done_s: 2 };
+  const killed = { kind: 'killed', network: 'slow', twice: 1e6, goes_on_s: 30.5, until_done_s: 2, saved: { links: 1, bytes: 2e6 } };
   const shown = report([machine, { ...killed, entry: 'bdownloader', pressed: false }, { ...killed, entry: 'jdownloader', pressed: true },
     { kind: 'problem', network: 'slow', entry: 'jdownloader', why: 'not all files are there', found: { controller: 'IDLE' } }]);
-  assert.match(shown, /\| bDownloader \| 1 \| [^|]+\| 0 of 1 \|/);
-  assert.match(shown, /\| JDownloader, same connections \| 1 \| [^|]+\| 1 of 1 \|/);
+  assert.match(shown, /\| bDownloader \| 1 \| [^|]+\| 1 [^|]+\| 2\.0 [^|]+\| 0 of 1 \|/);
+  assert.match(shown, /\| JDownloader, same connections \| 1 \| [^|]+\| 1 [^|]+\| 2\.0 [^|]+\| 1 of 1 \|/);
   assert.match(shown, /## What is not the same/);
   assert.match(shown, /- slow, jdownloader: not all files are there\n\n {6}\{"controller":"IDLE"\}/);
+});
+
+test('bench: what a program printed loses what could name the machine or an installation, and keeps what explains', () => {
+  const taken = ['10.1.0.4', '52.165.31.7', 'fe80::42:acff:fe12:2', '2001:db8:1:2:3:4:5:6', '3f2a9c1e-1111-2222-3333-444455556666',
+    'a81f00de77bc91ff', 'Qm9ndXNUb2tlbjEyMzQ1Njc4OTA', 'someone@example.org', 'runner-host-7', '981234567'];
+  for (const word of taken) assert.ok(!redact(`at ${word} then`, ['runner-host-7']).includes(word), word);
+  assert.equal(redact('sessiontoken=abc123 deviceid: xy9'), 'sessiontoken=<removed> deviceid: <removed>');
+  assert.equal(redact('GET http://files.test/a?sig=1 ok'), 'GET http://files.test/a?<removed> ok');
+  const kept = 'java.awt.HeadlessException at org.jdownloader.gui.MainFrame 12:34:56 on 127.0.0.1:3128';
+  assert.equal(redact(kept), kept);
+});
+
+test('bench: a picture that went through a log comes back as it was', () => {
+  const bytes = Buffer.from(Array.from({ length: 500 }, (_, n) => n % 256));
+  const lines = ['=== picture as-measured begin', ...bytes.toString('base64').match(/.{1,100}/g), '=== picture as-measured end'];
+  const log = ['something', ...lines.map((line) => `job\tstep\t2027-01-02T00:00:00.1Z [as-measured] ${line}`), 'after'].join('\n');
+  assert.deepEqual(pictures(log).get('as-measured'), bytes);
 });

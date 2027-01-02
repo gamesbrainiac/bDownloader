@@ -77,6 +77,17 @@ Two mistakes were found in this way and are fixed: the app could not make its da
 
 If the app cannot start at all, it says why only in a terminal. A double click then shows nothing.
 
+## Left by the review
+What [the review](review.md) found and only Windows can settle. **Nothing here is written or tried.** The app calls the functions already, and on Windows they only say that they did nothing.
+
+- **The mark of the internet** (finding 5). In `apps/bdownloader/own.c`, each gives 0 if it worked. A disk without such streams, such as FAT, is no error for the download.
+  - `bd_own_mark(path, size)`: write the stream `<path>:Zone.Identifier` with exactly `[ZoneTransfer]`, CR LF, `ZoneId=3`, CR LF. No `HostUrl` and no `ReferrerUrl`, since they would be a trace of the download. It is called for the `.part` file, before its rename, which keeps streams.
+  - `bd_own_copy_mark(from, size, to, size)`: if the archive has that stream with a `ZoneId` of 3 or 4, write the same lines with that number to the unpacked file, and nothing else of the archive's stream. Without the stream, write nothing.
+  - Paths are UTF-8 without a 0 at the end, and can be longer than 260 characters.
+  - To try: a finished `.exe` has the stream, and Explorer shows "This file came from another computer". A file from a marked `.zip` has it, one from an archive without the mark does not.
+- **No memory in a file after a crash** (finding 4). `bd_own_keep_memory` does nothing there. Windows Error Reporting can write a dump, and can send it to Microsoft if the user's settings allow that. To look at: `WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)`, `WerAddExcludedApplication` and `SetErrorMode(SEM_NOGPFAULTERRORBOX)`, and whether the crash watch still hears of the crash.
+- **Folders are refused** (finding 13). `unusable` in `pkg/control/folders.blood` and `Control.knows_folder` in `pkg/control/control.blood` want a path that begins with `/`. So no folder can be chosen, and "Open folder" does nothing. `is_full_path` in `pkg/model/settings.blood` knows Windows' paths, but is private: make it `pub` and use it in both places. Add a test with `C:\Users\Ann\Downloads`, and check in the app that a folder can be chosen and opened.
+
 ## What the installer has to know
 - **`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` have to be shipped.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. A possible way out, which the trial's part `app` now tries: the linker reads the variable `LINK`, which can lead it to Microsoft's static `libvcruntime.lib` while the universal C runtime stays a part of Windows. Blood passes it on. If that works, no DLL has to be shipped. The library is then inside the program, which the same licence covers. A licensed user of Visual Studio may copy the files below `VC\redist` beside a program, unmodified, under the "Distributable Code" section of its licence: [list for Visual Studio 2026](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution), [the ways to do it](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). Microsoft recommends its own installer instead, because it then updates the files. We could not read the licence itself from here, see below.
 - **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.

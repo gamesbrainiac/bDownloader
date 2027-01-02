@@ -3,6 +3,7 @@
 # README.md says what is measured, and where it could be unfair.
 #
 #   bench/run OUT [options of bench.mjs, such as --rounds 3, --minutes 60 or --quick]
+#   bench/run OUT --only-start    only starts JDownloader with its window, and prints what it does: see start.mjs
 #
 # OUT gets results.jsonl, a line for each result, and report.md.
 #
@@ -13,7 +14,7 @@
 #
 # Needs Linux with `netem`, Docker, Node.js 20, curl, 4 processors, `ip` and `tc`, and root or sudo for these two.
 #
-# Exit: 0 all was measured, 1 something was not, 2 could not run.
+# Exit: 0 all was measured, 1 something was not, 2 could not run. With --only-start: 0 a way works, 1 none does.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
@@ -21,7 +22,10 @@ root=$(cd "$here/.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 shift
-for tool in docker node curl tc ip nsenter taskset; do
+only=
+needs='docker node curl tc ip nsenter taskset'
+if [ "${1:-}" = --only-start ]; then only=1; needs='docker node curl'; fi
+for tool in $needs; do
     command -v "$tool" >/dev/null || { echo "bench: $tool is not installed" >&2; exit 2; }
 done
 made=
@@ -36,13 +40,21 @@ trap '[ -z "$made" ] || rm -rf "$made"' EXIT
 # Files in a file system in memory would count as the memory of who writes them.
 if [ "$(stat -f -c %T "$work")" = tmpfs ]; then echo "bench: $work is in memory; set BENCH_WORK to a folder on a disk" >&2; exit 2; fi
 
-"$here/build" "$work/programs" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 2; }
+what=$work/programs
+if [ -n "$only" ]; then what=--desktop; fi
+"$here/build" "$what" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 2; }
 jd=${BENCH_JD:-}
 if [ -z "$jd" ]; then
     jd=$work/installed
     "$root/docker/jdownloader/install.sh" "$jd" || exit 2
 fi
 [ "$jd" = standin ] || jd=$(cd "$jd" && pwd)
+
+if [ -n "$only" ]; then
+    exec_code=0
+    node "$here/start.mjs" --jd "$jd" --image bd-bench-desktop --out "$out" --work "$work" || exec_code=$?
+    exit "$exec_code"
+fi
 
 # Measuring must not take the processors of what is measured.
 taskset --cpu-list 2,3 node "$here/bench.mjs" --program "$work/programs/bdownloader" --fakehost "$work/programs/fakehost" \

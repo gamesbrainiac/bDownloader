@@ -63,7 +63,7 @@ Each outbound request SHALL be tied to a link the user added, an account the use
 - **THEN** the request has no device name, user name or installation ID
 
 ### Requirement: No log
-The app SHALL write no log. Nothing that it writes to standard output, to standard error or to the crash file SHALL have a link, a password or a token. Links SHALL be saved only in the download list and the link grabber, in files that only the user can read.
+The app SHALL write no log. Nothing that the running app writes to standard output, to standard error or to the crash file SHALL have a link, a password or a token. When it or a worker crashes, its memory SHALL NOT be written to a file, and on Linux no other program of the user SHALL be able to read its memory. Links SHALL be saved only in the download list and the link grabber, in files that only the user can read.
 
 #### Scenario: Link with a token
 - **WHEN** `https://files.test/a.zip?token=abc` is downloaded and the app saves its data

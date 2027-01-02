@@ -21,6 +21,9 @@ static int path_of(char to[PATH_MAX], const uint8_t *path, size_t size)
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #ifdef __APPLE__
 #include <stdio.h>
 #include <sys/xattr.h>
@@ -91,6 +94,16 @@ int32_t bd_own_copy_mark(const uint8_t *from, size_t from_size, const uint8_t *t
     return setxattr(file, MARK, mark, (size_t)length, 0, XATTR_NOFOLLOW);
 #else
     (void)from; (void)from_size; (void)to; (void)to_size;
+    return -1;
+#endif
+}
+
+int32_t bd_own_give_back(void)
+{
+#ifdef __GLIBC__
+    /* A smaller limit would also have the buffers of downloads come from the system each time. */
+    return mallopt(M_MMAP_THRESHOLD, 1 << 20) && mallopt(M_TRIM_THRESHOLD, 2 << 20) ? 0 : -1;
+#else
     return -1;
 #endif
 }
