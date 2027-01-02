@@ -2162,15 +2162,19 @@ Remove downloads, packages and finished ones, through the queue, the runner and 
 verify: those scenarios pass, and the headless container test removes a running download and finds no `.part` file after a restart
 
 ### P7R-114 Fix what the review of the whole app found
-status: ready
+status: done
 depends: P7R-107
 group: phase-7-release
+updated: 2027-01-02T02:42:43Z
 x-model: opus
 x-openspec: phase-7-release#1.14
 
 Fix what the review of the whole app found (docs/findings/review.md), each with a test that failed before
 
 verify: `scripts/verify --docker`, `scripts/privacy-test --app` and `docker/app/run` exit 0
+
+Log:
+- 2027-01-02T02:42:43Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-501 Close a package with its arrow, say where started links went, let Delete work…
 status: done
