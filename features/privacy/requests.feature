@@ -17,5 +17,6 @@ Feature: Every request has a reason
     Then it is refused before any connection is opened
 
   Scenario: No identifying headers
-    When the app requests a link
-    Then the request has no device name, user name or installation ID
+    When the app requests the link `https://files.test/a.zip`
+    Then the request goes to `https://files.test/a.zip`
+    And it has the headers `User-Agent: bDownloader`, `Accept: */*` and `Accept-Encoding: identity`, and no others

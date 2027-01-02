@@ -39,27 +39,11 @@ pub fn leaving_field<Msg>(
     move leave: Option<Msg>,
     send: |move ui.FieldChange| -> Msg,
 ) {
-    let c = look.colours
-    let plain = v.style(ui.Style {})
-    let soft = v.style(ui.Style { color: .Some(look.paint(c.soft)) })
-    let bad = v.style(ui.Style { color: .Some(look.paint(c.bad)) })
-    let (name, line, line_style, edge) = match note {
-        .None => (label.clone(), "", plain, c.soft),
-        .Hint { text } => ("$label, $text", text.clone(), soft, c.soft),
-        .Wrong { text } => ("$label, Problem: $text", "✕ Problem: $text", bad, c.bad),
-    }
+    let (name, line, line_style, edge) = told(mut v, label, note, look)
     let group = v.open_col(key, ui.Box { gap: 4.0 })
-    v.text("label", label, plain)
+    v.text("label", label, v.style(ui.Style {}))
     v.decorative()
-    let style = v.style(ui.Style {
-        bg: .Some(look.paint(c.surface)),
-        color: .Some(look.paint(c.text)),
-        border: .Some(look.paint(edge)),
-        border_w: 1.0,
-        radius: 6.0,
-        pad: ui.Insets.xy(10.0, 6.0),
-        focus_for: v.scope_id().child("input"),
-    })
+    let style = input_style(mut v, edge, 6.0, look)
     // Without a label of its own, so that an empty field does not show it a second time.
     v.text_field("input", "", f, ui.FieldSpec { h: .Fixed(FIELD_H), style }, send)
     // Only the field itself is told that it lost the focus, not what is around it.
@@ -75,6 +59,29 @@ pub fn leaving_field<Msg>(
         v.decorative()
     }
     v.end(move group)
+}
+
+/// The name of a field with this note, the line below it with its style, and the colour of its edge.
+fn told<Msg>(mut v: ui.View<Msg>, label: str, note: Note, look: Look) -> (str, str, ui.StyleId, u32) {
+    let c = look.colours
+    match note {
+        .None => (label.clone(), "", ui.StyleId.none(), c.soft),
+        .Hint { text } => ("$label, $text", text.clone(), v.style(ui.Style { color: .Some(look.paint(c.soft)) }), c.soft),
+        .Wrong { text } => ("$label, Problem: $text", "✕ Problem: $text", v.style(ui.Style { color: .Some(look.paint(c.bad)) }), c.bad),
+    }
+}
+
+/// How the box looks that the user types into.
+fn input_style<Msg>(mut v: ui.View<Msg>, edge: u32, pad: f32, look: Look) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(look.paint(look.colours.surface)),
+        color: .Some(look.paint(look.colours.text)),
+        border: .Some(look.paint(edge)),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, pad),
+        focus_for: v.scope_id().child("input"),
+    })
 }
 
 /// A [[field]] that shows and says one sign for each character of what was typed.

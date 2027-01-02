@@ -46,8 +46,13 @@ A line of the server's log is written when an answer ends. A program may leave a
 front ends it, and the time ends with the last data that the server sent; the report says in how many runs.
 
 ## The desktop
-Both programs show their window on the same X server (Xvfb, 1100 x 800, no window manager), in a container of its own, from the image
-`bd-bench-desktop` (`Dockerfile`: the desktop of `docker/window`, and the Java of `docker/jdownloader`). There is no graphics card, so
+Both programs show their window on the same X server (Xvfb, 1100 x 800, no window manager), with the same small system tray (`stalonetray`),
+in a container of their own, from the image `bd-bench-desktop` (`Dockerfile`: the desktop of `docker/window`, and the Java of
+`docker/jdownloader`). A desktop is ready only when the tray holds `_NET_SYSTEM_TRAY_S0`, where programs look for it; the tray's use is
+counted with the X server's.
+
+What we found without a tray (run 53333927191): JDownloader with its window stopped at a question of its own, "Tray isn't supported!",
+and never answered its API, in every case. It went on only at the start after the one that showed the question. There is no graphics card, so
 **they draw in software**: that costs processor time and memory which a graphics card takes over on a computer. What a program draws itself
 (bDownloader with Vulkan) is counted as its own; what the X server does for it (much of Java's drawing) is not. Both windows are
 900 x 600 if the program lets that be set; `results.jsonl` has what each had, and `OUT/pictures` has a picture of each.
@@ -67,6 +72,8 @@ The command line has no command for the download folder, the connections for eac
 installation has the numbers that are compared. `docker/app/build` has no release build, so `build` makes one from its workspace.
 
 ## When JDownloader's window does not come up
+A case that fails then names the windows that the program shows besides its own.
+
 ```sh
 bench/run OUT --only-start       # or the workflow's `only_start`: under 10 minutes, nothing is measured
 node bench/pictures.mjs LOG DIR  # the pictures of the screen out of the run's log

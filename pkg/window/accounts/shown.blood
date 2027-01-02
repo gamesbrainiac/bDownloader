@@ -15,7 +15,8 @@ pub struct Service {
     pub name: str
     /// What to agree to first, if it is a service that will see links.
     pub notice: Option<bd.accounts.Notice>
-    pub way: bd.plugin.SignInWay
+    /// The ways to sign in, in the plugin's order. At least one.
+    pub ways: Vec<bd.plugin.SignInWay>
 }
 
 pub struct Row {
@@ -91,7 +92,7 @@ pub fn Shown.of(
         if !m.links.is_empty() { let _ = own.insert(m.id.clone()) }
         if m.sign_in.is_empty() { continue }
         let start = bd.accounts.start_adding(m.clone())
-        services.push(Service { id: m.id.clone(), name: m.name.clone(), notice: start.notice.clone(), way: m.sign_in[0].clone() })
+        services.push(Service { id: m.id.clone(), name: m.name.clone(), notice: start.notice.clone(), ways: m.sign_in.clone() })
     }
     // Until the user sets an order, the hosts' own accounts are tried before those of services.
     let order: Vec<u64> = []

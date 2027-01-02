@@ -7,8 +7,8 @@ pub enum Dialog {
     /// The choice of the service.
     Choose
     Notice { service: str }
-    /// The service's way to sign in. `sent` once something has gone to the engine.
-    SignIn { service: str, sent: bool }
+    /// The way to sign in with this place among the service's ways. `sent` once something has gone to the engine.
+    SignIn { service: str, way: u64, sent: bool }
     Remove { id: str }
 }
 
@@ -40,6 +40,8 @@ pub enum Msg {
     SignIn
     /// Show a new code.
     Again
+    /// Sign in the other way, which has this place among the service's ways.
+    Switch { way: u64 }
     OpenPage
     /// Cancel, Done or Escape.
     Close
@@ -60,6 +62,8 @@ pub enum Request {
 
 const TOOLS_H: f32 = 46.0
 const DETAIL_H: f32 = 56.0
+/// The longest name of a way to sign in that is shown whole.
+const WAY_CHARS: u64 = 40
 /// How many services are named, and the longest name that is shown whole. The dialog for adding one lists all.
 const SERVICES_NAMED: u64 = 4
 const SERVICE_CHARS: u64 = 15
@@ -185,9 +189,9 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
                 },
             )
         },
-        .SignIn { service, sent } => {
+        .SignIn { service, way, sent } => {
             let .Some(it) = shown.service(service) else { return }
-            sign_in_dialog(it, progress(shown, s, sent), s, look, mut v)
+            if way < it.ways.len() { sign_in_dialog(it, way, progress(shown, s, sent), s, look, mut v) }
         },
         .Remove { id } => {
             for row in shown.accounts {
@@ -247,7 +251,30 @@ fn can_send(s: State, step: Option<AddStep>) -> bool {
     true
 }
 
-fn sign_in_dialog(it: Service, step: Option<AddStep>, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+/// What the button says that changes to this way, such as `Use an API key`.
+fn name_of_way(way: bd.plugin.SignInWay) -> str {
+    let .Form { fields } = way else { return "Use a code" }
+    let labels = [in_sentence(field.label) for field in fields]
+    if labels.is_empty() { return "Sign in without a code" }
+    let what = bd.window.parts.shorten(std.text.join(labels, " and "), WAY_CHARS)
+    if labels.len() > 1 { return "Use $what" }
+    let first = std.text.ascii_lower_str(what)
+    let vowel = first.starts_with("a") || first.starts_with("e") || first.starts_with("i") || first.starts_with("o")
+    "Use ${if vowel { "an" } else { "a" }} $what"
+}
+
+/// A field's label as it stands inside a sentence: `Password` as `password`, but `API key` as it is.
+fn in_sentence(label: str) -> str {
+    let lower = std.text.ascii_lower_str(label)
+    if label.len() < 2 { return lower }
+    let (written, small) = (std.bytes.of_str(label), std.bytes.of_str(lower))
+    for i in 1..written.len() {
+        if written[i] != small[i] { return label.clone() }
+    }
+    lower
+}
+
+fn sign_in_dialog(it: Service, way: u64, step: Option<AddStep>, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let done = step is .Some(.Added { .. })
     let failed = step is .Some(.Failed { .. })
     let title = if done { "Account added" } else { "Sign in to ${it.name}" }
@@ -258,7 +285,7 @@ fn sign_in_dialog(it: Service, step: Option<AddStep>, s: State, look: bd.window.
                 bd.window.parts.mark(mut v, "state", .Finished, words, look)
                 return
             }
-            match it.way {
+            match it.ways[way] {
                 .Form { fields } => {
                     for i in 0..std.num.min(fields.len(), s.fields.len()) {
                         let f = fields[i].clone()
@@ -290,6 +317,12 @@ fn sign_in_dialog(it: Service, step: Option<AddStep>, s: State, look: bd.window.
                 },
             }
             if step is .Some(.Failed { words }) { bd.window.parts.notice(mut v, "failed", .Problem, words, look) }
+            for other in 0..it.ways.len() {
+                if other == way { continue }
+                v.row("other-$other", ui.Box {}) { mut v =>
+                    bd.window.parts.button(mut v, "use", name_of_way(it.ways[other]), .Quiet, look, .Switch { way: other })
+                }
+            }
         },
         { mut v =>
             if done {
@@ -297,7 +330,7 @@ fn sign_in_dialog(it: Service, step: Option<AddStep>, s: State, look: bd.window.
                 return
             }
             bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close)
-            match it.way {
+            match it.ways[way] {
                 .Form { .. } => {
                     bd.window.parts.button_if(mut v, "go", "Sign in", .Main, can_send(s, step), look, .SignIn)
                 },
@@ -324,28 +357,29 @@ fn tool_id(key: str) -> ui.Id {
     ui.Id.root().child("layers").child("window").child("view").child("above").child("accounts").child("tools").child(key)
 }
 
-/// Opens the way to sign in of a service. A code is asked for at once, which is why this comes after the
+/// Opens this way to sign in to a service. A code is asked for at once, which is why this comes after the
 /// notice.
-fn start_sign_in(mut s: State, service: str, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+fn start_sign_in(mut s: State, service: str, way: u64, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     let .Some(it) = shown.service(service) else { return }
+    if way >= it.ways.len() { return }
     s.fields = []
-    match it.way {
+    match it.ways[way] {
         .Form { fields } => {
             for _ in fields { s.fields.push(ui.TextField {}) }
-            s.dialog = .Some(.SignIn { service: it.id.clone(), sent: false })
+            s.dialog = .Some(.SignIn { service: it.id.clone(), way, sent: false })
             if !fields.is_empty() { out.cmds.focus(dialog_id("add", [fields[0].secret.clone(), "input"])) }
         },
         .Code => {
-            send(mut s, it.id, [], mut out)
+            send(mut s, it.id, way, [], mut out)
             // Opening the page has to wait for the code, and the focus cannot be on what is dimmed.
             out.cmds.focus(dialog_id("add", ["buttons", "close"]))
         },
     }
 }
 
-fn send(mut s: State, service: str, move secrets: Vec<bd.plugin.Secret>, mut out: bd.window.Out<Msg, Request>) {
+fn send(mut s: State, service: str, way: u64, move secrets: Vec<bd.plugin.Secret>, mut out: bd.window.Out<Msg, Request>) {
     s.attempt += 1
-    s.dialog = .Some(.SignIn { service: service.clone(), sent: true })
+    s.dialog = .Some(.SignIn { service: service.clone(), way, sent: true })
     out.requests.push(.Add { attempt: s.attempt, service: service.clone(), secrets })
 }
 
@@ -419,11 +453,11 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 // Not on agreeing, so that a second Enter does not agree.
                 out.cmds.focus(dialog_id("add", ["buttons", "close"]))
             } else {
-                start_sign_in(mut s, it.id, shown, mut out)
+                start_sign_in(mut s, it.id, 0, shown, mut out)
             }
         },
         .Agreed => {
-            if s.dialog.clone() is .Some(.Notice { service }) { start_sign_in(mut s, service, shown, mut out) }
+            if s.dialog.clone() is .Some(.Notice { service }) { start_sign_in(mut s, service, 0, shown, mut out) }
         },
         .Typed { field, change } => {
             if field < s.fields.len() {
@@ -431,10 +465,11 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             }
         },
         .SignIn => {
-            let .Some(.SignIn { service, sent }) = s.dialog.clone() else { return }
+            let .Some(.SignIn { service, way, sent }) = s.dialog.clone() else { return }
             if !can_send(s, progress(shown, s, sent)) { return }
             let .Some(it) = shown.service(service) else { return }
-            let .Form { fields } = it.way else { return }
+            if way >= it.ways.len() { return }
+            let .Form { fields } = it.ways[way] else { return }
             let secrets: Vec<bd.plugin.Secret> = []
             for i in 0..std.num.min(fields.len(), s.fields.len()) {
                 let f = fields[i].clone()
@@ -442,12 +477,22 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 secrets.push(bd.plugin.Secret { name: f.secret.clone(), value, hidden: f.hidden })
                 if f.hidden { s.fields[i].set("") }
             }
-            send(mut s, it.id, move secrets, mut out)
+            send(mut s, it.id, way, move secrets, mut out)
             // The button that stays, whatever the service answers.
             out.cmds.focus(dialog_id("add", ["buttons", "close"]))
         },
         .Again => {
-            if s.dialog.clone() is .Some(.SignIn { service, .. }) { start_sign_in(mut s, service, shown, mut out) }
+            if s.dialog.clone() is .Some(.SignIn { service, way, .. }) { start_sign_in(mut s, service, way, shown, mut out) }
+        },
+        .Switch { way } => {
+            let .Some(.SignIn { service, sent, .. }) = s.dialog.clone() else { return }
+            match progress(shown, s, sent) {
+                // It is done, so there is nothing left to do another way.
+                .Some(.Added { .. }) => return,
+                .Some(.Working | .Code { .. }) => out.requests.push(.Stop { attempt: s.attempt }),
+                _ => {},
+            }
+            start_sign_in(mut s, service, way, shown, mut out)
         },
         .OpenPage => {
             let .Some(.SignIn { sent, .. }) = s.dialog.clone() else { return }

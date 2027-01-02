@@ -12,17 +12,19 @@ layer Site: bd.plugin.Steps {
         if url.ends_with("/limit") { return .Ok(.Failed { reason: .Limit { seconds: .Some(600) } }) }
         if url.ends_with("/folder") { return .Ok(.Links { links: [bd.plugin.FoundLink { url: "https://192.168.0.1/a" }] }) }
         if url.ends_with("/captcha") {
-            if call.event is .Typed { text } { return .Ok(if text == "right" { ready() } else { puzzle(true) }) }
-            return .Ok(puzzle(false))
+            if call.event is .Typed { text } { return .Ok(if text == "right" { ready() } else { puzzle(true, .None) }) }
+            return .Ok(puzzle(false, .None))
         }
+        if url.ends_with("/minute") { return .Ok(puzzle(false, .Some(60))) }
         .Ok(ready())
     }
 }
 
 fn ready() -> bd.plugin.Step { .Ready { file: bd.plugin.File { request: bd.plugin.Request { url: FILE }, name: .Some("real.bin") } } }
 
-fn puzzle(wrong: bool) -> bd.plugin.Step {
-    .Captcha { picture: bd.plugin.Request { url: "https://files.test/c.png" }, kind: .Text, wrong, seconds: .None, then: "x" }
+/// A captcha that is valid for so long.
+fn puzzle(wrong: bool, seconds: Option<u64>) -> bd.plugin.Step {
+    .Captcha { picture: bd.plugin.Request { url: "https://files.test/c.png" }, kind: .Text, wrong, seconds, then: "x" }
 }
 
 layer Silent: Screen { fn wake() {} }
@@ -217,6 +219,46 @@ test "a captcha is shown, asked anew after a wrong answer, and then the file is 
     }
 }
 
+/// Of the pretended clock.
+fn a_minute() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.seconds(60)) catch { std.tasks.Cancelled {} => return } }
+
+test "while nobody is there, no new captcha is asked for, and then one for each time that the user wants it" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move answers)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            bd.engine.Transfer.FakeControl.serve("https://files.test/c.png", .{ bytes: picture(1, 1) })
+            let c = control()?
+            let d = add(1, "https://files.test/minute")
+            assert find_for(d) is .End { event: .None }
+            c.look_at_captchas()
+            assert c.turn is .Ask { .. } && bd.engine.Transfer.FakeControl.seen().len() == 1
+
+            // Two days of looks.
+            for _ in 0..2880 {
+                a_minute()
+                c.look()
+            }
+            assert c.turn is .TimeOver { .. } && c.orders.answers.is_empty()
+            assert bd.engine.Transfer.FakeControl.seen().len() == 1
+
+            // An answer that comes too late is none, and a second press changes nothing.
+            c.serve(.Questions { request: .Typed { download: d.id, answer: "right" } })
+            for _ in 0..2 { c.serve(.Questions { request: .NewPicture { download: d.id } }) }
+            assert c.turn is .Loading { .. } && c.orders.answers.len() == 1
+            give_answer(c.orders.answers[0], answers)
+            c.look_at_captchas()
+            assert c.turn is .Ask { .. } && bd.engine.Transfer.FakeControl.seen().len() == 2
+        }
+    }
+}
+
 test "the window is only sent what has changed, and nothing if nothing has" {
     provide { Device } {
         let start = load(places(), system())?
@@ -405,10 +447,10 @@ test "a package goes to the folder that the user has seen and agreed to, or to t
             // The last one, and its link goes to a package of its own choice only while both are there.
             let .Some(last) = c.intake.packages().view_of().find({ p => p.id == ids[2] }) else { fail std.NotFound {} }
             let link = last.downloads[0]
-            c.serve(.Grabber { request: .MoveLink { link, to: bd.model.PackageId { n: 99 } } })
+            c.serve(.Grabber { request: .MoveLinks { links: [link], to: bd.model.PackageId { n: 99 } } })
             c.intake.add(bd.grabber.Batch { text: "https://direct.test/new.zip", source: .User, package_name: .Some("New") })
             let .Some(new) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
-            c.serve(.Grabber { request: .MoveLink { link, to: new.id } })
+            c.serve(.Grabber { request: .MoveLinks { links: [link], to: new.id } })
             let .Some(after) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
             assert after.downloads.contains(link)
         }

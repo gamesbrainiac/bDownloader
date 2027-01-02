@@ -1,9 +1,13 @@
-// The screen that a program with a window runs on: an X server in a container of its own, so that what it uses is not
-// counted for the program, and a user's hands. The programs' containers share its socket and its shared memory.
+// The desktop that a program with a window runs on: an X server and a system tray, as every desktop has one, in a
+// container of its own, so that what they use is not counted for the program. The programs' containers share its socket and its shared memory.
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { OTHER_CPUS, SCREEN, WINDOW } from '../cases.mjs';
 import { container, docker, remove, until } from '../tools.mjs';
+
+// Which window holds the place of the system tray, where a program looks for one: nothing else tells that a tray is there.
+const TRAY_OWNER = "from Xlib import display\nd = display.Display()\nowner = d.get_selection_owner(d.intern_atom('_NET_SYSTEM_TRAY_S0'))\n" +
+  "raise SystemExit(0 if getattr(owner, 'id', owner) else 1)";
 
 export class Desktop {
   /** `image` has the X server and xdotool. `work` gets its socket, and `pictures` the screenshots. */
@@ -25,9 +29,26 @@ export class Desktop {
       '-v', `${this.pictures}:/pictures`, '-e', 'DISPLAY=:7', this.image,
       'Xvfb', ':7', '-screen', '0', `${SCREEN}x24`, '-nolisten', 'tcp']);
     await until('the screen is there', 30, () => this.run('xdotool', 'getdisplaygeometry').then(() => true, () => false), 100);
+    // In the corner at the top, where no program's window is. JDownloader shows its questions at the bottom.
+    await docker('exec', '-d', this.name, 'stalonetray', '--geometry', '1x1-0+0');
+    await until('the desktop has a system tray', 30, () => this.run('python3', '-I', '-c', TRAY_OWNER).then(() => true, () => false), 100);
   }
 
   run(...command) { return docker('exec', this.name, ...command); }
+
+  /** Every window that has a name or a size to speak of, also the hidden ones. */
+  async windows() {
+    const ids = async (...args) => (await this.run('xdotool', 'search', ...args, '--name', '').catch(() => '')).split('\n').filter(Boolean);
+    const found = [];
+    for (const id of await ids()) {
+      const [width, height] = await this.size(id).catch(() => [0, 0]);
+      const title = await this.run('xdotool', 'getwindowname', id).catch(() => '');
+      // Without the screen itself, and the helpers that a toolkit makes without a name.
+      if (width > 20 && height > 20 && (title || (width >= 100 && `${width}x${height}` !== SCREEN))) found.push({ id, title, width, height });
+    }
+    const shown = new Set(await ids('--onlyvisible'));
+    return found.map((w) => ({ ...w, shown: shown.has(w.id) }));
+  }
 
   /** The largest window that is shown and has this in its name, or nothing. */
   async window(name) {
@@ -51,9 +72,6 @@ export class Desktop {
     await new Promise((done) => setTimeout(done, 300));
     return (await this.size(id)).join('x');
   }
-
-  /** A click of the user at this place in the window. */
-  click(id, x, y) { return this.run('xdotool', 'mousemove', '--window', id, String(x), String(y), 'click', '1'); }
 
   picture(file) { return this.run('import', '-window', 'root', `/pictures/${file}.png`).catch(() => {}); }
 

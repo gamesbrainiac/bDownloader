@@ -147,6 +147,8 @@ static inline uint64_t ui_clamp_scale_milli(uint64_t scale_milli, bool is_panel)
 #define UI_KEY_END        0xF72B
 #define UI_KEY_PAGE_UP    0xF72C
 #define UI_KEY_PAGE_DOWN  0xF72D
+// The key that opens a menu, as macOS numbers it. ui.KeyIn has no name for it, so it arrives as this Char.
+#define UI_KEY_MENU       0xF735
 
 // UI_EV_A11Y_ACTION mods values (pkg/ui/shell_core.blood's A11Y_ACT_*).
 #define UI_A11Y_ACT_PRESS 1u

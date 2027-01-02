@@ -19,7 +19,7 @@ fn seen(turn: Captchas.Turn) -> (u64, u64) {
     match turn {
         .Nothing => (0, 0),
         .Ask { download, left, .. } => (download.n, left),
-        .Renew { download, left } => (download.n, left),
+        .TimeOver { download, left } => (download.n, left),
         .Loading { download, left } => (download.n, left),
     }
 }
@@ -44,23 +44,29 @@ test "a new captcha after a wrong answer comes right after the one that is shown
     assert seen(c.show(queue, 0)) == (1, 2)
 }
 
-test "a captcha that runs out before it is shown is renewed only once it is shown" {
+test "a captcha whose time is over is renewed once, and only when the user wants it" {
     let queue = running(2)
     let c = Captchas.new()
     asked(mut c, mut queue, 1, .None, 0)
     asked(mut c, mut queue, 2, .Some(30), 0)
     assert c.show(queue, 60_000) is .Ask { .. }
     assert c.answer(queue, number(1), 60_000)
-    let first = c.show(queue, 60_000)
-    assert first is .Renew { .. }
-    assert seen(first) == (2, 1)
-    assert c.show(queue, 60_000) is .Loading { .. }
+    for hour in 1..=100 {
+        let over = c.show(queue, hour.to_i64() * 3_600_000)
+        assert over is .TimeOver { .. } && seen(over) == (2, 1)
+    }
     assert !c.answer(queue, number(2), 60_000)
+    assert !c.renew(queue, number(1), 60_000)
+    assert c.renew(queue, number(2), 60_000)
+    assert c.show(queue, 60_000) is .Loading { .. }
+    assert !c.answer(queue, number(2), 60_000) && !c.renew(queue, number(2), 60_000)
     asked(mut c, mut queue, 2, .Some(30), 60_000)
+    // A valid one stays.
+    assert !c.renew(queue, number(2), 89_999)
     assert c.show(queue, 89_999) is .Ask { .. }
     // The user was too late with the answer.
     assert !c.answer(queue, number(2), 90_000)
-    assert c.show(queue, 90_000) is .Renew { .. }
+    assert c.show(queue, 90_000) is .TimeOver { .. }
 }
 
 test "a captcha goes with its download when the user pauses, disables or resets it" {

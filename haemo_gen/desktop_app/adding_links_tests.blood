@@ -35,3 +35,47 @@ priv fn case_8() fails { haemo.StepFailure } {
 test "Adding links > Add dialog" {
     try { case_8()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/adding_links.feature:8")) }
 }
+
+priv fn case_12() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 13: Given the dialog for adding links, with an empty field for the links
+    try { acceptance.steps.desktop_app.dialog_with_an_empty_field(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/adding_links.feature:13", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/adding_links.feature:13", 0, "$e")
+    }
+    // 14: When the user pastes three links into the field, each on a line of its own
+    try { acceptance.steps.desktop_app.pastes_three_lines(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/adding_links.feature:14", 1, "$e")
+    }
+    // 15: Then the dialog says `3 links` under the field
+    try { acceptance.steps.desktop_app.says_three_links(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/adding_links.feature:15", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Adding links > Several links in one field" {
+    try { case_12()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/adding_links.feature:12")) }
+}
+
+priv fn case_17() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 18: Given the dialog for adding links, with an empty field for the links
+    try { acceptance.steps.desktop_app.dialog_with_an_empty_field(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/adding_links.feature:18", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/adding_links.feature:18", 0, "$e")
+    }
+    // 19: When the user types `https://files.test/a.bin`, and on the next line `files.test/b.bin`
+    try { acceptance.steps.desktop_app.types_a_link_and_another_line(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/adding_links.feature:19", 1, "$e")
+    }
+    // 20: Then the dialog says that there is 1 link, and that `files.test/b.bin` is not a link
+    try { acceptance.steps.desktop_app.says_what_is_no_link(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/adding_links.feature:20", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Adding links > Text that is not a link" {
+    try { case_17()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/adding_links.feature:17")) }
+}

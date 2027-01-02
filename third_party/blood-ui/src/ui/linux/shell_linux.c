@@ -692,6 +692,7 @@ static int32_t named_key_code(xkb_keysym_t sym) {
         case XKB_KEY_F10: return UI_KEY_F10;
         case XKB_KEY_F11: return UI_KEY_F11;
         case XKB_KEY_F12: return UI_KEY_F12;
+        case XKB_KEY_Menu: return UI_KEY_MENU;
         case XKB_KEY_Insert: case XKB_KEY_KP_Insert: return UI_KEY_INSERT;
         case XKB_KEY_Delete: case XKB_KEY_KP_Delete: return 0xF728;
         case XKB_KEY_Home: case XKB_KEY_KP_Home: return 0xF729;

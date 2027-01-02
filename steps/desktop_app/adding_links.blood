@@ -31,3 +31,33 @@ pub fn package_has_all_three(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("its name is Weekend", packages[0].name == "Weekend")?
     haemo.is_true("its password is the one given", w.window.engine.grabber.passwords(packages[0].id) == ["open sesame"])?
 }
+
+/// @given the dialog for adding links, with an empty field for the links
+pub fn dialog_with_an_empty_field(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    w.window.press("Add links, button")?
+    haemo.contains("the window", w.window.words(), "Add links, dialog")?
+    haemo.is_true("the field for the links is empty", w.window.says("Links, Paste one or more links"))?
+}
+
+/// @when the user pastes three links into the field, each on a line of its own
+pub fn pastes_three_lines(mut w: World) fails { bd.window.NotShown } {
+    w.window.fill("Links", "https://files.test/a.bin\nhttps://files.test/b.bin\nhttps://files.test/c.bin")?
+}
+
+/// @then the dialog says `3 links` under the field
+pub fn says_three_links(mut w: World) fails { haemo.Mismatch } {
+    // What is under a field is part of its name for a screen reader.
+    haemo.is_true("the field for the links has this under it", w.window.says("Links, 3 links, text field"))?
+}
+
+/// @when the user types `https:\/\/files.test\/a.bin`, and on the next line `files.test\/b.bin`
+pub fn types_a_link_and_another_line(mut w: World) fails { bd.window.NotShown } {
+    w.window.fill("Links", "https://files.test/a.bin")?
+    w.window.key(.Enter)
+    w.window.input([.Commit { text: "files.test/b.bin" }])
+}
+
+/// @then the dialog says that there is 1 link, and that `files.test\/b.bin` is not a link
+pub fn says_what_is_no_link(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the dialog says so", w.window.says("Links, 1 link. Not a link: files.test/b.bin"))?
+}

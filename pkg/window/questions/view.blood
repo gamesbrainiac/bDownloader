@@ -27,8 +27,10 @@ pub struct CaptchaAsked {
     /// The captchas that wait, with this one.
     pub left: u64
     pub kind: bd.plugin.CaptchaKind
-    /// `.None` while a new captcha is on its way.
+    /// `.None` if its time is over, and while a new captcha is on its way.
     pub picture: Option<bd.window.Picture>
+    /// Its time is over, and the site is asked for a new one only if the user wants it.
+    pub over: bool
 }
 
 @derive(Eq)
@@ -76,9 +78,9 @@ pub fn Shown.of(
 ) -> Shown {
     let captcha: Option<CaptchaAsked> = match turn {
         .Nothing => .None,
-        .Ask { download, kind, left, .. } => .Some(CaptchaAsked { download, host: host_of(list, download), left, kind, picture }),
-        .Renew { download, left } | .Loading { download, left } =>
-            .Some(CaptchaAsked { download, host: host_of(list, download), left, kind: .Text, picture: .None }),
+        .Ask { download, kind, left, .. } => .Some(CaptchaAsked { download, host: host_of(list, download), left, kind, picture, over: false }),
+        .TimeOver { download, left } => .Some(CaptchaAsked { download, host: host_of(list, download), left, kind: .Text, picture: .None, over: true }),
+        .Loading { download, left } => .Some(CaptchaAsked { download, host: host_of(list, download), left, kind: .Text, picture: .None, over: false }),
     }
     let asked = [PasswordAsked { id: p.id, package: bd.window.parts.shorten(p.package, LONGEST), archive: bd.window.parts.shorten(p.archive, LONGEST) } for p in passwords]
     let stopped = [LimitAsked { package: bd.window.parts.shorten(a.package, LONGEST), archive: bd.window.parts.shorten(a.archive, LONGEST), ..a } for a in limits]
@@ -149,6 +151,7 @@ pub enum Msg {
     Clicked { x: u64, y: u64 }
     Moved { dx: i64, dy: i64 }
     SendCross
+    NewPicture
     SkipCaptcha
     PasswordTyped { change: ui.FieldChange }
     TryPassword
@@ -169,6 +172,8 @@ pub enum Request {
     Typed { download: bd.model.DownloadId, answer: str }
     /// The user clicked this pixel of the captcha.
     Clicked { download: bd.model.DownloadId, x: u64, y: u64 }
+    /// The user wants a new captcha in the place of the one whose time is over.
+    NewPicture { download: bd.model.DownloadId }
     SkipCaptcha { download: bd.model.DownloadId }
     Password { id: u64, password: std.Redacted<str> }
     SkipArchive { id: u64 }
@@ -339,7 +344,9 @@ fn captcha(asked: CaptchaAsked, shown: Shown, s: State, look: bd.window.parts.Lo
             }
         }
         v.col("answer", ui.Box { max_w: 380.0, gap: 8.0 }) { mut v =>
-            if picture is .None {
+            if asked.over {
+                bd.window.parts.soft(mut v, "over", "The picture has run out. The site is asked for a new one only when you want it.", look)
+            } else if picture is .None {
                 bd.window.parts.soft(mut v, "loading", "A new captcha is on its way.", look)
             } else if asked.kind == .Text {
                 bd.window.parts.field(mut v, "field", "Characters in the picture", s.answer, .None, look, .Some(.Send)) { move change => .Typed { change } }
@@ -350,6 +357,7 @@ fn captcha(asked: CaptchaAsked, shown: Shown, s: State, look: bd.window.parts.Lo
                 if picture is .Some(_) && asked.kind == .Text {
                     bd.window.parts.button_if(mut v, "send", "Send answer", .Main, !s.answer.value.is_empty(), look, .Send)
                 }
+                if asked.over { bd.window.parts.button(mut v, "new", "New picture", .Main, look, .NewPicture) }
                 bd.window.parts.button(mut v, "skip", "Skip captcha", .Plain, look, .SkipCaptcha)
                 bd.window.parts.button(mut v, "later", "Answer later", .Quiet, look, .AnswerLater)
             }
@@ -545,6 +553,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
                 }
             }
         },
+        .NewPicture => if shown.captcha is .Some(c) { out.requests.push(.NewPicture { download: c.download }) },
         .SkipCaptcha => if shown.captcha is .Some(c) { out.requests.push(.SkipCaptcha { download: c.download }) },
         .PasswordTyped { change } => { let _ = s.password.apply_change(change) },
         .TryPassword => {

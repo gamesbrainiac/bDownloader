@@ -1,0 +1,70 @@
+namespace acceptance.steps.desktop_app
+
+/// @given the tab `Downloads` is open
+pub fn downloads_tab_is_open(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    w.window.press("Downloads, button")?
+    haemo.contains("the open tab", w.window.words(), "Downloads, button, selected")?
+}
+
+/// @given the speed limit is set to 0, which means no limit
+pub fn speed_limit_is_set_to_0(mut w: World) fails { bd.model.NotAllowed } {
+    let values = w.window.engine.settings.values()
+    values.speed_limit = 0
+    let _ = w.window.engine.settings.change(move values)?
+    w.window.refresh()
+}
+
+/// @when the user clicks the speed at the bottom of the window
+pub fn user_clicks_the_speed(mut w: World) fails { bd.window.NotShown } {
+    w.window.click("0 bytes/s", false, ui.Mods {})?
+}
+
+/// @then a dialog asks for the speed limit, with the keyboard focus in its field
+pub fn dialog_asks_for_the_limit(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the window", w.window.words(), "Limit the speed, dialog")?
+    haemo.is_true("the field Speed limit has the focus", w.window.focused().starts_with("Speed limit, "))?
+}
+
+/// @given the dialog that asks for the speed limit, in an app without one
+pub fn limit_dialog_without_a_limit(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    haemo.equal("the speed limit, where 0 is none", w.window.engine.settings.values().speed_limit, 0)?
+    w.window.press("0 bytes/s")?
+    haemo.contains("the window", w.window.words(), "Limit the speed, dialog")?
+}
+
+/// @when the user enters `2048` as the limit in KiB\/s
+pub fn user_enters_a_limit(mut w: World) fails { bd.window.NotShown } {
+    w.window.fill("Speed limit", "2048")?
+    w.window.key(.Enter)
+}
+
+/// @then the speed limit is 2048 KiB\/s
+pub fn limit_is_2048(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the speed limit in bytes per second", w.window.engine.settings.values().speed_limit, 2048 * 1024)?
+}
+
+/// @then the lowest 30 points of the window show `0 bytes\/s, limit 2 MiB\/s`
+pub fn line_shows_the_limit(mut w: World) fails { haemo.Mismatch } {
+    let at = haemo.some("the speed with its limit", w.window.place("0 bytes/s, limit 2 MiB/s"))?
+    haemo.is_true("it is in the lowest 30 points of the window", at.y >= bd.window.SMALLEST.h - 30.0)?
+}
+
+/// @given the dialog that asks for the speed limit, in an app with a limit of 2048 KiB\/s
+pub fn limit_dialog_with_a_limit(mut w: World) fails { haemo.Mismatch, bd.window.NotShown, bd.model.NotAllowed } {
+    let values = w.window.engine.settings.values()
+    values.speed_limit = 2048 * 1024
+    let _ = w.window.engine.settings.change(move values)?
+    w.window.refresh()
+    w.window.press("0 bytes/s, limit 2 MiB/s")?
+    haemo.contains("the window", w.window.words(), "Limit the speed, dialog")?
+}
+
+/// @when the user presses the button `No limit`
+pub fn user_presses_no_limit(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("No limit, button")?
+}
+
+/// @then the app has no speed limit
+pub fn no_limit_any_more(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the speed limit, where 0 is none", w.window.engine.settings.values().speed_limit, 0)?
+}

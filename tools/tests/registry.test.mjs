@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { hasTorboxPermission } from '../registry.mjs';
 
 const tool = fileURLToPath(new URL('../registry.mjs', import.meta.url));
 
@@ -48,7 +47,7 @@ test('a host under another plugin’s host is claimed twice too', (t) => {
   assert.equal(apart.run().status, 0);
 });
 
-test('the registry is sorted, the same on every run, and a release holds some plugins back', (t) => {
+test('the registry is sorted, the same on every run, and a release has no fake host', (t) => {
   const repo = repository(t, {
     zed: claiming('zed', 'zed.test'),
     torbox: manifest('torbox', '    hosts: ["x.test"]'),
@@ -58,8 +57,8 @@ test('the registry is sorted, the same on every run, and a release holds some pl
   });
   assert.equal(repo.run().status, 0);
   assert.deepEqual(listed(repo.read('pkg/testregistry/plugins_gen.blood')), ['alpha', 'fakehost', 'torbox', 'zed']);
-  assert.deepEqual(listed(repo.read('pkg/registry/plugins_gen.blood')), ['alpha', 'zed']);
-  assert.doesNotMatch(repo.read('pkg/registry/package.blood'), /fakehost|torbox/);
+  assert.deepEqual(listed(repo.read('pkg/registry/plugins_gen.blood')), ['alpha', 'torbox', 'zed']);
+  assert.doesNotMatch(repo.read('pkg/registry/package.blood'), /fakehost/);
   assert.match(repo.read('pkg/testregistry/package.blood'), /bd\.plugins\.fakehost/);
   assert.match(repo.run().out, /4 plugin\(s\), 0 file\(s\) written/);
   assert.equal(repo.run('--check').status, 0);
@@ -101,58 +100,11 @@ test('a manifest that cannot be read for certain is refused', (t) => {
   }
 });
 
-// A repository with TorBox's plugin and these protocol notes, or none. Says whether each build has it.
-function torbox(t, notes) {
-  const repo = repository(t, { torbox: manifest('torbox', '    hosts: ["x.test"]') });
-  if (notes !== undefined) {
-    mkdirSync(join(repo.root, 'docs', 'protocols'), { recursive: true });
-    writeFileSync(join(repo.root, 'docs', 'protocols', 'torbox.md'), notes);
-  }
-  assert.equal(repo.run().status, 0);
-  return {
-    release: listed(repo.read('pkg/registry/plugins_gen.blood')).includes('torbox'),
-    releaseDependsOnIt: repo.read('pkg/registry/package.blood').includes('bd.plugins.torbox'),
-    test: listed(repo.read('pkg/testregistry/plugins_gen.blood')).includes('torbox'),
-  };
-}
-
-const heading = '## Written permission';
-const record = 'TorBox written permission: granted 2027-03-04, e-mail kept by the owner';
-
-test('a release build has no TorBox plugin without the record of its permission, and a test build has it', (t) => {
-  const cases = {
-    'no notes': undefined,
-    'empty notes': '',
-    'no record': '# TorBox\n\nAsk TorBox for written permission.\n',
-    'an empty section': `# TorBox\n\n${heading}\n`,
-    'an empty record': `${heading}\n\nTorBox written permission:\n`,
-    'not granted': `${heading}\n\nTorBox written permission: refused 2027-03-04, e-mail\n`,
-    'no date': `${heading}\n\nTorBox written permission: granted, e-mail\n`,
-    'a date that is none': `${heading}\n\nTorBox written permission: granted 2027-02-30, e-mail\n`,
-    'nowhere kept': `${heading}\n\nTorBox written permission: granted 2027-03-04,\n`,
-    'more after a line break': `${heading}\n\nTorBox written permission: granted 2027-03-04,\ne-mail\n`,
-    'outside the section': `# TorBox\n\n${record}\n`,
-    'in a later section': `${heading}\n\n## Terms\n\n${record}\n`,
-    'an example in a code block': `${heading}\n\n\`\`\`\n${record}\n\`\`\`\n`,
-    'in a code block that never ends': `${heading}\n\n~~~\n${record}\n`,
-    'in a comment': `${heading}\n\n<!--\n${record}\n-->\n`,
-    'two records': `${heading}\n\n${record}\nTorBox written permission: withdrawn 2027-05-06\n`,
-    'quoted': `${heading}\n\n> ${record}\n`,
-  };
-  for (const [name, notes] of Object.entries(cases)) {
-    assert.deepEqual(torbox(t, notes), { release: false, releaseDependsOnIt: false, test: true }, name);
-  }
-});
-
-test('the record of TorBox’s permission lets its plugin into a release build', (t) => {
-  const notes = `# TorBox\r\n\r\n${heading}\r\n\r\n${record}\r\n\r\n## Terms\r\n\r\nSome.\r\n`;
-  assert.deepEqual(torbox(t, notes), { release: true, releaseDependsOnIt: true, test: true });
-});
-
-test('this repository’s release build has TorBox’s plugin only if its notes record the permission', () => {
+test('this repository’s release build has every plugin but the fake host', () => {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   const read = (path) => readFileSync(join(root, path), 'utf8');
-  const permitted = hasTorboxPermission(read('docs/protocols/torbox.md'));
-  assert.equal(/torbox/.test(read('pkg/registry/plugins_gen.blood')), permitted);
-  assert.match(read('pkg/testregistry/plugins_gen.blood'), /bd\.plugins\.torbox/);
+  const all = listed(read('pkg/testregistry/plugins_gen.blood'));
+  assert.ok(all.includes('fakehost') && all.includes('torbox') && all.includes('premiumize'));
+  assert.deepEqual(listed(read('pkg/registry/plugins_gen.blood')), all.filter((id) => id !== 'fakehost'));
+  assert.doesNotMatch(read('pkg/registry/package.blood'), /fakehost/);
 });

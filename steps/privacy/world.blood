@@ -14,9 +14,6 @@ pub struct World {
     pub link: u64
     /// Every address a connection was opened to. Stands in for the network.
     pub connections_opened: Vec<str>
-    pub device_name: str
-    pub user_name: str
-    pub installation_id: str
     pub refusal: Option<bd.consent.Refused>
     /// The header lines of the request that was built.
     pub headers: Vec<str>
@@ -50,9 +47,6 @@ pub fn World.new() -> World {
         url: "",
         link: 0,
         connections_opened: [],
-        device_name: "",
-        user_name: "",
-        installation_id: "",
         refusal: .None,
         headers: [],
         folders: bd.erase.Folders { data: DATA, credentials: "$DATA/credentials", home: HOME },

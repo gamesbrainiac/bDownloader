@@ -50,14 +50,18 @@ test "what is typed stays when snapshots arrive, and the picture is asked for on
     assert w.desktop.len() == 1
 }
 
-test "a captcha that is no longer valid is said to be on its way, and can be skipped" {
+test "a captcha whose time is over waits for the user, who can have a new one or skip it" {
     let w = asking([], .Text, [])
     let ids = w.engine.put("old", ["https://files.test/old.bin"])
     let _ = w.engine.captchas.ask(mut w.engine.queue, ids[0], std.bytes.of_str("1"), .Text, .Some(1), 0)?
     w.refresh()
     w.pass(2000)
-    assert w.says("A new captcha is on its way.")
-    assert !w.says("Characters in the picture")
+    assert w.says("The picture has run out.") && !w.says("Characters in the picture")
+    w.pass(3_600_000)
+    assert w.engine.for_questions.renewed.is_empty()
+    w.press("New picture, button")?
+    assert w.engine.for_questions.renewed == [ids[0]]
+    assert w.says("A new captcha is on its way.") && !w.says("New picture")
     w.press("Skip captcha, button")?
     assert !w.says("Captcha from")
     assert w.engine.queue.get(ids[0])?.state.phase != (bd.model.Phase.WaitingFor { need: .Captcha })

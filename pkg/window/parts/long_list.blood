@@ -88,6 +88,10 @@ pub struct Press {
     pub offset: f32
     /// A press on the arrow at the start of the row, or a double-click on the row: it opens or closes what the row stands for.
     pub folds: bool = false
+    pub how: How = .Only
+    /// Where the pointer was, in points of the window.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
 }
 
 /// How far the place of a row's arrow reaches from the edge of the list.
@@ -107,16 +111,18 @@ pub fn pick_list<Msg: std.Storable>(
     pick: |u64, f32| -> Msg,
     row: |u64, mut ui.View<Msg>| -> (),
 ) {
-    tree_list(mut v, key, label, rows, picked, look, scrolled, { p => pick(p.row, p.offset) }, row)
+    tree_list(mut v, key, label, rows, picked, { _i => false }, look, scrolled, { p => pick(p.row, p.offset) }, row)
 }
 
-/// A [[pick_list]] whose rows can have an arrow, or stand for something that opens with a double-click.
+/// A [[pick_list]] whose rows can have an arrow, or stand for something that opens with a double-click. Several can be
+/// picked: `also` says of each other row whether it is, and [[Also]] does what a press says.
 pub fn tree_list<Msg: std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
     label: str,
     rows: Rows,
     picked: Option<u64>,
+    also: |u64| -> bool,
     look: Look,
     scrolled: |f32| -> Msg,
     pick: |Press| -> Msg,
@@ -127,7 +133,7 @@ pub fn tree_list<Msg: std.Storable>(
     let list = v.style(ui.Style { clip_children: true, focus_for: v.scope_id().child(key) })
     v.list(key, ui.Box { h: .Fixed(held.h), style: list }, at) { mut v =>
         for i in at.first..at.end {
-            let chosen = picked == .Some(i)
+            let chosen = picked == .Some(i) || also(i)
             let box = row_box(mut v, held, i, chosen, look)
             v.row_ix(i, box) { mut v => row(i, mut v) }
             if chosen { v.describe(ui.SELECTED, "") }
@@ -139,9 +145,21 @@ pub fn tree_list<Msg: std.Storable>(
     v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down)) { move e =>
         match e.kind {
             .Wheel { dy, .. } => .Send(scrolled(held.clamp(now + dy))),
-            .Down { button: .Left, clicks } => {
+            .Down { button, clicks } => {
                 let i = ((now + e.y) / held.row_h).to_u64()
-                if i < held.count { .Send(pick(Press { row: i, offset: held.reveal(i), folds: e.x < ARROW_W || clicks == 2 })) } else { .Pass }
+                if i >= held.count || !(button is .Left | .Right) { return .Pass }
+                // On a Mac, a click with Ctrl is one with the right button. Elsewhere, Ctrl is `cmd` here.
+                let how: How = if button is .Right || e.mods.ctrl {
+                    .Menu
+                } else if e.mods.shift {
+                    .Extend
+                } else if e.mods.cmd {
+                    .Toggle
+                } else {
+                    .Only
+                }
+                let folds = how == .Only && (e.x < ARROW_W || clicks == 2)
+                .Send(pick(Press { row: i, offset: held.reveal(i), folds, how, x: e.rect.x + e.x, y: e.rect.y + e.y }))
             },
             _ => .Pass,
         }
@@ -156,6 +174,8 @@ pub fn tree_list<Msg: std.Storable>(
     }
     v.key(.Up, ui.Mods {}, pick(Press { row: up, offset: held.reveal(up) }))
     v.key(.Down, ui.Mods {}, pick(Press { row: down, offset: held.reveal(down) }))
+    v.key(.Up, ui.Mods { shift: true }, pick(Press { row: up, offset: held.reveal(up), how: .Extend }))
+    v.key(.Down, ui.Mods { shift: true }, pick(Press { row: down, offset: held.reveal(down), how: .Extend }))
 }
 
 fn row_box<Msg>(mut v: ui.View<Msg>, rows: Rows, i: u64, chosen: bool, look: Look) -> ui.Box {

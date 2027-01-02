@@ -192,6 +192,7 @@ sleep 3
 check "  not with a wrong password" test ! -e "$downloads/inner/secret.txt"
 answer_password correct-horse
 check "  with the right password" within 20 grep -qs 'what was inside' "$downloads/inner/secret.txt"
+check "no request named this computer or its user" names_nobody
 
 # One slow download alone in the list, so that it is always in the same place.
 listed() { /app/bdownloader list | grep -q "$1"; }

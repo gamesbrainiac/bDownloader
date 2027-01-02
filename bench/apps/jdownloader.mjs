@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { OTHER_CPUS } from '../cases.mjs';
 import { addressOf, ask, container, docker, now, remove, run, until } from '../tools.mjs';
 import { redact } from '../redact.mjs';
+import { waitsAt } from '../windows.mjs';
 import { Desktop } from './desktop.mjs';
 import { WAY, WAYS, firstStarted, running, windowRun } from './jd-window.mjs';
 
@@ -92,8 +93,7 @@ export class JDownloader {
       } catch (error) {
         // What is on the screen instead, such as a question, for the next run to be made right.
         await this.display.picture('jdownloader-without-window');
-        error.found = await this.state();
-        throw error;
+        throw await this.explained(error);
       }
     }
     this.readyAt = now();
@@ -114,10 +114,17 @@ export class JDownloader {
       }, 100);
     } catch (error) {
       await this.picture('jdownloader-no-answer');
-      error.found = await this.state();
-      throw error;
+      throw await this.explained(error);
     }
     await this.shown();
+  }
+
+  /** With a window that it may wait at, and what it says about itself. */
+  async explained(error) {
+    const at = waitsAt(await this.display?.windows().catch(() => []) ?? []);
+    if (at) error.message = `${error.message}: ${redact(at, [hostname()])}`;
+    error.found = await this.state();
+    return error;
   }
 
   async configure() {

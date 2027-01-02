@@ -1,0 +1,125 @@
+namespace acceptance.steps.desktop_app
+
+const ABC: [str; 3] = ["https://files.test/a.bin", "https://files.test/b.bin", "https://files.test/c.bin"]
+
+/// The names in the rows that are picked, from top to bottom.
+fn picked_rows(window: bd.window.TestWindow) -> Vec<str> {
+    let words = window.words()
+    let names: Vec<str> = []
+    for i in 0..words.len() {
+        if !words[i].starts_with("list item, selected") { continue }
+        // The row of a package has its arrow before the name.
+        let at = if words[i + 1] == "open, text" { i + 2 } else { i + 1 }
+        names.push(words[at].replace(", text", ""))
+    }
+    names
+}
+
+/// The download of this file.
+fn download_of(window: bd.window.TestWindow, file: str) -> Option<bd.model.Download> {
+    for d in window.engine.downloads() { if d.link.url.ends_with("/$file") { return .Some(d.clone()) } }
+    .None
+}
+
+/// Puts the three files into the downloads, and clicks the row of the first.
+fn three_with_a_picked(mut w: World) fails { bd.window.NotShown } {
+    let _ = w.window.engine.put("Films", ABC)
+    w.window.refresh()
+    w.window.click("a.bin, text", false, ui.Mods {})?
+}
+
+/// @given the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+pub fn a_is_picked(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    three_with_a_picked(mut w)?
+    for file in ["a.bin", "b.bin", "c.bin"] { haemo.contains("the list", w.window.words(), "$file, text")? }
+    haemo.equal("the picked rows", picked_rows(w.window), ["a.bin"])?
+}
+
+/// @when the user holds Ctrl and clicks the row of `c.bin`
+pub fn user_clicks_c_with_ctrl(mut w: World) fails { bd.window.NotShown } {
+    // `cmd` is the Ctrl key, or on a Mac the Cmd key.
+    w.window.click("c.bin, text", false, ui.Mods { cmd: true })?
+}
+
+/// @then the rows of `a.bin` and `c.bin` are picked, and that of `b.bin` is not
+pub fn a_and_c_are_picked(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the picked rows", picked_rows(w.window), ["a.bin", "c.bin"])?
+}
+
+/// @when the user holds Shift and clicks the row of `c.bin`
+pub fn user_clicks_c_with_shift(mut w: World) fails { bd.window.NotShown } {
+    w.window.click("c.bin, text", false, ui.Mods { shift: true })?
+}
+
+/// @then the rows of `a.bin`, `b.bin` and `c.bin` are picked
+pub fn a_b_and_c_are_picked(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the picked rows", picked_rows(w.window), ["a.bin", "b.bin", "c.bin"])?
+}
+
+/// @when the user presses Ctrl+A
+pub fn user_presses_ctrl_a(mut w: World) {
+    w.window.input([.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }])
+}
+
+/// @then every row of the list is picked
+pub fn every_row_is_picked(mut w: World) fails { haemo.Mismatch } {
+    // The package Films has a row too.
+    haemo.equal("the picked rows", picked_rows(w.window), ["Films", "a.bin", "b.bin", "c.bin"])?
+}
+
+/// @given the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
+pub fn a_and_c_of_three_running_are_picked(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    three_with_a_picked(mut w)?
+    w.window.click("c.bin, text", false, ui.Mods { cmd: true })?
+    haemo.equal("the picked rows", picked_rows(w.window), ["a.bin", "c.bin"])?
+    for file in ["a.bin", "b.bin", "c.bin"] {
+        haemo.is_true("$file is running", haemo.some(file, download_of(w.window, file))?.state.phase == .Running)?
+    }
+}
+
+/// @when the user presses the button `Pause 2`
+pub fn user_presses_pause_2(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Pause 2, button")?
+}
+
+/// @then `a.bin` and `c.bin` are paused, and `b.bin` is still running
+pub fn a_and_c_are_paused(mut w: World) fails { haemo.Mismatch } {
+    for file in ["a.bin", "c.bin"] {
+        haemo.is_true("$file is paused", haemo.some(file, download_of(w.window, file))?.state.phase == .Paused { reason: .User })?
+    }
+    haemo.is_true("b.bin is running", haemo.some("b.bin", download_of(w.window, "b.bin"))?.state.phase == .Running)?
+}
+
+/// @then one question asks whether to remove 2 downloads
+pub fn one_question_for_two(mut w: World) fails { haemo.Mismatch } {
+    let questions = [said.clone() for said in w.window.words() if said.ends_with(", dialog")]
+    haemo.equal("the open questions", std.text.join(questions, " "), "Remove 2 downloads?, dialog")?
+}
+
+/// @then `a.bin`, `b.bin` and `c.bin` are still in the list
+pub fn all_three_are_still_there(mut w: World) fails { haemo.Mismatch } {
+    for file in ["a.bin", "b.bin", "c.bin"] { let _ = haemo.some("the download $file in the list", download_of(w.window, file))? }
+}
+
+/// @given a question whether to remove the links `a.bin` and `c.bin` from a link grabber that also has `b.bin`
+pub fn question_about_two_links(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    w.window.paste(std.text.join(ABC.to_vec(), " "))
+    w.window.press("Link grabber, button")?
+    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 3)?
+    w.window.click("a.bin, text", false, ui.Mods {})?
+    w.window.click("c.bin, text", false, ui.Mods { cmd: true })?
+    haemo.equal("the picked rows", picked_rows(w.window), ["a.bin", "c.bin"])?
+    w.window.press("Remove 2 links, button")?
+    haemo.contains("the window", w.window.words(), "Remove 2 links?, dialog")?
+}
+
+/// @when the user presses the button `Remove`
+pub fn user_presses_remove(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Remove, button")?
+}
+
+/// @then the link grabber shows the file `b.bin` and no other
+pub fn only_b_is_left(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the open tab", w.window.words(), "Link grabber, button, selected")?
+    haemo.equal("the files that the link grabber shows", files_in_order(w.window), ["b.bin"])?
+}

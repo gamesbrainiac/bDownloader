@@ -16,3 +16,13 @@ Feature: Downloads view
     Given a list in which no row is picked
     When the user clicks the row of `film.mkv`
     Then there are buttons to pause and to remove it
+
+  Scenario: Site of a download in a wide window
+    Given the download `film.mkv` from `files.test`
+    When the user makes the window 1100 points wide
+    Then the row of `film.mkv` shows `files.test`
+
+  Scenario: Site of a download in a narrow window
+    Given the download `film.mkv` from `files.test`, in a window 900 points wide
+    When the user clicks the row of `film.mkv`
+    Then the line under the list says that it is from `files.test`
