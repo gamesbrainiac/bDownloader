@@ -29,6 +29,7 @@ $AwslcName = 'awslc-5.19.0-1-windows-x64'
 $AwslcSum = '8abe41202f62287f19b816838cccf3aa258d0e39f399bf1a2a77abac702524b3'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+. (Join-Path $Root 'packaging/windows/runtime.ps1')
 # What each program or part needs of this repository. tools/windows-trial.mjs checks the same workspaces on Linux.
 $Workspaces = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'workspaces.json') | ConvertFrom-Json -AsHashtable
 New-Item -ItemType Directory -Force -Path $Out, $Work | Out-Null
@@ -154,6 +155,7 @@ function Add-Measure([string]$Name, [string]$File) {
     # Windows has the api-ms-win-* libraries and those in the list. The rest would have to come with the app.
     $own = 'KERNEL32|USER32|GDI32|ADVAPI32|SHELL32|OLE32|OLEAUT32|WS2_32|BCRYPT|CRYPT32|SECUR32|IPHLPAPI|DWMAPI|IMM32|D3D12|DXGI|DWRITE|DCOMP|NTDLL|UIAUTOMATIONCORE|UCRTBASE'
     $extra = @($dlls | Where-Object { $_ -notmatch '^(api|ext)-ms-' -and $_ -notmatch "^($own)\.dll$" })
+    $script:extraDlls = $extra
     Add-Result 'note' "size of $Name" $mb
     Add-Result 'note' "DLLs of $Name that Windows may not have" $(if ($extra) { $extra -join ', ' } else { 'none' }) $run.Log
 }
@@ -577,9 +579,20 @@ function Invoke-PartsPart {
                     $run = Invoke-Tool $exe @('folder', $bad) 30 'choose a bad folder'
                     Add-Check ($run.Text -match 'is not a full path|does not allow') "the folder $bad is refused" $run.Text.Trim() $run.Log
                 }
-                $file = "$there\new films\made-up.exe"
-                $run = Invoke-Tool $exe @('mark', $file) 30 'mark a file'
-                Add-Check ((Get-Mark $file) -ceq $FromInternet) 'a file is marked as one from the internet, also after it was renamed' "$($run.Text.Trim()); $(Get-Mark $file)" $run.Log
+                $deep = "$there\new films\$('long-name-' * 12)\$('long-name-' * 12)"
+                [void](New-Item -ItemType Directory -Force -Path $deep)
+                $marks = [ordered]@{
+                    'a file' = "$there\new films\made-up.exe", "$there\new films\made-up.exe"
+                    'a file on a server' = "$share\made-up.exe", "$there\share\made-up.exe"
+                    'a file with a path of more than 260 characters' = "$deep\made-up.exe", "$deep\made-up.exe"
+                }
+                foreach ($what in $marks.Keys) {
+                    $as, $file = $marks[$what]
+                    $run = Invoke-Tool $exe @('mark', $as) 30 "mark $what"
+                    # What Windows itself lists beside the content.
+                    $streams = @(Get-Item -LiteralPath $file -Stream * -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Stream) $($_.Length)" }) -join ', '
+                    Add-Check ((Get-Mark $file) -ceq $FromInternet) "$what is marked as one from the internet, also after it was renamed" "$($run.Text.Trim()); streams: $streams; content: $(Get-Mark $file)" $run.Log
+                }
             } finally { Remove-Item -LiteralPath $there -Recurse -Force -ErrorAction SilentlyContinue }
         }
 
@@ -711,21 +724,6 @@ function Use-OurCurl([string]$Folder) {
     Set-Content -LiteralPath $file -Value $new -Encoding utf8NoBOM
 }
 
-# Microsoft's "hybrid" runtime: the universal C runtime is a part of Windows, and the small rest goes into the program.
-# Blood names msvcrt.lib and vcruntime.lib itself, and refuses flags for the linker in a package. So a folder that the
-# linker looks into first has the static libraries under these names. Gives what LINK has to say for it, which the
-# linker reads before its own arguments.
-function New-StaticRuntime {
-    $lib = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\lib\x64\libvcruntime.lib" -ErrorAction SilentlyContinue | Select-Object -Last 1
-    if (-not $lib) { throw 'libvcruntime.lib was not found' }
-    $to = (New-Item -ItemType Directory -Force -Path (Join-Path $Work 'crt')).FullName
-    Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $to 'vcruntime.lib')
-    Copy-Item -LiteralPath (Join-Path $lib.DirectoryName 'libcmt.lib') -Destination (Join-Path $to 'msvcrt.lib')
-    # C code asks the DLL for these by another name, which alone does not take them out of the static library.
-    $take = 'memchr', 'strchr', 'strrchr', 'strstr', 'wcschr', 'wcsrchr', 'wcsstr' | ForEach-Object { "/INCLUDE:$_" }
-    "/LIBPATH:`"$to`" /NODEFAULTLIB:libucrt /NODEFAULTLIB:libvcruntime $($take -join ' ')"
-}
-
 function Invoke-CurlPart {
     $source = Join-Path $Work "curl-$CurlVersion"
     Ask 'libcurl source' {
@@ -815,24 +813,15 @@ function Invoke-AppPart {
         $run = Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock the app' $folder
         if ($run.Code -ne 0) { Add-Run 'lock the packages of the app' $run; return }
         $exe = Join-Path $folder 'bdownloader.exe'
-        $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $exe) 600 'build the app' $folder
-        Add-Run 'the app builds' $run
-        if ($run.Code -eq 0) { Add-Measure 'the app' $exe; $script:appExe = $exe }
-    }
-    Ask 'the app without the DLLs of Visual C++' {
-        if (-not $script:appExe) { return }
-        $alone = Join-Path $folder 'alone.exe'
         $before = $env:LINK
-        $env:LINK = New-StaticRuntime
-        try { $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $alone) 600 'build the app alone' $folder } finally { $env:LINK = $before }
-        # Only a note: if it fails, the DLLs are shipped.
-        Add-Result 'note' 'the app links with the static part of the C runtime' $(if ($run.Code -eq 0) { 'yes' } else { "no, code $($run.Code)" }) $run.Log
+        $env:LINK = New-StaticRuntime (Join-Path $Work 'crt')
+        try { $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $exe) 600 'build the app' $folder } finally { $env:LINK = $before }
+        Add-Run 'the app builds' $run
         if ($run.Code -ne 0) { return }
-        Add-Measure 'the app with the static part' $alone
-        $help = Invoke-Tool $alone @('--help') 30 'app alone help'
-        # Then everything below is asked of this one.
-        if ($help.Code -eq 0) { $script:appExe = $alone; Add-Result 'note' 'the app that is tried below' 'the one with the static part' }
-        else { Add-Result 'note' 'the app that is tried below' "the one with the DLLs, as the other ends with $($help.Code)" $help.Log }
+        $script:appExe = $exe
+        $script:extraDlls = $null
+        Add-Measure 'the app' $exe
+        if ($null -ne $script:extraDlls) { Add-Check ($script:extraDlls.Count -eq 0) 'the app needs no DLL that Windows may not have' ($script:extraDlls -join ', ') }
     }
     $exe = $script:appExe
     if (-not $exe) { return }
@@ -872,6 +861,9 @@ function Invoke-AppPart {
             $used = ($tool.Process.TotalProcessorTime - $before).TotalMilliseconds
             # 3,188 ms when the window looked for news 5 times a second and drew itself each time, in software.
             Add-Check ($used -le 200) 'the app needs next to nothing while nobody uses it' ('{0:n0} ms of processor time in 10 s, {1:n0} MB' -f $used, ($tool.Process.WorkingSet64 / 1MB))
+            # What the memory is made of: what only the app has, and the largest of the files that it has loaded.
+            $large = $tool.Process.Modules | Sort-Object ModuleMemorySize -Descending | Select-Object -First 8 | ForEach-Object { '{0} {1:n0} MB' -f $_.ModuleName, ($_.ModuleMemorySize / 1MB) }
+            Add-Result 'note' 'memory of the idle app' ('{0:n0} MB in use, {1:n0} MB of its own, {2} threads; largest files: {3}' -f ($tool.Process.WorkingSet64 / 1MB), ($tool.Process.PrivateMemorySize64 / 1MB), $tool.Process.Threads.Count, ($large -join ', '))
             [void]$tool.Process.CloseMainWindow()
         } finally {
             $run = Wait-Tool $tool 30 'run the app'
@@ -933,10 +925,8 @@ function Test-Download([string]$Exe, [string]$Command, [string]$There, [string]$
 # The installer, made of the app that the part 'app' built, as a user has it. It is marked as a test.
 function Invoke-MsiPart {
     $folder = Join-Path $Work 'app'
-    $built = @('alone.exe', 'bdownloader.exe' | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path -LiteralPath $_ })
-    # The one with the static part may be there and not start.
-    $program = $built | Where-Object { (Invoke-Tool $_ @('--help') 30 'msi program').Code -eq 0 } | Select-Object -First 1
-    if (-not $program) { Add-Result 'unknown' 'the installer' "the part 'app' has built no program"; return }
+    $program = Join-Path $folder 'bdownloader.exe'
+    if (-not (Test-Path -LiteralPath $program)) { Add-Result 'unknown' 'the installer' "the part 'app' has built no program"; return }
     $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
     $there = Join-Path $env:LOCALAPPDATA 'Programs\bDownloader'
     if ((Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $there)) { Add-Result 'unknown' 'the installer' 'bDownloader is installed or was used here, and this test would delete it'; return }
@@ -946,15 +936,11 @@ function Invoke-MsiPart {
         # Not the bash of Windows, which wants a Linux.
         $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
         $env:BD_TEST = '1'
-        if ((Split-Path -Leaf $program) -ne 'alone.exe') {
-            $redist = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140_1.dll" -ErrorAction SilentlyContinue | Select-Object -Last 1
-            if ($redist) { $env:BD_RUNTIME = $redist.DirectoryName.Replace('\', '/') }
-        }
         try { $run = Invoke-Tool $bash @('packaging/windows.sh', $program.Replace('\', '/'), '0.1.0', (Join-Path $Work 'dist').Replace('\', '/')) 300 'make the installer' $Root }
-        finally { $env:BD_TEST = $null; $env:BD_RUNTIME = $null }
+        finally { $env:BD_TEST = $null }
         Add-Run 'the installer is made' $run
         $script:msi = Get-ChildItem -Path (Join-Path $Work 'dist') -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($script:msi) { Add-Result 'note' 'size of the installer' ('{0:n2} MB, of {1}' -f ($script:msi.Length / 1MB), (Split-Path -Leaf $program)) }
+        if ($script:msi) { Add-Result 'note' 'size of the installer' ('{0:n2} MB' -f ($script:msi.Length / 1MB)) }
     }
     if (-not $script:msi) { return }
     $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'

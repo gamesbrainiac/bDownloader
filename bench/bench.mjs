@@ -91,6 +91,7 @@ async function oneRun(app, files) {
   try {
     await app.give(linksOf(folder, files));
     spawnSync('sync');
+    const since = now();
     await server.resetPeak();
     let meter;
     if (warm) (meter = await Meter.of(app.name)).start();
@@ -101,9 +102,19 @@ async function oneRun(app, files) {
     await app.go();
     // A process of its own: everything that its container has used is this run's.
     if (!warm) (meter = await Meter.of(app.name)).start(0);
+    // When the server last sent data, for an answer that does not end.
+    let sentBefore = sentBytes();
+    let lastSent = from;
+    const watch = setInterval(() => {
+      const bytes = sentBytes();
+      if (bytes - sentBefore > 1000) lastSent = now();
+      sentBefore = bytes;
+    }, 10);
     try {
       await until('all files are there', quick ? 120 : 900, () => isDone(app.saves(folder), files), 20);
       const done = now();
+      // Not later: what the server sends when a connection is ended is no part of the download.
+      clearInterval(watch);
       if (!warm) await app.ended();
       await sleep(2000);
       const load = meter.read();
@@ -111,23 +122,26 @@ async function oneRun(app, files) {
         const used = screen.read();
         Object.assign(load, { display_cpu_s: used.cpu_s, display_memory: used.memory_peak });
       }
-      await server.quiet(folder);
-      const answers = server.answersFor(folder, from - 1);
-      const seen = await server.seen();
       // The times come from the front's log, so nothing may be missing in it.
-      if (seen.requests !== answers.length) throw new Error(`the log has ${answers.length} of ${seen.requests} answers`);
+      const { answers: all, peak, held, evidence } = await server.complete(since);
+      if (held.length) console.log(`note ${held.length} answers were still open when the files were there: ${JSON.stringify(evidence)}`);
+      const answers = all.filter((a) => a.begin >= from - 1 && a.path.startsWith(`/${folder}/files/`));
+      // An answer that was ended here has no end of its own: then the last data that the server sent counts.
+      const ends = answers.filter((a) => !held.includes(a)).map((a) => a.end);
+      if (held.length) ends.push(lastSent);
       const first = Math.min(...answers.map((a) => a.begin));
       const size = files.reduce((sum, file) => sum + file.size, 0);
-      const time = (Math.max(...answers.map((a) => a.end)) - first) / 1000;
+      const time = (Math.max(...ends) - first) / 1000;
       const row = {
         time_s: time, until_done_s: (done - from) / 1000, megabit_s: (size * 8) / 1e6 / time, ...load,
-        requests: answers.length, peak_connections: seen.peak, sent: answers.reduce((sum, a) => sum + a.bytes, 0), size,
+        requests: answers.length, held: held.length, peak_connections: peak, sent: answers.reduce((sum, a) => sum + a.bytes, 0), size,
       };
       // Fewer bytes than the files have would mean that not all of them came from the server.
       if (row.sent < size) throw new Error(`the server sent ${row.sent} of ${size} bytes`);
       await check(app.saves(folder), files);
       return row;
     } finally {
+      clearInterval(watch);
       meter.stop();
       screen?.stop();
     }
@@ -173,6 +187,8 @@ async function block(where, entry, files, shape) {
 /** The bytes that the server has sent, from the kernel. */
 const sentBytes = () => Number(/^\s*eth0:\s*(.*)$/m.exec(readFileSync(`/proc/${server.pid}/net/dev`, 'utf8'))[1].split(/\s+/)[8]);
 
+/** How long each program has its links before they start, so that it can have saved its list when it is killed. */
+const SETTLE_S = 30;
 /** How long a program that was started again has to go on by itself, before its user presses start. The same for all. */
 const GO_ON_S = 30;
 
@@ -181,7 +197,8 @@ const within = (seconds, test) => until('', seconds, test, 20).then(() => true, 
 
 /** Killed half way: what is downloaded twice, and whether it goes on by itself. */
 async function killed(where, entry, network) {
-  const files = load('large', network, quick);
+  // Its full size also in a quick run: a small file is done before a program has saved anything.
+  const files = load('large', network, false);
   const folder = `run-${++count}`;
   const app = adapter(entry);
   let watch;
@@ -190,6 +207,8 @@ async function killed(where, entry, network) {
     await app.open();
     into = app.saves(folder);
     await app.give(linksOf(folder, files));
+    await sleep(SETTLE_S * 1000);
+    await server.resetPeak();
     const before = sentBytes();
     const from = now();
     await app.go();
@@ -197,6 +216,8 @@ async function killed(where, entry, network) {
     await app.kill();
     await sleep(500);
     if (isDone(into, files)) throw new Error('it had all before it was killed');
+    const said = async (when) => app.saved(when).catch((error) => ({ unreadable: String(error.message).slice(0, 100) }));
+    let saved = await said('killed');
     const atKill = sentBytes();
     // Watched from before the start: a program may go on before it can be asked anything.
     let went;
@@ -205,6 +226,7 @@ async function killed(where, entry, network) {
     let pressed = false;
     try {
       await app.resume();
+      saved ??= await said('restarted');
       if (!(await within(GO_ON_S, () => went))) {
         pressed = true;
         await app.press();
@@ -223,18 +245,18 @@ async function killed(where, entry, network) {
       }, 20);
     } catch (error) {
       error.found = {
-        pressed, sent_since_kill: sentBytes() - atKill,
+        pressed, saved, sent_since_kill: sentBytes() - atKill,
         on_disk: below(into).map((e) => ({ name: e.name, bytes: statSync(join(e.parentPath, e.name)).size })).slice(0, 5),
         app: await app.state().catch((wrong) => wrong.message),
       };
       throw error;
     }
     const done = now();
-    await server.quiet(folder);
-    const sent = server.answersFor(folder, from - 1).reduce((sum, a) => sum + a.bytes, 0);
+    const { answers } = await server.complete(from);
+    const sent = answers.filter((a) => a.path.startsWith(`/${folder}/files/`)).reduce((sum, a) => sum + a.bytes, 0);
     await check(into, files);
     write({
-      kind: 'killed', ...where, twice: sent - files[0].size, size: files[0].size, pressed,
+      kind: 'killed', ...where, twice: sent - files[0].size, size: files[0].size, pressed, saved,
       goes_on_s: (went - again) / 1000, until_done_s: (done - went) / 1000,
     });
     console.log(`ok   ${Object.values(where).join(', ')}: ${((sent - files[0].size) / 1e6).toFixed(1)} MB twice, ` +
@@ -309,13 +331,14 @@ try {
   }
   await server.shape({});
   for (const network of networks) {
-    for (const file of LOADS.flatMap((l) => load(l, network, quick)).concat(load('small', 'fast', quick))) {
+    for (const file of LOADS.flatMap((l) => load(l, network, quick)).concat(load('small', 'fast', quick), network === 'slow' ? load('large', 'slow', false) : [])) {
       const key = `${file.size}/${file.name}`;
       if (!hashes.has(key)) hashes.set(key, await server.sha256(file));
     }
   }
 
   let longest = 0;
+  const down = new Set();
   for (let round = 1; round <= rounds; round += 1) {
     const roundBegan = now();
     if ((roundBegan - began + longest) / 60_000 > Number(options.minutes)) {
@@ -324,11 +347,19 @@ try {
     }
     // Each round begins with another app, so that none always comes after the same one.
     const entries = turned(ENTRIES, round - 1).filter((e) => e.headful || round <= HEADLESS_ROUNDS);
+    // A program that did not come up once would cost minutes in every case: its others are left out.
     const attempt = async (where, work) => {
+      const entry = ENTRIES.find((e) => e.id === where.entry);
+      const kind = `${entry.app} ${entry.headful ? 'with' : 'without'} a window`;
+      if (down.has(kind)) return;
       try {
         await work();
       } catch (error) {
         problem({ round, ...where }, error);
+        if (error.notUp) {
+          down.add(kind);
+          console.log(`note ${kind} did not come up: every other case of it is left out in this run`);
+        }
       }
     };
     for (const network of networks) {

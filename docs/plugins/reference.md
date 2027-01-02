@@ -34,7 +34,8 @@ Fields:
 - **`name`** `str` — The name to show.
 - **`links`** `Vec<str>` (optional, default `[]`) — The hosts whose links it takes, with their subdomains. Empty for a service that takes links to
   other hosts, which it lists itself when asked to [`Task.ListHosts`](#task).
-- **`hosts`** `Vec<str>` — The hosts that its requests may go to, as `host` or `host:port`. Subdomains are not included.
+- **`hosts`** `Vec<str>` — The hosts that its requests may go to, as `host` or `host:port`. Subdomains are not included: name
+  `img.example.com` too if the pictures are there. The host of the user's own link is always allowed.
   Secrets and cookies go to these hosts only.
 - **`sign_in`** `Vec<`[`SignInWay`](#signinway)`>` (optional, default `[]`) — The ways to sign in, the best one first. Empty if it has no accounts.
 - **`plain_http`** `bool` (optional, default `false`) — Lets secrets go over `http`. Only for the fake host in tests.
@@ -144,7 +145,8 @@ Variants:
 - **`Waited`** — The time of `Wait`, `NotReady` or `ShowCode` is over.
 - **`Typed`** `{ text: str }` — The user's answer to a captcha.
 - **`Clicked`** `{ x: u64, y: u64 }` — Where the user clicked, in the picture's own pixels from its top left corner.
-- **`CaptchaExpired`** — The captcha is no longer valid. Show a new one, with `wrong: false`.
+- **`CaptchaExpired`** — The captcha is no longer valid. Show a new one, with `wrong: false`. If the site gives one only with a
+  new page or another wait, start over as for `Start`.
 
 ## Steps
 
@@ -169,7 +171,8 @@ Variants:
   manifest. The app shows the code until the run ends, and comes back after `seconds`, which is
   at most 60. To look again later, use `Wait`. Return this once only.
 - **`Captcha`** `{ picture: `[`Request`](#request)`, kind: `[`CaptchaKind`](#captchakind)`, wrong: bool, seconds: Option<u64>, then: str }` — Show a captcha. The app gets the picture, which counts as a request. `wrong` says that the
-  user's last answer was wrong. `seconds` is how long the captcha is valid, if that is known.
+  user's last answer was wrong. `seconds` is how long the captcha is valid from now on, if that is known.
+  Take off the time that the user has already waited, if the site counts that too.
 - **`Ready`** `{ file: `[`File`](#file)` }` — The end of `Download`.
 - **`Links`** `{ links: Vec<`[`FoundLink`](#foundlink)`> }` — The end of `Download` if the link is not one file but up to 500. The app puts them in the link
   grabber in its place. Each is then treated as a link from a web page, with a plugin of its own if
@@ -439,7 +442,8 @@ Fields:
 - **`request`** [`Request`](#request) — A request without a body. It may go to any host. Secrets and headers are only allowed for a
   host of the manifest, and are not sent on if that host redirects to another.
 - **`name`** `Option<str>` (optional, default `.None`) — The file's name, if the site says it. Without it, the app names the file after the user's link.
-- **`size`** `Option<u64>` (optional, default `.None`) — In bytes, if the site says. 0 counts as not said.
+- **`size`** `Option<u64>` (optional, default `.None`) — In bytes, if the site says. 0 counts as not said. It may be rounded: the app shows it until the download
+  starts, and then takes the size that the file's server gives.
 - **`connections`** `Option<u64>` (optional, default `.None`) — The most connections that the site allows for this file.
 
 ### FoundLink
@@ -611,7 +615,8 @@ Types: [`Scripted`](#scripted)
 pub fn reply_redirect(request: str, to: str) -> Scripted
 ```
 
-A scripted request that is sent somewhere else.
+A scripted request that is sent somewhere else, with status 302. The run follows it as the app does: a host that
+is not in the manifest is not followed, and the plugin gets the answer with its `Location`.
 
 Types: [`Scripted`](#scripted)
 
@@ -653,7 +658,7 @@ What happened, for the test to check.
 
 Fields:
 
-- **`outcome`** [`Outcome`](#outcome) — How the run ended.
+- **`outcome`** [`Outcome`](#outcome) — How the run ended. `"${played.outcome}"` is it as text.
 - **`sent`** `Vec<`[`Sent`](#sent)`>` — The requests that the plugin made, in order.
 - **`shown`** `Vec<str>` — What the user saw while nothing else happened, in order: `wait 30`, `not ready 40% 10`,
   `code AB-12 https://example.test/device 5`, `captcha text`, `captcha click`.
@@ -768,7 +773,8 @@ Why [`play`](#play) failed: the plugin did not do what the [`Script`](#script) s
 Variants:
 
 - **`Unexpected`** `{ got: str, want: str }` — The plugin made another request than the script says, or one more.
-- **`Unused`** `{ what: str }` — The run ended before this was used.
+- **`Unused`** `{ what: str, ended: str }` — The run ended before this was used. `ended` is its [`Outcome`](#outcome), which often says why: with
+  [`Fault.NotAllowed`](#fault), a host is missing in the manifest.
 - **`NoUserAnswer`** — The plugin showed a captcha, but the script has no fitting answer.
 - **`SecretSeen`** `{ call: u64 }` — The plugin got a secret's value. Use [`Keep`](#keep) for a secret in an answer.
 

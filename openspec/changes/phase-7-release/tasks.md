@@ -1,8 +1,8 @@
 # Tasks
 
 - [x] 1.1 [model:sonnet] [after:phase-2-engine#3.2] Build libcurl from a pinned source with the smallest set of features, and check it for known problems; verify: "Known security problem in libcurl" passes
-- [ ] 1.2 [model:sonnet] [after:1.1,phase-6-desktop-app#4.2] Build the Linux archives in Docker with licences. Cover the rest of "Archives"; verify: those scenarios pass in empty containers on both architectures
-- [ ] 1.3 [model:sonnet] [after:1.1,phase-6-desktop-app#4.2] Write the release job for macOS, with optional signing; verify: a run by hand builds an archive that starts
+- [x] 1.2 [model:sonnet] [after:1.1,phase-6-desktop-app#4.2] Build the Linux archives in Docker with licences. Cover the rest of "Archives"; verify: those scenarios pass in empty containers on both architectures
+- [x] 1.3 [model:sonnet] [after:1.1,phase-6-desktop-app#4.2] Write the release job for macOS, with optional signing; verify: a run by hand builds an archive that starts
 - [x] 1.4 [model:sonnet] [after:phase-6-desktop-app#4.2] Add the update check. Cover "Update check by choice"; verify: those scenarios pass
 - [x] 1.5 [model:haiku] [after:phase-6-desktop-app#4.2,phase-8-plugin-sdk#4.1] Write the user guide: install, first download, accounts, privacy, and moving from JDownloader with what is missing, and adding plugins; verify: every command in it runs in the container
 - [x] 1.6 [model:sonnet] [after:1.2,1.3,1.13] Write `scripts/prepare-release`. Cover "Released by a person"; verify: those scenarios pass

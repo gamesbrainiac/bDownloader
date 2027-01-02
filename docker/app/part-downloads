@@ -21,7 +21,10 @@ check "a pasted link is downloaded and is identical" within 30 same first.bin 30
 keeps_memory() { # keeps_memory PROCESS
     [ -n "$1" ] && grep -Eq '^Max core file size +0 +0 ' "/proc/$1/limits" && ! cat "/proc/$1/environ" >/dev/null 2>&1
 }
-worker_keeps_memory() { keeps_memory "$(pgrep -f -- '^/app/bdownloader --plugin-worker' | head -n 1)"; }
+worker_keeps_memory() { # and still has its limit of 512 MiB
+    worker=$(pgrep -f -- '^/app/bdownloader --plugin-worker' | head -n 1)
+    keeps_memory "$worker" && grep -Eq '^Max address space +536870912 +536870912 ' "/proc/$worker/limits"
+}
 sleep 60 &
 check "another process can be looked into" sh -c "cat /proc/$!/environ >/dev/null"
 check "  but not the app, and a crash writes no memory" keeps_memory "$app"
@@ -29,7 +32,7 @@ check "  nor the crash watch" keeps_memory "$(pgrep -f -- --crash-watch)"
 
 paste_link "$host/f/free?wait=3&captcha=none&size=2000000"
 start_all
-check "  nor a worker with a plugin" within 10 worker_keeps_memory
+check "  nor a worker with a plugin, which has its memory limit too" within 10 worker_keeps_memory
 check "a plugin finds a file after a wait" within 40 same file-free.bin 2000000
 
 paste_link "$host/f/asked?wait=0&size=3000" # with a text captcha

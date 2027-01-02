@@ -21,4 +21,5 @@ pub shareable extern service Sys {
     priv fn pipe_hang_up(pipe: i64) = "bd_windows_pipe_hang_up"
     priv fn pipe_close(pipe: i64) = "bd_windows_pipe_close"
     priv fn hear(command: [u8]) -> i64 = "bd_windows_hear"
+    priv fn stream(path: [u8], name: [u8], text: [u8]) -> i64 = "bd_windows_stream"
 }

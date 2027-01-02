@@ -1,6 +1,6 @@
 # Review of the whole app: privacy and security (phase 7, task 1.7)
 
-**Result: two findings to fix before a release (1 and 2, both fixed), four medium ones, and smaller ones.** Nothing was found that sends data to anyone without the user's action while the settings are intact. The review itself changed nothing. What was fixed since is marked at each finding. Line numbers in a finding are from before its fix.
+**Result: two findings to fix before a release (1 and 2), four medium ones, and smaller ones. All are fixed, except: Windows for 4, 5 and 13, and the hint of password managers in 10.** Nothing was found that sends data to anyone without the user's action while the settings are intact. The review itself changed nothing. What was fixed since is marked at each finding. Line numbers in a finding are from before its fix.
 
 Reviewed on 1 January 2027 against commit `d9977ff` with the other agents' unfinished work at that moment. Line numbers are those of the checkout at the end of the review, and may move.
 
@@ -29,55 +29,65 @@ Left out, because they were being changed: the dialog for the passphrase, Click'
 ### 3. Medium: turning on a proxy does not move transfers that are running (App)
 - **Where:** `pkg/control/control.blood`, `use_proxy`, changes what the next request uses. `bd.runner.use_settings` (`pkg/runner/lib.blood:309`) does not touch running ones.
 - **What happens:** four seconds after the proxy was saved, the running download had received 8 MB more directly, and the proxy had seen no request. The window says nothing about it. Who turns on a proxy to hide their address believes that it is used.
-- **Fix:** when the proxy changes, stop running transfers and start them again, as pause and start do. Or ask first.
+- **Fixed.** When the proxy is turned on or off, or is another one, or its password is entered, the connections of all running downloads end at once, and the downloads go on where they were by the new way. Checks of links are asked again within a quarter of a second. What had failed because of the old proxy is tried again. Nobody is asked. A download whose server cannot continue starts from nothing.
+- **Proof:** `pkg/control/way_tests.blood`, whose tests for running downloads and checks failed without the fix, `pkg/runner/anew_tests.blood`, the scenario "Proxy is set during a download", and in the real app `docker/app/part-links`: on, to another one with a password, and off.
 
 ### 4. Medium: a crash in native code can leave passwords and links on the disk (App)
 - **Where:** nothing in `apps` or `pkg` limits core dumps.
 - **What happens:** with core dumps allowed, `SIGSEGV` and `SIGABRT` each left a file of about 500 MB in the current folder, with our archive password in clear text. Many distributions collect such files (`systemd-coredump`, `apport`), and some offer to send them. "Delete all app data" does not find them. An error that Blood itself notices (`bounds_check`) left none.
 - **Breaks:** in spirit, privacy, "Crash": the details stay in a local file that names nothing.
-- **Fix:** at the start of the app and its workers, `setrlimit(RLIMIT_CORE, 0)`, and on Linux also `prctl(PR_SET_DUMPABLE, 0)`. The second one also matters if a program collects the dumps, because the limit alone does not always stop that. Check that the worker and the crash watch still run. On Windows, look at Windows Error Reporting.
+- **Fixed on Linux and macOS.** The first thing that every mode of the program does (`apps/bdownloader/own.c`): the app, the crash watch and each worker set the limit for such files to 0. On Linux they also tell the system that no other program may read their memory, which also keeps them out of `systemd-coredump`.
+- **Proof:** `docker/app/part-downloads` looks at the running app, the crash watch and a worker. The crash file is still written after a crash and after `SIGSEGV`. macOS: `docs/findings/macos/own.c`, in the part `probe` of the macOS trial, **not run on a Mac yet**. Windows: open, see [windows.md](windows.md#left-by-the-review).
 
 ### 5. Medium: downloaded and unpacked files do not carry the system's "from the internet" mark (Read)
 - **Where:** nowhere in `pkg` or `apps` is `com.apple.quarantine` or `Zone.Identifier` written.
 - **What happens:** Gatekeeper and SmartScreen normally check a program only if it has this mark, as files from a browser do. A hostile server's program so gets one warning less. Not tried on macOS or Windows.
-- **Fix:** set the mark on finished and on unpacked files, without the address of the file in it, which would be a trace. On Linux, write no `user.xdg.origin.url`.
+- **Fixed for macOS, as far as Linux can show.** A `.part` file gets the mark before it gets its final name, and unpacked files get the mark of their archive before they move into the user's folder (`pkg/store/marks.blood`). The mark has the time and the app's name, and no link. On Linux nothing is written.
+- **Proof:** scenarios "Finished file is marked" and "Files of a marked archive", and `pkg/store/marks_tests.blood`, show when the app asks for the mark. That macOS keeps it is tried by `docs/findings/macos/own.c`, **not run on a Mac yet**. Windows: the app calls `bd.windows.mark_from_internet`, which does not work on a real Windows yet.
 
-### 6. Medium: an import can lose all settings and say that it worked (Test)
-- **Where:** `pkg/control/serve.blood:206`. `use_values` returns without a word if one value is not allowed.
-- **What happens:** the user has a watch folder, and JDownloader's download folder is above it. Each is fine alone, but not both. None of the imported settings is used, and there is no notice. By reading, `serve.blood:410` still counts them as imported.
-- **Breaks:** JDownloader import, "Settings". It also matters for privacy: what the user believes to be set is not.
-- **Fix:** return the refusal. The import then leaves out that one value and lists it under what was left out.
+### 6. Low: an import says that it changed a setting that it did not (Test)
+- **This finding was wrong in part.** It said that JDownloader's download folder above the user's watch folder loses all settings of the import. A new test shows that it does not: the importer leaves out that one folder and says so in the preview. Two things remained:
+- **What happened:** a download folder that cannot be used was left out, but counted as changed. And a setting that is not allowed beside one that the user changed after the preview was said to be "left because you changed it".
+- **Where:** `pkg/control/serve.blood`, `import_agreed` and `use_values`. The second one also dropped every change of the settings without a word if one value was not allowed.
+- **Fixed.** The result of the import names each setting that was not taken, and why, and counts only the others. A value in the settings that is not allowed stays as it was, the user is told which and why, and the others are used.
+- **Proof:** `pkg/control/import_tests.blood`. Both tests failed before the fix.
 
 ### 7. Low: a local link that waits is not checked when the user pastes it (Test)
 - **Where:** `pkg/control/control.blood:453`. `Intake.add` forgets the old result, but the link's number stays in `c.asked`, so no server is asked.
 - **Breaks:** watch folder, "User pastes a local link that waits". It is proven only in `pkg/intake`. Nothing unwanted is sent: the link just stays unchecked until the next start.
-- **Fix:** take the numbers of `added.own` out of `c.asked`. Then look at `Gate.check_link` (`pkg/consent/gate.blood:223`) too: it takes the first entry for a link, and an older one "from a page" could win.
+- **Fixed.** Whatever forgets a check also says that it has to be made again. In the gate, what was said last about a link counts, so a link of a page that the user then pastes is the user's own.
+- **Proof:** `pkg/control/asking_tests.blood`, which failed before the fix.
 
 ### 8. Low: an old answer can be recorded for another link (Test)
 - **Where:** `pkg/control/serve.blood:238`, `reopen_intake`. New folders number the links anew. Answers that are still on their way have old numbers and are taken for the link that has the number now. The comment there says that this cannot happen.
 - **What happens:** a link gets another link's state, name and size. With "Start downloads without asking" it may start without having been found online (this last part is read only).
-- **Fix:** count the openings, and give each question that count. Drop answers with an old one.
+- **Fixed.** Each opening has its own numbers, and an answer with a number of an earlier one is dropped.
+- **Proof:** `pkg/control/asking_tests.blood`, which failed without the fix.
 
 ### 9. Low: a data folder that is open to others stays open (App)
 - **What happens:** with a data folder of mode 777 that was there before, the app started without a word and left the mode. The files in it are 0600, so nobody can read them, but other users can delete or swap them: settings, consents, the plugin list. The app makes the folder itself with 700, so this needs a folder that somebody else made or opened.
-- **Fix:** at the start, set it to 700 as for the credentials, and refuse it if it belongs to somebody else. `deleting.json` (`pkg/erase/lib.blood:58`) is written with the default mode and names folders and accounts: write it with 0600.
+- **Fixed.** At each start the folder is closed to others. If it belongs to somebody else, the app does not start and says why. `deleting.json` is 0600 since finding 1.
+- **Proof:** the real app in `docker/app/part-held`, and `docs/findings/macos/own.c`. On Windows nothing is done: the user's profile keeps others out (read, not tried).
 
 ### 10. Low: what the clipboard setting does not say (Read)
 - **Where:** `pkg/window/settings/view.blood:202`, "Watch the clipboard". It is off at first.
 - **What happens:** every link that is copied in any program is sent to its server at once, to see whether it is online. This tells the server the user's address, and can use up links that work once, such as those to reset a password. Passwords that a password manager marks as secret are read too, and then forgotten.
-- **Fix:** say it under the switch: "Each link that you copy is checked with its server at once." Skip content with the hint `x-kde-passwordManagerHint` (Linux), `org.nspasteboard.ConcealedType` (macOS) or `ExcludeClipboardContentFromMonitorProcessing` (Windows).
+- **Fixed in words only.** The setting says: "Every link that you copy is checked with its server at once." The guide warns of links that work once.
+- **Not done:** skipping what a password manager marks as secret. Blood gives the app only the text (`ui.engine.host_clipboard_read`), and not the hint. The guide's privacy page says so.
 
 ### 11. Low: a check that waits can go out after consent was taken back (Read)
 - **Where:** `pkg/control/updates.blood` and `jobs.blood`. The permit is made when the job is queued, and the slow queue can hold it for minutes.
-- **Fix:** ask the gate again right before the request.
+- **Fixed.** The gate is asked right before the request of the daily check. The list of requests no longer names one that was not sent.
+- **Proof:** `pkg/control/asking_tests.blood`, which failed before the fix.
 
 ### 12. Low: text about a log that does not exist (App, Read)
 - "Your data" says that a "log" is saved. The app writes none, and `bd.consent.Log` is used only by tests. So "Link with a token" and "Not in logs or state" are proven for a class that the app does not use. What is true is better: there is no log, and standard error stayed empty in our runs.
-- **Fix:** drop the word, and the class or its tests. Test that the app's output is empty.
+- **Fixed.** `bd.consent.Log` is gone, and the specs say that there is no log. "Link with a token" looks at the files that the app saves and at the privacy view, "Not in logs or state" at files and messages.
+- **Proof:** both scenarios. In the real app, `docker/app/part-downloads`: the output stays empty with an account added, and after a crash neither the output nor the crash file has the link, its token or the password.
 
 ### 13. Windows only: folders are not accepted (Read)
 - **Where:** `pkg/control/folders.blood:27` and `pkg/control/control.blood:332` want a path that begins with `/`. So no folder can be chosen on Windows, and "Open folder" does nothing. It fails safely.
-- **Fix:** `bd.model.is_full_path`, which is there already.
+- **Open:** for the session that works on Windows, see [windows.md](windows.md#left-by-the-review).
 
 ### To know, no fix proposed
 - `bdownloader LINK` and `xdg-open` have the link in their arguments, which other users of the computer can see while they run, unless the system hides that.
@@ -94,12 +104,12 @@ Left out, because they were being changed: the dialog for the passphrase, Click'
 | Privacy: delete everything, download folder kept | wired | App |
 | Privacy: the deletion is refused | wired, was broken, see 1 | App for the missing folder, else `pkg/control` |
 | Privacy: deletion through links, killed while deleting | wired | Package |
-| Privacy: link with a token | **no log in the app, see 12** | Package, for nothing |
+| Privacy: link with a token | wired, see 12 | App |
 | Saved state: damaged files | wired, lost the proxy, see 2 | App |
 | Click'n'Load: foreign host name, private addresses, no start by itself | wired | App: 403 for other hosts, and nothing reached this computer by name, number or IPv4 |
 | Click'n'Load: keys, sizes, port taken | wired | Package |
 | Watch folder: jobs, folder that a job asks for | wired | App for the main ones, else package |
-| Watch folder: pasted local link | **broken, see 7** | Test: fails |
+| Watch folder: pasted local link | wired, was broken, see 7 | `pkg/control` |
 | Transfers: redirect into the user's network | wired | App: refused to `127.0.0.1`, to a name for it, to `[::ffff:127.0.0.1]` and to `file:` |
 | Transfers: proxy with a password, proxy that refuses | wired, see 3 | App |
 | Accounts: add, use, not in state | wired | App |
@@ -112,7 +122,7 @@ Left out, because they were being changed: the dialog for the passphrase, Click'
 | Extraction: limits, question | wired | App |
 | Extraction: paths, links, passwords | wired | Package |
 | Import: preview, nothing starts by itself | wired | App for one folder, else package |
-| Import: settings | **see 6** | Test: fails |
+| Import: settings | wired, see 6 | `pkg/control` |
 | Command line: another user | wired | Package: the socket is 0600 in a folder of 700 (App), and both sides check the user |
 | Update check: consent, by hand, what is sent | wired | App |
 

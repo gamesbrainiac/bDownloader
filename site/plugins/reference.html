@@ -61,7 +61,7 @@
 <li><strong><code>id</code></strong> <code>str</code> — The package's name without <code>bd.plugins.</code>.</li>
 <li><strong><code>name</code></strong> <code>str</code> — The name to show.</li>
 <li><strong><code>links</code></strong> <code>Vec&lt;str&gt;</code> (optional, default <code>[]</code>) — The hosts whose links it takes, with their subdomains. Empty for a service that takes links to other hosts, which it lists itself when asked to <a href="#task"><code>Task.ListHosts</code></a>.</li>
-<li><strong><code>hosts</code></strong> <code>Vec&lt;str&gt;</code> — The hosts that its requests may go to, as <code>host</code> or <code>host:port</code>. Subdomains are not included. Secrets and cookies go to these hosts only.</li>
+<li><strong><code>hosts</code></strong> <code>Vec&lt;str&gt;</code> — The hosts that its requests may go to, as <code>host</code> or <code>host:port</code>. Subdomains are not included: name <code>img.example.com</code> too if the pictures are there. The host of the user's own link is always allowed. Secrets and cookies go to these hosts only.</li>
 <li><strong><code>sign_in</code></strong> <code>Vec&lt;</code><a href="#signinway"><code>SignInWay</code></a><code>&gt;</code> (optional, default <code>[]</code>) — The ways to sign in, the best one first. Empty if it has no accounts.</li>
 <li><strong><code>plain_http</code></strong> <code>bool</code> (optional, default <code>false</code>) — Lets secrets go over <code>http</code>. Only for the fake host in tests.</li>
 </ul>
@@ -126,7 +126,7 @@
 <li><strong><code>Waited</code></strong> — The time of <code>Wait</code>, <code>NotReady</code> or <code>ShowCode</code> is over.</li>
 <li><strong><code>Typed</code></strong> <code>{ text: str }</code> — The user's answer to a captcha.</li>
 <li><strong><code>Clicked</code></strong> <code>{ x: u64, y: u64 }</code> — Where the user clicked, in the picture's own pixels from its top left corner.</li>
-<li><strong><code>CaptchaExpired</code></strong> — The captcha is no longer valid. Show a new one, with <code>wrong: false</code>.</li>
+<li><strong><code>CaptchaExpired</code></strong> — The captcha is no longer valid. Show a new one, with <code>wrong: false</code>. If the site gives one only with a new page or another wait, start over as for <code>Start</code>.</li>
 </ul>
 <h2 id="steps">Steps</h2>
 <p><code>step</code> returns a <a href="#step"><code>Step</code></a>, which says what the app does next.</p>
@@ -139,7 +139,7 @@
 <li><strong><code>Wait</code></strong> <code>{ seconds: u64, then: str }</code> — The site makes this user wait, for 3600 seconds at most. For a longer wait, fail with <code>Limit</code>.</li>
 <li><strong><code>NotReady</code></strong> <code>{ percent: Option&lt;u64&gt;, seconds: u64, then: str }</code> — A service is still fetching the file. The app shows <code>percent</code> and comes back after <code>seconds</code> or later: it waits longer each time, so that 50 requests are enough for some hours.</li>
 <li><strong><code>ShowCode</code></strong> <code>{ page: str, code: str, seconds: u64, then: str }</code> — Show a code that the user enters on this page, which must be <code>https</code> on a host of the manifest. The app shows the code until the run ends, and comes back after <code>seconds</code>, which is at most 60. To look again later, use <code>Wait</code>. Return this once only.</li>
-<li><strong><code>Captcha</code></strong> <code>{ picture: </code><a href="#request"><code>Request</code></a><code>, kind: </code><a href="#captchakind"><code>CaptchaKind</code></a><code>, wrong: bool, seconds: Option&lt;u64&gt;, then: str }</code> — Show a captcha. The app gets the picture, which counts as a request. <code>wrong</code> says that the user's last answer was wrong. <code>seconds</code> is how long the captcha is valid, if that is known.</li>
+<li><strong><code>Captcha</code></strong> <code>{ picture: </code><a href="#request"><code>Request</code></a><code>, kind: </code><a href="#captchakind"><code>CaptchaKind</code></a><code>, wrong: bool, seconds: Option&lt;u64&gt;, then: str }</code> — Show a captcha. The app gets the picture, which counts as a request. <code>wrong</code> says that the user's last answer was wrong. <code>seconds</code> is how long the captcha is valid from now on, if that is known. Take off the time that the user has already waited, if the site counts that too.</li>
 <li><strong><code>Ready</code></strong> <code>{ file: </code><a href="#file"><code>File</code></a><code> }</code> — The end of <code>Download</code>.</li>
 <li><strong><code>Links</code></strong> <code>{ links: Vec&lt;</code><a href="#foundlink"><code>FoundLink</code></a><code>&gt; }</code> — The end of <code>Download</code> if the link is not one file but up to 500. The app puts them in the link grabber in its place. Each is then treated as a link from a web page, with a plugin of its own if there is one.</li>
 <li><strong><code>Account</code></strong> <code>{ account: </code><a href="#accountinfo"><code>AccountInfo</code></a><code> }</code> — The end of <code>SignIn</code> and <code>CheckAccount</code>.</li>
@@ -281,7 +281,7 @@
 <ul>
 <li><strong><code>request</code></strong> <a href="#request"><code>Request</code></a> — A request without a body. It may go to any host. Secrets and headers are only allowed for a host of the manifest, and are not sent on if that host redirects to another.</li>
 <li><strong><code>name</code></strong> <code>Option&lt;str&gt;</code> (optional, default <code>.None</code>) — The file's name, if the site says it. Without it, the app names the file after the user's link.</li>
-<li><strong><code>size</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — In bytes, if the site says. 0 counts as not said.</li>
+<li><strong><code>size</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — In bytes, if the site says. 0 counts as not said. It may be rounded: the app shows it until the download starts, and then takes the size that the file's server gives.</li>
 <li><strong><code>connections</code></strong> <code>Option&lt;u64&gt;</code> (optional, default <code>.None</code>) — The most connections that the site allows for this file.</li>
 </ul>
 <h3 id="foundlink">FoundLink</h3>
@@ -376,7 +376,7 @@
 <p>Types: <a href="#scripted"><code>Scripted</code></a></p>
 <h3 id="reply_redirect">reply_redirect</h3>
 <pre><code>pub fn reply_redirect(request: str, to: str) -&gt; Scripted</code></pre>
-<p>A scripted request that is sent somewhere else.</p>
+<p>A scripted request that is sent somewhere else, with status 302. The run follows it as the app does: a host that is not in the manifest is not followed, and the plugin gets the answer with its <code>Location</code>.</p>
 <p>Types: <a href="#scripted"><code>Scripted</code></a></p>
 <h3 id="response">Response</h3>
 <pre><code>pub struct Response</code></pre>
@@ -401,7 +401,7 @@
 <p>What happened, for the test to check.</p>
 <p>Fields:</p>
 <ul>
-<li><strong><code>outcome</code></strong> <a href="#outcome"><code>Outcome</code></a> — How the run ended.</li>
+<li><strong><code>outcome</code></strong> <a href="#outcome"><code>Outcome</code></a> — How the run ended. <code>"${played.outcome}"</code> is it as text.</li>
 <li><strong><code>sent</code></strong> <code>Vec&lt;</code><a href="#sent"><code>Sent</code></a><code>&gt;</code> — The requests that the plugin made, in order.</li>
 <li><strong><code>shown</code></strong> <code>Vec&lt;str&gt;</code> — What the user saw while nothing else happened, in order: <code>wait 30</code>, <code>not ready 40% 10</code>, <code>code AB-12 https://example.test/device 5</code>, <code>captcha text</code>, <code>captcha click</code>.</li>
 <li><strong><code>secrets</code></strong> <code>Vec&lt;</code><a href="#secret-1"><code>Secret</code></a><code>&gt;</code> — The secrets at the end, such as new ones after <code>SignIn</code>.</li>
@@ -475,7 +475,7 @@
 <p>Variants:</p>
 <ul>
 <li><strong><code>Unexpected</code></strong> <code>{ got: str, want: str }</code> — The plugin made another request than the script says, or one more.</li>
-<li><strong><code>Unused</code></strong> <code>{ what: str }</code> — The run ended before this was used.</li>
+<li><strong><code>Unused</code></strong> <code>{ what: str, ended: str }</code> — The run ended before this was used. <code>ended</code> is its <a href="#outcome"><code>Outcome</code></a>, which often says why: with <a href="#fault"><code>Fault.NotAllowed</code></a>, a host is missing in the manifest.</li>
 <li><strong><code>NoUserAnswer</code></strong> — The plugin showed a captcha, but the script has no fitting answer.</li>
 <li><strong><code>SecretSeen</code></strong> <code>{ call: u64 }</code> — The plugin got a secret's value. Use <a href="#keep"><code>Keep</code></a> for a secret in an answer.</li>
 </ul>

@@ -1,0 +1,247 @@
+/// A plugin for slowbox.test, a made-up file host like many real ones: errors with status 200, sizes and times in
+/// words, a captcha with an end, and the file on another host.
+namespace slowbox
+
+pub const MANIFEST: bd.plugin.Manifest = bd.plugin.Manifest {
+    id: "slowbox"
+    name: "Slowbox"
+    links: ["slowbox.test"]
+    // The pictures of the captchas are on the second one.
+    hosts: ["slowbox.test", "img.slowbox.test"]
+}
+
+/// How long the site takes the answer to a captcha, counted from when it made the page.
+const CAPTCHA_SECONDS: u64 = 120
+
+/// What the file's page says about it.
+@derive(std.Json)
+struct Info {
+    name: str
+    size: Option<u64>
+}
+
+/// The form with the captcha.
+@derive(std.Json)
+struct Ticket {
+    action: str
+    id: str
+    rand: str
+    picture: str
+    /// How long the captcha is still valid when it is shown.
+    valid: u64
+}
+
+/// Where the run is.
+@derive(std.Json)
+enum Doing {
+    /// Getting the file's page.
+    Page
+    /// Asking for the slow download.
+    Slow { info: Info }
+    /// Waiting, and then showing the captcha.
+    Captcha { info: Info, ticket: Ticket }
+    /// Sending the answer to the captcha.
+    Final { info: Info }
+}
+
+pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
+    let .Download { url } = call.task else {
+        return .Failed { reason: .NotSupported { message: "only downloads" } }
+    }
+    match call.event {
+        // An expired captcha needs a new page, so that starts over too.
+        .Start | .CaptchaExpired => ask(bd.plugin.Request { url: url.clone() }, .Page),
+        .Answered { answer } => answered(call.then, answer),
+        .Waited => {
+            let .Some(.Captcha { info, ticket }) = remembered(call.then) else { return missing("its own notes") }
+            show_captcha(info, ticket, false)
+        }
+        .Typed { text } => {
+            let .Some(.Captcha { info, ticket }) = remembered(call.then) else { return missing("its own notes") }
+            send_answer(info, ticket, text)
+        }
+        .Clicked { .. } => .Failed { reason: .CaptchaNotSupported },
+    }
+}
+
+fn answered(then: str, answer: bd.plugin.Answer) -> bd.plugin.Step {
+    let .Some(doing) = remembered(then) else { return missing("its own notes") }
+    match doing {
+        .Page => file_page(answer),
+        .Slow { info } => captcha_page(info, answer, false),
+        .Final { info } => final_answer(info, answer),
+        .Captcha { .. } => missing("a step for this"),
+    }
+}
+
+/// The file's own page, with its name and the form of the slow download.
+fn file_page(answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if problem(answer) is .Some(reason) { return .Failed { reason } }
+    let .Some(name) = between(answer.body, "<h2 id=\"fname\">", "</h2>") else { return missing("the file's name") }
+    let .Some(rand) = between(answer.body, "name=\"rand\" value=\"", "\"") else { return missing("the slow download") }
+    let size = bytes(between(answer.body, "<span class=\"fsize\">", "</span>") ?? "")
+    let fields: Vec<bd.plugin.Field> = [bd.plugin.text("op", "slow"), bd.plugin.text("rand", rand)]
+    // The form has no address, so it goes to the page's own.
+    ask(
+        bd.plugin.Request { url: answer.url.clone(), body: .Form { fields } },
+        .Slow { info: Info { name: unescaped(name), size } },
+    )
+}
+
+/// The page with the captcha: after the wait, or at once after a wrong answer.
+fn captcha_page(info: Info, answer: bd.plugin.Answer, wrong: bool) -> bd.plugin.Step {
+    if problem(answer) is .Some(reason) { return .Failed { reason } }
+    let .Some(id) = between(answer.body, "name=\"id\" value=\"", "\"") else { return missing("the file's id") }
+    let .Some(rand) = between(answer.body, "name=\"rand\" value=\"", "\"") else { return missing("the ticket") }
+    let .Some(picture) = between(answer.body, "<img src=\"", "\"") else { return missing("the captcha") }
+    let seconds = if wrong { 0 } else {
+        let wait: Option<u64> = try std.num.parse_u64(between(answer.body, "<b id=\"cnt\">", "<") ?? "")
+        let .Some(found) = wait else { return missing("the waiting time") }
+        found
+    }
+    if seconds >= CAPTCHA_SECONDS { return missing("a wait that is shorter than the captcha is valid") }
+    let ticket = Ticket {
+        action: answer.url.clone(),
+        id,
+        rand,
+        picture: full(answer, picture),
+        valid: CAPTCHA_SECONDS - seconds,
+    }
+    if seconds > 0 {
+        return .Wait { seconds, then: std.json.encode(Doing.Captcha { info: info.clone(), ticket }) }
+    }
+    show_captcha(info, ticket, wrong)
+}
+
+fn show_captcha(info: Info, ticket: Ticket, wrong: bool) -> bd.plugin.Step {
+    .Captcha {
+        picture: bd.plugin.Request { url: ticket.picture.clone() },
+        kind: .Text,
+        wrong,
+        seconds: .Some(ticket.valid),
+        then: std.json.encode(Doing.Captcha { info: info.clone(), ticket: ticket.clone() }),
+    }
+}
+
+fn send_answer(info: Info, ticket: Ticket, typed: str) -> bd.plugin.Step {
+    let fields: Vec<bd.plugin.Field> = [
+        bd.plugin.text("op", "final"),
+        bd.plugin.text("id", ticket.id),
+        bd.plugin.text("rand", ticket.rand),
+        bd.plugin.text("code", typed),
+    ]
+    ask(bd.plugin.Request { url: ticket.action.clone(), body: .Form { fields } }, .Final { info: info.clone() })
+}
+
+/// After the right answer the site redirects to the file, on a host that is not in the manifest. The app
+/// does not follow that.
+fn final_answer(info: Info, answer: bd.plugin.Answer) -> bd.plugin.Step {
+    if answer.status == 302 {
+        let .Some(link) = answer.header("Location") else { return missing("the address of the file") }
+        return .Ready {
+            file: bd.plugin.File {
+                request: bd.plugin.Request { url: full(answer, link) },
+                name: .Some(info.name.clone()),
+                size: info.size,
+                connections: .Some(1),
+            }
+        }
+    }
+    if answer.body.contains("Wrong captcha") { return captcha_page(info, answer, true) }
+    if problem(answer) is .Some(reason) { return .Failed { reason } }
+    missing("the redirect to the file")
+}
+
+/// What is wrong with an answer, if anything. The site has status 200 for its own errors.
+fn problem(answer: bd.plugin.Answer) -> Option<bd.plugin.Reason> {
+    if answer.status == 404 || answer.status == 410 { return .Some(.Gone) }
+    if answer.status == 429 { return .Some(.TooManyRequests { seconds: .None }) }
+    if answer.status >= 500 { return .Some(.TryLater { message: "Slowbox has a problem (${answer.status})." }) }
+    if answer.status != 200 { return .Some(.Refused { message: "Slowbox refused this (${answer.status})." }) }
+    let .Some(error) = between(answer.body, "<div class=\"err\">", "</div>") else { return .None }
+    if error.contains("removed or never existed") { return .Some(.Gone) }
+    if error.contains("reached the limit") { return .Some(.Limit { seconds: duration(error) }) }
+    .None
+}
+
+/// The seconds in a text such as `Please wait 43 minutes, 10 seconds.`
+fn duration(text: str) -> Option<u64> {
+    let words = text.split(" ")
+    let total: u64 = 0
+    for i in 1..words.len() {
+        let number: Option<u64> = try std.num.parse_u64(words[i - 1])
+        if number is .Some(n) {
+            if words[i].starts_with("hour") { total = total + n * 3600 }
+            if words[i].starts_with("minute") { total = total + n * 60 }
+            if words[i].starts_with("second") { total = total + n }
+        }
+    }
+    if total == 0 { .None } else { .Some(total) }
+}
+
+/// The bytes in a text such as `734.2 MB`. The site has rounded it, and that is good enough to show.
+fn bytes(text: str) -> Option<u64> {
+    // Some sites write `3,481 KB`.
+    let words = text.replace(",", "").split(" ")
+    if words.len() != 2 { return .None }
+    let unit: u64 = match words[1] {
+        "B" => 1,
+        "KB" => 1024,
+        "MB" => 1024 * 1024,
+        "GB" => 1024 * 1024 * 1024,
+        _ => return .None,
+    }
+    let number: Option<f64> = try std.num.parse_f64(words[0])
+    let .Some(n) = number else { return .None }
+    .Some((n * unit.to_f64()).to_u64())
+}
+
+fn ask(request: bd.plugin.Request, doing: Doing) -> bd.plugin.Step {
+    .Ask { request: request.clone(), then: std.json.encode(doing) }
+}
+
+fn remembered(then: str) -> Option<Doing> {
+    let doing: Option<Doing> = try std.json.decode<Doing>(then)
+    doing
+}
+
+fn missing(what: str) -> bd.plugin.Step {
+    .Failed { reason: .OutOfDate { missing: what.clone() } }
+}
+
+fn full(answer: bd.plugin.Answer, link: str) -> str {
+    let found: Option<std.url.Url> = try std.url.resolve(answer.url, link)
+    if found is .Some(url) { url.text.clone() } else { link.clone() }
+}
+
+/// Text from HTML with its usual entities as characters. `&amp;` is last, so that `&amp;lt;` becomes `&lt;`.
+fn unescaped(html: str) -> str {
+    html.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The text between the first `before` and the next `after`.
+fn between(text: str, before: str, after: str) -> Option<str> {
+    let parts = text.split(before)
+    if parts.len() < 2 { return .None }
+    let rest = parts[1].split(after)
+    if rest.len() < 2 { return .None }
+    .Some(rest[0].clone())
+}
+
+// The three functions that the app calls in the built file. Change only the version and the author.
+
+@export("bd_sdk")
+pub fn file_sdk() -> u32 { bd.plugin.file_sdk() }
+
+@export("bd_manifest")
+pub fn file_manifest(mut out: [u8]) -> i64 { bd.plugin.file_manifest(MANIFEST, "1.0", "Your name", mut out) }
+
+@export("bd_step")
+pub fn file_step(call: [u8], mut out: [u8]) -> i64 { bd.plugin.file_step(step, call, mut out) }

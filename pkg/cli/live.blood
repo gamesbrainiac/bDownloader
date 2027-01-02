@@ -334,6 +334,10 @@ fn framed_length(bytes: [u8]) -> Option<u64> {
     .Some(n)
 }
 
+/// The longest path of a socket on a system, in bytes. Blood says it only for the system that the app is built for, and
+/// 0 on Windows, where it has no such sockets.
+fn longest_socket(os: std.os.Os) -> u64 { match os { .Linux => 107, .MacOs => 103, _ => 0 } }
+
 /// Where the socket is. Listening first makes it in a folder beside it, whose path is longer, so that
 /// is what has to fit: both sides then refuse the same data folders.
 fn socket_path(data_folder: str) -> str fails { LineError } { socket_path_on(std.os.target(), data_folder)? }
@@ -344,9 +348,9 @@ fn socket_path_on(os: std.os.Os, data_folder: str) -> str fails { LineError } {
     }
     let inbox = std.path.join(data_folder, bd.store.HANDOVER)
     // `/.bsXXXXXXXX/s`.
-    if inbox.len() + 14 > std.os.UNIX_PATH_MAX {
+    if inbox.len() + 14 > longest_socket(os) {
         fail .Refused {
-            why: "The path of the data folder is too long for a socket: $data_folder. It may have at most ${std.os.UNIX_PATH_MAX - 14 - bd.store.HANDOVER.len() - 1} bytes.",
+            why: "The path of the data folder is too long for a socket: $data_folder. It may have at most ${longest_socket(os) - 14 - bd.store.HANDOVER.len() - 1} bytes.",
         }
     }
     std.path.join(inbox, SOCKET)

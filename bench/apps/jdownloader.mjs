@@ -5,11 +5,14 @@
 // The log is public: of the program's answers, only numbers and names that we gave are printed.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OTHER_CPUS } from '../cases.mjs';
 import { addressOf, ask, container, docker, now, remove, run, until } from '../tools.mjs';
+import { redact } from '../redact.mjs';
 import { Desktop } from './desktop.mjs';
+import { WAY, WAYS, firstStarted, running, windowRun } from './jd-window.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const NODE = 'node@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e';
@@ -40,23 +43,35 @@ export class JDownloader {
     }
   }
 
-  /** A new copy of the installed folder, so that nothing is left of an earlier run. */
   async open() {
+    try {
+      await this.start();
+    } catch (error) {
+      error.notUp = true;
+      throw error;
+    }
+  }
+
+  /** A new copy of the installed folder, so that nothing is left of an earlier run. */
+  async start() {
     await this.close();
     rmSync(this.work, { recursive: true, force: true });
     mkdirSync(this.work, { recursive: true });
     const args = ['--cpuset-cpus', this.limits.cpus, '--memory', this.limits.memory, '--memory-swap', this.limits.memory, '-v', `${this.downloads}:/data`];
     const own = ['--init', '--network', this.network, '--user', `${process.getuid()}:${process.getgid()}`];
+    let installed = this.folder;
+    if (this.headful && this.folder !== 'standin' && WAYS[WAY].firstStart) {
+      installed = await firstStarted({ folder: this.folder, into: join(dirname(this.work), 'jd-first-started'), name: `${this.name}-first`,
+        display: this.display, image: this.image, more: args });
+    }
     await this.display?.open();
-    if (this.folder !== 'standin') execFileSync('cp', ['-a', `${this.folder}/.`, this.work]);
+    if (this.folder !== 'standin') execFileSync('cp', ['-a', `${installed}/.`, this.work]);
     this.started = now();
     if (this.folder === 'standin') {
       await container(this.name, [...own, ...args, '-v', `${here}:/bench:ro`, ...(this.headful ? [...this.display.args(), this.image] : [NODE]),
         'node', '/bench/standin.mjs']);
     } else if (this.headful) {
-      // As docker/jdownloader/common.sh starts it, but on a screen.
-      await container(this.name, [...own, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '-v', `${this.work}:/jd`, '-w', '/jd',
-        '-e', 'HOME=/jd/home', ...args, ...this.display.args(), this.image, 'sh', '-c', 'exec java -jar JDownloader.jar -norestart >>/jd/console.txt 2>&1']);
+      await container(this.name, windowRun(WAY, { network: this.network, work: this.work, display: this.display, image: this.image, more: args }));
     } else {
       // Java's own choice of its heap in place of the 600 MB that docker/jdownloader sets: an app's user has no such limit.
       await remove(this.name);
@@ -91,7 +106,17 @@ export class JDownloader {
     await container(this.door, ['--init', '--network', `container:${this.name}`, '--cpuset-cpus', OTHER_CPUS, '--cap-drop', 'ALL',
       '-v', `${here}:/bench:ro`, NODE, 'node', '/bench/forward.mjs']);
     this.address = await addressOf(this.name);
-    await until('JDownloader answers', 180, () => this.call('/jd/version').then(() => true, () => false), 100);
+    try {
+      await until('JDownloader answers', 180, async () => {
+        if (await this.call('/jd/version').then(() => true, () => false)) return true;
+        if (!(await running(this.name))) throw new Error('JDownloader ended before it answered');
+        return false;
+      }, 100);
+    } catch (error) {
+      await this.picture('jdownloader-no-answer');
+      error.found = await this.state();
+      throw error;
+    }
     await this.shown();
   }
 
@@ -161,6 +186,13 @@ export class JDownloader {
   }
 
   /** Every part of it is asked for on its own: one that does not answer is recorded, and does not hide the others. */
+  /** Only once it runs again: its saved list has its own format, which we do not read. */
+  async saved(when) {
+    if (when !== 'restarted') return undefined;
+    const links = await this.call('/downloadsV2/queryLinks', { bytesLoaded: true });
+    return { links: links.length, bytes: links.reduce((sum, l) => sum + (l.bytesLoaded ?? 0), 0) };
+  }
+
   async state() {
     const words = (text) => String(text ?? '').replace(/[^A-Za-z0-9 .,:_()%/-]/g, '?').slice(0, 80);
     const said = (work) => work().catch((error) => words(error.message));
@@ -168,8 +200,10 @@ export class JDownloader {
     // Of what Java printed, only the names of its errors: other lines hold identifiers.
     let errors = [];
     try { errors = readFileSync(join(this.work, 'console.txt'), 'utf8').match(/\b[\w.]+(Error|Exception)\b/g) ?? []; } catch { /* without a window nothing is kept */ }
+    const own = await run('docker', ['logs', '--tail', '5', this.name]).then((said) => `${said.stdout}${said.stderr}`, () => '');
     return {
       errors: [...new Set(errors)].slice(-5),
+      printed: own.split('\n').filter(Boolean).slice(-5).map((line) => redact(line, [hostname()])),
       container: await said(() => docker('inspect', '-f', '{{.State.Status}}', this.name)),
       controller: await said(async () => words(await this.call('/downloadcontroller/getCurrentState'))),
       links: await said(async () => (await this.call('/downloadsV2/queryLinks', query)).slice(0, 5).map((l) => ({

@@ -43,7 +43,7 @@
 </ul>
 </nav>
 <p>How to do the things that file hosts need, one by one. Start with <a href="tutorial.html">the tutorial</a>. Every type and function is in <a href="reference.html">the reference</a>.</p>
-<p>The code is from four small plugins in <a href="https://github.com/gamesbrainiac/bdownloader/tree/main/examples"><code>examples/</code></a>, which are built and tested: <code>fakehost</code> is the tutorial's, <code>locker</code> is a host with accounts, <code>relay</code> is a service that downloads from other hosts, and <code>shelf</code> has an API key and a picture to click.</p>
+<p>The code is from five small plugins in <a href="https://github.com/gamesbrainiac/bdownloader/tree/main/examples"><code>examples/</code></a>, which are built and tested: <code>fakehost</code> is the tutorial's, <code>slowbox</code> a host like many real ones, with a wait and a captcha, <code>locker</code> is a host with accounts, <code>relay</code> is a service that downloads from other hosts, and <code>shelf</code> has an API key and a picture to click.</p>
 <h2 id="waits-and-captchas">Waits and captchas</h2>
 <p>Return <code>.Wait</code> if the site makes the user wait. An hour is the most; for more, end with the reason <code>Limit</code>, and the app tries again when the time is over.</p>
 <p>Return <code>.Captcha</code> with the request for its picture, and the app shows it:</p>
@@ -57,7 +57,8 @@
 <ul>
 <li>With the kind <code>.Text</code>, the answer comes as <code>.Typed { text }</code>. With <code>.Click</code>, it comes as <code>.Clicked { x, y }</code>, in the pixels of the picture.</li>
 <li>Set <code>wrong</code> if the site refused the last answer. After the fourth wrong one the app gives up.</li>
-<li>If the site says how long the captcha is valid, set <code>seconds</code>. When they are over you get <code>.CaptchaExpired</code>: show a new one, with <code>wrong: false</code>.</li>
+<li>If the site says how long the captcha is valid, set <code>seconds</code>. They count from when the app gets the picture, and not from when the site made the page: for 120 seconds with a wait of 45 before the captcha, set 75.</li>
+<li>When they are over you get <code>.CaptchaExpired</code>. Show a new captcha, with <code>wrong: false</code>. If the site gives one only with a new page or another wait, start over, as the tutorial does. Each new one counts for the 50 requests of a link.</li>
 <li>For a captcha that is not a picture, end with the reason <code>CaptchaNotSupported</code>.</li>
 </ul>
 <p>A click goes to the site as text, because all values in a form or a JSON body are text:</p>
@@ -89,9 +90,66 @@ enum Doing {
     /// Getting the page of a collection.
     Collection
 }</code></pre>
-<p><code>std.json.encode(doing)</code> makes the text, and <code>std.json.decode&lt;Doing&gt;(call.then)</code> reads it.</p>
+<p>Two small functions write it into <code>then</code>, and read it:</p>
+<pre><code>fn ask(move request: bd.plugin.Request, move doing: Doing) -&gt; bd.plugin.Step {
+    .Ask { request, then: std.json.encode(doing) }
+}</code></pre>
+<pre><code>fn remembered(then: str) -&gt; Option&lt;Doing&gt; {
+    let doing: Option&lt;Doing&gt; = try std.json.decode&lt;Doing&gt;(then)
+    doing
+}</code></pre>
+<p>Each answer then goes where it belongs:</p>
+<pre><code>fn answered(then: str, answer: bd.plugin.Answer) -&gt; bd.plugin.Step {
+    let .Some(doing) = remembered(then) else { return missing("its own notes") }
+    match doing {
+        .Page =&gt; file_page(answer),
+        .Slow { info } =&gt; captcha_page(info, answer, false),
+        .Final { info } =&gt; final_answer(info, answer),
+        .Captcha { .. } =&gt; missing("a step for this"),
+    }
+}</code></pre>
+<p>With <code>ask</code> you write <code>.Waiting { key }</code>, because Blood knows from it which type is meant. Directly in <code>std.json.encode(...)</code> it does not, so write <code>Doing.Waiting { key }</code> there.</p>
 <h2 id="reading-answers">Reading answers</h2>
-<p>Blood can read JSON into your own types. Fields that the type does not name are left out. If one field says which form an answer has, such as <code>{"state":"busy","retry":120}</code>, use an enum with a <code>tag</code>:</p>
+<p>Many sites answer with status 200 for everything, and write in the page that the file is gone. So look at the page too, before you look for what you need:</p>
+<pre><code>    if answer.status != 200 { return .Some(.Refused { message: "Slowbox refused this (${answer.status})." }) }
+    let .Some(error) = between(answer.body, "&lt;div class=\"err\"&gt;", "&lt;/div&gt;") else { return .None }
+    if error.contains("removed or never existed") { return .Some(.Gone) }
+    if error.contains("reached the limit") { return .Some(.Limit { seconds: duration(error) }) }
+    .None</code></pre>
+<p><code>between</code> is in each new plugin. <code>duration</code> reads a time in words, and <code>bytes</code> a size:</p>
+<pre><code>/// The seconds in a text such as `Please wait 43 minutes, 10 seconds.`
+fn duration(text: str) -&gt; Option&lt;u64&gt; {
+    let words = text.split(" ")
+    let total: u64 = 0
+    for i in 1..words.len() {
+        let number: Option&lt;u64&gt; = try std.num.parse_u64(words[i - 1])
+        if number is .Some(n) {
+            if words[i].starts_with("hour") { total = total + n * 3600 }
+            if words[i].starts_with("minute") { total = total + n * 60 }
+            if words[i].starts_with("second") { total = total + n }
+        }
+    }
+    if total == 0 { .None } else { .Some(total) }
+}
+
+/// The bytes in a text such as `734.2 MB`. The site has rounded it, and that is good enough to show.
+fn bytes(text: str) -&gt; Option&lt;u64&gt; {
+    // Some sites write `3,481 KB`.
+    let words = text.replace(",", "").split(" ")
+    if words.len() != 2 { return .None }
+    let unit: u64 = match words[1] {
+        "B" =&gt; 1,
+        "KB" =&gt; 1024,
+        "MB" =&gt; 1024 * 1024,
+        "GB" =&gt; 1024 * 1024 * 1024,
+        _ =&gt; return .None,
+    }
+    let number: Option&lt;f64&gt; = try std.num.parse_f64(words[0])
+    let .Some(n) = number else { return .None }
+    .Some((n * unit.to_f64()).to_u64())
+}</code></pre>
+<p><code>std.num.parse_u64</code> reads a whole number, and <code>std.num.parse_f64</code> one with a point. Blood does not turn one kind of number into another by itself: <code>.to_f64()</code> and <code>.to_u64()</code> do.</p>
+<p>Blood can read JSON into your own types. Fields that the type does not name are left out. If one field says which form an answer has, such as <code>{"state":"busy","retry":120}</code>, use an enum with a <code>tag</code>. The field of a tag must be a text. For an answer such as <code>{"ok":true,"url":"..."}</code>, and for every field that can be missing or <code>null</code>, use a struct with <code>Option</code> fields, such as <code>url: Option&lt;str&gt;</code>. <code>blood show std.Json --docs</code> has all rules:</p>
 <pre><code>/// What the site says after the wait or a click.
 @derive(std.Json)
 @std.Json(tag: "state", rename_all: "lowercase")
@@ -115,7 +173,7 @@ fn unescaped(html: str) -&gt; str {
         .replace("&amp;apos;", "'")
         .replace("&amp;amp;", "&amp;")
 }</code></pre>
-<p>To see what else Blood has, use <code>blood map --sig std.url</code> for a part of its library, and <code>blood show std.url.resolve --docs</code> for one function.</p>
+<p>To see what else Blood has, use <code>blood map --sig std.url</code> for a part of its library, and <code>blood show std.url.resolve --docs</code> for one function. What you can do with a text, such as <code>split</code>, <code>trim</code> and <code>contains</code>, is in <code>std.text</code>, and numbers are in <code>std.num</code>. <code>blood show</code> may refuse to answer while your code has a syntax error, so correct that first.</p>
 <h2 id="accounts">Accounts</h2>
 <p>List the ways to sign in, the best one first. For a user name and password:</p>
 <pre><code>sign_in: [.Form {
@@ -265,6 +323,19 @@ if links.is_empty() { return missing("the files of the folder") }
         connections: .Some(4),
     }
 }</code></pre>
+<p>A <code>size</code> that the site has rounded, such as <code>734.2 MB</code>, is fine: the app shows it until the download starts, and then takes the size that the file's server gives.</p>
+<p>Often the site answers the last form with a redirect to the file, on a host that is not in your manifest. The app does not follow such a redirect, and you get the answer with the address in its header <code>Location</code>. There is nothing to turn off:</p>
+<pre><code>if answer.status == 302 {
+    let .Some(link) = answer.header("Location") else { return missing("the address of the file") }
+    return .Ready {
+        file: bd.plugin.File {
+            request: bd.plugin.Request { url: full(answer, link) },
+            name: .Some(info.name.clone()),
+            size: info.size,
+            connections: .Some(1),
+        }
+    }
+}</code></pre>
 <p>Secrets and headers are allowed only if the file is on a host of your manifest. The app may ask for the same link again later, when the address has run out. So always get a new one.</p>
 <h2 id="errors">Errors</h2>
 <p>End with <code>.Failed</code> and the reason that fits best, because the app acts on it:</p>
@@ -285,6 +356,7 @@ if links.is_empty() { return missing("the files of the folder") }
 <tr><td><code>Refused</code></td><td>Shows the site's message</td></tr>
 </tbody>
 </table>
+<p>Only some reasons have a time. If a server with too much to do answers with status 503 and says when to come back, in the header <code>Retry-After</code>, end with <code>TooManyRequests</code> and that time. With <code>TryLater</code>, the app chooses the time itself.</p>
 <p>It helps to have one function for all answers that are not as hoped:</p>
 <pre><code>/// What an answer other than 200 means for the app.
 fn problem(answer: bd.plugin.Answer) -&gt; bd.plugin.Reason {
@@ -312,6 +384,7 @@ fn retry_after(answer: bd.plugin.Answer) -&gt; Option&lt;u64&gt; {
 <thead><tr><th scope="col">What</th><th scope="col">Limit</th></tr></thead>
 <tbody>
 <tr><td>Hosts</td><td>Requests go to the hosts in the manifest, and to the host of the user's link</td></tr>
+<tr><td>Subdomains</td><td>In <code>links</code> they are included. In <code>hosts</code> they are not, so name <code>img.example.com</code> if the pictures are there. You need not name <code>www.example.com</code> only because users have such links, but secrets and cookies go only to hosts that you name</td></tr>
 <tr><td>Names of hosts</td><td>Full names. No <code>*</code>, no <code>com</code>, no IP address, no name that many people share, such as <code>github.io</code></td></tr>
 <tr><td>Requests</td><td>50 for one link, with redirects and pictures; 400 when signing in</td></tr>
 <tr><td>Time for one step</td><td>5 seconds</td></tr>
@@ -355,9 +428,23 @@ fn signing_in() -&gt; bd.plugin.Job {
     bd.plugin.Job { task: .SignIn, account: "locker/1", secrets }
 }</code></pre>
 <p>Write a test for each page that the site can show: the file, a file that is gone, a wrong answer, a limit, and a page that has changed. Use made-up names and tokens. A page that you saved while signed in can have your own data in it.</p>
+<p><code>bd.plugin.reply_redirect</code> makes an answer that is a redirect, with status 302. So this is the end of a download from a site that redirects to the file:</p>
+<pre><code>/// The redirect to the file after the right answer.
+fn redirect_to_file() -&gt; bd.plugin.Scripted {
+    bd.plugin.reply_redirect("POST $LINK", FILE_URL)
+}</code></pre>
+<p>A captcha that runs out is <code>.TooLate</code> in the script's <code>user</code>, in the place of <code>.Types</code>.</p>
 <p><code>bd.plugin.reply</code> makes an answer without headers. To test one with a header, such as <code>Retry-After</code>, write it out:</p>
-<pre><code>let response = bd.plugin.Response { status: 429, headers: [bd.plugin.Header { name: "Retry-After", value: "60" }] }</code></pre>
-<p><code>Played.shown</code> does not say whether a captcha was marked as <code>wrong</code>. To test that, call your own function and compare the step.</p>
+<pre><code>let response = bd.plugin.Response { status: 429, headers: [bd.plugin.Header { name: "Retry-After", value: "60" }] }
+let played = run(with_key(.Download { url: ITEM }), bd.plugin.Script { replies: [bd.plugin.Scripted { request: DIRECT, response }] })?</code></pre>
+<p>If a test fails, these help:</p>
+<ul>
+<li><code>the run ended, but this part of the script was not used</code> comes with how the run ended. <code>Fault.NotAllowed</code> means that the host is missing in <code>hosts</code> of your manifest.</li>
+<li><code>assert</code> shows both sides only of texts. To see how a run ended, compare it as a text for a moment: <code>assert "${played.outcome}" == ""</code>.</li>
+</ul>
+<p><code>Played.shown</code> does not say whether a captcha was marked as <code>wrong</code>, nor its <code>seconds</code>. To test them, call your own function and look at the step:</p>
+<pre><code>let refused = final_answer(info, bd.plugin.Answer { status: 200, url: LINK, body: WRONG_PAGE })
+assert refused is .Captcha { wrong: true, seconds: .Some(120), .. }</code></pre>
 <h2 id="privacy">Privacy</h2>
 <ul>
 <li>Name only the hosts that the plugin needs. Users see them, and have to agree again if an update adds one.</li>

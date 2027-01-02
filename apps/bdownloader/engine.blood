@@ -32,7 +32,7 @@ fn run_engine(
     replies: std.sync.Channel<bd.control.LineReply>,
 ) needs {
     bd.control.Screen, bd.engine.Transfer, bd.windows.Seal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
-    std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.desktop.CredentialHost, crypto.awslc.Sys, Own,
+    std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.desktop.CredentialHost, crypto.awslc.Sys, bd.windows.Sys, Own,
 } fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
     if !on_windows() {
         provide { bd.control.Keychain } { return run_on(start, program, proxy, inbox, outside, snapshots, replies)? }
@@ -54,7 +54,7 @@ fn run_on(
     replies: std.sync.Channel<bd.control.LineReply>,
 ) needs {
     bd.control.Screen, bd.engine.Transfer, bd.secrets.SystemStore, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
-    std.sys.Process, std.sys.Random, std.tasks.Tasks, crypto.awslc.Sys, Own,
+    std.sys.Process, std.sys.Random, std.tasks.Tasks, crypto.awslc.Sys, bd.windows.Sys, Own,
 } fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
     let vault = bd.control.open_vault(start)?
     let (folder, settings, gate, list) = start.saved()

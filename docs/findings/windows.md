@@ -1,10 +1,11 @@
 # Windows (trial 1.12, P7R-112)
 
-**bDownloader can work on Windows.** Every package that had code then passes its tests there, except `bd.curl`, whose C shim does not compile yet. A window opens and draws, and Blood's network client, files and processes work. Four parts need their own code, and the installer has to bring two DLLs: see [the phase 7 design](../../openspec/changes/phase-7-release/design.md).
+**bDownloader can work on Windows.** Every package that had code then passes its tests there, except `bd.curl`, whose C shim does not compile yet. A window opens and draws, and Blood's network client, files and processes work. The whole app and its installer work too, as the fourth run showed. Plugin files do not work there yet. See also [the phase 7 design](../../openspec/changes/phase-7-release/design.md).
 
 - **Run**: seen in [run 53153633818](https://github.com/gamesbrainiac/bDownloader/actions/runs/53153633818), on commit a593009, 1 January 2027. Windows Server 2025, x86-64, Blood 0.0.30, Clang 20.1.8, without a graphics card.
 - **Second run**: [run 53201430136](https://github.com/gamesbrainiac/bDownloader/actions/runs/53201430136), on commit feae56e, the same system, for our own parts below.
 - **Third run**: [run 53209253060](https://github.com/gamesbrainiac/bDownloader/actions/runs/53209253060), on commit ffe8378, the same system, for the whole app.
+- **Fourth run**: [run 53223579668](https://github.com/gamesbrainiac/bDownloader/actions/runs/53223579668), on commit 7d3e09f, the same system, for the changes after the third, and the installer.
 - **Read**: found in the sources of Blood 0.0.30 or the version after it, or in our own. Not tried.
 
 ## Results
@@ -15,7 +16,7 @@
 | Unit tests | `bd.consent`, `bd.engine`, `bd.model`, `bd.net`, `bd.store` and the fake host pass, 129 tests in all. | Run |
 | **`bd.curl`** | **`shim.c` does not compile**, because Microsoft's tools have no `pthread.h`. All 11 unit tests are refused, most likely for that reason: the log we have does not give it. | Run |
 | **Waiting for curl's sockets** | **Blood's `Poll` takes only sockets that Blood opened**, and has no public way to add curl's. Removing `pthread.h` is not enough. | Read: `std/sys/pal/win/poll.blood`, `win_fd_table.blood` |
-| DLLs | All programs need **`VCRUNTIME140.dll`**. Those with AWS-LC also need **`VCRUNTIME140_1.dll`**. | Run |
+| DLLs | As Blood builds them, all programs need **`VCRUNTIME140.dll`**, and those with AWS-LC also **`VCRUNTIME140_1.dll`**. The app is built so that it needs neither, see below. | Run |
 | Window | Opens in about half a second and is drawn, text in other scripts included, by our count of its colours. 105 MB of memory. Closes by itself. | Run |
 | Screen readers | Find the controls by name and can press the button | Run |
 | Waking the window | `Shell.fd` polls every 4 ms instead of waiting. Use `Shell.every`, which works. | Read: `blood_ui_watch_fd`, `DEGRADED_FD_WAIT_MS`. `every`: run |
@@ -44,13 +45,17 @@ Written after the first run and tried in the second. "Wine" means only in Wine 9
 
 **The second run found one fault in the app**: with 7-Zip installed, a good `.7z` was called damaged. 7-Zip for Windows ends its lines with CR LF and writes `\` between folders, and our reader of its listing expected neither. It is fixed, with a test, and the third run confirms it.
 
-**In the third run the whole app works**, built with Microsoft's linker: 9.88 MB, and both `VCRUNTIME140` DLLs are needed. Its window opens after half a second and is drawn, commands get answers, a second start hands over its link, and it ends with 0 when the window is closed. What the run found, and what was done since. **Windows has not tried these changes:**
+**In the third run the whole app works**, built with Microsoft's linker: 9.88 MB, and both `VCRUNTIME140` DLLs are needed. Its window opens after half a second and is drawn, commands get answers, a second start hands over its link, and it ends with 0 when the window is closed. What the run found, and what was done since. The fourth run confirms all of it, but for the two tests of `bd.cli`:
 
-- **The idle app used 3,188 ms of processor time in 10 s**, and 115 MB of memory. It looked for news 5 times a second, and the window drew itself after each look, here without a graphics card. Now the app wakes the window through Blood's window host, only if there is news. The same code, used on Linux for a trial, needs 20 ms in 20 s. The trial's limit is 200 ms in 10 s.
+- **The idle app used 3,188 ms of processor time in 10 s**, and 115 MB of memory. It looked for news 5 times a second, and the window drew itself after each look, here without a graphics card. Now the app wakes the window through Blood's window host, only if there is news. The same code, used on Linux for a trial, needs 20 ms in 20 s. The trial's limit is 200 ms in 10 s, and the fourth run measured 31 ms.
 - **4 of 51 tests of `bd.extract` failed** because they gave Windows a listing as 7-Zip prints it on Linux. They now print as the system's 7-Zip does. With the Windows way forced on Linux, the old tests failed in the same 4 places and all 51 pass now, those about refused names included. The part `parts` also gave real names such as `NUL` and `a:b` to the check on Windows, and all were refused.
-- **2 of 29 tests of `bd.cli` failed** because they expected the path of a Unix socket, which Windows does not have. They now name the system that they are about, and one says that Windows has no such path.
+- **2 of 29 tests of `bd.cli` failed** because they expected the path of a Unix socket, which Windows does not have. They now name the system that they are about. That was not enough, as the fourth run showed: the longest path of a socket came from Blood, which says 0 on Windows, and the code calculated with it. Only these tests could get there. The code now has the length for each system. Not tried on Windows yet.
 - **12 tests of `bd.curl` were refused** for want of `curl/curl.h`. The part `packages` now uses the libcurl that the part `curl` built.
 - **Two questions about saving over an open file always ended with "no"**, because they ask about Blood alone. They are notes now. The app's own way is tried in `parts`.
+
+**In the fourth run the installer works.** The `.msi` installs without a question, the start menu and the `PATH` get the app and lose it again, the installed app downloads and unpacks, and the user's files stay when it is removed. One part of ours failed: **no file was marked as one from the internet**, because Blood refuses every path with a `:` after the drive. `windows.c` now opens the stream itself, and the trial shows Windows' error, the streams of the file, and the mark's content. In Wine, which makes an ordinary file of that name, the right path is opened.
+
+**Memory: 115 MB with an empty list.** The trial's window with only a few controls and no app behind it takes 104 to 106 MB, with the default renderer and with WARP. So about 10 MB are the app's, and the rest is Blood's window and what draws it, on a runner without a graphics card in both cases. What a computer with one needs is not known. The next run lists the app's own memory and the largest files that it has loaded.
 
 | Part | What it does | Tried |
 |---|---|---|
@@ -63,11 +68,11 @@ Written after the first run and tried in the second. "Wine" means only in Wine 9
 | 7-Zip | Only from `Program Files` or `Program Files (x86)`, where its installer puts it, and not from the `PATH` | Run: a fault, fixed since, see above. Wine: the fix. |
 | Names in archives | Reserved names, `a:b`, the characters `<>"?*` and a pipe, and a dot or space at the end are refused, as what Windows cannot keep | Run |
 | The data folder | The claim, a second start, and its name in other letter case | Run |
-| Folders that the user chooses | On a drive (`D:\films`) or a server (`\\server\share`). Refused: relative ones, `\films`, `\\.\` and `\\?\`, and names that Windows reserves or changes. Folders in a `.crawljob` or from JDownloader follow the same rule for names. Before, every folder on Windows was refused. | Wine: the whole app downloaded to drive D: and unpacked there. Not tried on Windows. |
-| Files from the internet | `bd.windows.mark_from_internet` writes `Zone.Identifier` with only "zone 3", and no link. It is not called by the downloads and the unpacking yet. | Linux, with a test disk. Wine has no streams. |
+| Folders that the user chooses | On a drive (`D:\films`) or a server (`\\server\share`). Refused: relative ones, `\films`, `\\.\` and `\\?\`, and names that Windows reserves or changes. Folders in a `.crawljob` or from JDownloader follow the same rule for names. Before, every folder on Windows was refused. | Run: on `D:` and `\\localhost`, and the others are refused |
+| Files from the internet | `bd.windows.mark_from_internet` writes `Zone.Identifier` with only "zone 3", and no link. It is not called by the downloads and the unpacking yet. | Run: failed, and changed since, see above. Wine: the right path, but no streams. |
 | Deleting all app data | The app keeps its own claim open until the end. Blood asks Windows to remove an open file's name at once, which Windows 10 1809 and later can do on NTFS. | Run: nothing is left |
-| The app | `apps/bdownloader/windows.blood` puts these parts together: credentials, the pipe, files in use, `%LOCALAPPDATA%\bdownloader` for the data. Other tasks wake the window with an event of Blood's window host, `blood_ui_post_event`. | Run, but for the event: Linux only |
-| A crash | The crash watch gets the app's standard error through a pipe (`bd.windows.heard_by`). A crash file names Windows' exception, or the place for an error of our own program. The steps are only addresses, as the program has no symbols beside it. | Wine: the whole app crashed on purpose and left the file, and none after a normal end |
+| The app | `apps/bdownloader/windows.blood` puts these parts together: credentials, the pipe, files in use, `%LOCALAPPDATA%\bdownloader` for the data. Other tasks wake the window with an event of Blood's window host, `blood_ui_post_event`. | Run |
+| A crash | The crash watch gets the app's standard error through a pipe (`bd.windows.heard_by`). A crash file names Windows' exception, or the place for an error of our own program. The steps are only addresses, as the program has no symbols beside it. | Run: a program of the trial is heard, and the app leaves no file after a normal end. Wine: the whole app crashed on purpose and left the file |
 
 **Before that, the whole app was linked** with MinGW's libraries and used in Wine 9: the commands, a second start, a download from a local server that came out identical, and the end. Two things were different from the real program, because Wine 9 and MinGW cannot do them: **nothing was shown**, as Wine has no Direct3D 12 for the window, so the test build waited in its place; and Blood's own TLS was left out. Without the change, the app says that no window could be opened, and ends with 2.
 
@@ -77,12 +82,14 @@ Two mistakes were found in this way and are fixed: the app could not make its da
 
 If the app cannot start at all, it says why only in a terminal. A double click then shows nothing.
 
-## What the installer has to know
-- **`VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` have to be shipped.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. A possible way out, which the trial's part `app` now tries: the linker reads the variable `LINK`, which can lead it to Microsoft's static `libvcruntime.lib` while the universal C runtime stays a part of Windows. Blood passes it on. If that works, no DLL has to be shipped. The library is then inside the program, which the same licence covers. A licensed user of Visual Studio may copy the files below `VC\redist` beside a program, unmodified, under the "Distributable Code" section of its licence: [list for Visual Studio 2026](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution), [the ways to do it](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). Microsoft recommends its own installer instead, because it then updates the files. We could not read the licence itself from here, see below.
-- **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.
+## Left by the review
+What [the review](review.md) found and is still open on Windows. The mark of the internet (finding 5) and the folders (finding 13) are done: `bd.windows.mark_from_internet` and `bd.store.folder_problem`.
 
-## For the owner, before the first Windows release
-- Read the "Distributable Code" section of the Visual Studio licence, and its REDIST list: for the two DLLs, or for `libvcruntime.lib` and `libcmt.lib` inside the program.
+- **No memory in a file after a crash** (finding 4). `bd_own_keep_memory` does nothing there. Windows Error Reporting can write a dump, and can send it to Microsoft if the user's settings allow that. To look at: `WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)`, `WerAddExcludedApplication` and `SetErrorMode(SEM_NOGPFAULTERRORBOX)`, and whether the crash watch still hears of the crash.
+
+## What the installer has to know
+- **The program needs no DLL of Visual C++.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. But the linker reads the variable `LINK`, and Blood passes it on. [`packaging/windows/runtime.ps1`](../../packaging/windows/runtime.ps1) uses it to put Microsoft's small static `libvcruntime.lib` and `libcmt.lib` into the program, while the universal C runtime stays a part of Windows. This is the only way that the app is built now: 10.03 MB instead of 10.00. `packaging/windows.sh` refuses a program that needs `VCRUNTIME140`. For the record: these libraries come with Visual Studio, and its licence covers programs that contain them. We could not read the licence itself from here.
+- **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.
 
 ## libcurl
 | | |
@@ -106,7 +113,7 @@ Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at t
 | `programs` | File locks, renames, long and odd file names, who can open a private file. Starting, limiting and killing a worker, also when the app itself is killed. The pipe and the encrypted credentials, each also tried by a second user. HTTPS with Blood's client. |
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
 | `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
-| `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, rest while nobody uses it, and end when its window is closed? Does it need no DLLs of Visual C++ if it is linked with the static part? Does it download to another drive, unpack there, and mark the files? It needs the libcurl of `curl`. |
+| `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, rest while nobody uses it, and end when its window is closed? Does it need no DLL that Windows may not have? Does it download to another drive, unpack there, and mark the files? It needs the libcurl of `curl`. |
 | `msi` | Is the installer made of that app? Does it install without a question, with the start menu and the `PATH`? Does `bdownloader` print in a terminal and start the app? Does the installed app download and unpack? Does removing it leave the user's files and nothing else? It needs the program of `app`. |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? The tests of `bd.curl` need the libcurl of `curl`. |
 
