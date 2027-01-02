@@ -16,6 +16,10 @@ pub enum Msg {
     Cancel
     /// What to do when a file exists, by its place in the choice.
     Names { at: u64 }
+    /// Dark or light, by its place in the choice.
+    Colours { at: u64 }
+    /// The user wants to import from JDownloader.
+    Import
     /// The kind of proxy, by its place in the choice.
     Kind { at: u64 }
     UseProxy
@@ -39,6 +43,8 @@ const PAGES_SWITCH: str = "Take links from web pages (Click'n'Load)"
 const NAV_W: f32 = 180.0
 /// The room beside a field or switch for its `Reset` button.
 const RESET_W: f32 = 220.0
+/// Narrower than this, a `Reset` button is under its setting and not beside it.
+const BESIDE_W: f32 = 850.0
 /// The longest folder that a hint shows whole.
 const USUAL_CHARS: u64 = 60
 /// From the top of a field with a label to the top of its input.
@@ -65,6 +71,8 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
                         .Unpacking => unpacking(shown, s, look, mut v),
                         .Passwords => passwords(shown, s, look, mut v),
                         .Notifications => notifications(shown, s, look, mut v),
+                        .Colours => colours(shown, s, look, mut v),
+                        .Import => take_over(look, mut v),
                     }
                 }
             }
@@ -98,6 +106,13 @@ fn with_reset(
     look: bd.window.parts.Look,
     body: |mut ui.View<Msg>| -> (),
 ) {
+    if look.room.w < BESIDE_W {
+        v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+            v.col("what", ui.Box {}) { mut v => body(mut v) }
+            if setting.differs(shown.values) { v.row("under", ui.Box {}) { mut v => reset(mut v, setting, look) } }
+        }
+        return
+    }
     v.row(key, ui.Box { gap: 12.0 }) { mut v =>
         v.col("what", ui.Box {}) { mut v => body(mut v) }
         v.col("beside", ui.Box { w: .Fixed(RESET_W), pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -272,6 +287,20 @@ fn notifications(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
     bd.window.parts.soft(mut v, "why", "They can be seen on a locked screen.", look)
 }
 
+fn colours(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    with_reset(mut v, "colours", .Colours, 0.0, shown, look) { mut v =>
+        let picked: u64 = if s.base(shown).theme == .Dark { 0 } else { 1 }
+        bd.window.parts.choice(mut v, "choice", "Colours of the window", ["Dark", "Light"], picked, look) { at => .Colours { at } }
+    }
+}
+
+fn take_over(look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    v.text("what", "bDownloader can take over the packages, links and settings of JDownloader.", ui.StyleId.none())
+    v.row("buttons", ui.Box {}) { mut v =>
+        bd.window.parts.button(mut v, "import", "Import from JDownloader", .Plain, look, .Import)
+    }
+}
+
 fn passwords(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     let all = values.archive_passwords[..]
@@ -400,6 +429,12 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             s.send(move values, mut out)
         }
         .Cancel => s.close_question(mut out),
+        .Colours { at } => {
+            let values = s.base(shown)
+            values.theme = if at == 0 { .Dark } else { .Light }
+            s.send(move values, mut out)
+        }
+        .Import => out.go = .Some(.Tab { tab: .Importing }),
         .Names { at } => {
             let values = s.base(shown)
             values.name_taken = NAME_RULES[at]

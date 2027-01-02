@@ -276,6 +276,15 @@ test "removing asks first, and then the account is gone" {
     assert w.engine.for_accounts.accounts.is_empty()
 }
 
+test "in a narrow window the state of an account is in one line" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.sample("accounts"))
+    w.press("Accounts, button")?
+    w.input([.Resize { width: 640.0, height: 420.0 }])
+    w.refresh()
+    let (name, state) = (w.place("Example Files 2, text") ?? ui.Rect.zero(), w.place("expired, text") ?? ui.Rect.zero())
+    assert state.w >= 40.0 && state.x + state.w <= 640.0 && state.h == name.h
+}
+
 test "the focus is where the user goes on" {
     let w = opened()?
     w.press("Add account, button")?

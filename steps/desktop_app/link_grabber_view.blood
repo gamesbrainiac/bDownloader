@@ -1,0 +1,78 @@
+namespace acceptance.steps.desktop_app
+
+const THREE_LINKS: str = "https://files.test/one.bin https://files.test/two.bin https://files.test/three.bin"
+
+/// @given three links in the link grabber
+pub fn three_links(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    w.window.paste(THREE_LINKS)
+    w.window.press("Link grabber, button")?
+    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 3)?
+}
+
+/// @when the user starts all links
+pub fn user_starts_all_links(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Start all, button")?
+}
+
+/// @then the link grabber has no links any more
+pub fn no_links_any_more(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 0)?
+    haemo.is_true("the view says that no links are waiting", w.window.says("No links are waiting."))?
+}
+
+/// @then it says that 3 links went to the downloads
+pub fn says_where_they_went(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the link grabber", w.window.words(), "3 links went to Downloads., text")?
+}
+
+/// @given three links that the user has just started in the link grabber
+pub fn three_links_just_started(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    w.window.paste(THREE_LINKS)
+    w.window.press("Link grabber, button")?
+    w.window.press("Start all, button")?
+    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 0)?
+    haemo.equal("the downloads", w.window.engine.downloads().len(), 3)?
+    haemo.contains("the open tab", w.window.words(), "Link grabber, button, selected")?
+}
+
+/// @when the user presses the button `Go to downloads`
+pub fn user_goes_to_the_downloads(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Go to downloads, button")?
+}
+
+/// @then the downloads are shown, with the three links
+pub fn downloads_are_shown_with_them(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the open tab", w.window.words(), "Downloads, button, selected")?
+    for file in ["one.bin", "two.bin", "three.bin"] { haemo.contains("the list", w.window.words(), "$file, text")? }
+}
+
+/// @given a picked link in the link grabber
+pub fn picked_link(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    w.window.paste("https://files.test/one.bin")
+    w.window.press("Link grabber, button")?
+    pick_row(mut w, "one.bin")?
+    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 1)?
+    // The list says which of its rows is picked: the package's row comes first, the link's second.
+    haemo.contains("the rows", w.window.words(), "list item, selected, 2 of 2")?
+}
+
+/// @then the link is gone from the link grabber
+pub fn link_is_gone(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 0)?
+    haemo.is_false("the view shows one.bin", w.window.says("one.bin, text"))?
+}
+
+/// @when the user makes the window 640 points wide
+pub fn user_makes_the_window_narrow(mut w: World) {
+    w.window.input([.Resize { width: 640.0, height: 420.0 }])
+}
+
+/// @then the file name of each link is inside the window, and wide enough to read
+pub fn names_are_inside(mut w: World) fails { haemo.Mismatch } {
+    for file in ["one.bin", "two.bin", "three.bin"] {
+        let at = haemo.some("the place of $file", w.window.place("$file, text"))?
+        haemo.is_true("$file has 50 points or more for its letters", at.w >= 50.0)?
+        haemo.is_true("$file begins inside the window", at.x >= 0.0)?
+        haemo.is_true("$file ends inside the window", at.x + at.w <= 640.0)?
+    }
+}

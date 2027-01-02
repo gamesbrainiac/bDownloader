@@ -45,7 +45,6 @@ pub struct State {
 
 pub enum Msg {
     Open { tab: Tab }
-    ChangeTheme
     Downloads { msg: bd.window.downloads.Msg }
     Grabber { msg: bd.window.grabber.Msg }
     Accounts { msg: bd.window.accounts.Msg }
@@ -242,11 +241,10 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     v.row("tabs", ui.Box { h: .Fixed(TABS_H), gap: 4.0, align: .Center, style: strip }) { mut v =>
         for i in 0..TABS.len() {
             let tab = TABS[i]
+            // Few people import twice. After that, the settings lead there.
+            if tab == .Importing && s.shown.importing.done && s.tab != .Importing { continue }
             bd.window.parts.tab(mut v, tab.title(), tab == s.tab, look, .Open { tab })
         }
-        v.space()
-        let other = if s.theme() is .Dark { "Light colours" } else { "Dark colours" }
-        bd.window.parts.button(mut v, "theme", other, .Quiet, look, .ChangeTheme)
     }
 }
 
@@ -294,12 +292,8 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
     match move sent {
         .Open { tab } => {
             s.tab = tab
+            if tab != .Grabber { s.grabber.sent = [] }
             bd.window.questions.bring_back(mut s.questions)
-        },
-        .ChangeTheme => {
-            let values = s.shown.settings.values.clone()
-            values.theme = if values.theme == .Dark { .Light } else { .Dark }
-            s.requests.push(.Settings { request: .Change { values } })
         },
         .PasteAsked => s.desktop.push(.ReadClipboard),
         .Pasted { text } => {

@@ -111,6 +111,8 @@ pub struct Start {
     priv plugins: bd.pluginstore.Loaded
     /// A folder of JDownloader that was found here.
     priv suggested: str
+    /// Whether something was ever imported from one.
+    priv imported: bool
     priv checks: Checks
     /// What the user has to be told, such as of a damaged file.
     priv notices: Vec<str>
@@ -156,12 +158,13 @@ pub fn load(places: Places, system: System) -> Start needs { std.sys.Fs, bd.secr
     for n in bd.secrets.open(system.vault, credentials(places))?.notices { notices.push("Credentials: ${n.words()}") }
     let loaded = bd.runner.read(places.state)?
     for n in loaded.notices { notices.push("Downloads: ${n.words()}") }
+    let (imported, _) = bd.store.load_file<bool>(places.state, IMPORTED)?
     let (checks, _) = bd.store.load_file<Checks>(places.state, UPDATES)?
     // A folder that cannot be read is none to suggest.
     let found: Option<str> = try { bd.importer.suggest(places.home)? } catch { std.sys.IoError { .. } => .None }
     Start {
         places: places.clone(), system: system.clone(), settings: settings.settings, gate, list: loaded.list,
-        accounts, plugins, suggested: found ?? "",
+        accounts, plugins, suggested: found ?? "", imported: imported ?? false,
         checks: checks ?? Checks {}, notices,
     }
 }

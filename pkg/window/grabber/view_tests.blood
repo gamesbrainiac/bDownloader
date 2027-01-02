@@ -118,6 +118,77 @@ test "start moves the picked package to the downloads, and start all moves the r
     assert w.says("No links are waiting.")
 }
 
+test "what was started is said, with a button that leads there, until the user goes on" {
+    let w = open_with(TWO)
+    let first = w.state.shown.grabber.packages[0].links.len()
+    w.press("Start package, button")?
+    assert w.says("$first link went to Downloads.") && !w.says("2 links found") && w.state.tab == .Grabber
+    w.press("Start all, button")?
+    assert w.says("1 link went to Downloads.") && w.says("No links are waiting.")
+    w.press("Go to downloads, button")?
+    assert w.state.tab == .Downloads && w.focused() == "Downloads, button, selected"
+    w.press("Link grabber, button")?
+    assert !w.says("went to Downloads") && !w.says("links found")
+    // The next links are news again.
+    w.paste("https://files.test/third.bin")
+    assert w.says("1 link found, 1 added")
+    w.press("Start all, button")?
+    w.paste("https://files.test/fourth.bin")
+    assert !w.says("went to Downloads") && w.says("1 link found, 1 added")
+}
+
+test "only what has gone is said to have gone" {
+    let w = asking()
+    w.press("Start all, button")?
+    assert w.says("1 link went to Downloads.") && w.engine.grabber.len() == 1
+}
+
+test "Delete removes the picked line while the list has the keys, and no letter of a field" {
+    let w = open_with(TWO)
+    w.key(.Delete)
+    assert w.engine.grabber.len() == 2
+    to_list(mut w)
+    w.key(.Delete)
+    assert w.engine.grabber.len() == 1
+    w.key(.Backspace)
+    assert w.engine.grabber.len() == 0
+}
+
+test "the arrow of a package hides and shows its links" {
+    let w = open_with(TWO)
+    let y = (w.place("holiday, text") ?? ui.Rect.zero()).y + 2.0
+    w.input([.Down { x: 14.0, y }, .Up { x: 14.0, y }])
+    assert !w.says("holiday.mkv") && w.says("manual.pdf") && w.says("Show links, button")
+    w.input([.Down { x: 14.0, y }, .Up { x: 14.0, y }])
+    assert w.says("holiday.mkv")
+}
+
+test "in a narrow window a link keeps its name and state, and says there that it is already downloaded" {
+    let engine = bd.window.StandIn.new()
+    let old = engine.put("old", ["https://files.test/holiday.mkv"])
+    engine.write(old[0], 104857600)
+    let w = bd.window.TestWindow.open(engine)
+    w.paste(TWO)
+    w.input([.Resize { width: 640.0, height: 420.0 }])
+    w.refresh()
+    for words in ["holiday.mkv, text", "manual.pdf, text", "already downloaded, text"] {
+        let at = w.place(words) ?? ui.Rect.zero()
+        assert at.w >= 100.0 && at.x + at.w <= 640.0
+    }
+    assert !w.says("files.test, text")
+}
+
+test "the sizes of a package and of its links are in one column" {
+    for width in [640.0f32, 760.0, 900.0, 1200.0] {
+        let w = bd.window.TestWindow.open(bd.window.StandIn.sample("grabber"))
+        w.press("Link grabber, button")?
+        w.input([.Resize { width, height: 600.0 }])
+        w.refresh()
+        let (package, link) = (w.place("940 MiB, text") ?? ui.Rect.zero(), w.place("700 MiB, text") ?? ui.Rect.zero())
+        assert package.x > 0.0 && package.x == link.x
+    }
+}
+
 test "the dialog opens with the focus in the links, from this tab and from the downloads" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     w.press("Add links, button")?

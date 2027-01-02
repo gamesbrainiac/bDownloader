@@ -71,10 +71,55 @@ test "the user is sent to add links" {
 test "with nothing in the list only links can be added" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     let names = ["Pause all", "Start all", "Start", "Pause", "Disable", "Start over", "Move to top", "Try again", "Remove"]
-    for name in ["Open folder", "Close package"] { assert w.says("$name, button, dimmed") }
-    for name in names {
-        assert w.says("$name, button, dimmed")
+    for name in ["Open folder", "Close package"] { assert !w.says("$name, button") }
+    for name in names { assert !w.says("$name, button") }
+    assert w.says("Add links, button")
+}
+
+test "the buttons for a row come when one is picked, and the rows stay where they are" {
+    let (w, _) = two_packages()
+    for name in ["Start", "Pause", "Remove", "Open folder", "Close package"] { assert !w.says("$name, button") }
+    assert w.says("Pick a package or a file to see what you can do with it.")
+    let before = place(w, "c.pdf")?
+    click(mut w, "a.mkv")?
+    for name in ["Pause", "Remove", "Open folder"] { assert w.says("$name, button") }
+    assert !w.says("Pick a package") && place(w, "c.pdf")? == before
+}
+
+/// Clicks the arrow of the row that has `name` in it.
+fn click_arrow(mut w: bd.window.TestWindow, name: str) fails { bd.window.NotShown } {
+    let r = place(w, name)?
+    w.input([.Down { x: 16.0, y: r.y + 2.0 }, .Up { x: 16.0, y: r.y + 2.0 }])
+}
+
+test "the arrow of a package closes and opens it, and so does a double-click on its name" {
+    let (w, _) = two_packages()
+    click_arrow(mut w, "books")?
+    assert !w.says("c.pdf") && w.says("a.mkv") && w.says("Open package, button")
+    click_arrow(mut w, "books")?
+    assert w.says("c.pdf")
+    w.pass(1_000)
+    click(mut w, "books")?
+    assert w.says("c.pdf")
+    click(mut w, "books")?
+    assert !w.says("c.pdf")
+    // A file has no arrow, and its package stays open.
+    click_arrow(mut w, "a.mkv")?
+    assert w.says("a.mkv") && w.says("Pause, button")
+}
+
+test "in a narrow window the names and the states can still be read, and every button" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.sample("downloads"))
+    w.key(.Down)
+    w.input([.Resize { width: 640.0, height: 420.0 }])
+    w.refresh()
+    for words in ["mountains.mkv, text", "not found, text", "Start, button", "Close package, button", "20 MiB/s"] {
+        let at = w.place(words) ?? ui.Rect.zero()
+        assert at.w > 0.0 && at.x >= 0.0 && at.x + at.w <= 640.0
     }
+    let name = w.place("mountains.mkv, text") ?? ui.Rect.zero()
+    assert name.w >= NAME_MIN_W - INDENT
+    assert Columns.of(900.0).left && Columns.of(900.0).size && !Columns.of(640.0).size
 }
 
 test "the keys pick a row, and close and open its package" {
@@ -97,7 +142,7 @@ test "the keys pick a row, and close and open its package" {
     // On a file, the same keys leave the packages as they are.
     w.key(.Down)
     w.key(.Left)
-    assert w.says("a.mkv") && w.says("Close package, button, dimmed")
+    assert w.says("a.mkv") && !w.says("Close package, button")
 }
 
 test "the button closes and opens the picked package, and it stays closed when the list changes" {
@@ -388,17 +433,27 @@ test "an explanation with the longest name before it is not cut" {
     assert w.says("use another link if it happens again.")
 }
 
-test "an empty list has one button to add links, and the others are where they always are" {
+test "an empty list has one button to add links, where it always is" {
     let w = bd.window.TestWindow.open(bd.window.StandIn.new())
     let adds: u64 = 0
     for words in w.words() {
         if words == "Add links, button" { adds += 1 }
     }
     assert adds == 1
-    let (pause, start) = (w.place("Pause all, button"), w.place("Start, button"))
+    let add = w.place("Add links, button")
     let _ = w.engine.put("one", ["https://files.test/a.bin"])
     w.refresh()
-    assert w.place("Pause all, button") == pause && w.place("Start, button") == start
+    assert add.is_some() && w.place("Add links, button") == add
+}
+
+test "with an empty list what is held back can be started" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    let _ = w.engine.put("one", ["https://files.test/a.bin"])
+    w.refresh()
+    w.press("Pause all, button")?
+    w.key(.Down)
+    w.press("Remove, button")?
+    assert w.says("No downloads yet.") && w.says("Start all, button") && !w.says("Pause all")
 }
 
 test "a package says the most telling state of its files" {

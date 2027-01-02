@@ -281,12 +281,24 @@ fn inside(w: bd.window.TestWindow, words: str) {
     assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= bd.window.SMALLEST.w && r.y + r.h <= bd.window.SMALLEST.h
 }
 
-test "all tabs and the theme button fit into the smallest window" {
+test "all tabs fit into the smallest window, and into one of 640 points with their whole names" {
     let w = opened()?
     for tab in bd.window.TABS { inside(w, "${tab.title()}, button") }
-    inside(w, "Light colours, button")
-    w.press("Light colours, button")?
-    inside(w, "Dark colours, button")
+    let last = w.place("Import, button")
+    w.input([.Resize { width: 640.0, height: 420.0 }])
+    w.refresh()
+    for tab in bd.window.TABS { inside(w, "${tab.title()}, button") }
+    // They are as wide as before, so no name is cut.
+    assert last.is_some() && w.place("Import, button") == last && (last ?? ui.Rect.zero()).w + (last ?? ui.Rect.zero()).x <= 640.0
+}
+
+test "in a narrow window the state of a plugin can be read" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.sample("plugins"))
+    w.press("Plugins, button")?
+    w.input([.Resize { width: 640.0, height: 420.0 }])
+    w.refresh()
+    let at = w.place("off, text") ?? ui.Rect.zero()
+    assert at.w >= 15.0 && at.x + at.w <= 640.0
 }
 
 test "the focus is where the user goes on" {

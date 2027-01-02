@@ -12,9 +12,11 @@ pub enum Group {
     Unpacking
     Passwords
     Notifications
+    Colours
+    Import
 }
 
-pub const GROUPS: [Group; 7] = [.Links, .Folders, .Limits, .Connection, .Unpacking, .Passwords, .Notifications]
+pub const GROUPS: [Group; 9] = [.Links, .Folders, .Limits, .Connection, .Unpacking, .Passwords, .Notifications, .Colours, .Import]
 
 pub fn Group.title(g: Group) -> str {
     match g {
@@ -25,6 +27,8 @@ pub fn Group.title(g: Group) -> str {
         .Unpacking => "Unpacking",
         .Passwords => "Passwords",
         .Notifications => "Notifications",
+        .Colours => "Colours",
+        .Import => "JDownloader",
     }
 }
 

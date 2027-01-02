@@ -22,7 +22,7 @@ pub fn main() -> u8 {
         let live = args[1] == "live"
         // The same window without a screen gets it to the state to show.
         let used = bd.window.TestWindow.open(if live { bd.window.StandIn.new() } else { bd.window.StandIn.sample(args[1]) })
-        if args[0] == "light" { used.send(.ChangeTheme) }
+        if args[0] == "light" { used.send(.Settings { msg: .Colours { at: 1 } }) }
         let closing = false
         for i in 2..args.len() {
             // As the title bar's button does, which is only there on some desktops. The open window gets it.

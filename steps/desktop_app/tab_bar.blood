@@ -1,0 +1,62 @@
+namespace acceptance.steps.desktop_app
+
+/// @given an app in which nothing was ever imported
+pub fn nothing_was_imported(mut w: World) fails { haemo.Mismatch } {
+    w.window = bd.window.TestWindow.open(bd.window.StandIn.new())
+    haemo.is_false("something was imported", w.window.state.shown.importing.done)?
+}
+
+/// @given an app in which something was imported from JDownloader before
+pub fn something_was_imported(mut w: World) fails { haemo.Mismatch } {
+    let engine = bd.window.StandIn.new()
+    engine.for_importing.done = true
+    w.window = bd.window.TestWindow.open(move engine)
+    haemo.is_true("something was imported", w.window.state.shown.importing.done)?
+}
+
+/// @then the tab `Import` is in the tab bar
+pub fn import_is_a_tab(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the window", w.window.words(), "Import, button")?
+}
+
+/// @then the tab `Import` is not in the tab bar
+pub fn import_is_no_tab(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the tab Settings is there", w.window.says("Settings, button"))?
+    haemo.is_false("the tab Import is there", w.window.says("Import, button"))?
+}
+
+/// @when the user presses `Import from JDownloader` in the settings
+pub fn user_imports_from_the_settings(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("JDownloader, button")?
+    w.window.press("Import from JDownloader, button")?
+}
+
+/// @then the window shows the field for the JDownloader folder
+pub fn shows_the_folder_field(mut w: World) fails { haemo.Mismatch } {
+    let fields = [c.name.clone() for c in w.window.controls() if c.role == "text field"]
+    haemo.equal("the fields of the view", fields.len(), 1)?
+    haemo.is_true("the field is named JDownloader folder: ${fields[0]}", fields[0].starts_with("JDownloader folder"))?
+}
+
+/// @given a window with dark colours
+pub fn window_with_dark_colours(mut w: World) fails { haemo.Mismatch } {
+    let values = w.window.engine.settings.values()
+    values.theme = .Dark
+    let changed = try w.window.engine.settings.change(move values)
+    haemo.is_true("the settings take dark colours", changed is .Ok(_))?
+    w.window.refresh()
+    haemo.is_true("the window is dark", w.window.state.theme() is .Dark)?
+}
+
+/// @when the user picks `Light` in the settings, under Colours
+pub fn user_picks_light(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Settings, button")?
+    w.window.press("Colours, button")?
+    w.window.press("Light, radio button")?
+}
+
+/// @then the window has light colours
+pub fn window_has_light_colours(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the window is light", w.window.state.theme() is .Light)?
+}

@@ -44,7 +44,7 @@ fn control() -> Control needs { bd.runner.Runner, std.sys.Fs } fails { std.sys.I
     let folders = in_use(places(), settings.values())
     let intake = bd.intake.Intake.open(STATE, folders.downloads, folders.watch, folders.unpack)?
     Control {
-        places: places(), suggested: "", settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices: [],
+        places: places(), suggested: "", imported: false, settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices: [],
         finished: Set.new(), list_version: (0, 0), checks: Checks {},
     }
 }
