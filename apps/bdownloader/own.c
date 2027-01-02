@@ -2,7 +2,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdlib.h>
+
+/* From werapi.h, which not every compiler for Windows has in one piece. */
+__declspec(dllimport) HRESULT WINAPI WerSetFlags(DWORD flags);
+enum { NO_HEAP_IN_REPORTS = 1 }; /* WER_FAULT_REPORTING_FLAG_NOHEAP */
+#else
 #include <fcntl.h>
 #include <limits.h>
 #include <string.h>
@@ -37,7 +45,14 @@ static int path_of(char to[PATH_MAX], const uint8_t *path, size_t size)
 int32_t bd_own_keep_memory(void)
 {
 #ifdef _WIN32
-    return -1;
+    /* Windows Error Reporting writes the memory of a program that crashes, and may send it. With this mode Windows does not
+     * start it for an error that no code of the program handles. */
+    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    /* abort() of C code would start it in another way. Now it only ends the process. */
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    /* No program can keep Windows out if the system itself ends it, as for a damaged heap. Then at least what the heap
+     * holds stays out of the report. */
+    return SUCCEEDED(WerSetFlags(NO_HEAP_IN_REPORTS)) ? 0 : -1;
 #else
     struct rlimit none = { 0, 0 };
     int failed = setrlimit(RLIMIT_CORE, &none);
@@ -78,7 +93,7 @@ int32_t bd_own_mark(const uint8_t *path, size_t size)
     int length = snprintf(mark, sizeof mark, "0081;%08llx;bDownloader;", (unsigned long long)time(NULL));
     return setxattr(file, MARK, mark, (size_t)length, 0, XATTR_NOFOLLOW);
 #else
-    /* Linux has no such mark. Windows has one, and docs/findings/windows.md says what is to be written here. */
+    /* Linux has no such mark, and for Windows there is bd.windows.mark_from_internet. */
     (void)path; (void)size;
     return -1;
 #endif

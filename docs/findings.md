@@ -46,7 +46,7 @@ only; macOS and Linux arm64 were not tried. Each page says how to run it again a
 - Seen in runs on a GitHub runner: windows, TLS 1.3, files, locks and worker processes work, and so do the
   unit tests of every package that had code, except `bd.curl`.
 - Needs code of its own: credentials, the command line's pipe, and the libcurl shim, whose sockets Blood
-  cannot wait for there. Programs need `VCRUNTIME140.dll`, and a file that another program holds cannot be saved.
+  cannot wait for there. Programs need `VCRUNTIME140.dll`, unless they are linked as `packaging/windows/runtime.ps1` says, and a file that another program holds cannot be saved.
 
 ## Blood itself
 - `blood fmt` is not implemented, so the format check covers whitespace only.
