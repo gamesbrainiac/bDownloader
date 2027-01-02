@@ -125,9 +125,12 @@ Service capacity, or paid features except as expressly permitted by TorBox in wr
 Automation, [acceptable use](https://torbox.app/policies/acceptable-use): "conduct denial-of-service
 attacks, brute-force attacks, credential stuffing, scraping, spam, or abusive automation;" (forbidden).
 
+**Decision of the owner, 2027-01-02:** TorBox is a plugin like any other, no written permission is needed for it,
+and it is in releases. TorBox has given no permission. The quotes above stay as they are.
+
 ## Open points for the owner
-1. **Blocker for release:** bDownloader is a public application. Ask TorBox for written permission,
-   and publish terms of service and a privacy policy.
+1. The terms also ask for published terms of service and a privacy policy. `docs/guide/privacy.md` says what the app
+   sends. There are no terms of service.
 2. Sign-in: recommend the device flow, with the API key as a second way.
 3. Connection cap (recommend 4), and whether to delete items after downloading.
 

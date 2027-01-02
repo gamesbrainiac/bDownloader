@@ -100,6 +100,9 @@ you" and "Sharing personalized/generated download links".
 Addresses: "use the Service with several IPs in a short time period (e.g., but not limited to,
 frequent VPN server changes or the use of TOR)". No sentence on automation was found.
 
+**Decision of the owner, 2027-01-02:** Premiumize is a plugin like any other, no written permission is needed for
+it, and it is in releases. Premiumize has given no permission. The quotes above stay as they are.
+
 ## Open points for the owner
 1. Sign-in: recommend the API key; OAuth only if you register a client.
 2. Cloud transfers for `queue` hosts: recommend yes, after asking the user, then delete.

@@ -10,7 +10,6 @@
 #   - the checkout has no changes, and its commit is on the main branch of `origin`
 #   - the version is the app's own (APP_VERSION), and has no tag yet
 #   - the libcurl that we ship has no known serious security problem
-#   - TorBox's plugin is left out of the release, or TorBox's written permission is recorded
 #   - every check passes on this commit. They run here, and take a while.
 #
 # Needs Docker, Blood, Clang, Node, Git and curl, as the checks do, and the network.
@@ -43,13 +42,6 @@ remote=$(git ls-remote --tags origin "refs/tags/v$version") || refuse "the tags 
 # What must not be released.
 node tools/libcurl-check.mjs || refuse "libcurl did not pass the check above"
 node tools/registry.mjs --check || refuse "the plugin registry is not what tools/registry.mjs writes"
-if grep -q 'bd\.plugins\.torbox"' pkg/registry/package.blood; then
-    node --input-type=module -e '
-        import { readFileSync } from "node:fs";
-        import { hasTorboxPermission } from "./tools/registry.mjs";
-        process.exit(hasTorboxPermission(readFileSync("docs/protocols/torbox.md", "utf8")) ? 0 : 1);
-    ' || refuse "the TorBox plugin is in the release, and docs/protocols/torbox.md records no written permission"
-fi
 
 # The checks. package-test runs even though nothing differs from main.
 for check in "scripts/verify --docker" scripts/privacy-test scripts/website-test scripts/side-test \

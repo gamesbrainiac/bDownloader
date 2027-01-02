@@ -7,11 +7,12 @@ You need an account only for sites that ask for one. Most direct links work with
 | Service | How you sign in |
 |---|---|
 | **Real-Debrid** | With a code: the app shows a page and a code, and you enter the code there in your browser. |
+| **TorBox** | With a code, in the same way |
 | **Premiumize** | With the API key of your account page |
 
 These services download from many file hosts for you. You need a paid account with them; bDownloader sells nothing and is not connected with them.
 
-**TorBox is not there yet.** We have written the part for it, and wait for TorBox's permission.
+TorBox first gets the file itself. Until it has it, the download waits and shows how far TorBox is.
 
 A [plugin file](plugins.md) can add other sites.
 

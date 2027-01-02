@@ -33,12 +33,11 @@ If you import again later, links that are there already are not added twice.
 
 Look at these lists before you switch.
 
-**The biggest difference is the number of sites.** JDownloader knows thousands. bDownloader knows links that lead straight to a file, and the hosts that **Real-Debrid** or **Premiumize** download from for you. Other sites need a [plugin file](plugins.md), and JDownloader's own plugins do not work.
+**The biggest difference is the number of sites.** JDownloader knows thousands. bDownloader knows links that lead straight to a file, and the hosts that **Real-Debrid**, **TorBox** or **Premiumize** download from for you. Other sites need a [plugin file](plugins.md), and JDownloader's own plugins do not work.
 
 bDownloader does not have these:
 
 **Sites and links**
-- TorBox, until TorBox gives its permission
 - Searching a whole page or site for files. You can paste the text of a page with links in it.
 - reCAPTCHA, hCaptcha and other captchas that only work on the site itself
 - Services that solve captchas for you
