@@ -1,11 +1,12 @@
-/* In the place of the engine on Windows: a worker there cannot give up its rights yet, so it opens no plugin file. */
+/* In the place of the engine in the app for Windows. A process there cannot give up its rights, so another program runs plugin files, which the app
+ * starts without any. This one opens none. */
 #include <stdint.h>
 #include <stdio.h>
 
 void *bd_wasm_open(const uint8_t *file, size_t size, uint32_t pages, uint8_t *err, size_t cap)
 {
     (void)file, (void)size, (void)pages;
-    if (cap) snprintf((char *)err, cap, "plugin files do not work on Windows yet");
+    if (cap) snprintf((char *)err, cap, "this program does not run plugin files");
     return NULL;
 }
 

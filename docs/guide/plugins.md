@@ -2,7 +2,7 @@
 
 A plugin teaches bDownloader another site. It is a file that someone gives you or that you find on the web. bDownloader never fetches one by itself, and there is no shop for them.
 
-**Plugin files will not work in the first version for Windows.**
+**On Windows** plugin files are an experiment, like the whole app there. We tried them on a test server with Windows Server 2025, and not on a PC with Windows 10 or 11.
 
 ## Add one
 

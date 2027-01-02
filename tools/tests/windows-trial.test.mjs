@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { withEngine } from '../../packaging/wamr/windows.mjs';
+import { misplaced } from '../../packaging/windows/engine.mjs';
 import { without } from '../windows-trial.mjs';
 
 const read = (path) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
@@ -21,7 +22,7 @@ test('the Windows trial takes its packages from the list that is checked here', 
   assert.doesNotMatch(script, /Build-Trial '\w+' @\(/, 'a list of packages of its own');
 });
 
-test('the app for Windows has no engine for plugin files, and the trial switches it on in its copy', () => {
+test('the release for Windows has the engine in the program for plugin files, and not in the app', () => {
   const ours = read('pkg/wasm/package.blood');
   const windows = (text) => text.slice(text.indexOf('windows: Link {'));
   assert.match(windows(ours), /^windows: Link \{ c_sources: \["absent\.c"\] \}/);
@@ -30,9 +31,19 @@ test('the app for Windows has no engine for plugin files, and the trial switches
   assert.doesNotMatch(changed, /absent\.c|platform\/linux|common\/posix|PLATFORM_LINUX/);
   assert.equal(withEngine(ours).replace(/windows: Link \{[^}]*\}/, ''), ours.replace(/windows: Link \{[^}]*\}/, ''), 'the other systems stay as they are');
   assert.throws(() => withEngine(withEngine(ours)), /another way/);
-  for (const release of ['packaging/app/build', 'packaging/windows/build.ps1', 'packaging/windows.sh', '.github/workflows/installers.yml']) {
-    assert.doesNotMatch(read(release), /wamr\/windows\.mjs/, `${release} must not switch the engine on`);
-  }
+
+  // First the app without it, then the engine, then the program for plugin files. installers.yml builds with app/build, which gives the source and runs this.
+  const steps = read('packaging/windows/build.ps1').split('\n').filter((line) => line.startsWith('    Invoke-Step '));
+  const at = (words) => steps.findIndex((line) => line.includes(words));
+  assert.ok(at("'bd.app.main'") >= 0 && at("'bd.app.main'") < at('wamr/windows.mjs') && at('wamr/windows.mjs') < at("'bd.pluginfile.main'"), steps.join('\n'));
+  assert.match(read('packaging/app/build'), /^"\$root\/packaging\/wamr\/add" "\$ws\/pkg\/wasm"/m);
+  // And the finished programs are asked.
+  const engine = Buffer.from('unsupported opcode\0section size mismatch: function body END opcode expected\0');
+  const none = Buffer.from('this program does not run plugin files\0');
+  assert.equal(misplaced(none, engine), '');
+  assert.match(misplaced(none, none), /no engine/);
+  assert.match(misplaced(engine, engine), /all its rights/);
+  assert.match(read('packaging/windows.sh'), /windows\/engine\.mjs" "\$stage\/bdownloader\.exe" "\$stage\/bdownloader-plugins\.exe" \|\| die/);
 });
 
 test('the Windows trial keeps a list that a function gives as a list, also an empty one', () => {

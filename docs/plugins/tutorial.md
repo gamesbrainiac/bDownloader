@@ -8,7 +8,7 @@ You do not need the source of bDownloader, and you need not know Blood, the lang
 
 ## What you need
 
-A Mac with an Apple chip, or Linux. Plugin files do not work on Windows yet. Install these:
+A Mac with an Apple chip, or Linux. The finished plugin also runs in bDownloader for Windows, but the commands of this page are for macOS and Linux. Install these:
 
 | What | How | Try it |
 |---|---|---|

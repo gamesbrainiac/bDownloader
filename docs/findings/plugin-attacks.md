@@ -12,7 +12,7 @@ The files run in the engine that we ship, in real worker processes, and pass the
 - **Two lies cannot be found by a check**, so the user has to see them: see [Lies](#lies).
 
 **On macOS** the same files run in the next trial, which has not been started: `docs/findings/macos/trial`, part `plugins`. What the first run said
-about the older files is in [wasm.md](wasm.md). **On Windows** the app takes no plugin files yet.
+about the older files is in [wasm.md](wasm.md). **On Windows** they run on a runner in the trial, with the worker of the installed app: [windows-plugins.md](windows-plugins.md).
 
 ## Files, network and other processes
 

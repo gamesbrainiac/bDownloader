@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Lets a COPY of pkg/wasm, which ./add has given the engine's source, compile it on Windows too. Only the Windows trial does this: the app that we
-// release refuses plugin files there until docs/findings/windows-plugins.md says that they are safe.
+// Lets a COPY of pkg/wasm, which ./add has given the engine's source, compile it on Windows too. ../windows/build.ps1 does this after it has built
+// the app, and then builds the program for plugin files. So the engine is only in the program that is started without any rights.
 //
 //   node windows.mjs PKG_COPY
 //

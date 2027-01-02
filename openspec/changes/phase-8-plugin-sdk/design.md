@@ -22,7 +22,7 @@ Plugin files are built without SIMD. A file that has it is refused, and `plugin 
 **Proposed, not yet a task: a worker with fewer rights.** A memory error in an engine written in C would run code in the worker, as the user. So before the worker loads a file, it gives up what it does not need:
 - **Linux:** `no_new_privs`, a seccomp filter that leaves reading and writing the open pipes, memory, time and exit, and Landlock without any path where the kernel has it.
 - **macOS:** `sandbox_init` with a profile that denies everything. Apple marks it as deprecated, and there is no supported replacement for a helper process outside an app sandbox.
-- **Windows:** the app starts the worker with a restricted token or in an AppContainer, in a job object that allows no child process. The worker cannot do all of this to itself.
+- **Windows:** the app starts a program of its own for plugin files, each in an AppContainer without capabilities that no other worker shares, in a job object that allows no child process. The worker cannot do all of this to itself, and the app has no engine for plugin files there.
 
 None of this is tried from Blood, so it starts with a trial. Until then the engine is the only barrier.
 

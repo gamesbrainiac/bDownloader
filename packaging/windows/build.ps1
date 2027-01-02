@@ -1,7 +1,8 @@
 # Builds the app for Windows as it is released, in a copy of the workspace. ../app/build makes that copy and runs this;
 # the Windows trial runs it too.
 #
-# The program for plugin files, bdownloader-plugins.exe, gets beside the app.
+# The program for plugin files, bdownloader-plugins.exe, gets beside the app. Only that one has their engine, whose source
+# ../wamr/add has put into the copy before.
 #
 #   build.ps1 -Workspace <copy of the workspace> -Work <folder> -Program <bdownloader.exe>
 #
@@ -51,5 +52,7 @@ try {
     Invoke-Step 'blood' @('pkg', 'lock')
     Invoke-Step 'blood' @('pkg', 'fetch')
     Invoke-Step 'blood' @('build', '--release', 'bd.app.main', '-o', $Program)
+    # After the app, which must not have it.
+    Invoke-Step 'node' @((Join-Path $PSScriptRoot '../wamr/windows.mjs'), (Join-Path $Workspace 'pkg/wasm'))
     Invoke-Step 'blood' @('build', '--release', 'bd.pluginfile.main', '-o', (Join-Path (Split-Path -Parent $Program) 'bdownloader-plugins.exe'))
 } finally { Pop-Location }

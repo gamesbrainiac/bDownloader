@@ -1,8 +1,9 @@
 # Plugin files on Windows: does the worker get out?
 
-**State: the app takes no plugin files on Windows yet.** In the fifth run nothing got out, neither from `tight` nor from a worker that the app's own code started, for the administrator
-and for an ordinary user. The installed app took the good files and refused the hostile ones. Not shown yet: a link that a plugin file works on in the app, and that nothing is left of the containers
-after removing it. The sixth run asks that.
+**State: switched on in the build for release, and waiting for the seventh run, which tests that build.** If it is not clean, this has to be taken back before a release. In the sixth run nothing got out, neither from
+`tight` nor from a worker that the app's own code started, for the administrator and for an ordinary user, and the tutorial's plugin worked in the installed app as far as asking for its captcha.
+
+**Shown only on a GitHub runner with Windows Server 2025, x86-64. Not on a normal PC with Windows 10 or 11, and not on ARM.** Somebody has to try it there: the parts are the same by Microsoft's documentation, but we have not seen it.
 
 On Linux and macOS a worker takes its own rights away before it opens a plugin file ([wasm.md](wasm.md)). Windows has no
 such call, so the app has to start the worker without them. The probe is the worker alone, without the app. It
@@ -154,7 +155,8 @@ the pages of another.
 
 ## The app's side
 
-Built, and not yet run on Windows. **The engine is not in the program for plugin files there, so it still refuses every file.**
+**The engine is in `bdownloader-plugins.exe` and not in the app.** `packaging/windows/build.ps1` builds the app first, then adds the engine with `packaging/wamr/windows.mjs`, and then builds
+that program. `packaging/windows/engine.mjs` looks into both, and no installer is made if the engine is missing in the one or is in the other.
 
 - `pkg/windows/contained.c` starts a worker as `tight` does. If any part fails, nothing runs. `bd.windows.Contained` is the layer around it.
 - The names are `bdownloader.plugin.1` to `.64`. A worker holds its name while it runs, so no other worker of this user gets it, also not from a second app.
@@ -174,7 +176,7 @@ Built, and not yet run on Windows. **The engine is not in the program for plugin
 - **Its pipes have names,** so a worker tries to open its own and those of another worker by them. "Busy" counts as got out, because then only the one connection was in the way.
 - **A number whose container cannot be taken away** is passed over: with a file open in the folder of number 1, the worker has to run in 2.
 - **A killed worker is noticed at once,** even if another program has its ends of the pipes.
-- **The installed app, with the engine.** `packaging/wamr/windows.mjs` switches it on in the trial's copy only, and a test sees to it that no release does. `bdownloader plugin check` takes good files and
+- **The installed app, with the engine.** In those two runs it was switched on in the trial's copy only; the seventh uses the build for release. `bdownloader plugin check` takes good files and
   refuses hostile ones; all checks of `docker/pluginfiles` run with the installed `bdownloader-plugins.exe`; the tutorial's plugin is built on Windows and gets a link in the app, as far as
   asking for the captcha; the app is then killed and started again; and removing the app leaves no container.
 
@@ -183,11 +185,11 @@ for Windows by Blood, passes all 122 checks of `docker/pluginfiles`; for that th
 Two mistakes are corrected: a container that could not be taken away blocked every new worker; and a worker that Windows could not end within 5 seconds gave its number free, so that the
 next one could have got the same container. It now keeps both as long as the app runs. Nobody can make a process that does not end, so the probe tells the app's code that one does not.
 
-**Before plugin files are switched on:** a clean sixth run, and then the engine in the package for Windows.
+**Each installer that we build** also looks at a good plugin file and at three hostile ones after it is installed (`packaging/test-windows.sh`).
 
 ## What decides
 
-- **One attempt gets out in both ways: plugin files stay off on Windows.** The app and the guide say so.
+- **One attempt gets out in both ways: plugin files go off again on Windows, and the app and the guide say so.**
 - **Nothing gets out in `tight`, and the engine works there:** we use `tight`.
 - **The ban on the window system still does not work:** the run then tries a desktop of its own for the worker, and reports that apart.
 - **A part of `tight` does not work on Windows:** the run tries each alone first, and then makes `tight` of those that work. The report says
@@ -206,7 +208,7 @@ password entry and a registry key, and replaces the clipboard. The second part a
 
 - Holes in Windows itself, and in the processor.
 - The attacks are made against workers that the probe starts with the app's `contained.c`, not with the whole app: a plugin file cannot make them.
-- Windows 10 and 11: the runner has Windows Server 2025. ARM.
+- **A normal PC.** Windows 10 and 11, virus scanners of others, and ARM: all runs were on a GitHub runner with Windows Server 2025.
 - Keys sent to other windows (`SendInput`): Windows does not say whether they arrived. In `tight` there is no window system to send them with.
 - Services other than those named, and pipes of other programs that let everybody in.
 - Adding a plugin file in the window, and typing a captcha on Windows: the trial puts the plugin into the app's data itself, and stops at the captcha.

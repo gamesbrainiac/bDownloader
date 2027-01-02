@@ -63,7 +63,7 @@ test('[distribution] Licences are complete', (t) => {
     const { parts, problems } = partsOf(repo, system);
     assert.deepEqual(problems, []);
     for (const part of ['bd.app', 'ui', 'http', 'Public Suffix List']) assert.ok(parts.has(part), part);
-    // Plugin files do not work on Windows, so their engine is not in the app there.
+    // On Windows the engine is not in the app. packaging/windows/build.ps1 adds it for the program beside it, and then its licence is found.
     assert.equal(parts.has('WebAssembly Micro Runtime'), system !== 'windows', system);
   }
   // A new package or library without one stops the build, and so does a new crate in wgpu-native.

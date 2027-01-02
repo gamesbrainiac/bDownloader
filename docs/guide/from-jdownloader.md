@@ -55,7 +55,7 @@ bDownloader does not have these:
 - Other languages than English, and other looks than light and dark
 
 **Your system**
-- A version for Windows. It is being made, as an experiment and at first without plugin files.
+- A version for Windows. It is being made, as an experiment.
 
 ## Using both for a while
 

@@ -75,8 +75,8 @@ fi
 # The released program does not look for libraries in /usr/local/lib.
 change "$ws/blood-ui/ui/package.blood" 's|, "-Wl,-rpath,/usr/local/lib"||'
 "$here/sdk-commit" "$root" "$ws/apps/bdownloader" || exit 2
-# Plugin files do not work on Windows, and nothing of their engine is in the app there.
-[ "$system" = windows ] || "$root/packaging/wamr/add" "$ws/pkg/wasm" || exit 2
+# The engine for plugin files. On Windows only bdownloader-plugins.exe gets it, see ../windows/build.ps1.
+"$root/packaging/wamr/add" "$ws/pkg/wasm" || exit 2
 if [ "$system" = windows ]; then
     libcurl=$work/windows # windows/build.ps1 builds and links it
 else

@@ -35,6 +35,7 @@ node "$here/windows/console.mjs" "$stage/bdownloader.exe" "$stage/bdownloader.co
 if [ -f "$(dirname "$program")/bdownloader-plugins.exe" ]; then
     cp "$(dirname "$program")/bdownloader-plugins.exe" "$stage/"
     node "$here/windows/libraries.mjs" "$stage/bdownloader-plugins.exe" || die "the program for plugin files would not start without the window system"
+    node "$here/windows/engine.mjs" "$stage/bdownloader.exe" "$stage/bdownloader-plugins.exe" || die "the engine for plugin files must be in bdownloader-plugins.exe, and only there"
 elif [ "${BD_TEST:-}" = 1 ]; then
     cp "$program" "$stage/bdownloader-plugins.exe"
 else

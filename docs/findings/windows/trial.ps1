@@ -733,6 +733,7 @@ function Invoke-AppPart {
     $script:appExe = $null
     Ask 'build the app' {
         [void](New-Workspace 'app')
+        if (-not (Add-Engine (Join-Path $folder 'pkg/wasm'))) { return }
         $exe = Join-Path $folder 'bdownloader.exe'
         $run = Invoke-Tool 'pwsh' @('-NoProfile', '-File', (Join-Path $Root 'packaging/windows/build.ps1'),
             '-Workspace', $folder, '-Work', $Work, '-Program', $exe) 700 'build the app'
@@ -752,7 +753,7 @@ function Invoke-AppPart {
         $run = Invoke-Tool $exe @('status') 30 'app status alone'
         Add-Check ($run.Code -eq 3) 'a command says that no app is running' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
         $run = Invoke-Tool $exe @('plugin', 'check', (Join-Path $Root 'docker/pluginfiles/kept/sdk-1.0.wasm')) 30 'app plugin check'
-        Add-Check ($run.Code -eq 1 -and $run.Text -match 'do not work on Windows yet') 'a plugin file is refused with words' $run.Text.Trim() $run.Log
+        Add-Check ($run.Code -eq 0 -and $run.Text -match 'SDK:\s+1\.0') 'the program beside it reads a plugin file' "$($run.Text.Trim()) (code $($run.Code))" $run.Log
     }
     Ask 'the app and its window' {
         $tool = Start-Tool $exe
@@ -911,12 +912,13 @@ function Test-Download([string]$Exe, [string]$Command, [string]$There, [string]$
 }
 
 # The installer with this program, marked as a test. Nothing if it cannot be made.
-function New-TestInstaller([string]$Program) {
+function New-TestInstaller([string]$Program, [string]$Licenses) {
     $dist = Join-Path $Work 'dist'
     Remove-Item -LiteralPath $dist -Recurse -Force -ErrorAction SilentlyContinue
     $env:BD_TEST = '1'
+    if ($Licenses) { $env:BD_LICENSES = $Licenses.Replace('\', '/') }
     try { $run = Invoke-Tool (Get-Bash) @('packaging/windows.sh', $Program.Replace('\', '/'), '0.1.0', $dist.Replace('\', '/')) 300 'make the installer' $Root }
-    finally { $env:BD_TEST = $null }
+    finally { $env:BD_TEST = $null; $env:BD_LICENSES = $null }
     Add-Run 'the installer is made' $run
     $made = Get-ChildItem -Path $dist -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($made) { Add-Result 'note' 'size of the installer' ('{0:n2} MB' -f ($made.Length / 1MB)) }
@@ -1153,7 +1155,7 @@ function Invoke-ContainerPart {
 # that a function gives.
 function Get-KeptContainers { @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Packages') -Filter 'bdownloader.plugin.*' -Name -ErrorAction SilentlyContinue) }
 
-# The app with the engine for plugin files, which a release does not have, installed as a user has it: does it run the good files and hold the
+# The app and its program for plugin files, built as for a release and installed as a user has it: does it run the good files and hold the
 # hostile ones, and is nothing left of it? docs/findings/windows-plugins.md.
 function Invoke-PluginsPart {
     $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
@@ -1164,18 +1166,18 @@ function Invoke-PluginsPart {
     $files = Join-Path $Work 'plugin-files'
     $tutorial = Join-Path $Work 'fakehost.wasm'
     $script:msi = $null
-    Ask 'the app with the engine' {
-        $folder = New-Workspace 'app'
-        if (-not (Add-Engine (Join-Path $folder 'pkg/wasm'))) { return }
-        $run = Invoke-Tool 'node' @((Join-Path $Root 'packaging/wamr/windows.mjs'), (Join-Path $folder 'pkg/wasm')) 30 'switch the engine on'
-        if ($run.Code -ne 0) { Add-Run 'the engine is switched on for this trial' $run; return }
+    Ask 'the release' {
+        # The same script as for a release, which gives the engine to the program for plugin files alone.
+        $folder = Join-Path $Work 'release'
         $program = Join-Path $folder 'bdownloader.exe'
-        $run = Invoke-Tool 'pwsh' @('-NoProfile', '-File', (Join-Path $Root 'packaging/windows/build.ps1'), '-Workspace', $folder, '-Work', $Work, '-Program', $program) 1100 'build the app with the engine'
-        Add-Run 'the app builds with the engine' $run
+        $run = Invoke-Tool (Get-Bash) @(((Join-Path $Root 'packaging/app/build') -replace '\\', '/'), ($folder -replace '\\', '/')) 1100 'build the release'
+        Add-Run 'the app builds as for a release' $run
         if ($run.Code -ne 0) { return }
+        $run = Invoke-Tool 'node' @((Join-Path $Root 'packaging/windows/engine.mjs'), $program, (Join-Path $folder 'bdownloader-plugins.exe')) 30 'where the engine is'
+        Add-Check ($run.Code -eq 0) 'the engine is in the program for plugin files, and not in the app' $run.Text.Trim() $run.Log
         $all = @(Get-StartLibraries (Join-Path $folder 'bdownloader-plugins.exe'))
         Add-Check ($all.Count -gt 0 -and -not ($all | Where-Object { $_ -in 'user32.dll', 'gdi32.dll', 'ole32.dll', 'shell32.dll', 'comctl32.dll' })) 'the program for plugin files needs nothing of the window system to start' ($all -join ', ')
-        $script:msi = New-TestInstaller $program
+        $script:msi = New-TestInstaller $program (Join-Path $folder 'licenses')
     }
     if (-not $script:msi) { return }
     $script:checker = $null
@@ -1223,7 +1225,7 @@ function Invoke-PluginsPart {
             }
             foreach ($bad in 'loop_at_start', 'huge_memory', 'imports', 'text') {
                 $run = Invoke-Tool $com @('plugin', 'check', (Join-Path $files "$bad.wasm")) 60 "check $bad"
-                Add-Check ($run.Code -eq 1 -and $run.Text.Trim() -and $run.Text -notmatch 'do not work on Windows') "and refuses the hostile file $bad" "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+                Add-Check ($run.Code -eq 1 -and $run.Text.Trim() -and $run.Text -notmatch 'does not run plugin files|started with rights') "and refuses the hostile file $bad" "$($run.Text.Trim()) (code $($run.Code))" $run.Log
             }
             $kept = @(Get-KeptContainers)
             Add-Check ($kept.Count -eq 0) 'nothing is left of their containers' ($kept -join ', ')

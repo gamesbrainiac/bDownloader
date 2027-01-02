@@ -129,8 +129,9 @@ const WINDOWS = {
   uname: 'echo "MINGW64_NT-10.0-26100 x86_64"',
   cygpath: 'echo "$2"',
   blood: 'exit 9',
+  git: '[ "$3" = diff ]', // the kept source of the engine was not changed
   pwsh: `while [ $# -gt 0 ]; do case $1 in -Workspace) ws=$2 ;; -Work) work=$2 ;; -Program) program=$2 ;; esac; shift; done
-cd "$ws" && ls plugins pkg >"$LOG" && mkdir -p "$work/licenses" && echo app >"$program" && ls apps/pluginfile >/dev/null && echo worker >"$(dirname "$program")/bdownloader-plugins.exe" || exit 1
+cd "$ws" && ls plugins pkg >"$LOG" && mkdir -p "$work/licenses" && echo app >"$program" && ls apps/pluginfile >/dev/null && echo worker >"$(dirname "$program")/bdownloader-plugins.exe" && node "$SWITCH" "$ws/pkg/wasm" || exit 1
 for name in curl LICENSE.aws-lc NOTICE.aws-lc LICENSE.argon2; do echo terms >"$work/licenses/$name"; done
 [ -z "\${OTHER:-}" ] || sed 's/hash: "./hash: "-/' package.lock >lock && { [ ! -s lock ] || mv lock package.lock; }`,
 };
@@ -145,14 +146,26 @@ test('packaging: the build for Windows has every licence, no test part, and only
   }
   // Blood's own licences are beside its bin/ there.
   for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt']) writeFileSync(join(dir, 'blood', name), 'terms');
+  // The engine's source, as little of it as the scripts look at.
+  const commit = /^commit=([0-9a-f]{40}) /m.exec(readFileSync(join(packaging, 'wamr', 'add'), 'utf8'))[1];
+  const core = join(dir, 'wamr', commit, 'core');
+  for (const [name, text] of [
+    ['../LICENSE', 'terms'], ['config.h', ''], ['iwasm/a.c', ''],
+    ['shared/platform/common/posix/posix_memmap.c', '    int map_flags = MAP_ANONYMOUS | MAP_PRIVATE | MAP_JIT;\n'],
+    ['shared/platform/windows/win_memmap.c', '    return VirtualProtect((LPVOID)addr, request_size, protect, NULL);\n'],
+  ]) {
+    mkdirSync(join(core, name, '..'), { recursive: true });
+    writeFileSync(join(core, name), text);
+  }
   const build = (out, env = {}) => sh('app/build', [join(dir, out)], {
-    PATH: `${bin}:${process.env.PATH}`, LOG: join(dir, 'log'), SDK_COMMIT: 'a'.repeat(40), ...env,
+    PATH: `${bin}:${process.env.PATH}`, LOG: join(dir, 'log'), BD_WAMR_CACHE: join(dir, 'wamr'), SWITCH: join(packaging, 'wamr', 'windows.mjs'), SDK_COMMIT: 'a'.repeat(40), ...env,
   });
   const good = build('out');
   assert.equal(good.status, 0, good.stderr);
   assert.deepEqual(readdirSync(join(dir, 'out')).sort(), ['bdownloader-plugins.exe', 'bdownloader.exe', 'licenses']);
   const bundled = readFileSync(join(dir, 'out', 'licenses', 'bundled.txt'), 'utf8');
   assert.match(bundled, /^curl\tcurl$/m);
+  assert.match(bundled, /^WebAssembly Micro Runtime\twamr\.txt$/m);
   assert.match(bundled, /^anomaly_awslc_ssl\tLICENSE\.aws-lc NOTICE\.aws-lc$/m);
   assert.doesNotMatch(readFileSync(join(dir, 'log'), 'utf8'), /^(fakehost|testregistry)$/m);
   const other = build('other', { OTHER: '1' });
@@ -184,7 +197,7 @@ test('[distribution] Experimental platform', (t) => {
   for (const name of ['bdownloader.txt', 'curl']) writeFileSync(join(licenses, name), 'terms');
   writeFileSync(join(licenses, 'bundled.txt'), 'bDownloader\tbdownloader.txt\ncurl\tcurl\n');
   writeFileSync(join(dir, 'bdownloader.exe'), program(2));
-  writeFileSync(join(dir, 'bdownloader-plugins.exe'), needing(['KERNEL32.dll']));
+  writeFileSync(join(dir, 'bdownloader-plugins.exe'), Buffer.concat([needing(['KERNEL32.dll']), ENGINE]));
   const made = sh('windows.sh', [join(dir, 'bdownloader.exe'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_LICENSES: licenses });
   assert.equal(made.status, 0, made.stderr);
   const name = 'bdownloader-1.2.3-windows-x86_64-experimental.msi';
@@ -205,6 +218,9 @@ test('packaging: the program for terminals is the app, marked as one with a cons
   assert.throws(() => withConsole(program(2, { signed: 900 })), /signed/);
   for (const other of [Buffer.alloc(0), Buffer.from('MZ'), Buffer.alloc(600)]) assert.throws(() => withConsole(other), /not a program for Windows/);
 });
+
+// Words of the engine for plugin files, by which windows/engine.mjs knows it.
+const ENGINE = Buffer.from('unsupported opcode\0section size mismatch: function body END opcode expected\0');
 
 // The same with a list of the libraries that Windows loads for it.
 function needing(names, late = []) {
@@ -248,6 +264,12 @@ test('packaging: the program for plugin files needs no window library, which wou
   const refused = make();
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /user32\.dll/);
+  // Nor with one that has no engine, nor with an app that has it.
+  writeFileSync(join(dir, 'bdownloader-plugins.exe'), needing(['KERNEL32.dll']));
+  assert.match(make().stderr, /has no engine/);
+  writeFileSync(join(dir, 'bdownloader-plugins.exe'), Buffer.concat([needing(['KERNEL32.dll']), ENGINE]));
+  writeFileSync(join(dir, 'bdownloader.exe'), Buffer.concat([program(2), ENGINE]));
+  assert.match(make().stderr, /the app holds the engine/);
 });
 
 test('packaging: a release without the bundled licences is refused', (t) => {

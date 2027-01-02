@@ -19,7 +19,7 @@ To unpack RAR and 7z archives you also need [7-Zip](unpacking.md#which-archives)
 
 - **macOS:** accounts cannot be saved yet, because the app is not connected to the Keychain yet.
 - **Linux:** you type the names of folders, because the app cannot open a file window there. Messages appear only in the app's window. Screen readers cannot read the window; you can use it with the keyboard alone, or use [the command line](command-line.md).
-- **Windows is experimental**, and the name of the window says so. Our main tests cannot run there, so expect problems that the other versions do not have. Plugin files do not work there yet.
+- **Windows is experimental**, and the name of the window says so. Our main tests cannot run there, so expect problems that the other versions do not have. Plugin files were only tried on a test server with Windows Server 2025, and not on a PC with Windows 10 or 11.
 
 ## Updates
 

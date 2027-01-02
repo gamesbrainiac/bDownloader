@@ -1,6 +1,6 @@
 # Windows (trial 1.12, P7R-112)
 
-**bDownloader can work on Windows.** Every package that had code then passes its tests there, except `bd.curl`, whose C shim does not compile yet. A window opens and draws, and Blood's network client, files and processes work. The whole app and its installer work too, as the fourth run showed. Plugin files do not work there yet. See also [the phase 7 design](../../openspec/changes/phase-7-release/design.md).
+**bDownloader can work on Windows.** Every package that had code then passes its tests there, except `bd.curl`, whose C shim does not compile yet. A window opens and draws, and Blood's network client, files and processes work. The whole app and its installer work too, as the fourth run showed. Plugin files run in a program of their own ([windows-plugins.md](windows-plugins.md)). All of this was tried on a GitHub runner with Windows Server 2025, and not on a PC with Windows 10 or 11. See also [the phase 7 design](../../openspec/changes/phase-7-release/design.md).
 
 - **Run**: seen in [run 53153633818](https://github.com/gamesbrainiac/bDownloader/actions/runs/53153633818), on commit a593009, 1 January 2027. Windows Server 2025, x86-64, Blood 0.0.30, Clang 20.1.8, without a graphics card.
 - **Second run**: [run 53201430136](https://github.com/gamesbrainiac/bDownloader/actions/runs/53201430136), on commit feae56e, the same system, for our own parts below.
@@ -66,7 +66,7 @@ Written after the first run and tried in the second. "Wine" means only in Wine 9
 | Command line to app | `bd.windows.Pipe` and `listen`: a named pipe with the user's SID and the folder's hash in its name. Only this user may open it, and the command checks the pipe's owner before it sends anything. | Run: an answer of 100,000 bytes, eight commands at once, a second app, and the next app after a kill. The check of the owner with a second user: not tried. |
 | Files in use | `bd.windows.PatientDisk` tries a rename or deletion again for 2 seconds if Windows says "access denied". It holds its thread, so never use it in the window's task. | Run: saved after 1.6 s, and "Permission denied" after 2.8 s |
 | Workers | Started directly, without `/bin/sh`, and with an empty environment. Their memory limit is the one that `bd.worker.serve` sets itself. | Run: answers, hangs, too much memory |
-| Plugin files | None of the engine is in the program. Opening one says that plugin files do not work on Windows yet. | Run |
+| Plugin files | `bdownloader-plugins.exe` runs them, in a container without any rights. The app itself has no engine for them. [windows-plugins.md](windows-plugins.md) | Run |
 | libcurl | `shim.c` no longer needs `pthread.h`. On Windows a transfer waits inside curl, 50 ms at a time, and holds a thread of the pool meanwhile. | Run: a download while 32 others wait, and all 32 stopped after 51 ms |
 | 7-Zip | Only from `Program Files` or `Program Files (x86)`, where its installer puts it, and not from the `PATH` | Run: a fault, fixed since, see above. Wine: the fix. |
 | Names in archives | Reserved names, `a:b`, the characters `<>"?*` and a pipe, and a dot or space at the end are refused, as what Windows cannot keep | Run |
@@ -122,6 +122,7 @@ Start `.github/workflows/windows-trial.yml` by hand. It stops after an hour at t
 | `window` | Does a window open and draw, with the default renderer and with WARP? Can a screen reader find and press the button? How much memory? |
 | `curl` | Does libcurl build, and refuse a wrong certificate? Does our shim compile? Does our curl package download, wait beside 32 others and stop, with that libcurl? |
 | `container` | Only when asked for, and then alone: can a worker for plugin files get out of an AppContainer? [windows-plugins.md](windows-plugins.md) |
+| `plugins` | After `container`: the release, installed, with good and hostile plugin files and the plugin of the tutorial |
 | `app` | Does the whole app build? Does it open its window, answer commands, take the link of a second start, rest while nobody uses it, and end when its window is closed? Does it need no DLL that Windows may not have? Does Windows write its memory to a file when it crashes? Does it download to another drive, unpack there, and mark the files? It needs the libcurl of `curl`. |
 | `msi` | Is the installer made of that app? Does it install without a question, with the start menu and the `PATH`? Does `bdownloader` print in a terminal and start the app? Does the installed app download and unpack? Does removing it leave the user's files and nothing else? It needs the program of `app`. |
 | `packages` | `blood check` and `blood lint` for everything. Then each package alone: check, and unit tests in both engines. Does the fake host answer? The tests of `bd.curl` need the libcurl of `curl`. |

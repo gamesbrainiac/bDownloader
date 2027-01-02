@@ -131,6 +131,7 @@ Package {
             c_flags: ["-DBH_PLATFORM_DARWIN", "-DWASM_HAVE_MREMAP=0"]
         }
         // Plugin files do not run there yet, so none of the engine is in the app.
+        // The app has no engine there, and bdownloader-plugins.exe has: packaging/wamr/windows.mjs replaces this line for it.
         windows: Link { c_sources: ["absent.c"] }
     }
 }
