@@ -219,6 +219,9 @@ test "a captcha is shown, asked anew after a wrong answer, and then the file is 
     }
 }
 
+/// Of the pretended clock.
+fn a_minute() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.seconds(60)) catch { std.tasks.Cancelled {} => return } }
+
 test "while nobody is there, no new captcha is asked for, and then one for each time that the user wants it" {
     provide { Device } {
         let start = load(places(), system())?
@@ -239,7 +242,7 @@ test "while nobody is there, no new captcha is asked for, and then one for each 
 
             // Two days of looks.
             for _ in 0..2880 {
-                std.sys.Clock.sleep(std.time.seconds(60))
+                a_minute()
                 c.look()
             }
             assert c.turn is .TimeOver { .. } && c.orders.answers.is_empty()
