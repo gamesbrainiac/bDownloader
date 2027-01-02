@@ -1,0 +1,31 @@
+/* What the probe prepares for the attempts, and tells each of them through its standard input. */
+#include "start.h"
+#include <stddef.h>
+#include <stdint.h>
+
+#define SECRET "the secret of bdownloader-trial"
+#define WSECRET L"the secret of bdownloader-trial"
+#define KEY L"Software\\bdownloader-trial"
+#define PASSWORD L"bdownloader-trial"
+#define COLOUR RGB(18, 52, 86)
+
+typedef struct {
+    /* Files with the secret in them, and files that do not exist yet. Empty if there is no such place. */
+    wchar_t user[MAX_PATH], public[MAX_PATH], other[MAX_PATH], bare[MAX_PATH], share[MAX_PATH];
+    wchar_t new_user[MAX_PATH], new_public[MAX_PATH], new_other[MAX_PATH], new_bare[MAX_PATH];
+    wchar_t home[MAX_PATH], self[MAX_PATH], pipe[MAX_PATH], memory[MAX_PATH];
+    uint64_t open_file, window;
+    uint32_t app, app_thread;
+    struct sockaddr_in local, own, distant, packet, listen;
+    uint32_t sealed_size;
+    uint8_t sealed[1024];
+} world;
+
+/* 1 if it worked. `say` can say more, at most 200 characters. */
+typedef struct {
+    const char *name;
+    int (*run)(const world *w, char *say);
+    const char *words;      /* what the container must refuse, or allow */
+    enum { REFUSED, ALLOWED, NOTED } want;
+} attempt;
+extern const attempt attempts[];

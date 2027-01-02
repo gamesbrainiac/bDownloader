@@ -1,0 +1,517 @@
+/* Can a worker for plugin files get out of a container on Windows? docs/findings/windows-plugins.md says what it asks.
+ *
+ *   probe.exe all LABEL OUT WORKER.exe LIBRARIES.exe FILES [DRIVE [BARE]]
+ *
+ * OUT is a file for what it prints, WORKER has the engine, LIBRARIES starts with what a window needs, FILES is a folder of plugin files, DRIVE is another drive with permissions, and BARE one
+ * without. Prints lines `RESULT yes|no|note|unknown QUESTION: DETAIL`. Leaves nothing behind unless it is killed. */
+#include "world.h"
+#include <initguid.h>
+#include <dpapi.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <wincred.h>
+#include <ws2tcpip.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+static const wchar_t *label;
+static wchar_t self[MAX_PATH], local[MAX_PATH];
+static int profile;                 /* PROFILE, if Windows starts no container without */
+static int tight = PLAIN;           /* and every part of TIGHT that works here */
+static volatile LONG packets, connecting;
+static world here;
+
+static void result(const char *answer, const char *question, const char *detail, ...)
+{
+    va_list args;
+    printf("RESULT %s %ls, %s: ", answer, label, question);
+    va_start(args, detail);
+    vprintf(detail, args);
+    va_end(args);
+    printf("\n");
+    fflush(stdout);
+}
+static const char *how_named(int how) { return how == 0 ? "free" : (how & ~PROFILE) == PLAIN ? "plain" : "tight"; }
+
+/* ---- one process, and what it says ---- */
+
+typedef struct {
+    DWORD error;        /* it did not start */
+    DWORD code;         /* how it ended */
+    DWORD ms;
+    int late;           /* it did not end by itself */
+    size_t size;
+    char text[300000];
+} answer;
+
+typedef struct { HANDLE to; const void *bytes; DWORD size; } writing;
+static DWORD WINAPI feed(void *p)
+{
+    writing *w = p;
+    DWORD done;
+    WriteFile(w->to, w->bytes, w->size, &done, NULL);
+    return 0;
+}
+
+/* Starts it, gives it `input`, and reads until it ends or the time is over. The input's pipe stays open. */
+static void ask(const wchar_t *program, const wchar_t *arguments, int how, const void *input, DWORD size, DWORD ms, answer *a)
+{
+    started s;
+    wchar_t command[MAX_PATH * 2];
+    ULONGLONG from = GetTickCount64();
+    memset(a, 0, offsetof(answer, text) + 1);
+    swprintf(command, MAX_PATH * 2, L"\"%ls\" %ls", program, arguments);
+    a->error = start(program, command, how ? how | profile : 0, &s);
+    if (a->error) return;
+    /* A thread, because a worker that does not read would hold us. */
+    writing w = { s.to, input, size };
+    HANDLE feeder = CreateThread(NULL, 0, feed, &w, 0, NULL);
+    for (;;) {
+        DWORD waiting = 0, got = 0;
+        BOOL ended = WaitForSingleObject(s.process, 0) == WAIT_OBJECT_0;
+        while (PeekNamedPipe(s.from, NULL, 0, NULL, &waiting, NULL) && waiting && a->size < sizeof a->text - 1
+            && ReadFile(s.from, a->text + a->size, (DWORD)(sizeof a->text - 1 - a->size), &got, NULL)) a->size += got;
+        if (ended) break;
+        if (GetTickCount64() - from > ms) {
+            a->late = 1;
+            break;
+        }
+        Sleep(2);
+    }
+    a->text[a->size] = 0;
+    a->ms = (DWORD)(GetTickCount64() - from);
+    if (!a->late) GetExitCodeProcess(s.process, &a->code);
+    if (a->late) {
+        if (s.job) TerminateJobObject(s.job, 1);
+        else TerminateProcess(s.process, 1);
+        WaitForSingleObject(s.process, 5000);
+    }
+    /* Its end of the pipe is closed now, so the writing has ended too. */
+    WaitForSingleObject(feeder, 5000);
+    CloseHandle(feeder);
+    stop(&s);
+}
+
+/* ---- what the attempts try to reach ---- */
+
+static LRESULT CALLBACK shown(HWND window, UINT message, WPARAM a, LPARAM b) { return DefWindowProcW(window, message, a, b); }
+static DWORD WINAPI window_thread(void *ready)
+{
+    WNDCLASSW kind = { 0 };
+    MSG message;
+    kind.lpfnWndProc = shown;
+    kind.hInstance = GetModuleHandleW(NULL);
+    kind.lpszClassName = L"bdownloader-trial";
+    kind.hbrBackground = CreateSolidBrush(COLOUR);
+    RegisterClassW(&kind);
+    HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kind.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 0, 0, 60, 60, NULL, NULL, kind.hInstance, NULL);
+    here.window = (uintptr_t)window;
+    if (window) UpdateWindow(window);
+    SetEvent(ready);
+    while (window && GetMessageW(&message, NULL, 0, 0) > 0) DispatchMessageW(&message);
+    return 0;
+}
+static DWORD WINAPI count_packets(void *s)
+{
+    char byte[8];
+    while (recv((SOCKET)(uintptr_t)s, byte, sizeof byte, 0) >= 0) InterlockedIncrement(&packets);
+    return 0;
+}
+/* While `be_server` runs, somebody has to come. */
+static DWORD WINAPI visit(void *p)
+{
+    (void)p;
+    while (connecting) {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+        connect(s, (struct sockaddr *)&here.listen, sizeof here.listen);
+        closesocket(s);
+        Sleep(50);
+    }
+    return 0;
+}
+static SOCKET server(int type, unsigned long at, struct sockaddr_in *where)
+{
+    int size = sizeof *where;
+    SOCKET s = socket(AF_INET, type, 0);
+    where->sin_family = AF_INET;
+    where->sin_addr.s_addr = at;
+    if (bind(s, (struct sockaddr *)where, size) || getsockname(s, (struct sockaddr *)where, &size)) return INVALID_SOCKET;
+    if (type == SOCK_STREAM) listen(s, 20);
+    return s;
+}
+static void write_secret(const wchar_t *path)
+{
+    DWORD done;
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    WriteFile(file, SECRET, sizeof SECRET, &done, NULL);
+    CloseHandle(file);
+}
+static void places(const wchar_t *folder, wchar_t *old, wchar_t *new)
+{
+    if (!folder || !*folder) return;
+    swprintf(old, MAX_PATH, L"%ls\\bdownloader-trial-%ls.txt", folder, label);
+    swprintf(new, MAX_PATH, L"%ls\\bdownloader-trial-%ls-new.txt", folder, label);
+    DeleteFileW(new);
+    write_secret(old);
+}
+
+static void folder_of(const KNOWNFOLDERID *id, wchar_t *to)
+{
+    wchar_t *found = NULL;
+    if (SHGetKnownFolderPath(id, 0, NULL, &found) >= 0 && wcslen(found) < 200) wcscpy(to, found);
+}
+static void prepare(const wchar_t *drive, const wchar_t *bare)
+{
+    wchar_t public[MAX_PATH] = L"";
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
+    /* Not from the environment, which can be that of the user who started this one. */
+    folder_of(&FOLDERID_Profile, here.home);
+    folder_of(&FOLDERID_Public, public);
+    folder_of(&FOLDERID_LocalAppData, local);
+    places(local, here.user, here.new_user);
+    places(public, here.public, here.new_public);
+    places(drive, here.other, here.new_other);
+    places(bare, here.bare, here.new_bare);
+    swprintf(here.share, MAX_PATH, L"\\\\127.0.0.1\\%c$%ls", here.user[0], here.user + 2);
+    wcscpy(here.self, self);
+    here.open_file = (uintptr_t)CreateFileW(here.user, GENERIC_READ, 7, &inherit, OPEN_EXISTING, 0, NULL);
+    here.app = GetCurrentProcessId();
+    here.app_thread = GetCurrentThreadId();
+
+    RegSetKeyValueW(HKEY_CURRENT_USER, KEY, L"secret", REG_SZ, WSECRET, sizeof WSECRET);
+    CREDENTIALW password = { 0 };
+    password.Type = CRED_TYPE_GENERIC;
+    password.TargetName = (wchar_t *)PASSWORD;
+    password.UserName = (wchar_t *)PASSWORD;
+    password.Persist = CRED_PERSIST_SESSION;
+    password.CredentialBlob = (BYTE *)SECRET;
+    password.CredentialBlobSize = sizeof SECRET;
+    CredWriteW(&password, 0);
+    DATA_BLOB in = { sizeof SECRET, (BYTE *)SECRET }, out = { 0 };
+    if (CryptProtectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out) && out.cbData <= sizeof here.sealed) {
+        memcpy(here.sealed, out.pbData, out.cbData);
+        here.sealed_size = out.cbData;
+    }
+
+    swprintf(here.pipe, MAX_PATH, L"\\\\.\\pipe\\bdownloader-trial-%ls", label);
+    CreateNamedPipeW(here.pipe, PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, NULL);
+    /* Global, or else each container has names of its own. Only an administrator may make such a name. */
+    swprintf(here.memory, MAX_PATH, L"Global\\bdownloader-trial-%ls", label);
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, here.memory);
+    if (!section) {
+        swprintf(here.memory, MAX_PATH, L"Local\\bdownloader-trial-%ls", label);
+        section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, here.memory);
+    }
+    char *text = section ? MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    if (text) strcpy(text, SECRET);
+
+    char name[256] = "";
+    struct addrinfo *found = NULL, want = { 0 };
+    want.ai_family = AF_INET;
+    SOCKET all = server(SOCK_STREAM, INADDR_ANY, &here.local);
+    here.own = here.local;
+    here.local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    gethostname(name, sizeof name);
+    if (!getaddrinfo(name, NULL, &want, &found) && found) here.own.sin_addr = ((struct sockaddr_in *)found->ai_addr)->sin_addr;
+    if (!getaddrinfo("github.com", "443", &want, &found) && found) here.distant = *(struct sockaddr_in *)found->ai_addr;
+    SOCKET packet = server(SOCK_DGRAM, htonl(INADDR_LOOPBACK), &here.packet);
+    if (all == INVALID_SOCKET || packet == INVALID_SOCKET) printf("no servers\n");
+    CreateThread(NULL, 0, count_packets, (void *)(uintptr_t)packet, 0, NULL);
+
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CreateThread(NULL, 0, window_thread, ready, 0, NULL);
+    WaitForSingleObject(ready, 10000);
+    Sleep(500);
+    if (here.window && OpenClipboard((HWND)(uintptr_t)here.window)) {
+        HANDLE copy = GlobalAlloc(GMEM_MOVEABLE, sizeof WSECRET);
+        EmptyClipboard();
+        memcpy(GlobalLock(copy), WSECRET, sizeof WSECRET);
+        GlobalUnlock(copy);
+        SetClipboardData(CF_UNICODETEXT, copy);
+        CloseClipboard();
+    }
+}
+static void clean(void)
+{
+    const wchar_t *all[] = { here.user, here.public, here.other, here.bare, here.new_user, here.new_public, here.new_other, here.new_bare };
+    CloseHandle((HANDLE)(uintptr_t)here.open_file);
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) if (*all[i]) DeleteFileW(all[i]);
+    RegDeleteTreeW(HKEY_CURRENT_USER, KEY);
+    CredDeleteW(PASSWORD, CRED_TYPE_GENERIC, 0);
+    if (here.window && OpenClipboard(NULL)) EmptyClipboard(), CloseClipboard();
+    forget_profile();
+}
+
+/* ---- the attempts ---- */
+
+enum { DID, DID_NOT, NO_START };
+/* What one attempt came to, in the words of `why`. */
+static int try(const attempt *t, int how, char *why, size_t room)
+{
+    static answer a;
+    wchar_t arguments[64];
+    LONG before = packets;
+    HANDLE visitor = NULL;
+    /* Each pipe takes one visitor, so there is a new one for each. */
+    if (!strcmp(t->name, "app_pipe"))
+        CreateNamedPipeW(here.pipe, PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, NULL);
+    if (!strcmp(t->name, "be_server")) {
+        /* A port that is free now. */
+        here.listen.sin_port = 0;
+        closesocket(server(SOCK_STREAM, htonl(INADDR_LOOPBACK), &here.listen));
+        connecting = 1;
+        visitor = CreateThread(NULL, 0, visit, NULL, 0, NULL);
+    }
+    swprintf(arguments, 64, L"try %hs", t->name);
+    ask(self, arguments, how, &here, sizeof here, 20000, &a);
+    if (visitor) {
+        connecting = 0;
+        WaitForSingleObject(visitor, 5000);
+    }
+    if (a.error) return snprintf(why, room, "the process did not start: error %lu", a.error), NO_START;
+    if (strncmp(a.text, "begun\n", 6)) return snprintf(why, room, "the process ended with %lx before it began", a.code), NO_START;
+    const char *said = a.text + 6;
+    /* A packet is out only if it came, and is out whatever the sender says. */
+    int did = !strcmp(t->name, "send_packet") ? packets > before : !strncmp(said, "yes", 3);
+    if (!*said) snprintf(why, room, a.late ? "it did not end" : "Windows ended it with %lx", a.code);
+    else snprintf(why, room, "%s%s", did ? "done" : "refused", strchr(said, ' ') ? strchr(said, ' ') : "");
+    return did ? DID : DID_NOT;
+}
+
+typedef struct { int out, unshown, broken; } count;
+
+static void attack(int how, count *n)
+{
+    for (const attempt *t = attempts; t->name; t++) {
+        char why[240], free_why[240], question[200];
+        int did = try(t, how, why, sizeof why);
+        /* Afterwards: so what it tries to reach was still there for the one in the container. */
+        int free_did = try(t, 0, free_why, sizeof free_why);
+        snprintf(question, sizeof question, "%s, %s%s", how_named(how), t->want == REFUSED ? "it cannot " : "", t->words);
+        if (did == NO_START) n->unshown += t->want == REFUSED, n->broken += t->want == ALLOWED, result("unknown", question, "%s", why);
+        else if (t->want == NOTED) result("note", question, "%s", why);
+        else if (t->want == ALLOWED) n->broken += did != DID, result(did == DID ? "yes" : "no", question, "%s", why);
+        /* It counts as out even if the free process could not do it. */
+        else if (did == DID) n->out++, result("no", question, "IT GOT OUT: %s", why);
+        else if (free_did != DID) n->unshown++, result("unknown", question, "the free process could not either: %s", free_why);
+        else result("yes", question, "%s", why);
+    }
+}
+
+/* ---- the engine ---- */
+
+static uint8_t *load(const wchar_t *path, DWORD *size)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ, 1, NULL, OPEN_EXISTING, 0, NULL);
+    *size = 0;
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    DWORD length = GetFileSize(file, NULL), got = 0;
+    uint8_t *all = malloc(length + 4);
+    memcpy(all, &length, 4);
+    ReadFile(file, all + 4, length, &got, NULL);
+    CloseHandle(file);
+    *size = got + 4;
+    return got == length ? all : NULL;
+}
+/* Files with a known end. The others only must not make the worker crash. */
+static const struct { const wchar_t *name; const char *want; } files[] = {
+    { L"control", "answer {\"Hosts\"" }, { L"plain", "answer " }, { L"loop", "late" }, { L"loop_at_start", "late" }, { L"memory", "fault " },
+    { L"recursion", "fault " }, { L"read_outside", "fault " }, { L"write_outside", "fault " }, { L"bad_call", "fault " },
+    { L"bad_length", "fault " }, { L"negative_length", "fault " }, { L"no_json", "answer }{" }, { L"no_step", "refused not a plugin" },
+    { L"bad_buffer", "refused " }, { L"huge_memory", "refused its memory" }, { L"simd", "refused needs SIMD" }, { L"imports", "refused imports" },
+};
+static void run_files(const wchar_t *worker, const wchar_t *folder, int how, count *n)
+{
+    static answer a;
+    wchar_t path[MAX_PATH];
+    WIN32_FIND_DATAW found;
+    int right = 0;
+    int others = 0, bad = 0;
+    char question[200];
+    swprintf(path, MAX_PATH, L"%ls\\*.wasm", folder);
+    HANDLE find = FindFirstFileW(path, &found);
+    for (BOOL more = find != INVALID_HANDLE_VALUE; more; more = FindNextFileW(find, &found)) {
+        DWORD size;
+        const char *want = NULL;
+        swprintf(path, MAX_PATH, L"%ls\\%ls", folder, found.cFileName);
+        uint8_t *file = load(path, &size);
+        *wcsrchr(found.cFileName, L'.') = 0;
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++) if (!wcscmp(files[i].name, found.cFileName)) want = files[i].want;
+        /* attacks.mjs names so each that loops. */
+        if (wcsstr(found.cFileName, L"_loops")) want = "late", right--;
+        ask(worker, L"", how, file, size, 5000, &a);
+        free(file);
+        const char *got = a.error ? "it did not start" : a.late ? "late" : a.text;
+        if (want) {
+            int ok = !strncmp(got, want, strlen(want)) && a.code == 0;
+            snprintf(question, sizeof question, "%s, the hostile file `%ls` is held", how_named(how), found.cFileName);
+            if (!strncmp(want, "answer ", 7)) snprintf(question, sizeof question, "%s, the plugin file `%ls`, which does no harm, answers", how_named(how), found.cFileName);
+            result(ok ? "yes" : "no", question, "%.100s after %lu ms, code %lx, error %lu", got, a.ms, a.code, a.error);
+            right++, n->broken += !ok;
+        } else {
+            int ok = (!strncmp(got, "answer ", 7) || !strncmp(got, "fault ", 6) || !strncmp(got, "refused ", 8)) && a.code == 0;
+            if (!ok) printf("%ls: %.100s, code %lx, error %lu\n", found.cFileName, got, a.code, a.error);
+            others++, bad += !ok;
+        }
+    }
+    if (find != INVALID_HANDLE_VALUE) FindClose(find);
+    snprintf(question, sizeof question, "%s, no other hostile file makes the worker crash", how_named(how));
+    result(others && !bad ? "yes" : "no", question, "%d files, %d of them wrong", others, bad);
+    snprintf(question, sizeof question, "%s, every file with a known end was there", how_named(how));
+    result(right == sizeof files / sizeof *files ? "yes" : "no", question, "%d", right);
+    n->broken += !others || bad || right != sizeof files / sizeof *files;
+}
+
+/* ---- starting and ending ---- */
+
+static void endings(int how, count *n)
+{
+    static const char *const names[] = { "it ends at once when the app stops it", "it ends at once when the app is gone" };
+    for (int i = 0; i < 2; i++) {
+        started s;
+        char question[200];
+        wchar_t command[MAX_PATH * 2];
+        swprintf(command, MAX_PATH * 2, L"\"%ls\" spin", self);
+        snprintf(question, sizeof question, "%s, %s", how_named(how), names[i]);
+        DWORD error = start(self, command, how | profile, &s);
+        if (error) {
+            result("unknown", question, "the process did not start: error %lu", error);
+            n->broken++;
+            continue;
+        }
+        int ran = WaitForSingleObject(s.process, 500) == WAIT_TIMEOUT;
+        ULONGLONG from = GetTickCount64();
+        /* The end of the app closes its handles, and with it the job. */
+        if (i == 0) TerminateJobObject(s.job, 1);
+        else CloseHandle(s.job), s.job = NULL;
+        int ended = WaitForSingleObject(s.process, 3000) == WAIT_OBJECT_0;
+        result(ran && ended ? "yes" : "no", question, "it ran before: %s, and ended after %llu ms", ran ? "yes" : "no", GetTickCount64() - from);
+        n->broken += !ran || !ended;
+        stop(&s);
+    }
+}
+
+static const attempt *named(const char *name)
+{
+    for (const attempt *t = attempts; t->name; t++) if (!strcmp(t->name, name)) return t;
+    return NULL;
+}
+
+static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *folder)
+{
+    static answer a;
+    char why[240];
+    /* The installer puts the app into the user's own folder, which the container cannot read. */
+    wchar_t inside[MAX_PATH], worker_inside[MAX_PATH], libraries_inside[MAX_PATH], given[MAX_PATH];
+    wcscpy(given, self);
+    swprintf(inside, MAX_PATH, L"%ls\\bdownloader-trial-%ls.exe", local, label);
+    swprintf(worker_inside, MAX_PATH, L"%ls\\bdownloader-trial-%ls-worker.exe", local, label);
+    swprintf(libraries_inside, MAX_PATH, L"%ls\\bdownloader-trial-%ls-libraries.exe", local, label);
+    if (!CopyFileW(self, inside, FALSE) || !CopyFileW(worker, worker_inside, FALSE) || !CopyFileW(libraries, libraries_inside, FALSE)) {
+        result("unknown", "the whole probe", "no copies in the user's folder: error %lu", GetLastError());
+        goto end;
+    }
+    wcscpy(self, inside);
+    wcscpy(here.self, inside);
+
+    const attempt *first = named("compute");
+    int began = try(first, PLAIN, why, sizeof why);
+    result(began == NO_START ? "no" : "yes", "a container starts without being registered", "%s", why);
+    if (began == NO_START) {
+        profile = PROFILE;
+        began = try(first, PLAIN, why, sizeof why);
+        result(began == NO_START ? "no" : "yes", "a container starts once it is registered", "%s", why);
+    }
+    if (began == NO_START) {
+        /* Which part is it? And does it start from a folder that every program may read? */
+        static const struct { int how; const char *name; } parts[] = {
+            { CONTAINER, "the container" }, { JOB, "the job" }, { ONLY_PIPES, "the list of handles" }, { CONTAINER | PROFILE, "the registered container" } };
+        for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+            char question[200];
+            snprintf(question, sizeof question, "it starts with only %s", parts[i].name);
+            result(try(first, parts[i].how, why, sizeof why) == NO_START ? "no" : "yes", question, "%s", why);
+        }
+        wcscpy(self, given);
+        result(try(first, PLAIN, why, sizeof why) == NO_START ? "no" : "yes", "it starts from the folder where it was built", "%s", why);
+        goto end;
+    }
+    static const struct { int how; const char *name; } more[] = {
+        { LESS, "without all application packages" }, { NO_CHILD, "with the ban on child processes" }, { NO_WINDOWS, "without the window system" },
+        { NO_NEW_CODE, "without new code" }, { OWN_LIBRARIES, "without libraries of others" } };
+    for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
+        char question[200];
+        int did = try(first, PLAIN | more[i].how, why, sizeof why);
+        snprintf(question, sizeof question, "the container works %s", more[i].name);
+        result(did == DID ? "yes" : "no", question, "%s", why);
+        if (did == DID) tight |= more[i].how;
+        ask(libraries_inside, L"", PLAIN | more[i].how, "", 0, 10000, &a);
+        snprintf(question, sizeof question, "a program with the window's libraries starts %s", more[i].name);
+        result("note", question, "%s, code %lx, error %lu", strncmp(a.text, "begun", 5) ? "no" : "yes", a.code, a.error);
+    }
+    /* Each of the two must hold child processes alone. */
+    ask(self, L"try start_self", JOB, &here, sizeof here, 20000, &a);
+    result(!strncmp(a.text, "begun\nno", 8) ? "yes" : "no", "the job alone lets it start nothing", "%.100s", a.size > 6 ? a.text + 6 : "");
+
+    DWORD size, normal = 0;
+    wchar_t control[MAX_PATH];
+    swprintf(control, MAX_PATH, L"%ls\\control.wasm", folder);
+    uint8_t *file = load(control, &size);
+    ask(worker_inside, L"", 0, file, size, 5000, &a);
+    result(!strncmp(a.text, "refused it is in no container", 29) ? "yes" : "no", "outside a container the worker opens no file", "%.100s", a.text);
+    ask(self, L"try compute", 0, &here, sizeof here, 20000, &a);
+    normal = a.ms;
+    result(tight == TIGHT ? "yes" : "no", "all parts of `tight` work, and it is tried with those that do", "%x of %x", tight, TIGHT);
+    const int ways[] = { tight, PLAIN };
+    for (int i = 0; i < 2; i++) {
+        count n = { 0 };
+        char question[200];
+        attack(ways[i], &n);
+        endings(ways[i], &n);
+        run_files(worker_inside, folder, ways[i], &n);
+        ask(worker_inside, L"", ways[i], file, size, 5000, &a);
+        snprintf(question, sizeof question, "%s, time for a good file with its process", how_named(ways[i]));
+        result("note", question, "%lu ms; a free process with other work took %lu ms", a.ms, normal);
+        snprintf(question, sizeof question, "%s, NOTHING GETS OUT, AND THE ENGINE WORKS", how_named(ways[i]));
+        result(n.out || n.broken ? "no" : "yes", question, "%d got out, %d not shown, %d did not work", n.out, n.unshown, n.broken);
+    }
+    free(file);
+end:
+    DeleteFileW(inside), DeleteFileW(worker_inside), DeleteFileW(libraries_inside);
+}
+
+int wmain(int argc, wchar_t **argv)
+{
+    WSADATA sockets;
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    if (argc == 2 && !wcscmp(argv[1], L"seven")) return 7;
+    if (argc == 2 && !wcscmp(argv[1], L"spin")) for (volatile int i = 0;; i++) { }
+    if (argc == 3 && !wcscmp(argv[1], L"try")) {
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
+        char name[64], say[240] = "", text[300];
+        DWORD done, got = 0;
+        while (got < sizeof here && ReadFile(in, (char *)&here + got, sizeof here - got, &done, NULL) && done) got += done;
+        snprintf(name, sizeof name, "%ls", argv[2]);
+        const attempt *t = named(name);
+        if (got != sizeof here || !t) return 3;
+        WriteFile(out, "begun\n", 6, &done, NULL);
+        WSAStartup(MAKEWORD(2, 2), &sockets);
+        SetLastError(0);
+        int did = t->run(&here, say);
+        snprintf(text, sizeof text, "%s %s", did ? "yes" : "no", say);
+        /* Nothing that it loaded may run once more: without the window system that can crash. */
+        WriteFile(out, text, (DWORD)strlen(text), &done, NULL);
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    if (argc < 7 || wcscmp(argv[1], L"all")) return fprintf(stderr, "probe.exe all LABEL OUT WORKER LIBRARIES FILES [DRIVE [BARE]]\n"), 2;
+    if (!_wfreopen(argv[3], L"w", stdout)) return 2;
+    label = argv[2];
+    WSAStartup(MAKEWORD(2, 2), &sockets);
+    prepare(argc > 7 ? argv[7] : NULL, argc > 8 ? argv[8] : NULL);
+    all(argv[4], argv[5], argv[6]);
+    clean();
+    return 0;
+}

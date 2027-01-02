@@ -143,13 +143,12 @@ A memory error in the engine could run code of a plugin file in the worker, with
 |---|---|---|
 | Linux | `no_new_privs` and a seccomp filter | done, tried on x86-64 |
 | macOS | `sandbox_init` with `(version 1)(deny default)(deny dynamic-code-generation)` | works on macOS 15.8 on arm64, in a [run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53211439642) on GitHub |
-| Windows | nothing from inside: the app must start the worker with a restricted token or in an AppContainer, in a job object | not written. Workers do not start there yet, because `bd.worker` uses `/bin/sh` |
+| Windows | nothing from inside: the app must start the worker with a restricted token or in an AppContainer, in a job object | a probe is written and has not run: [windows-plugins.md](windows-plugins.md) |
 
 Where there is no way, or it fails, the worker refuses every file.
 
 **Plugin files are left out of the first experimental version for Windows.** The app there must say so where plugins are added,
-and not start a worker for a file. The built-in plugins need workers too, so `bd.worker` still has to start them without
-`/bin/sh`.
+and not start a worker for a file. Built-in plugins have their workers there.
 
 ### macOS
 

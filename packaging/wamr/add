@@ -36,3 +36,8 @@ memory=$copy/wamr/core/shared/platform/common/posix/posix_memmap.c
 sed 's#^\( *int map_flags = MAP_ANONYMOUS | MAP_PRIVATE\) | MAP_JIT;$#\1; /* bDownloader took MAP_JIT away. */#' "$memory" >"$memory.new"
 ! grep -q MAP_JIT\; "$memory.new" && grep -q 'bDownloader took' "$memory.new" || cannot "WAMR takes its memory in another way now"
 mv "$memory.new" "$memory"
+# On Windows WAMR gives no place for the old protection. Windows then does nothing and says 0, which WAMR takes for "done".
+memory=$copy/wamr/core/shared/platform/windows/win_memmap.c
+sed 's#^    return VirtualProtect((LPVOID)addr, request_size, protect, NULL);$#    DWORD before; /* bDownloader added this, and turned the answer round. */ return VirtualProtect((LPVOID)addr, request_size, protect, \&before) ? 0 : -1;#' "$memory" >"$memory.new"
+grep -q 'bDownloader added' "$memory.new" || cannot "WAMR protects its memory in another way now"
+mv "$memory.new" "$memory"

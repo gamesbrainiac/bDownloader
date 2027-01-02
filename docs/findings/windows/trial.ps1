@@ -8,7 +8,7 @@
   (the test itself did not work, so it says nothing about Windows).
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi', 'report')][string]$Part,
+    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi', 'container', 'report')][string]$Part,
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$Work
 )
@@ -112,7 +112,7 @@ function Add-Run([string]$Question, $Run) {
 function Add-Reported([string]$Program, $Run) {
     $n = 0
     foreach ($line in $Run.Text -split "`r?`n") {
-        if ($line -match '^RESULT (yes|no|note) (.+?): (.*)$') {
+        if ($line -match '^RESULT (yes|no|note|unknown) (.+?): (.*)$') {
             Add-Result $Matches[1] $Matches[2] $Matches[3] $Run.Log
             $n++
         }
@@ -1006,6 +1006,103 @@ function Start-FileServer([string]$Folder, [int]$Port) {
     }
 }
 
+# The engine for the probe: the C files that pkg/wasm compiles on Linux, with WAMR's own for Windows in the place of those for Linux.
+function Get-EngineOptions([string]$Package) {
+    $text = Get-Content -Raw -LiteralPath (Join-Path $Package 'package.blood')
+    $part = { param($from, $to) $text.Substring($text.IndexOf($from), $text.IndexOf($to) - $text.IndexOf($from)) }
+    $words = { param($in, $pattern) [regex]::Matches($in, $pattern) | ForEach-Object { $_.Groups[1].Value } }
+    $linux = & $part 'linux: Link' 'macos: Link'
+    $own = 'platform_init', 'win_malloc', 'win_memmap', 'win_thread', 'win_time' | ForEach-Object { "wamr/core/shared/platform/windows/$_.c" }
+    $sources = @('shim.c') + @(& $words $linux '"(wamr/[^"]+\.c)"' | Where-Object { $_ -notmatch '/platform/' }) + $own + 'wamr/core/shared/platform/common/memory/mremap.c'
+    $folders = @(& $words $linux '"(wamr/[^".]+)"' | ForEach-Object { $_ -replace 'platform/linux$', 'platform/windows' })
+    @(& $words (& $part 'common: Link' 'linux: Link') '"(-[^"]+)"') + '-DBH_PLATFORM_WINDOWS' + '-DHAVE_STRUCT_TIMESPEC' +
+        @($folders | ForEach-Object { '-I'; Join-Path $Package $_ }) + @($sources | ForEach-Object { Join-Path $Package $_ })
+}
+
+# A small drive in a file, with a file system that has no permissions. $null if it cannot be made.
+function New-BareDrive([string]$File) {
+    $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1) })
+    $letter = 'T', 'U', 'V', 'W' | Where-Object { $_ -notin $used } | Select-Object -First 1
+    $script = Join-Path $Work 'drive.txt'
+    Set-Content -LiteralPath $script -Value "create vdisk file=`"$File`" maximum=64 type=expandable`nselect vdisk file=`"$File`"`nattach vdisk`ncreate partition primary`nformat fs=exfat quick`nassign letter=$letter"
+    $run = Invoke-Tool 'diskpart.exe' @('/s', $script) 90 'make a drive'
+    $made = Get-Volume -DriveLetter $letter -ErrorAction SilentlyContinue
+    Add-Result $(if ($made -and $made.FileSystem -eq 'exFAT') { 'note' } else { 'unknown' }) 'a drive without permissions' "code $($run.Code), $(if ($made) { $made.FileSystem })" $run.Log
+    if ($made) { "${letter}:" }
+}
+
+function Remove-BareDrive([string]$File) {
+    if (-not (Test-Path -LiteralPath $File)) { return }
+    $script = Join-Path $Work 'drive.txt'
+    Set-Content -LiteralPath $script -Value "select vdisk file=`"$File`"`ndetach vdisk"
+    [void](Invoke-Tool 'diskpart.exe' @('/s', $script) 60 'remove the drive')
+    Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
+}
+
+# Can code that took over a worker for plugin files get out of a container? docs/findings/windows-plugins.md.
+function Invoke-ContainerPart {
+    $source = Join-Path $PSScriptRoot 'container'
+    # Where both users can read it. The probe makes its own copies in the folder of each.
+    $public = Join-Path $env:PUBLIC 'bdownloader-container'
+    Remove-Item -LiteralPath $public -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $public | Out-Null
+    $common = '-O1', '-fuse-ld=lld', '-fms-runtime-lib=static', '-DUNICODE', '-D_UNICODE', '-D_CRT_SECURE_NO_WARNINGS'
+    $build = {
+        param([string]$Name, [string[]]$Files, [string[]]$Libraries)
+        $run = Invoke-Tool 'clang' ($common + $Files + @($Libraries | ForEach-Object { "-l$_" }) + @('-o', (Join-Path $public "$Name.exe"))) 300 "build $Name"
+        Add-Run "build '$Name'" $run
+        $run.Code -eq 0
+    }
+    $ok = & $build 'probe' @('start.c', 'attempts.c', 'probe.c' | ForEach-Object { Join-Path $source $_ }) @('ws2_32', 'userenv', 'advapi32', 'crypt32', 'user32', 'gdi32', 'ole32', 'shell32')
+    $ok = (& $build 'libraries' @(Join-Path $source 'libraries.c') @('user32', 'gdi32', 'ole32', 'd3d12', 'dxgi', 'dwrite')) -and $ok
+    $wasm = Join-Path $Work 'wasm'
+    Remove-Item -LiteralPath $wasm -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item -LiteralPath (Join-Path $Root 'pkg/wasm') -Destination $wasm -Recurse
+    # Git's Bash, and not the one of WSL.
+    $bash = Join-Path (Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)) 'bin/bash.exe'
+    $env:BD_WAMR_CACHE = (Join-Path $Work 'wamr') -replace '\\', '/'
+    $run = Invoke-Tool $bash @(((Join-Path $Root 'packaging/wamr/add') -replace '\\', '/'), ($wasm -replace '\\', '/')) 180 'engine'
+    Add-Run 'fetch the engine' $run
+    if ($run.Code -ne 0) { return }
+    $ok = (& $build 'worker' ((Get-EngineOptions $wasm) + @('start.c', 'worker.c' | ForEach-Object { Join-Path $source $_ })) @('userenv', 'advapi32')) -and $ok
+    if (-not $ok) { return }
+    $files = (New-Item -ItemType Directory -Path (Join-Path $public 'files')).FullName
+    Copy-Item -Path (Join-Path $Root 'docker/pluginfiles/hostile/*.wasm') -Destination $files
+    $run = Invoke-Tool 'node' @((Join-Path $Root 'docker/pluginfiles/attacks.mjs'), $files) 60 'attacks'
+    if ($run.Code -ne 0) { Add-Run 'write the other hostile files' $run; return }
+
+    $disk = Join-Path $Work 'bare.vhd'
+    $there = Join-Path (Get-OtherDrive) 'bdownloader-container'
+    New-Item -ItemType Directory -Force -Path $there | Out-Null
+    $second = $null
+    try { $second = New-SecondUser } catch { Add-Result 'unknown' 'a second user for the probe' $_.Exception.Message }
+    try {
+        $bare = New-BareDrive $disk
+        $run = Invoke-Tool (Join-Path $public 'probe.exe') (@('all', 'administrator') + @((Join-Path $public 'administrator.txt'), (Join-Path $public 'worker.exe'), (Join-Path $public 'libraries.exe'), $files, $there) + @($bare | Where-Object { $_ })) 480 'probe as administrator'
+        $run.Text += Get-Content -Raw -LiteralPath (Join-Path $public 'administrator.txt') -ErrorAction SilentlyContinue
+        Add-Reported 'the probe as the administrator' $run
+        Copy-Item -LiteralPath (Join-Path $public 'administrator.txt') -Destination $Logs -ErrorAction SilentlyContinue
+
+        Ask 'the probe as an ordinary user' {
+            if (-not $second) { return }
+            foreach ($folder in $public, $there) { [void](Invoke-Tool 'icacls.exe' @($folder, '/grant', "$($second.UserName):(OI)(CI)M") 30 'rights') }
+            $started = Get-Date
+            $arguments = @('all', 'user') + @((Join-Path $public 'user.txt'), (Join-Path $public 'worker.exe'), (Join-Path $public 'libraries.exe'), $files, $there | ForEach-Object { "`"$_`"" }) + @($bare | Where-Object { $_ })
+            $process = Start-Process -FilePath (Join-Path $public 'probe.exe') -ArgumentList $arguments -Credential $second -LoadUserProfile -WorkingDirectory $public -WindowStyle Hidden -PassThru
+            [void]$process.Handle
+            $late = -not $process.WaitForExit(480000)
+            if ($late) { $process.Kill($true); [void]$process.WaitForExit(10000) }
+            $text = "$(Get-Content -Raw -LiteralPath (Join-Path $public 'user.txt') -ErrorAction SilentlyContinue)"
+            Set-Content -LiteralPath (Join-Path $Logs 'user.txt') -Value $text -Encoding utf8NoBOM
+            Add-Reported 'the probe as an ordinary user' ([pscustomobject]@{ Text = $text; Late = $late; Code = $process.ExitCode; Log = 'user.txt'; Seconds = [int]((Get-Date) - $started).TotalSeconds })
+        }
+    } finally {
+        Remove-BareDrive $disk
+        if ($second) { try { Remove-LocalUser -Name 'bd-trial' } catch { Write-Host "could not remove the second user: $($_.Exception.Message)" } }
+        Remove-Item -LiteralPath $public, $there -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Format-Cell([string]$Text) {
     $one = ($Text -replace '\s+', ' ').Trim()
     if ($one.Length -gt 400) { $one = $one.Substring(0, 400) + '…' }
@@ -1020,7 +1117,9 @@ function Invoke-ReportPart {
     [void]$text.AppendLine("Commit ``$env:GITHUB_SHA``, run $env:GITHUB_RUN_ID, $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm')) UTC.`n")
     $count = @('yes', 'no', 'unknown', 'note' | ForEach-Object { $a = $_; "$(@($answers | Where-Object { $_.answer -eq $a }).Count) $a" }) -join ', '
     [void]$text.AppendLine("$count. ``unknown`` means that the test itself did not work.`n")
-    foreach ($name in 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi') {
+    # The container is a run of its own.
+    $parts = if ($rows | Where-Object { $_.part -eq 'container' }) { @('container') } else { 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi' }
+    foreach ($name in $parts) {
         $mine = @($rows | Where-Object { $_.part -eq $name })
         [void]$text.AppendLine("## $name`n")
         if (-not ($mine | Where-Object { $_.answer -eq 'end' })) { [void]$text.AppendLine("**This part did not finish, so answers are missing.**`n") }
@@ -1061,6 +1160,7 @@ switch ($Part) {
     'curl' { Invoke-CurlPart }
     'app' { Invoke-AppPart }
     'msi' { Invoke-MsiPart }
+    'container' { Invoke-ContainerPart }
 }
 Add-Result 'end' $Part
 exit 0
