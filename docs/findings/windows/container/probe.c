@@ -73,6 +73,7 @@ static void ask_app(started *s, const void *input, DWORD size, DWORD ms, answer 
     if (input == &here) {
         told = here;
         places_of(app_container(s), told.own_folder, key, told.own_storage);
+        app_pipes(s, told.pipes[2], told.pipes[3]);
         input = &told;
     }
     while (open) {
@@ -385,10 +386,12 @@ static DWORD waiting(int how, started *s)
 
 static void attack(int how, count *n)
 {
-    started other = { 0 }, same = { 0 };
+    started other = { 0 }, same = { 0 }, of_app = { 0 };
     here.other_worker = waiting(how | SECOND, &other);
     here.same_worker = waiting(how, &same);
-    if (!here.other_worker || !here.same_worker) result("unknown", "two other workers", "they did not start: error of %.60s", start_call), n->broken++;
+    memset(here.pipes, 0, sizeof here.pipes);
+    if (waiting(APP, &of_app)) app_pipes(&of_app, here.pipes[0], here.pipes[1]);
+    if (!here.other_worker || !here.same_worker || !*here.pipes[0] || !*here.pipes[1]) result("unknown", "three other workers", "they did not start: error of %.60s", start_call), n->broken++;
     for (const attempt *t = attempts; t->name; t++) {
         static char why[ROOM], free_why[ROOM];
         char question[200];
@@ -416,6 +419,7 @@ static void attack(int how, count *n)
         }
     }
     stop(&other), stop(&same);
+    if (of_app.app) stop(&of_app);
 }
 
 /* ---- the engine ---- */
@@ -622,6 +626,60 @@ static int hold(const wchar_t *program)
     return 0;
 }
 
+/* One worker that is killed, and one that cannot have the first number. */
+static void alone(void)
+{
+    started s;
+    char got;
+    HANDLE copies[8];
+    int held = 0;
+    wchar_t own[MAX_PATH], folder[MAX_PATH], key[MAX_PATH], storage[MAX_PATH], path[MAX_PATH + 20];
+    PSID sid = NULL;
+    if (!together) together = CreateEventW(NULL, TRUE, TRUE, NULL);
+
+    /* We keep the worker's ends of its pipes, as a program would have them that started at the same moment and got them by mistake. */
+    if (start_waiting(&s)) result("unknown", "as the app starts it, its end is noticed when it is killed", "no start: %lu", GetLastError());
+    else {
+        for (uintptr_t h = 4; h < 2000 && held < 8; h += 4) {
+            HANDLE copy;
+            if (!DuplicateHandle(s.process, (HANDLE)h, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS)) continue;
+            if (GetFileType(copy) == FILE_TYPE_PIPE) copies[held++] = copy;
+            else CloseHandle(copy);
+        }
+        int64_t before = app_read(&s, &got, 1, 100);
+        TerminateProcess(s.process, 1);
+        ULONGLONG from = GetTickCount64();
+        int64_t after = app_read(&s, &got, 1, 5000);
+        DWORD took = (DWORD)(GetTickCount64() - from);
+        stop(&s);
+        result(held >= 2 && before == -ERROR_TIMEOUT && after == 0 && took < 2000 ? "yes" : "no", "as the app starts it, its end is noticed when it is killed, even if another program has its pipes",
+            "%d pipes held; %lld before, %lld after %lu ms", held, before, after, took);
+        while (held) CloseHandle(copies[--held]);
+        int left = kept();
+        result(left ? "no" : "yes", "as the app starts it, nothing is left of a killed worker", "%d", left);
+    }
+
+    /* A file that somebody has open, for example a virus scanner, keeps the folder of the first number. */
+    HRESULT made = CreateAppContainerProfile(L"bdownloader.plugin.1", L"bDownloader plugin", L"bdownloader-trial", NULL, 0, &sid);
+    places_of(L"bdownloader.plugin.1", own, key, storage);
+    swprintf(path, MAX_PATH + 20, L"%ls\\held.txt", own);
+    HANDLE file = SUCCEEDED(made) ? CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL) : INVALID_HANDLE_VALUE;
+    if (file == INVALID_HANDLE_VALUE) result("unknown", "as the app starts it, it takes the next number when the first cannot be taken away", "not prepared: %lx, error %lu", made, GetLastError());
+    else {
+        DWORD error = start_waiting(&s);
+        const wchar_t *name = error ? L"none" : app_container(&s);
+        result(!wcscmp(name, L"bdownloader.plugin.2") ? "yes" : "no", "as the app starts it, it takes the next number when the first cannot be taken away", "%ls, error %lu; the folder of the first is %s",
+            name, error, package_folder(own, folder) && is_there(folder) ? "still there" : "gone");
+        if (!error) stop(&s);
+        CloseHandle(file);
+        DeleteFileW(path);
+    }
+    if (sid) FreeSid(sid);
+    app_forget();
+    CloseHandle(together);
+    together = NULL;
+}
+
 enum { AT_ONCE = 8 };
 /* Two workers in one container can open each other with all rights, as `plain` and `tight` note. So no two may ever share one: not when many start
  * at the same moment, and not when the other belongs to another app of this user. */
@@ -632,6 +690,7 @@ static void sharing(void)
     wchar_t sids[AT_ONCE + 1][200] = { { 0 } }, program[MAX_PATH], command[MAX_PATH * 2];
     DWORD got = 0;
     int ran = 0, shared = 0;
+    alone();
     /* Of what the attempts left, nothing may be there. */
     int before = kept();
     result(before ? "no" : "yes", "as the app starts it, nothing is left of a container when its worker has ended", "%d", before);

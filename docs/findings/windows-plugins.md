@@ -151,14 +151,18 @@ Built, and not yet run on Windows. **The engine is not in the program for plugin
 - **All attempts once more, against a worker that `contained.c` itself has started.** "As the app starts it" in the report.
 - **No two workers share a container.** Nine run at once, one of them from another app, and no two may have the same SID. This matters because a worker can
   open another one in the same container with all rights.
-- **The registration goes away:** when a worker ends, and after the app was killed; but not while a worker of another app runs in it.
+- **The registration goes away:** when a worker ends or is killed, and after the app was killed; but not while a worker of another app runs in it.
+- **Its pipes have names,** so a worker tries to open its own and those of another worker by them. "Busy" counts as got out, because then only the one connection was in the way.
+- **A number whose container cannot be taken away** is passed over: with a file open in the folder of number 1, the worker has to run in 2.
+- **A killed worker is noticed at once,** even if another program has its ends of the pipes.
 - **The installed app, with the engine.** `packaging/wamr/windows.mjs` switches it on in the trial's copy only, and a test sees to it that no release does. `bdownloader plugin check` takes good files and
   refuses hostile ones; all checks of `docker/pluginfiles` run with the installed `bdownloader-plugins.exe`; the tutorial's plugin is built on Windows and gets a link in the app, as far as
-  asking for the captcha; and removing the app leaves no container.
+  asking for the captcha; the app is then killed and started again; and removing the app leaves no container.
 
-**In Wine,** with stand-ins for the calls that it lacks, `contained.c` passes its four rows, and the sharing row fails if the stand-in gives all workers one container. The engine, built
+**In Wine,** with stand-ins for the calls that it lacks, `contained.c` passes all its rows about starting and ending, and the sharing row fails if the stand-in gives all workers one container. The engine, built
 for Windows by Blood, passes all 122 checks of `docker/pluginfiles`; for that the worker's look at its own rights was taken out, because Wine has no containers. So this says nothing about safety.
-It showed one mistake, which is corrected: a container that could not be taken away blocked its number, and with it every new worker.
+Two mistakes are corrected: a container that could not be taken away blocked every new worker; and a worker that Windows could not end within 5 seconds gave its number free, so that the
+next one could have got the same container. It now keeps both as long as the app runs. No test makes a process that cannot be ended.
 
 **Before plugin files are switched on:** a clean fifth run, and then the engine in the package for Windows.
 
@@ -182,6 +186,7 @@ password entry and a registry key, and replaces the clipboard. The second part a
 ## Not covered
 
 - Holes in Windows itself, and in the processor.
+- The attacks are made against workers that the probe starts with the app's `contained.c`, not with the whole app: a plugin file cannot make them.
 - Windows 10 and 11: the runner has Windows Server 2025. ARM.
 - Keys sent to other windows (`SendInput`): Windows does not say whether they arrived. In `tight` there is no window system to send them with.
 - Services other than those named, and pipes of other programs that let everybody in.

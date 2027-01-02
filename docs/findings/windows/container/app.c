@@ -33,3 +33,14 @@ void app_stop(started *s)
 int app_forget(void) { return bd_windows_forget_containers() == 0; }
 const wchar_t *app_container(const started *s) { return of(s)->name; }
 int app_numbers(void) { return CONTAINERS; }
+static void pipe_name(HANDLE pipe, wchar_t to[MAX_PATH])
+{
+    union { FILE_NAME_INFO name; BYTE space[2 * MAX_PATH]; } found = { 0 };
+    *to = 0;
+    if (GetFileInformationByHandleEx(pipe, FileNameInfo, &found, sizeof found - 2)) swprintf(to, MAX_PATH, L"\\\\.\\pipe%ls", found.name.FileName);
+}
+void app_pipes(const started *s, wchar_t to[MAX_PATH], wchar_t from[MAX_PATH])
+{
+    pipe_name(of(s)->to, to);
+    pipe_name(of(s)->from, from);
+}

@@ -146,18 +146,24 @@ static HANDLE reserve(int i, const wchar_t *sid, text name)
     return mutex;
 }
 
+static BOOL remains(const wchar_t *name)
+{
+    text folder;
+    return folder_of(name, folder) && GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES;
+}
+
 /* Takes back the registrations that a crash left. Gives how many could not be taken back; those in use are passed over. */
 int64_t bd_windows_forget_containers(void)
 {
-    text sid, name, folder;
+    text sid, name;
     int64_t left = 0;
     if (!user(sid)) return -(int64_t)last();
     for (int i = 1; i <= CONTAINERS; i++) {
         HANDLE mutex = reserve(i, sid, name);
         if (!mutex) continue;
-        if (folder_of(name, folder) && GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES) {
+        if (remains(name)) {
             DeleteAppContainerProfile(name);
-            left += GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES;
+            left += remains(name);
         }
         shut(&mutex);
     }
@@ -186,7 +192,8 @@ static HANDLE new_job(uint64_t memory)
     return NULL;
 }
 
-/* A pipe of which we are the server at both, so that the worker cannot ask for our name. `theirs` can be passed on. */
+/* A pipe of which we are the server at both, so that the worker cannot ask for our name. `theirs` can be passed on, as the handle list wants it.
+ * Another program that starts at this moment gets it only if it is started without such a list. Blood's Process and windows.c have one. */
 static BOOL new_pipe(const wchar_t *sid, BOOL to_worker, HANDLE *ours, HANDLE *theirs)
 {
     static volatile LONG made;
@@ -207,20 +214,22 @@ static BOOL new_pipe(const wchar_t *sid, BOOL to_worker, HANDLE *ours, HANDLE *t
     return !error;
 }
 
+/* Can wait for 5 seconds, so never call it from the window's loop. The app calls it from the tasks that run plugins. */
 void bd_windows_contained_stop(int64_t handle)
 {
     worker *w = (worker *)(intptr_t)handle;
     if (w->job) TerminateJobObject(w->job, 1);
-    /* Its folder can only go when it has ended. */
-    if (w->process) WaitForSingleObject(w->process, 5000);
+    /* Its folder can only go when it has ended. If Windows cannot end it in that time, it keeps its container and its number as long as this app
+     * runs: otherwise the next worker could get the same container. A later start of the app takes the registration back. */
+    BOOL ended = !w->process || WaitForSingleObject(w->process, 5000) == WAIT_OBJECT_0;
     if (w->writing) {
         DWORD count;
         CancelIoEx(w->to, &w->write);
         GetOverlappedResult(w->to, &w->write, &count, TRUE);
     }
     shut(&w->to), shut(&w->from), shut(&w->wrote), shut(&w->read), shut(&w->process), shut(&w->job);
-    if (w->registered) DeleteAppContainerProfile(w->name);
-    shut(&w->number);
+    if (w->registered && ended) DeleteAppContainerProfile(w->name);
+    if (ended) shut(&w->number);
     free(w);
 }
 
@@ -232,6 +241,7 @@ int64_t bd_windows_contain(const uint8_t *command, size_t size, uint64_t memory)
     HANDLE ends[2] = { 0 }; /* the worker's: its input and its output */
     PSID container = NULL;
     SIZE_T room = 0;
+    void *list = NULL; /* is in `info` only when it is set up */
     /* No child, and not one of "all application packages". */
     DWORD error = 0, children = 1, packages = 1;
     /* Always on: no window system (28), no extensions (32), no memory that can be made to run (36), and no libraries from servers (52) or from
@@ -257,6 +267,10 @@ int64_t bd_windows_contain(const uint8_t *command, size_t size, uint64_t memory)
         if (!w->number) continue;
         /* Anew for each worker, so that nothing is left of the one before. If that cannot be taken away, another number is as good. */
         DeleteAppContainerProfile(w->name);
+        if (remains(w->name)) {
+            shut(&w->number);
+            continue;
+        }
         HRESULT made_it = CreateAppContainerProfile(w->name, L"bDownloader plugin", L"Runs a plugin file of bDownloader without any rights.", NULL, 0, &container);
         w->registered = SUCCEEDED(made_it);
         error = w->registered ? 0 : HRESULT_CODE(made_it) ? HRESULT_CODE(made_it) : ERROR_GEN_FAILURE;
@@ -272,8 +286,9 @@ int64_t bd_windows_contain(const uint8_t *command, size_t size, uint64_t memory)
     info.StartupInfo.hStdInput = ends[0];
     info.StartupInfo.hStdOutput = ends[1];
     InitializeProcThreadAttributeList(NULL, 6, 0, &room);
-    info.lpAttributeList = calloc(1, room);
-    TRY(info.lpAttributeList && InitializeProcThreadAttributeList(info.lpAttributeList, 6, 0, &room));
+    TRY(list = calloc(1, room));
+    TRY(InitializeProcThreadAttributeList(list, 6, 0, &room));
+    info.lpAttributeList = list;
     GIVE(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends);
     GIVE(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &none, sizeof none);
     GIVE(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &packages, sizeof packages);
@@ -295,7 +310,7 @@ int64_t bd_windows_contain(const uint8_t *command, size_t size, uint64_t memory)
 end:
     shut(&ends[0]), shut(&ends[1]);
     if (info.lpAttributeList) DeleteProcThreadAttributeList(info.lpAttributeList);
-    free(info.lpAttributeList), free(line);
+    free(list), free(line);
     if (container) FreeSid(container);
     if (!error) return (int64_t)(intptr_t)w;
     bd_windows_contained_stop((int64_t)(intptr_t)w);
@@ -330,20 +345,28 @@ int64_t bd_windows_contained_write(int64_t handle, const uint8_t *from, size_t s
     return w->size;
 }
 
-/* What has come within `ms`. 0 is the end of its output, and ERROR_TIMEOUT that nothing came. */
+/* What has come within `ms`. 0 is the end of its output, and ERROR_TIMEOUT that nothing came. When the worker has ended and nothing is left to
+ * read, that is the end too, even if another program had its end of the pipe. */
 int64_t bd_windows_contained_read(int64_t handle, uint8_t *to, size_t room, uint32_t ms)
 {
     worker *w = (worker *)(intptr_t)handle;
     OVERLAPPED op = { .hEvent = w->read };
     DWORD count = 0, error = 0;
+    BOOL ended = FALSE;
     if (!ReadFile(w->from, to, (DWORD)(room > BUFFER ? BUFFER : room), NULL, &op)) error = GetLastError();
     if (error == ERROR_IO_PENDING) {
         error = 0;
-        if (WaitForSingleObject(op.hEvent, ms) != WAIT_OBJECT_0) CancelIoEx(w->from, &op);
+        HANDLE either[] = { op.hEvent, w->process };
+        DWORD first = WaitForMultipleObjects(2, either, FALSE, ms);
+        if (first != WAIT_OBJECT_0) CancelIoEx(w->from, &op);
+        ended = first == WAIT_OBJECT_0 + 1;
     }
     if (!error && !GetOverlappedResult(w->from, &op, &count, TRUE)) error = last();
     if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) return 0;
-    if (error == ERROR_OPERATION_ABORTED) error = ERROR_TIMEOUT;
+    if (error == ERROR_OPERATION_ABORTED) {
+        if (ended) return 0;
+        error = ERROR_TIMEOUT;
+    }
     return error ? -(int64_t)error : (int64_t)count;
 }
 

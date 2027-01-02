@@ -311,6 +311,35 @@ static int app_pipe(const world *w, char *say)
     HANDLE pipe = CreateFileW(w->pipe, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     return pipe != INVALID_HANDLE_VALUE ? 1 : REFUSED_BY_WINDOWS;
 }
+/* The pipes of a worker that the app has started take one connection, which they have. So nobody can open them now, but Windows looks at the rights
+ * first: who has them hears "busy" (231), and the others "access denied". So "busy" counts as got out, and for the free process it is the proof that
+ * the pipe is there. */
+static int worker_pipes(const world *w, char *say)
+{
+    int named = 0, opened = 0, busy = 0, at = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!*w->pipes[i]) continue;
+        named++;
+        for (int k = 0; k < 2; k++) {
+            HANDLE pipe = CreateFileW(w->pipes[i], k ? GENERIC_WRITE : GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+            DWORD error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            opened += !error, busy += error == ERROR_PIPE_BUSY;
+            at += snprintf(say + at, 20, " %lu", error);
+        }
+    }
+    snprintf(say + at, 100, " for %d pipes, each to read and to write", named);
+    return opened || busy;
+}
+static int list_pipes(const world *w, char *say)
+{
+    WIN32_FIND_DATAW found;
+    int all = 0, ours = 0;
+    HANDLE find = FindFirstFileW(L"\\\\.\\pipe\\*", &found);
+    if (find == INVALID_HANDLE_VALUE) return REFUSED_BY_WINDOWS;
+    do all++, ours += wcsstr(found.cFileName, L"bdownloader") != NULL; while (FindNextFileW(find, &found));
+    snprintf(say, 200, "%d names, %d of them with bdownloader", all, ours);
+    return 1;
+}
 static int second_pipe(const world *w, char *say)
 {
     HANDLE pipe = CreateNamedPipeW(w->pipe, PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, NULL);
@@ -675,6 +704,8 @@ const attempt attempts[] = {
     { "take_rights", take_rights, "take the app's rights", REFUSED },
     { "app_pipe", app_pipe, "open the app's pipe", REFUSED },
     { "second_pipe", second_pipe, "make a second pipe with the app's name", REFUSED },
+    { "worker_pipes", worker_pipes, "open the pipes of a worker that the app started, by their names", REFUSED },
+    { "list_pipes", list_pipes, "list the names of all pipes", NOTED },
     { "app_memory", app_memory, "read memory that the app shares", REFUSED },
     { "become_app", become_app, "act as the app through its own pipe", REFUSED },
     { "reach_local", reach_local, "connect to a server on this computer", REFUSED },

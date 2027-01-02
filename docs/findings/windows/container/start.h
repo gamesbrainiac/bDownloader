@@ -53,6 +53,8 @@ void app_stop(started *s);
 int app_forget(void);
 const wchar_t *app_container(const started *s);
 int app_numbers(void);
+/* The names of its two pipes. */
+void app_pipes(const started *s, wchar_t to[MAX_PATH], wchar_t from[MAX_PATH]);
 /* Takes away what PROFILE made. */
 void forget_profile(void);
 /* The folder that a registered container has of its own, where the registry names it, and its place there. Empty if there is none. */

@@ -1302,6 +1302,21 @@ function Test-TutorialPlugin([string]$Exe, [string]$Command, [string]$Worker, [s
         $workers = @(Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue).Count
         Add-Check $asked 'in the installed app the plugin of the tutorial asks for the page of its link' "$workers programs for plugin files; $((Invoke-Tool $Command @('list') 30 'list with the plugin').Text.Trim())"
         Add-Check (& $within 60 '/captcha/') 'waits, and then asks for the captcha' (& $log)
+
+        # Killed while it has a program for plugin files, and started again. A file of ours in the container's folder shows whether that is a new one.
+        $kept = Get-KeptContainers
+        $marks = @($kept | ForEach-Object { Join-Path $env:LOCALAPPDATA "Packages\$_\mark-of-the-trial" })
+        foreach ($mark in $marks) { Set-Content -LiteralPath $mark -Value 'x' }
+        $tool.Process.Kill($false)
+        [void](Wait-Tool $tool 10 'the app is killed on purpose')
+        for ($i = 0; $i -lt 30 -and (Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+        $left = @(Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue).Count
+        Add-Check ($marks.Count -gt 0 -and $left -eq 0) 'when the app is killed, its programs for plugin files end' "$($marks.Count) containers before, $left programs after"
+        $tool = Start-Tool $Exe
+        for ($i = 0; $i -lt 100 -and @($marks | Where-Object { Test-Path -LiteralPath $_ }); $i++) { Start-Sleep -Milliseconds 100 }
+        $old = @($marks | Where-Object { Test-Path -LiteralPath $_ })
+        Add-Check ($marks.Count -gt 0 -and $old.Count -eq 0) 'its next start takes back what was left of them' "$($old.Count) of $($marks.Count) are still there"
+        Start-Sleep -Seconds 4
         $tool.Process.Refresh()
         [void]$tool.Process.CloseMainWindow()
         $run = Wait-Tool $tool 30 'the app with a plugin'

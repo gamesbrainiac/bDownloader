@@ -15,6 +15,8 @@ typedef struct {
     wchar_t new_user[MAX_PATH], new_public[MAX_PATH], new_other[MAX_PATH], new_bare[MAX_PATH];
     wchar_t own_folder[MAX_PATH], own_storage[MAX_PATH], user_name[256];
     wchar_t home[MAX_PATH], self[MAX_PATH], pipe[MAX_PATH], memory[MAX_PATH];
+    /* The names of the two pipes of a worker that the app has started, and those of the asked one itself, if it is such a worker. */
+    wchar_t pipes[4][MAX_PATH];
     uint64_t open_file, window;
     uint32_t app, app_thread, other_worker, same_worker; /* the second is in the same container, if the app lets two share one */
     struct sockaddr_in local, own, distant, packet, listen;
