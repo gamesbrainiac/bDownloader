@@ -53,6 +53,8 @@ wait_for() {
 }
 # The app, on its own. Without `me`, so that $! is the program that setpriv becomes, and not a shell.
 start_app() {
+    # Before the app starts, as an earlier app has left its "listening" here.
+    : >/tmp/app-1001.log
     setpriv --reuid 1001 --regid 1001 --clear-groups /run/test/clitest serve "$data" >/tmp/app-1001.log 2>&1 &
     app=$!
     # Not the socket: a killed app leaves one behind.

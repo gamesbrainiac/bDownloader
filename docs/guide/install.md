@@ -11,7 +11,7 @@ the checksum, how to remove, where the command is on macOS, and what macOS says 
 |---|---|
 | macOS | A Mac with an Apple chip (M1 or newer) |
 | Linux | A 64-bit Intel or AMD computer from about 2009 or later (its processor needs SSE4.2 and POPCNT), or a 64-bit ARM computer. A desktop with Wayland or X11, and a graphics driver for Vulkan; Mesa's software driver is enough. The system needs glibc 2.35 or newer. We tried Ubuntu 22.04 and 24.04, Debian 13 and Fedora 44, on both kinds of processor. Debian 12 should work too. |
-| Windows, **experimental** | 64-bit Windows on Intel or AMD |
+| Windows, **experimental** | 64-bit Windows on an Intel or AMD computer from about 2009 or later. We tried it only on Windows Server 2025. |
 
 To unpack RAR and 7z archives you also need [7-Zip](unpacking.md#which-archives).
 
@@ -19,7 +19,7 @@ To unpack RAR and 7z archives you also need [7-Zip](unpacking.md#which-archives)
 
 - **macOS:** accounts cannot be saved yet, because the app is not connected to the Keychain yet.
 - **Linux:** you type the names of folders, because the app cannot open a file window there. Messages appear only in the app's window. Screen readers cannot read the window; you can use it with the keyboard alone, or use [the command line](command-line.md).
-- **Windows is experimental**, and the name of the window says so. Our main tests cannot run there, so expect problems that the other versions do not have. Plugin files do not work, and accounts cannot be saved yet.
+- **Windows is experimental**, and the name of the window says so. Our main tests cannot run there, so expect problems that the other versions do not have. Plugin files do not work there yet.
 
 ## Updates
 

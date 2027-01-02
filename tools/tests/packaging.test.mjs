@@ -2,7 +2,7 @@
 // dry runs of the macOS and Windows scripts. packaging/test-linux.sh tests the Linux packages.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -123,19 +123,80 @@ test('packaging: the Windows installer is named experimental', (t) => {
   assert.match(needy.stderr, /needs a DLL of Visual C\+\+/);
 });
 
+// Plays Windows for packaging/app/build: the names of its tools, and windows/build.ps1, which fetches and builds.
+const WINDOWS = {
+  uname: 'echo "MINGW64_NT-10.0-26100 x86_64"',
+  cygpath: 'echo "$2"',
+  blood: 'exit 9',
+  pwsh: `while [ $# -gt 0 ]; do case $1 in -Workspace) ws=$2 ;; -Work) work=$2 ;; -Program) program=$2 ;; esac; shift; done
+cd "$ws" && ls plugins pkg >"$LOG" && mkdir -p "$work/licenses" && echo app >"$program" || exit 1
+for name in curl LICENSE.aws-lc NOTICE.aws-lc LICENSE.argon2; do echo terms >"$work/licenses/$name"; done
+[ -z "\${OTHER:-}" ] || sed 's/hash: "./hash: "-/' package.lock >lock && { [ ! -s lock ] || mv lock package.lock; }`,
+};
+
+test('packaging: the build for Windows has every licence, no test part, and only the pinned packages', (t) => {
+  const dir = scratch(t);
+  const bin = join(dir, 'blood', 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [name, body] of Object.entries(WINDOWS)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  // Blood's own licences are beside its bin/ there.
+  for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt']) writeFileSync(join(dir, 'blood', name), 'terms');
+  const build = (out, env = {}) => sh('app/build', [join(dir, out)], {
+    PATH: `${bin}:${process.env.PATH}`, LOG: join(dir, 'log'), SDK_COMMIT: 'a'.repeat(40), ...env,
+  });
+  const good = build('out');
+  assert.equal(good.status, 0, good.stderr);
+  assert.deepEqual(readdirSync(join(dir, 'out')).sort(), ['bdownloader.exe', 'licenses']);
+  const bundled = readFileSync(join(dir, 'out', 'licenses', 'bundled.txt'), 'utf8');
+  assert.match(bundled, /^curl\tcurl$/m);
+  assert.match(bundled, /^anomaly_awslc_ssl\tLICENSE\.aws-lc NOTICE\.aws-lc$/m);
+  assert.doesNotMatch(readFileSync(join(dir, 'log'), 'utf8'), /^(fakehost|testregistry)$/m);
+  const other = build('other', { OTHER: '1' });
+  assert.equal(other.status, 1, other.stdout);
+  assert.match(other.stderr, /not the one pinned in package\.lock/);
+  assert.ok(!existsSync(join(dir, 'other', 'bdownloader.exe')));
+});
+
+// The head of a 64-bit program, by Microsoft's "PE Format".
+function program(subsystem, { magic = 0x20b, signed = 0 } = {}) {
+  const file = Buffer.alloc(600, 0x55);
+  file.write('MZ', 0, 'latin1');
+  file.writeUInt32LE(128, 0x3c);
+  file.write('PE\0\0', 128, 'latin1');
+  file.writeUInt16LE(magic, 152);
+  file.writeUInt32LE(0, 152 + 64);
+  file.writeUInt16LE(subsystem, 152 + 68);
+  file.writeUInt32LE(signed, 152 + 144);
+  return file;
+}
+
+// Not a Haemoglobin scenario: a step cannot run the script that makes the installer. The installer itself and its window
+// exist only on Windows, where installers.yml makes it and packaging/test-windows.sh reads the title of the open window.
+test('[distribution] Experimental platform', (t) => {
+  const dir = scratch(t);
+  // As for a release, up to the tools that only Windows has.
+  const licenses = join(dir, 'licenses');
+  mkdirSync(licenses);
+  for (const name of ['bdownloader.txt', 'curl']) writeFileSync(join(licenses, name), 'terms');
+  writeFileSync(join(licenses, 'bundled.txt'), 'bDownloader\tbdownloader.txt\ncurl\tcurl\n');
+  writeFileSync(join(dir, 'bdownloader.exe'), program(2));
+  const made = sh('windows.sh', [join(dir, 'bdownloader.exe'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_LICENSES: licenses });
+  assert.equal(made.status, 0, made.stderr);
+  const name = 'bdownloader-1.2.3-windows-x86_64-experimental.msi';
+  assert.ok(made.stdout.includes(`wix build `) && made.stdout.includes(` -o ${join(dir, 'out', name)} `), made.stdout);
+
+  // The title is the app's own function, asked for Windows by its unit test.
+  const title = spawnSync('blood', ['test', 'pkg/window', '-k', 'the window says on Windows that it is experimental, and nowhere else'], {
+    cwd: join(packaging, '..'), encoding: 'utf8', env: { ...process.env, BLOOD_TOOLCHAIN: 'local', BLOOD_TOOLCHAIN_AUTO: '0' },
+  });
+  assert.equal(title.status, 0, title.stdout + title.stderr);
+  assert.match(title.stdout + title.stderr, / executed=1 passed=1 failed=0 /);
+});
+
 test('packaging: the program for terminals is the app, marked as one with a console', () => {
-  // The head of a 64-bit program, by Microsoft's "PE Format".
-  const program = (subsystem, { magic = 0x20b, signed = 0 } = {}) => {
-    const file = Buffer.alloc(600, 0x55);
-    file.write('MZ', 0, 'latin1');
-    file.writeUInt32LE(128, 0x3c);
-    file.write('PE\0\0', 128, 'latin1');
-    file.writeUInt16LE(magic, 152);
-    file.writeUInt32LE(0, 152 + 64);
-    file.writeUInt16LE(subsystem, 152 + 68);
-    file.writeUInt32LE(signed, 152 + 144);
-    return file;
-  };
   assert.deepEqual(withConsole(program(2)), program(3));
   assert.throws(() => withConsole(program(3)), /with a window/);
   assert.throws(() => withConsole(program(2, { magic: 0x10b })), /64 bits/);

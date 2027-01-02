@@ -137,7 +137,9 @@ empty_system() { # IMAGE KIND
     case $kind in
         deb | rpm)
             if [ "$kind" = deb ]; then files=$(docker exec "$name-app" dpkg -L bdownloader); else files=$(docker exec "$name-app" rpm -ql bdownloader); fi
-            files=$(docker exec "$name-app" bash -c 'for f; do [ -d "$f" ] || echo "$f"; done' _ $files)
+            # Its files and its own folders, and not /usr or the other folders that it shares.
+            files=$(docker exec "$name-app" bash -c 'for f; do case ${f##*/} in *bdownloader*) ;; *) [ ! -d "$f" ] || continue ;; esac; echo "$f"; done' _ $files)
+            [ -n "$files" ] || { echo "FAIL  the package has no files" >&2; return 1; }
             if [ "$kind" = deb ]; then
                 docker exec "$name-app" dpkg -r bdownloader >/dev/null
             else

@@ -1882,15 +1882,19 @@ Log:
 - 2027-01-01T14:55:16Z opus-6: done
 
 ### P7R-113 Write the Windows versions of the parts that need one, and build the…
-status: ready
+status: done
 depends: P7R-112, P6DA-402
 group: phase-7-release
+updated: 2027-01-02T04:03:04Z
 x-model: opus
 x-openspec: phase-7-release#1.13
 
 Write the Windows versions of the parts that need one, and build the experimental installer. Cover "Experimental platform"
 
 verify: that scenario passes, and the installed app downloads a file on the runner
+
+Log:
+- 2027-01-02T04:03:04Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-101 Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare…
 status: done
