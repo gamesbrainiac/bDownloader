@@ -52,7 +52,7 @@ From their official pages, in `docs/protocols/`. Details there win over this sum
 | Too many requests | 429, no wait documented | 429 with `Retry-After` | 200 with `rate_limit_reached`, no wait documented |
 | Connections for one file | Its `chunks` field | 4, our choice | 4, our choice |
 
-**TorBox forbids public applications without its written permission**, and asks for published terms and a privacy policy. Only the owner can ask for it. Until then the plugin is built and tested with a scripted service, but is not in releases.
+**TorBox forbids public applications without its written permission**, and asks for published terms and a privacy policy. The owner decided on 2 January 2027 that TorBox and Premiumize are plugins like any other, that no written permission is needed for them, and that TorBox is in releases. None was given. Only the fake host is never in a release.
 
 ## Test layers
 Acceptance with the scripted `Transfer` layer for all four. Container tests use the fake host for accounts and captchas. Real services are a manual check.

@@ -170,13 +170,18 @@ fn found(check: Check, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
 fn activity(shown: Shown, s: State, h: f32, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), color: .Some(look.paint(look.colours.soft)) })
     v.text_box("kept", "This list stays on this device, and is kept only until you close the app.", .Fill, .Fixed(NOTE_H), style)
+    let notes_h = if shown.left_out == 0 { NOTE_H } else { 2.0 * NOTE_H }
+    if shown.left_out > 0 {
+        let older = if shown.left_out == 1 { "1 older one is" } else { "${shown.left_out} older ones are" }
+        v.text_box("older", "Only the newest ${bd.consent.ACTIVITY_KEPT} requests are listed. $older left out.", .Fill, .Fixed(NOTE_H), style)
+    }
     if shown.contacts.is_empty() {
         v.col("empty", ui.Box { pad: ui.Insets.all(12.0) }) { mut v =>
             v.text("nobody", "bDownloader has contacted nobody.", ui.StyleId.none())
         }
         return
     }
-    let rows = bd.window.parts.Rows { count: shown.contacts.len(), row_h: ROW_H, h: std.num.max<f32>(h - NOTE_H, 0.0), offset: s.offset }
+    let rows = bd.window.parts.Rows { count: shown.contacts.len(), row_h: ROW_H, h: std.num.max<f32>(h - notes_h, 0.0), offset: s.offset }
     let reason_w = std.num.max<f32>(look.room.w - HOST_W - TIMES_W - GAPS_W, 0.0)
     bd.window.parts.long_list(mut v, "list", "Contacted hosts, newest first", rows, look, { offset => .Scrolled { offset } }) { i, mut v =>
         contact_row(shown.contacts[i], reason_w, look, mut v)

@@ -26,16 +26,21 @@ pub fn user_presses_shift_f10(mut w: World) {
     w.window.input([.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }])
 }
 
-/// @then the keyboard focus is on an action of the menu
+/// @then the keyboard focus is on the button `Pause` of the menu
 pub fn focus_is_in_the_menu(mut w: World) fails { haemo.Mismatch } {
-    haemo.contains("the menu", dialog_words(w.window), w.window.focused())?
+    haemo.contains("the menu", dialog_words(w.window), "Pause, button")?
+    haemo.equal("the keyboard focus", w.window.focused(), "Pause, button")?
 }
 
-/// @given the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
-pub fn menu_of_a(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+/// @given the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+pub fn list_shows_a_b_c(mut w: World) fails { haemo.Mismatch } {
     let _ = w.window.engine.put("Films", ABC)
     w.window.refresh()
     haemo.equal("the files in the list", files_in_order(w.window), ["a.bin", "b.bin", "c.bin"])?
+}
+
+/// @given the menu is open, after a right click on `a.bin`
+pub fn menu_after_right_click_on_a(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
     w.window.click("a.bin, text", true, ui.Mods {})?
     haemo.contains("the window", w.window.words(), "Actions, dialog")?
 }

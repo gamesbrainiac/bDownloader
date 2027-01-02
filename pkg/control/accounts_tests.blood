@@ -1,0 +1,40 @@
+namespace bd.control
+
+test "a sign-in the other way takes the place of the one that waits for a code" {
+    provide { Fast } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.serve(.Accounts { request: .Add { attempt: 1, service: "files", secrets: [] } })
+            show_adding(1, .Code { page: "https://files.test/link", code: "FILE-1" })
+            assert is_wanted(1)
+            c.serve(.Accounts { request: .Stop { attempt: 1 } })
+            assert !is_wanted(1)
+            let key = bd.plugin.Secret { name: "key", value: std.Redacted.new("typed") }
+            c.serve(.Accounts { request: .Add { attempt: 2, service: "files", secrets: [key] } })
+            // The first one may see only now that it is over. It must not show its code again.
+            show_adding(1, .Code { page: "https://files.test/link", code: "FILE-1" })
+            c.serve(.Accounts { request: .Stop { attempt: 1 } })
+            assert is_wanted(2) && !is_wanted(1)
+            assert added(c) == [(1, 0), (2, 1)]
+            let held = Ways.held()
+            defer Held.release(move held)
+            let shown = std.sync.Shared.with_mutex(held.board) { mut b => b.adding_account is .Some(now) && now.step is .Working }
+            assert shown
+        }
+    }
+}
+
+/// The accounts that the jobs are to add: the attempt, and how many secrets were typed.
+fn added(c: Control) -> Vec<(u64, u64)> {
+    let found: Vec<(u64, u64)> = []
+    for job in c.orders.jobs {
+        if job is .AddAccount { attempt, secrets, .. } { found.push((attempt, secrets.len())) }
+    }
+    found
+}

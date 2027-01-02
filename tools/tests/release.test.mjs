@@ -7,7 +7,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const CHECKS = ['scripts/verify', 'scripts/privacy-test', 'scripts/website-test', 'scripts/side-test',
@@ -43,10 +43,8 @@ function release(t) {
   file(join(work, 'pkg/store/lib.blood'), 'pub const APP_VERSION: str = "1.2.0"\n');
   file(join(work, 'pkg/registry/package.blood'), 'Package { name: "bd.registry" }\n');
   file(join(work, 'tools/libcurl-check.mjs'), 'process.exit(process.env.LIBCURL_BAD ? 1 : 0);\n');
-  // The real rule of the written permission.
-  const registry = pathToFileURL(join(repo, 'tools/registry.mjs')).href;
-  file(join(work, 'tools/registry.mjs'), `export { hasTorboxPermission } from ${JSON.stringify(registry)};\n`);
-  file(join(work, 'docs/protocols/torbox.md'), '# TorBox\n');
+  // Stands in for the real one, which fails if the plugins of a release are not those that it writes.
+  file(join(work, 'tools/registry.mjs'), 'process.exit(process.env.REGISTRY_BAD ? 1 : 0);\n');
 
   const git = (...args) => {
     const result = spawnSync(REAL_GIT, args, { cwd: work, env, encoding: 'utf8' });
@@ -116,6 +114,7 @@ test('[distribution] Failed checks', (t) => {
   // The other reasons to refuse.
   refused(run(['1.3.0']), /the app says 1\.2\.0/);
   refused(run(['1.2.0'], { LIBCURL_BAD: '1' }), /libcurl did not pass/);
+  refused(run(['1.2.0'], { REGISTRY_BAD: '1' }), /the plugin registry is not what tools\/registry\.mjs writes/);
   file(join(work, 'new'), 'x');
   refused(run(), /changes that are in no commit/);
   git('add', '-A');
@@ -126,14 +125,6 @@ test('[distribution] Failed checks', (t) => {
   refused(run(), /there is a tag v1\.2\.0 already/);
   git('tag', '-d', 'v1.2.0');
 
-  // TorBox's plugin in the release needs its written permission.
-  file(join(work, 'pkg/registry/package.blood'), 'Package { deps: [Dep { name: "bd.plugins.torbox" }] }\n');
-  git('commit', '-qam', 'torbox');
-  git('push', '-q', 'origin', 'main');
-  refused(run(), /records no written permission/);
-  file(join(work, 'docs/protocols/torbox.md'), '# TorBox\n## Written permission\nTorBox written permission: granted 2027-03-04, in the mail\n');
-  git('commit', '-qam', 'permission');
-  git('push', '-q', 'origin', 'main');
   assert.equal(run().status, 0);
   assert.equal(tags(), '');
 });

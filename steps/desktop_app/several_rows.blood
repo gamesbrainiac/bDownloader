@@ -96,9 +96,9 @@ pub fn one_question_for_two(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("the open questions", std.text.join(questions, " "), "Remove 2 downloads?, dialog")?
 }
 
-/// @then all three downloads are still in the list
+/// @then `a.bin`, `b.bin` and `c.bin` are still in the list
 pub fn all_three_are_still_there(mut w: World) fails { haemo.Mismatch } {
-    haemo.equal("the files of the package Films", w.window.engine.packages[0].downloads.len(), 3)?
+    for file in ["a.bin", "b.bin", "c.bin"] { let _ = haemo.some("the download $file in the list", download_of(w.window, file))? }
 }
 
 /// @given a question whether to remove the links `a.bin` and `c.bin` from a link grabber that also has `b.bin`
@@ -118,8 +118,8 @@ pub fn user_presses_remove(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Remove, button")?
 }
 
-/// @then only `b.bin` is left in the link grabber
+/// @then the link grabber shows the file `b.bin` and no other
 pub fn only_b_is_left(mut w: World) fails { haemo.Mismatch } {
-    haemo.equal("the links in the link grabber", w.window.engine.grabber.len(), 1)?
-    haemo.contains("the link grabber", w.window.words(), "b.bin, text")?
+    haemo.contains("the open tab", w.window.words(), "Link grabber, button, selected")?
+    haemo.equal("the files that the link grabber shows", files_in_order(w.window), ["b.bin"])?
 }

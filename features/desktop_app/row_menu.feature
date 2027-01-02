@@ -11,14 +11,16 @@ Feature: Menu of a row
     Given the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
     When the user presses Shift+F10
     Then a menu is open that has `Pause`, `Move to bottom` and `Remove`
-    And the keyboard focus is on an action of the menu
+    And the keyboard focus is on the button `Pause` of the menu
 
   Scenario: Move a download to the end
-    Given the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+    Given the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+    And the menu is open, after a right click on `a.bin`
     When the user chooses `Move to bottom` in the menu
     Then the list has `b.bin`, `c.bin` and `a.bin`, in this order
 
   Scenario: Close the menu
-    Given the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+    Given the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+    And the menu is open, after a right click on `a.bin`
     When the user presses Escape
     Then the menu is closed, and the keyboard focus is on the download list

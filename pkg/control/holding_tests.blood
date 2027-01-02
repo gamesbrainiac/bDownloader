@@ -20,6 +20,8 @@ enum Act {
     /// Closes every message, and a while later presses "Start all".
     CloseAndStart
     SetProxy
+    /// Pauses all, sets a proxy and presses "Start all", faster than the loop.
+    SetProxyAndStart
     /// Nothing but close the message, to see the questions before and after.
     LookAtQuestions
     /// A part of the app that forgot to ask whether it may.
@@ -59,11 +61,13 @@ fn with_app(act: Act) -> Vec<str> needs {
 fn wait_a_while() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.seconds(3)) catch { std.tasks.Cancelled {} => return } }
 
 /// What the loop does with the orders that matter here.
-fn Control.obey(mut c: Control) needs { Ways, bd.runner.Runner, std.tasks.Tasks } {
+fn Control.obey(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     c.ask_servers()
     let_go(c.orders)
     c.orders.send_again = false
     c.orders.start_all = false
+    c.orders.proxy = .None
+    for event in std.mem.take(mut c.orders.later) { c.take(event.clone()) }
     wait_a_while()
 }
 
@@ -94,6 +98,8 @@ fn Control.act(mut c: Control, act: Act) -> Vec<str> needs {
             c.obey()
             seen.push(c.sent())
             c.serve(.Downloads { request: .StartAll })
+            // The queue gets time to be quicker than the loop.
+            wait_a_while()
             c.obey()
             seen.push(c.sent())
         }
@@ -102,6 +108,17 @@ fn Control.act(mut c: Control, act: Act) -> Vec<str> needs {
             let values = c.settings.values()
             values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128 })
             c.serve(.Settings { request: .Change { values } })
+            c.obey()
+            seen.push(c.sent())
+        }
+        .SetProxyAndStart => {
+            c.serve(.Downloads { request: .PauseAll })
+            let values = c.settings.values()
+            values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128 })
+            c.serve(.Settings { request: .Change { values } })
+            c.serve(.Downloads { request: .StartAll })
+            wait_a_while()
+            seen.push(c.sent())
             c.obey()
             seen.push(c.sent())
         }
@@ -159,6 +176,18 @@ test "damaged settings: a proxy that is set again lets links be checked, and dow
         // The job forgets the password of an earlier proxy.
         assert with_app(.SetProxy)?[1] == "0 requests, 1 checks, 1 jobs, finished: false"
         assert with_app(.Nothing)? == [""]
+    }
+}
+
+test "a start right after a new proxy waits until the proxy is in place, with damaged settings and without" {
+    for text in [DAMAGED, "{\"version\":1,\"app\":\"0.1.0\",\"data\":{}}"] {
+        provide { Device } {
+            saved_with(text)?
+            bd.engine.Transfer.FakeControl.serve(SLOW, .{ bytes: std.bytes.of_str("film") })
+            let seen = with_app(.SetProxyAndStart)?
+            assert seen[1].starts_with("0 requests") && seen[1].ends_with("finished: false")
+            assert seen[2].ends_with("finished: true")
+        }
     }
 }
 

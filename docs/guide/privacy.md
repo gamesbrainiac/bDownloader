@@ -14,7 +14,7 @@ After a fresh start, with nothing to do, the app contacts nobody. It sends a req
 
 Each of these servers sees the address of your internet connection, as with your browser. If you do not want that, set a proxy in **Settings**, under **Connection**. Downloads that are running change to it at once.
 
-To see it for yourself, open **Privacy**, then **Activity**. It lists each host that was contacted, and why. The list is gone when you close the app.
+To see it for yourself, open **Privacy**, then **Activity**. It lists each host that was contacted, and why. The list has the newest 5,000 requests, and says so when older ones are left out. It is gone when you close the app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/privacy-activity-dark.png">

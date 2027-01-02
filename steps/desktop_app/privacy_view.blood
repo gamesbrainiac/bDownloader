@@ -30,6 +30,33 @@ pub fn lists_host_and_link(mut w: World, host: str) fails { haemo.Mismatch } {
     haemo.is_true("that row says the link $link", row.contains("for the link $link, text"))?
 }
 
+/// Each goes to a host of its own, so that the list has a row for each: `host1.test` is the oldest.
+///
+/// @given an app that has made {int} requests
+pub fn has_made_requests(mut w: World, count: u64) fails { haemo.Mismatch, bd.consent.Refused } {
+    for n in 1..=count {
+        let url = "https://host$n.test/a.bin"
+        w.window.engine.gate.add_link(n, url)
+        let _ = w.window.engine.gate.permit(.UserLink { link: n, url: url.clone() }, url)?
+    }
+    w.window.refresh()
+    haemo.equal("requests made", w.window.engine.gate.requests(), count)?
+}
+
+/// The list draws only the rows that can be seen, so its ends are looked at, and the rows are counted in what the
+/// window was sent.
+///
+/// @then it has the newest {int}, and says that {int} older ones are left out
+pub fn has_the_newest(mut w: World, kept: u64, older: u64) fails { haemo.Mismatch, bd.window.NotShown } {
+    haemo.is_true("it says how many are left out", w.window.says("Only the newest $kept requests are listed. $older older ones are left out."))?
+    haemo.equal("rows of the list", w.window.state.shown.privacy.contacts.len(), kept)?
+    haemo.is_true("the newest is at the top", w.window.says("host${kept + older}.test, text"))?
+    w.window.press("Activity, button")?
+    w.window.key(.End)
+    haemo.is_true("the oldest that is kept is at the end", w.window.says("host${older + 1}.test, text"))?
+    haemo.is_true("the one before it is not there", !w.window.says("host$older.test, text"))?
+}
+
 /// @when the user opens the privacy settings
 pub fn opens_the_privacy_settings(mut w: World) fails { bd.window.NotShown } {
     w.window.press("Privacy, button")?

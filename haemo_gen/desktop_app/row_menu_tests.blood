@@ -43,7 +43,7 @@ priv fn case_10() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.menu_is_open(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/row_menu.feature:13", 2, "$e")
     }
-    // 14: And the keyboard focus is on an action of the menu
+    // 14: And the keyboard focus is on the button `Pause` of the menu
     try { acceptance.steps.desktop_app.focus_is_in_the_menu(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/row_menu.feature:14", 3, "$e")
     }
@@ -56,18 +56,22 @@ test "Menu of a row > Open the menu with the keyboard" {
 
 priv fn case_16() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 17: Given the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
-    try { acceptance.steps.desktop_app.menu_of_a(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/row_menu.feature:17", 0, "${haemo.Mismatch { what, want, got, diff }}")
+    // 17: Given the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+    try { acceptance.steps.desktop_app.list_shows_a_b_c(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/row_menu.feature:17", 0, "$e")
     }
-    // 18: When the user chooses `Move to bottom` in the menu
-    try { acceptance.steps.desktop_app.user_chooses_move_to_bottom(mut w)? } catch {
+    // 18: And the menu is open, after a right click on `a.bin`
+    try { acceptance.steps.desktop_app.menu_after_right_click_on_a(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/row_menu.feature:18", 1, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/desktop_app/row_menu.feature:18", 1, "$e")
     }
-    // 19: Then the list has `b.bin`, `c.bin` and `a.bin`, in this order
-    try { acceptance.steps.desktop_app.a_is_last(mut w)? } catch {
+    // 19: When the user chooses `Move to bottom` in the menu
+    try { acceptance.steps.desktop_app.user_chooses_move_to_bottom(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/row_menu.feature:19", 2, "$e")
+    }
+    // 20: Then the list has `b.bin`, `c.bin` and `a.bin`, in this order
+    try { acceptance.steps.desktop_app.a_is_last(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/row_menu.feature:20", 3, "$e")
     }
 }
 
@@ -76,22 +80,26 @@ test "Menu of a row > Move a download to the end" {
     try { case_16()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/row_menu.feature:16")) }
 }
 
-priv fn case_21() fails { haemo.StepFailure } {
+priv fn case_22() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 22: Given the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
-    try { acceptance.steps.desktop_app.menu_of_a(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/row_menu.feature:22", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/desktop_app/row_menu.feature:22", 0, "$e")
+    // 23: Given the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+    try { acceptance.steps.desktop_app.list_shows_a_b_c(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/row_menu.feature:23", 0, "$e")
     }
-    // 23: When the user presses Escape
+    // 24: And the menu is open, after a right click on `a.bin`
+    try { acceptance.steps.desktop_app.menu_after_right_click_on_a(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/row_menu.feature:24", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/row_menu.feature:24", 1, "$e")
+    }
+    // 25: When the user presses Escape
     acceptance.steps.desktop_app.user_presses_escape(mut w)
-    // 24: Then the menu is closed, and the keyboard focus is on the download list
+    // 26: Then the menu is closed, and the keyboard focus is on the download list
     try { acceptance.steps.desktop_app.menu_is_closed(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/row_menu.feature:24", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/row_menu.feature:26", 3, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Menu of a row > Close the menu" {
-    try { case_21()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/row_menu.feature:21")) }
+    try { case_22()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/row_menu.feature:22")) }
 }

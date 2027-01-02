@@ -3,7 +3,8 @@
 /// Every captcha belongs to one download, which waits for it in the download queue and so takes no
 /// place there. The app keeps each download's [[bd.plugin.Run]] and does:
 /// - `Next.Captcha`: [[Captchas.ask]].
-/// - What [[Captchas.show]] says. For `Renew`, call `captcha_expired` on the download's run.
+/// - What [[Captchas.show]] says.
+/// - The user wants a new picture: [[Captchas.renew]], and if it says so, `captcha_expired` on the run.
 /// - The user's answer: [[Captchas.answer]], and if it says so, `typed` or `clicked` on the run.
 /// - The user skips: [[Captchas.skip]], and drop the run.
 /// - `Next.Done`: [[Captchas.over]].
@@ -18,9 +19,10 @@ pub enum Captchas.Turn {
     Nothing
     /// Show this one. `left` counts the captchas that wait, with this one.
     Ask { download: bd.model.DownloadId, picture: Vec<u8>, kind: bd.plugin.CaptchaKind, left: u64 }
-    /// The one to show is no longer valid. Have its run make a new one, which comes to [[Captchas.ask]].
-    /// This is said once, and `Loading` until the new one is there.
-    Renew { download: bd.model.DownloadId, left: u64 }
+    /// The one to show is no longer valid. It stays so until the user wants a new one or skips it: nobody may
+    /// be there, and the site would be asked for ever.
+    TimeOver { download: bd.model.DownloadId, left: u64 }
+    /// The user wants a new one, which comes to [[Captchas.ask]].
     Loading { download: bd.model.DownloadId, left: u64 }
 }
 
@@ -94,15 +96,12 @@ pub fn Captchas.show(mut c: Captchas, queue: bd.engine.Queue, now_ms: i64) -> Ca
     let .Some(at) = c.front(queue) else { return .Nothing }
     let download = c.list[at].download
     if c.list[at].renewing { return .Loading { download, left } }
-    if expired(c.list[at], now_ms) {
-        c.list[at].renewing = true
-        return .Renew { download, left }
-    }
+    if expired(c.list[at], now_ms) { return .TimeOver { download, left } }
     .Ask { download, picture: c.list[at].picture.clone(), kind: c.list[at].kind, left }
 }
 
 /// Whether to give the user's answer to the run. Not if the captcha is not the one shown, or if it is no
-/// longer valid: then [[Captchas.show]] says to renew it.
+/// longer valid: then [[Captchas.show]] says that its time is over.
 pub fn Captchas.answer(mut c: Captchas, queue: bd.engine.Queue, download: bd.model.DownloadId, now_ms: i64) -> bool {
     c.prune(queue)
     let .Some(at) = c.front(queue) else { return false }
@@ -111,6 +110,16 @@ pub fn Captchas.answer(mut c: Captchas, queue: bd.engine.Queue, download: bd.mod
     }
     c.drop_download(download)
     c.checking.insert(download)
+    true
+}
+
+/// The user wants a new captcha in the place of the one that is shown and whose time is over. Whether to have
+/// its run make one. Not if that is under way already, or if another one is shown.
+pub fn Captchas.renew(mut c: Captchas, queue: bd.engine.Queue, download: bd.model.DownloadId, now_ms: i64) -> bool {
+    c.prune(queue)
+    let .Some(at) = c.front(queue) else { return false }
+    if c.list[at].download != download || c.list[at].renewing || !expired(c.list[at], now_ms) { return false }
+    c.list[at].renewing = true
     true
 }
 

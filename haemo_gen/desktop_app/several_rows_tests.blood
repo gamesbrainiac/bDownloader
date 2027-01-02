@@ -103,7 +103,7 @@ priv fn case_24() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.one_question_for_two(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/several_rows.feature:27", 2, "$e")
     }
-    // 28: And all three downloads are still in the list
+    // 28: And `a.bin`, `b.bin` and `c.bin` are still in the list
     try { acceptance.steps.desktop_app.all_three_are_still_there(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/several_rows.feature:28", 3, "$e")
     }
@@ -125,7 +125,7 @@ priv fn case_30() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.user_presses_remove(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/several_rows.feature:32", 1, "$e")
     }
-    // 33: Then only `b.bin` is left in the link grabber
+    // 33: Then the link grabber shows the file `b.bin` and no other
     try { acceptance.steps.desktop_app.only_b_is_left(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/several_rows.feature:33", 2, "$e")
     }

@@ -59,6 +59,10 @@ fn Control.may_start(mut c: Control) -> bool needs { std.sys.Fs } {
     true
 }
 
+/// Whether [[OnlyAfterLook]] or the proxy is about to change, which the loop does after all events. What is started
+/// before that would be refused, or go the old way. So it waits in `Orders.later`.
+fn Control.is_way_changing(c: Control) -> bool { c.orders.send_again || c.orders.proxy.is_some() }
+
 /// From now on the app sends again. Downloads stay paused until the user starts them.
 fn Control.end_hold(mut c: Control) needs { std.sys.Fs } {
     bd.store.save_file<Hold>(c.places.state, HOLD, Hold {}) catch {

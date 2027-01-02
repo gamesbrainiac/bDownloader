@@ -126,7 +126,7 @@
 <li><strong><code>Waited</code></strong> — The time of <code>Wait</code>, <code>NotReady</code> or <code>ShowCode</code> is over.</li>
 <li><strong><code>Typed</code></strong> <code>{ text: str }</code> — The user's answer to a captcha.</li>
 <li><strong><code>Clicked</code></strong> <code>{ x: u64, y: u64 }</code> — Where the user clicked, in the picture's own pixels from its top left corner.</li>
-<li><strong><code>CaptchaExpired</code></strong> — The captcha is no longer valid. Show a new one, with <code>wrong: false</code>. If the site gives one only with a new page or another wait, start over as for <code>Start</code>.</li>
+<li><strong><code>CaptchaExpired</code></strong> — The captcha is no longer valid, and the user wants another. Show a new one, with <code>wrong: false</code>. If the site gives one only with a new page or another wait, start over as for <code>Start</code>.</li>
 </ul>
 <h2 id="steps">Steps</h2>
 <p><code>step</code> returns a <a href="#step"><code>Step</code></a>, which says what the app does next.</p>

@@ -1,10 +1,17 @@
 namespace acceptance.steps.desktop_app
 
-/// @given an app without a speed limit, with the downloads open
-pub fn app_without_a_limit(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+/// @given the tab `Downloads` is open
+pub fn downloads_tab_is_open(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
     w.window.press("Downloads, button")?
     haemo.contains("the open tab", w.window.words(), "Downloads, button, selected")?
-    haemo.equal("the speed limit, where 0 is none", w.window.engine.settings.values().speed_limit, 0)?
+}
+
+/// @given the speed limit is set to 0, which means no limit
+pub fn speed_limit_is_set_to_0(mut w: World) fails { bd.model.NotAllowed } {
+    let values = w.window.engine.settings.values()
+    values.speed_limit = 0
+    let _ = w.window.engine.settings.change(move values)?
+    w.window.refresh()
 }
 
 /// @when the user clicks the speed at the bottom of the window
@@ -36,11 +43,10 @@ pub fn limit_is_2048(mut w: World) fails { haemo.Mismatch } {
     haemo.equal("the speed limit in bytes per second", w.window.engine.settings.values().speed_limit, 2048 * 1024)?
 }
 
-/// @then the line at the bottom of the window shows the limit as `2 MiB\/s`
+/// @then the lowest 30 points of the window show `0 bytes\/s, limit 2 MiB\/s`
 pub fn line_shows_the_limit(mut w: World) fails { haemo.Mismatch } {
     let at = haemo.some("the speed with its limit", w.window.place("0 bytes/s, limit 2 MiB/s"))?
-    // The line is the lowest 30 points.
-    haemo.is_true("it is at the bottom of the window", at.y >= bd.window.SMALLEST.h - 30.0)?
+    haemo.is_true("it is in the lowest 30 points of the window", at.y >= bd.window.SMALLEST.h - 30.0)?
 }
 
 /// @given the dialog that asks for the speed limit, in an app with a limit of 2048 KiB\/s

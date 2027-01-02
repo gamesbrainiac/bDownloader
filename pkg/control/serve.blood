@@ -2,10 +2,16 @@
 namespace bd.control
 
 fn Control.serve(mut c: Control, move request: bd.window.Request) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    if starts_something(request) {
+        if !c.may_start() { return }
+        if c.is_way_changing() {
+            c.orders.later.push(.Asked { request })
+            return
+        }
+    }
     match move request {
         .Downloads { request: asked } => {
-            let starts = asked is .StartAll | .Control { action: .Start, .. }
-            if !starts || c.may_start() { serve_downloads(move asked) }
+            serve_downloads(move asked)
             c.changed.downloads = true
             c.changed.questions = true
         }
@@ -45,6 +51,16 @@ fn Control.serve(mut c: Control, move request: bd.window.Request) needs { Ways, 
     }
 }
 
+/// Whether the user wants something with this that sends.
+fn starts_something(request: bd.window.Request) -> bool {
+    match request {
+        .Downloads { request: asked } => asked is .StartAll | .Control { action: .Start, .. } | .Reset { .. },
+        .Grabber { request: asked } => asked is .Start { .. } | .StartAll,
+        .Questions { request: asked } => asked is .StartOver { .. },
+        _ => false,
+    }
+}
+
 fn serve_downloads(move request: bd.window.downloads.Request) needs { bd.runner.Runner } {
     match move request {
         .PauseAll => bd.runner.Runner.pause_all(),
@@ -63,8 +79,8 @@ fn Control.serve_grabber(mut c: Control, move request: bd.window.grabber.Request
             let plain: Vec<str> = [p.expose().to_owned() for p in passwords]
             c.intake.add(bd.grabber.Batch { text, source: .User, package_name, passwords: plain, folder })
         }
-        .Start { package } => if c.may_start() { c.start_package(package) },
-        .StartAll => if c.may_start() { if c.start_grabber() is .Err(why) { c.tell(why) } },
+        .Start { package } => c.start_package(package),
+        .StartAll => if c.start_grabber() is .Err(why) { c.tell(why) },
         .RemovePackage { package } => for p in c.intake.packages() {
             if p.id != package { continue }
             for link in p.downloads { let _ = c.intake.remove(link) }
@@ -308,6 +324,7 @@ fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Req
     match move request {
         .Typed { download, answer } => c.answer_captcha(download, .Typed { text: answer }),
         .Clicked { download, x, y } => c.answer_captcha(download, .Clicked { x, y }),
+        .NewPicture { download } => c.answer_captcha(download, .CaptchaExpired),
         .SkipCaptcha { download } => {
             let held = Ways.held()
             defer Held.release(move held)
@@ -335,13 +352,16 @@ fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Req
     }
 }
 
+/// What the user did goes to the download's plugin, if its captcha still takes it.
 fn Control.answer_captcha(mut c: Control, id: bd.model.DownloadId, did: bd.pluginhost.Did)
     needs { Ways, bd.runner.Runner, std.sys.Clock } {
     let held = Ways.held()
     defer Held.release(move held)
     let now = now_ms().to_i64()
     let given = false
-    bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b => given = b.captchas.answer(q, id, now) } }
+    bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b =>
+        given = if did is .CaptchaExpired { b.captchas.renew(q, id, now) } else { b.captchas.answer(q, id, now) }
+    } }
     if given { c.orders.answers.push(Answer { id, did: did.clone() }) }
     c.look_at_captchas()
 }

@@ -25,9 +25,9 @@ Feature: Picking several rows
     Given the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
     When the user presses Delete
     Then one question asks whether to remove 2 downloads
-    And all three downloads are still in the list
+    And `a.bin`, `b.bin` and `c.bin` are still in the list
 
   Scenario: Remove several links
     Given a question whether to remove the links `a.bin` and `c.bin` from a link grabber that also has `b.bin`
     When the user presses the button `Remove`
-    Then only `b.bin` is left in the link grabber
+    Then the link grabber shows the file `b.bin` and no other

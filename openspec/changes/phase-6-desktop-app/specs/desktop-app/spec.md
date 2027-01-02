@@ -133,12 +133,12 @@ The user SHALL be able to pick several rows of the downloads and of the link gra
 - **GIVEN** the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
 - **WHEN** the user presses Delete
 - **THEN** one question asks whether to remove 2 downloads
-- **AND** all three downloads are still in the list
+- **AND** `a.bin`, `b.bin` and `c.bin` are still in the list
 
 #### Scenario: Remove several links
 - **GIVEN** a question whether to remove the links `a.bin` and `c.bin` from a link grabber that also has `b.bin`
 - **WHEN** the user presses the button `Remove`
-- **THEN** only `b.bin` is left in the link grabber
+- **THEN** the link grabber shows the file `b.bin` and no other
 
 ### Requirement: Menu of a row
 The actions for what is picked SHALL also be in a menu, which the mouse and the keyboard can open and use.
@@ -153,15 +153,17 @@ The actions for what is picked SHALL also be in a menu, which the mouse and the 
 - **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
 - **WHEN** the user presses Shift+F10
 - **THEN** a menu is open that has `Pause`, `Move to bottom` and `Remove`
-- **AND** the keyboard focus is on an action of the menu
+- **AND** the keyboard focus is on the button `Pause` of the menu
 
 #### Scenario: Move a download to the end
-- **GIVEN** the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+- **GIVEN** the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+- **AND** the menu is open, after a right click on `a.bin`
 - **WHEN** the user chooses `Move to bottom` in the menu
 - **THEN** the list has `b.bin`, `c.bin` and `a.bin`, in this order
 
 #### Scenario: Close the menu
-- **GIVEN** the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+- **GIVEN** the list shows `a.bin`, `b.bin` and `c.bin`, in this order
+- **AND** the menu is open, after a right click on `a.bin`
 - **WHEN** the user presses Escape
 - **THEN** the menu is closed, and the keyboard focus is on the download list
 
@@ -227,7 +229,8 @@ The user SHALL be able to add links by pasting them anywhere or through a dialog
 The window SHALL always show the speed of all downloads, and the speed limit if there is one. A click on it SHALL let the user change the limit.
 
 #### Scenario: Open the limit from the status line
-- **GIVEN** an app without a speed limit, with the downloads open
+- **GIVEN** the tab `Downloads` is open
+- **AND** the speed limit is set to 0, which means no limit
 - **WHEN** the user clicks the speed at the bottom of the window
 - **THEN** a dialog asks for the speed limit, with the keyboard focus in its field
 
@@ -235,7 +238,7 @@ The window SHALL always show the speed of all downloads, and the speed limit if 
 - **GIVEN** the dialog that asks for the speed limit, in an app without one
 - **WHEN** the user enters `2048` as the limit in KiB/s
 - **THEN** the speed limit is 2048 KiB/s
-- **AND** the line at the bottom of the window shows the limit as `2 MiB/s`
+- **AND** the lowest 30 points of the window show `0 bytes/s, limit 2 MiB/s`
 
 #### Scenario: Remove the limit
 - **GIVEN** the dialog that asks for the speed limit, in an app with a limit of 2048 KiB/s
@@ -334,6 +337,18 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 - **WHEN** the user presses `Start over`
 - **THEN** the download runs again, from the beginning
 
+### Requirement: Ways to sign in
+The window SHALL offer every way to sign in that a service's plugin names, in the plugin's order, and begin with the first.
+
+#### Scenario: Service with two ways to sign in
+- **WHEN** the user starts to add an account of `Example Box`
+- **THEN** the window shows the code, and offers the API key as the other way
+
+#### Scenario: Taking the other way
+- **GIVEN** the window shows a code, and offers the API key as the other way
+- **WHEN** the user takes the API key instead
+- **THEN** the window asks for the API key and offers the code, and the app no longer waits for that code
+
 ### Requirement: Passphrase for saved logins
 Where saved logins are in a file, the user SHALL be able to set, change and remove a passphrase in the window. Changing and removing it SHALL need the present one. The window SHALL never show it.
 
@@ -388,6 +403,11 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 - **GIVEN** a download from `files.test`
 - **WHEN** the user opens the activity list
 - **THEN** it has `files.test` and the link it was for
+
+#### Scenario: Long activity list
+- **GIVEN** an app that has made 5003 requests
+- **WHEN** the user opens the activity list
+- **THEN** it has the newest 5000, and says that 3 older ones are left out
 
 #### Scenario: Consents in one place
 - **WHEN** the user opens the privacy settings

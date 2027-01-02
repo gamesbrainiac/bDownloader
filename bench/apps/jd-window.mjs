@@ -14,7 +14,7 @@ export const WAYS = {
   // The installation had no screen. If the first start with one needs the network, it gets it once, as at the installation.
   'first-start': { script: PLAIN, firstStart: true },
   // Not for measuring: the same in every way but without a window, to tell whether the window is what fails.
-  'no-window': { script: PLAIN, env: ['-e', 'JAVA_TOOL_OPTIONS=-Djava.awt.headless=true'] },
+  'no-window': { script: PLAIN, window: false, env: ['-e', 'JAVA_TOOL_OPTIONS=-Djava.awt.headless=true'] },
 };
 export const WAY = 'as-measured';
 
