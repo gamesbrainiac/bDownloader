@@ -9,7 +9,7 @@ pub struct Range {
 
 /// The bytes of a file that are safely written: sorted ranges that neither overlap nor touch.
 /// Ranges read from a damaged file may break this until [[Progress.normalise]] runs.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Progress {
     priv ranges: Vec<Range>
 }

@@ -21,7 +21,7 @@ pub enum Algorithm {
 }
 
 /// A checksum that the finished file has to match.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Checksum {
     pub algorithm: Algorithm
     /// The digest in hexadecimal.
@@ -29,7 +29,7 @@ pub struct Checksum {
 }
 
 /// Where a link came from. Other ways in (watch folder, import) add variants.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub enum Source {
     /// Added or pasted by the user.
     User
@@ -42,7 +42,7 @@ pub enum Source {
 }
 
 /// Something to download.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Link {
     pub url: str
     /// A suggested file name. It is not safe to use as a path.
@@ -77,14 +77,14 @@ pub fn Priority.rank(p: Priority) -> u8 {
 }
 
 /// What the server said about the file's version, to tell whether it changed.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub enum Validator {
     ETag(str)
     LastModified(str)
 }
 
 /// A named group of downloads with one target folder.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Package {
     pub id: PackageId
     pub name: str

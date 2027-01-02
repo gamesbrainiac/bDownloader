@@ -131,13 +131,14 @@ pub fn save(folder: str, list: List) needs { std.sys.Fs } fails { std.sys.IoErro
 
 /// The same, for who saves the list often: `known` is from its last save, and [[Known.nothing]] for the first.
 pub fn save_again(folder: str, list: List, mut known: Known) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
-    write_state(folder, "downloads", without_page_details(list), SAVE_STEPS, mut known)?
+    let text = known.texts.of_list(list)
+    write_state<List>(folder, "downloads", text, SAVE_STEPS, mut known)?
 }
 
 /// [[save]], stopped after its first `steps` steps as a kill would stop it. For tests.
 pub fn save_steps(folder: str, list: List, steps: u64) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
     let known = Known.nothing()
-    write_state(folder, "downloads", without_page_details(list), steps, mut known)?
+    write_state<List>(folder, "downloads", text_of(without_page_details(list)), steps, mut known)?
 }
 
 /// Reads a state file of another name than the list's, as [[load]] reads the list, with what the user has to be
@@ -156,17 +157,22 @@ pub fn load_file<T: std.Json>(folder: str, name: str) -> (Option<T>, Vec<Notice>
 /// Writes such a file, and keeps what was saved before as the previous copy. `name` is not `downloads`.
 pub fn save_file<T: std.Json>(folder: str, name: str, move data: T) needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
     let known = Known.nothing()
-    write_state(folder, name, data, SAVE_STEPS, mut known)?
+    write_state<T>(folder, name, text_of(data), SAVE_STEPS, mut known)?
 }
 
-/// A copy of the list that keeps only the site of a page that sent a link: the rest of the address
-/// says what the user was reading, and no download needs it.
+/// A copy of the list as it is saved: see [[without_page]].
 fn without_page_details(list: List) -> List {
     let kept = list.clone()
-    for d in mut kept.downloads {
-        if d.link.source is .Page { address } {
-            d.link.source = .Page { address: site(address) }
-        }
+    kept.downloads = [without_page(d) for d in list.downloads]
+    kept
+}
+
+/// A copy of the download that keeps only the site of a page that sent its link: the rest of the address
+/// says what the user was reading, and no download needs it.
+fn without_page(d: bd.model.Download) -> bd.model.Download {
+    let kept = d.clone()
+    if d.link.source is .Page { address } {
+        kept.link.source = .Page { address: site(address) }
     }
     kept
 }

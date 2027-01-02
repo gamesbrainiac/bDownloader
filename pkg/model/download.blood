@@ -2,7 +2,7 @@ namespace bd.model
 
 /// One file in the download list, with all that has to be saved about it. The package that it
 /// is in lists its id.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Download {
     pub id: DownloadId
     pub link: Link

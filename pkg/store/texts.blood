@@ -1,0 +1,61 @@
+/// The text of the saved list, put together from what did not change since the last save.
+namespace bd.store
+
+/// A download or package as it was saved last, and its JSON.
+struct Written<T> {
+    was: T
+    json: str
+}
+
+/// What the last save of the list wrote for each of its members, in their order. Most of a long list stays the same
+/// from one save to the next, and to compare a member takes much less time than to encode it.
+struct Texts {
+    packages: Vec<Written<bd.model.Package>>
+    downloads: Vec<Written<bd.model.Download>>
+}
+
+fn Texts.new() -> Texts { Texts { packages: [], downloads: [] } }
+
+/// How the members are in the text of a list that has none.
+const NO_MEMBERS: str = "\"packages\":[],\"downloads\":[]"
+
+/// The same as `text_of(without_page_details(list))`.
+fn Texts.of_list(mut texts: Texts, list: List) -> str {
+    let frame = text_of(List {
+        packages: [],
+        downloads: [],
+        leaving: list.leaving.clone(),
+        unpacking: list.unpacking.clone(),
+        last_download: list.last_download,
+        last_package: list.last_package,
+    })
+    let around = std.text.split_once(frame, NO_MEMBERS) catch { NotFound {} => return text_of(without_page_details(list)) }
+    texts.packages.truncate(list.packages.len())
+    for i in 0..list.packages.len() {
+        let p = list.packages[i]
+        if i < texts.packages.len() && texts.packages[i].was == p { continue }
+        let written = Written { was: p.clone(), json: std.json.encode(p) }
+        if i < texts.packages.len() { texts.packages[i] = written } else { texts.packages.push(written) }
+    }
+    texts.downloads.truncate(list.downloads.len())
+    for i in 0..list.downloads.len() {
+        let d = list.downloads[i]
+        if i < texts.downloads.len() && texts.downloads[i].was == d { continue }
+        let written = Written { was: d.clone(), json: std.json.encode(without_page(d)) }
+        if i < texts.downloads.len() { texts.downloads[i] = written } else { texts.downloads.push(written) }
+    }
+    let text = around.before.clone()
+    text.push("\"packages\":[")
+    for i in 0..texts.packages.len() {
+        if i > 0 { text.push(",") }
+        text.push(texts.packages[i].json)
+    }
+    text.push("],\"downloads\":[")
+    for i in 0..texts.downloads.len() {
+        if i > 0 { text.push(",") }
+        text.push(texts.downloads[i].json)
+    }
+    text.push("]")
+    text.push(around.after)
+    text
+}

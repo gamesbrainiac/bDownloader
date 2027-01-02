@@ -57,8 +57,30 @@ With 1% lost packets the numbers of one build go from 1.9 s to 2.8 s, by which p
 saving the list** (51% of the samples under `bd.runner.save`): each save writes all 1,000 downloads again, about twice for each file. So the
 cost for a file grows with the length of the list.
 
+**Since then** a save keeps the JSON of each download from the save before, and makes it again only for those that changed
+(`pkg/store/texts.blood`). The file is the same to the byte. Measured in turn with the version before all changes here:
+
+| 1,000 files | Before | Now |
+|---|---|---|
+| Last byte | 8.8 s (8.2-9.2) | 7.2 s (6.9-7.6) |
+| Processor | 9.4 s (8.6-9.9) | 7.4 s (7.3-7.6) |
+
+50 files stay as they were: 3.59 and 3.58 s, and 6.7 and 6.7 s on the slow disk. Saves are still about 40% of the engine's processor time with 1,000
+files. Nearly all of that is now writing and flushing the whole file, and copying the list.
+
 ## Why connections are not used again
 
 Blood's HTTP client sends a `GET` a second time by itself if a used connection breaks before the first byte of the answer
 (`http` of Blood 0.0.30, `reactor_open_tls` and `fetch_retryable`). No setting turns that off, and the caller is not told. But each request needs a permit of its own, and
 the server may have counted the first one. libcurl does the same unless it must open a new connection.
+
+## What is left, and what it would take
+
+- **Use connections again: 3.6 s to 2.4 s for small files.** It needs a client that says when a used connection broke, so that the engine can ask again with a
+  permit of its own. `http.ClientReactorCore`, on which Blood's client is built, does: it only reports `OpenFailed { retryable_stale }`. We would have to write
+  the task that drives it for all connections, in place of `http.Client.Reactor`. The other way is a setting in Blood for no second request. Open
+  connections to a site would then stay for some seconds after a download, which the privacy test has to allow.
+- **Write less for each save.** Only what changed could be added to a file beside the list, which is written anew now and then. That changes the format of the saved
+  state, and what happens after a kill at each step.
+- **Flush less, which is a trade.** The save before the `.part` file is made protects against a file that is left over. Without its two
+  flushes a kill would still be safe, but after a power cut an empty `.part` file could stay in the user's folder.

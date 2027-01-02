@@ -1,0 +1,62 @@
+namespace bd.store
+
+/// Any text, with characters that JSON has to escape, and with what the text of an empty list has.
+fn any_text(mut t: std.Tape) -> str {
+    let pieces = ["a", "\"", "\\", "\n", "é", "]", ",", NO_MEMBERS]
+    std.text.join([pieces[t.uint_span(0, pieces.len() - 1)].clone() for _ in 0..t.uint_span(0, 5)], "")
+}
+
+fn any_download(mut t: std.Tape, n: u64) -> bd.model.Download {
+    let source: bd.model.Source = if t.uint_span(0, 1) == 0 { .User } else { .Page { address: "https://site.test/${any_text(mut t)}" } }
+    let d = bd.model.Download.new(.{ n }, .{ url: "https://files.test/$n${any_text(mut t)}", source })
+    change(mut t, mut d)
+    d
+}
+
+/// Changes one thing that the app changes too.
+fn change(mut t: std.Tape, mut d: bd.model.Download) {
+    match t.uint_span(0, 6) {
+        0 => d.progress.add(0, t.uint_span(1, 1_000)),
+        1 => d.file_name = .Some(any_text(mut t)),
+        2 => d.claimed = if d.claimed.is_none() { .Some(any_text(mut t)) } else { .None },
+        3 => d.link.size = .Some(t.uint_span(0, 1_000)),
+        4 => d.priority = if d.priority == .High { .Low } else { .High },
+        5 => d.link.source = .Page { address: "https://other.test/${any_text(mut t)}" },
+        _ => d.unpacked = !d.unpacked,
+    }
+}
+
+test "the text of the list is the same, whatever changed since the last save" (seed: u64, mut t: std.Tape) {
+    let known = Texts.new()
+    let list = List.new()
+    let next: u64 = 1
+    for _ in 0..12 {
+        for _ in 0..t.uint_span(0, 4) {
+            let many = list.downloads.len()
+            match t.uint_span(0, 7) {
+                0 | 1 => {
+                    list.downloads.push(any_download(mut t, next))
+                    list.packages.push(.{ id: .{ n: next }, name: any_text(mut t), folder: "/dl", downloads: [.{ n: next }] })
+                    next += 1
+                },
+                2 if many > 0 => {
+                    let _ = list.downloads.remove(t.uint_span(0, many - 1))?
+                },
+                3 if many > 1 => list.downloads.swap(0, t.uint_span(0, many - 1)),
+                4 if !list.packages.is_empty() => {
+                    let p = t.uint_span(0, list.packages.len() - 1)
+                    list.packages[p].name = any_text(mut t)
+                },
+                5 => {
+                    list.leaving = [.{ id: .{ n: next }, folder: any_text(mut t), file_name: .None, claimed: .None }]
+                    list.last_download = next
+                },
+                _ => if many > 0 {
+                    let d = t.uint_span(0, many - 1)
+                    change(mut t, mut list.downloads[d])
+                },
+            }
+        }
+        assert known.of_list(list) == text_of(without_page_details(list))
+    }
+}
