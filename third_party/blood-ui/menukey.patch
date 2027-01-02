@@ -1,0 +1,37 @@
+diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+index ed6c338153d7d85d3be92414e8314d2b9469e6a0..3a049009b1ace2ed4cfaceb3e9ad8f00ae2045ec 100644
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -692,6 +692,7 @@ static int32_t named_key_code(xkb_keysym_t sym) {
+         case XKB_KEY_F10: return UI_KEY_F10;
+         case XKB_KEY_F11: return UI_KEY_F11;
+         case XKB_KEY_F12: return UI_KEY_F12;
++        case XKB_KEY_Menu: return UI_KEY_MENU;
+         case XKB_KEY_Insert: case XKB_KEY_KP_Insert: return UI_KEY_INSERT;
+         case XKB_KEY_Delete: case XKB_KEY_KP_Delete: return 0xF728;
+         case XKB_KEY_Home: case XKB_KEY_KP_Home: return 0xF729;
+diff --git a/pkg/ui/ui_host_abi.h b/pkg/ui/ui_host_abi.h
+index 0500dfae9e9dce5ea35587356199effa20c8e499..3bad587b5597a85a67ca3ae2272578856a3e54a8 100644
+--- a/pkg/ui/ui_host_abi.h
++++ b/pkg/ui/ui_host_abi.h
+@@ -147,6 +147,8 @@ static inline uint64_t ui_clamp_scale_milli(uint64_t scale_milli, bool is_panel)
+ #define UI_KEY_END        0xF72B
+ #define UI_KEY_PAGE_UP    0xF72C
+ #define UI_KEY_PAGE_DOWN  0xF72D
++// The key that opens a menu, as macOS numbers it. ui.KeyIn has no name for it, so it arrives as this Char.
++#define UI_KEY_MENU       0xF735
+ 
+ // UI_EV_A11Y_ACTION mods values (pkg/ui/shell_core.blood's A11Y_ACT_*).
+ #define UI_A11Y_ACT_PRESS 1u
+diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+index ff27b1bc3f32e9d4e7f43fbffa49c8425a46ec8b..e078f6b9f240cff5e438b5efbabb4cda924aeaa7 100644
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -1072,6 +1072,7 @@ int32_t ui_win_vk_to_key(uint32_t vk) {
+         case VK_F10:    return UI_KEY_F10;
+         case VK_F11:    return UI_KEY_F11;
+         case VK_F12:    return UI_KEY_F12;
++        case VK_APPS:   return UI_KEY_MENU;
+         case VK_INSERT: return UI_KEY_INSERT;
+         case VK_DELETE: return UI_KEY_DELETE;
+         case VK_HOME:   return UI_KEY_HOME;

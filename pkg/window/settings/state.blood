@@ -54,6 +54,8 @@ pub struct State {
     pub revealed: bool = false
     /// Whether the question is open if web pages may send links.
     pub asking: bool = false
+    /// Whether the small dialog for the speed limit is open.
+    pub limiting: bool = false
 }
 
 /// The field as it is drawn: what the user typed, or else what the settings say.

@@ -12,6 +12,8 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 | After clearing finished files | ![After clearing finished files, light](ui/views/downloads-cleared-light.png) | ![After clearing finished files, dark](ui/views/downloads-cleared-dark.png) |
 | Why a download failed, and what to do | ![Why a download failed, and what to do, light](ui/views/downloads-failed-light.png) | ![Why a download failed, and what to do, dark](ui/views/downloads-failed-dark.png) |
 | Before a pause that throws bytes away | ![Before a pause that throws bytes away, light](ui/views/downloads-pause-light.png) | ![Before a pause that throws bytes away, dark](ui/views/downloads-pause-dark.png) |
+| The menu for two picked files | ![The menu for two picked files, light](ui/views/downloads-menu-light.png) | ![The menu for two picked files, dark](ui/views/downloads-menu-dark.png) |
+| The speed limit, after a click on the speed | ![The speed limit, after a click on the speed, light](ui/views/downloads-limit-light.png) | ![The speed limit, after a click on the speed, dark](ui/views/downloads-limit-dark.png) |
 | An empty list | ![An empty list, light](ui/views/downloads-empty-light.png) | ![An empty list, dark](ui/views/downloads-empty-dark.png) |
 | The message when the system cannot open a folder | ![The message when the system cannot open a folder, light](ui/views/downloads-open-folder-light.png) | ![The message when the system cannot open a folder, dark](ui/views/downloads-open-folder-dark.png) |
 

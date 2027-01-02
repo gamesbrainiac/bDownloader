@@ -5,6 +5,8 @@ pub struct Shown {
     pub consents: Vec<ConsentRow> = []
     /// Newest first.
     pub contacts: Vec<Contact> = []
+    /// How many older requests the list no longer has.
+    pub left_out: u64 = 0
     /// What came of [[Request.DeleteAll]], until the app ends.
     pub deletion: Option<Deletion> = .None
     /// The last check for a newer version.
@@ -64,7 +66,7 @@ pub fn Shown.of(gate: bd.consent.Gate, deletion: Option<Deletion>, check: Check)
             changed,
         })
     }
-    Shown { consents, contacts: contacts(gate), deletion: deletion.clone(), check: check.clone() }
+    Shown { consents, contacts: contacts(gate), left_out: gate.requests() - gate.activity().len(), deletion: deletion.clone(), check: check.clone() }
 }
 
 fn contacts(gate: bd.consent.Gate) -> Vec<Contact> {

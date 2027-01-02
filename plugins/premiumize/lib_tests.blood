@@ -46,6 +46,12 @@ test "the hosts are those with an instant link" {
     assert played.outcome == .Hosts { hosts: ["bighost.test", "other.test"] }
 }
 
+test "a host is listed with its other names, and a host without an instant link is not" {
+    let body = "{\"status\":\"success\",\"cache\":[\"bighost.test\"],\"directdl\":[\"bighost.test\",\"other.test\"],\"queue\":[\"slow.test\"],\"fairusefactor\":{\"bighost.test\":1},\"aliases\":{\"bighost.test\":[\"bighost.test\",\"big.test\",\"bighost-old.test\"],\"slow.test\":[\"slow.test\",\"slow-old.test\"],\"other.test\":[]},\"regexpatterns\":{\"bighost.test\":[\"bighost\\\\.test/f/[0-9]+\"]}}"
+    let played = run(.ListHosts, LIST, 200, body)?
+    assert played.outcome == .Hosts { hosts: ["bighost.test", "big.test", "bighost-old.test", "other.test"] }
+}
+
 test "one file is ready with its name and size, without the key" {
     let body = "{\"status\":\"success\",\"content\":[{\"path\":\"a/file.bin\",\"size\":1048576,\"link\":\"https://dl.example.test/x/file.bin\"}]}"
     let played = run(.Download { url: LINK }, DIRECT, 200, body)?

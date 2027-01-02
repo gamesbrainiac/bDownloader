@@ -6,6 +6,11 @@ Feature: Privacy view
     When the user opens the activity list
     Then it has `files.test` and the link it was for
 
+  Scenario: Long activity list
+    Given an app that has made 5003 requests
+    When the user opens the activity list
+    Then it has the newest 5000, and says that 3 older ones are left out
+
   Scenario: Consents in one place
     When the user opens the privacy settings
     Then every consent is listed with its text and a switch

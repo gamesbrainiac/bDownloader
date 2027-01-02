@@ -33,12 +33,11 @@ If you import again later, links that are there already are not added twice.
 
 Look at these lists before you switch.
 
-**The biggest difference is the number of sites.** JDownloader knows thousands. bDownloader knows links that lead straight to a file, and the hosts that **Real-Debrid** or **Premiumize** download from for you. Other sites need a [plugin file](plugins.md), and JDownloader's own plugins do not work.
+**The biggest difference is the number of sites.** JDownloader knows thousands. bDownloader knows links that lead straight to a file, and the hosts that **Real-Debrid**, **TorBox** or **Premiumize** download from for you. Other sites need a [plugin file](plugins.md), and JDownloader's own plugins do not work.
 
 bDownloader does not have these:
 
 **Sites and links**
-- TorBox, until TorBox gives its permission
 - Searching a whole page or site for files. You can paste the text of a page with links in it.
 - reCAPTCHA, hCaptcha and other captchas that only work on the site itself
 - Services that solve captchas for you
@@ -49,7 +48,7 @@ bDownloader does not have these:
 
 **In the app**
 - Changing the name, folder or password of a package in the link grabber, or moving a link there to a new package
-- Priorities, other than **Move to top**
+- Priorities, other than **Move to top** and **Move to bottom**
 - Downloading at set times, and getting a new internet address by itself (reconnect)
 - Control from a phone or a browser (MyJDownloader)
 - A symbol in the system tray. When you close the window, the app ends.

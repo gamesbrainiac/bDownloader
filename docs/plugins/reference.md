@@ -145,8 +145,8 @@ Variants:
 - **`Waited`** — The time of `Wait`, `NotReady` or `ShowCode` is over.
 - **`Typed`** `{ text: str }` — The user's answer to a captcha.
 - **`Clicked`** `{ x: u64, y: u64 }` — Where the user clicked, in the picture's own pixels from its top left corner.
-- **`CaptchaExpired`** — The captcha is no longer valid. Show a new one, with `wrong: false`. If the site gives one only with a
-  new page or another wait, start over as for `Start`.
+- **`CaptchaExpired`** — The captcha is no longer valid, and the user wants another. Show a new one, with `wrong: false`. If the
+  site gives one only with a new page or another wait, start over as for `Start`.
 
 ## Steps
 

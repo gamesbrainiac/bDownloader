@@ -34,7 +34,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             let _ = engine.queue.control(ids.view_of(), action)
         },
         .Reset { ids } => queue_afresh(mut engine, ids),
-        .MoveToTop { id } => engine.queue.move_to_top(id) catch { NotFound {} => return },
+        .Move { ids, to_top } => engine.queue.move_all(ids, to_top),
         .Remove { ids } => forget(mut engine, ids),
         .RemoveFinished => {
             let ids = [d.id for d in engine.queue.downloads() if d.state.phase is .Finished]

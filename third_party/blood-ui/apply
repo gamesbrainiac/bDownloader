@@ -18,7 +18,7 @@ die() { echo "blood-ui: $*" >&2; exit 1; }
 case ${1:-} in '' | --check | --print-hash) ;; *) die "usage: apply [--check | --print-hash]" ;; esac
 sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
 
-stamp=$(cat "$here/apply" "$here/titlebar.patch" "$here/float16.patch" | sum)
+stamp=$(cat "$here/apply" "$here/titlebar.patch" "$here/float16.patch" "$here/menukey.patch" | sum)
 if [ -z "${1:-}" ] && [ "$(cat "$here/src/stamp" 2>/dev/null)" = "$stamp" ]; then exit 0; fi
 
 tmp=$(mktemp -d "$here/src.XXXXXX")
@@ -38,6 +38,8 @@ g apply --whitespace=nowarn "$here/titlebar.patch" ||
     die "titlebar.patch does not fit Blood $commit. Does Blood have its own title bar now?"
 g apply --whitespace=nowarn "$here/float16.patch" ||
     die "float16.patch does not fit Blood $commit. Does its shader work without 16-bit floats now?"
+g apply --whitespace=nowarn "$here/menukey.patch" ||
+    die "menukey.patch does not fit Blood $commit. Does ui.KeyIn have the menu key now?"
 
 # `blood` must not check or test what we do not use, and finds the other packages in the release.
 ui=$tmp/pkg/ui

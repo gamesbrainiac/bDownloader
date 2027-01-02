@@ -39,6 +39,8 @@ fn act(mut w: bd.window.TestWindow, step: str) fails { bd.window.NotShown } {
         "Down" => w.key(.Down),
         "Delete" => w.key(.Delete),
         "wait" => w.pass(4000),
+        "Shift+Down" => w.input([.Key { key: .Down, mods: ui.Mods { shift: true } }]),
+        "Shift+F10" => w.input([.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }]),
         _ => {
             if !step.starts_with("fill ") {
                 w.press(step)?
@@ -59,8 +61,10 @@ fn places() -> Vec<str> {
     for more in [
         "Downloads, button;Down",
         "Downloads, button;Down;Down",
+        "Downloads, button;Down;Down;Shift+Down",
         "Downloads, button;Clear finished, button",
         "Link grabber, button;Down",
+        "Link grabber, button;Down;Shift+Down",
         "Accounts, button;Down",
         "Plugins, button;Down",
         "Privacy, button;Activity, button",
@@ -343,6 +347,12 @@ fn every_dialog() -> Vec<Opened> {
     [
         Opened { steps: "Downloads, button;Down;Remove, button", after: "Download list, list" },
         Opened { steps: "Downloads, button;Down;Start over, button", after: "Download list, list" },
+        Opened { steps: "Downloads, button;Down;Down;Shift+Down;Remove 2, button", after: "Download list, list" },
+        Opened { steps: "Downloads, button;Down;Down;Shift+F10", after: "Download list, list" },
+        Opened { steps: "Downloads, button;Down;Down;Shift+Down;Shift+F10", after: "Download list, list" },
+        Opened { steps: "Downloads, button;20 MiB/s", after: "20 MiB/s, limit 2 MiB/s. Change the limit, button" },
+        Opened { steps: "Link grabber, button;Shift+F10", after: "Waiting links, list" },
+        Opened { steps: "Link grabber, button;Down;Shift+Down;Remove 2 links, button", after: "Waiting links, list" },
         Opened { steps: "Link grabber, button;Down;Move link, button", after: "Move link, button" },
         Opened { steps: "Privacy, button;Your data, button;Delete all app data, button", after: "Delete all app data, button" },
         Opened { steps: "Link grabber, button;Add links, button", after: "Add links, button" },

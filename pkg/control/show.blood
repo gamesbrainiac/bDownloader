@@ -168,12 +168,12 @@ fn Control.send(mut c: Control, move snapshot: bd.window.Snapshot, snapshots: st
     }
 }
 
-/// The privacy view lists every request.
+/// The privacy view lists the requests.
 fn Control.note_requests(mut c: Control, now: u64) needs { bd.runner.Runner } {
     if now < c.next_requests_ms { return }
     let gate = bd.runner.gate()
     defer std.sync.Shared.release_mutex(move gate)
-    let count = std.sync.Shared.with_mutex(gate) { mut g => g.activity().len() }
+    let count = std.sync.Shared.with_mutex(gate) { mut g => g.requests() }
     if count != c.requests {
         c.requests = count
         c.next_requests_ms = now + NEWS_EVERY_MS

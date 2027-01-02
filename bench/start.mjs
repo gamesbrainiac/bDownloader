@@ -13,8 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Desktop } from './apps/desktop.mjs';
 import { WAYS, api, firstStarted, running, windowRun } from './apps/jd-window.mjs';
-import { LIMITS, SCREEN } from './cases.mjs';
+import { LIMITS } from './cases.mjs';
 import { redact } from './redact.mjs';
+import { works } from './windows.mjs';
 import { container, docker, now, remove, run, sleep } from './tools.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,19 +42,6 @@ async function listening(app) {
   return [...new Set(ports)].join(', ') || 'nothing';
 }
 
-async function windows(display) {
-  const ids = (await display.run('xdotool', 'search', '--name', '').catch(() => '')).split('\n').filter(Boolean);
-  const found = [];
-  for (const id of ids) {
-    const [width, height] = await display.size(id).catch(() => [0, 0]);
-    const title = await display.run('xdotool', 'getwindowname', id).catch(() => '');
-    // Without the screen itself, and the helpers that a toolkit makes without a name.
-    if (width > 20 && height > 20 && (title || (width >= 100 && `${width}x${height}` !== SCREEN))) found.push({ title, width, height, shown: false, id });
-  }
-  const shown = new Set((await display.run('xdotool', 'search', '--onlyvisible', '--name', '').catch(() => '')).split('\n'));
-  return found.map((w) => ({ ...w, shown: shown.has(w.id) }));
-}
-
 /** The end of the newest files that it writes about itself. */
 function logs(folder) {
   const below = join(folder, 'logs');
@@ -77,13 +65,13 @@ async function look(way) {
   const folder = join(work, way, 'jd');
   const display = new Desktop(`${app}-display`, { image: options.image, work: join(work, way), pictures });
   const limits = ['--cpuset-cpus', '0-3', '--memory', LIMITS.memory, '--memory-swap', LIMITS.memory];
-  let works = false;
+  let up = false;
   const say = (lines) => console.log(lines.map((line) => `[${way}] ${line}`).join('\n'));
   try {
     mkdirSync(folder, { recursive: true });
     if (!standin) {
       // What the first start shows is seen before it is stopped: a question there would explain the rest.
-      const seenFirst = async () => say([...(await windows(display)).map((w) => `first start, window: ${clean(w.title) || '(no name)'} ${w.width}x${w.height}`),
+      const seenFirst = async () => say([...(await display.windows()).map((w) => `first start, window: ${clean(w.title) || '(no name)'} ${w.width}x${w.height}`),
         ...await picture(display, 'before-stop')]);
       const from = WAYS[way].firstStart ? await firstStarted({ folder: resolve(options.jd), into: join(work, way, 'first'), name: `${app}-first`,
         display, image: options.image, more: limits, before: seenFirst }) : resolve(options.jd);
@@ -100,9 +88,9 @@ async function look(way) {
       await sleep(Math.max(0, started + at * 1000 - now()));
       const alive = await running(app);
       const answer = alive ? await api(app) : 'no process';
-      const shown = await windows(display);
-      works = answer === '200' && shown.some((w) => w.shown && w.title.startsWith('JDownloader') && w.width >= 400);
-      const last = !alive || works || step === AT.length - 1;
+      const shown = await display.windows();
+      up = works(way, answer, shown);
+      const last = !alive || up || step === AT.length - 1;
       const lines = [`after ${at} s: ${alive ? 'runs' : `ended, ${await docker('inspect', '-f', 'exit {{.State.ExitCode}}, out of memory {{.State.OOMKilled}}', app).catch(() => 'gone')}`}`,
         `API: ${answer}`, ...(alive ? [`listens: ${await listening(app)}`] : []),
         ...(alive ? (await docker('top', app, '-eo', 'pid,ppid,etimes,args').catch(() => '')).split('\n').map((l) => `process: ${clean(l)}`) : []),
@@ -118,7 +106,7 @@ async function look(way) {
         lines.push(...await picture(display, way));
       }
       say(lines);
-      if (works) await settings(app, say);
+      if (up) await settings(app, say);
       if (last) break;
     }
   } catch (error) {
@@ -128,7 +116,7 @@ async function look(way) {
     await display.close();
     await docker('network', 'rm', app).catch(() => {});
   }
-  return works;
+  return up;
 }
 
 /** Which of its settings sound like a question at the first start, or like its window: names, and yes or no. */
@@ -143,8 +131,8 @@ async function settings(app, say) {
 
 const ways = Object.keys(WAYS);
 const worked = await Promise.all(ways.map(look));
-const summary = ['# JDownloader with its window: only its start', '', ...ways.map((way, n) => `- ${way}: ${worked[n] ? 'works' : 'does not work'}`), ''];
+const summary = ['# JDownloader with its window: only its start', '', ...ways.map((way, n) => `- ${way}: ${worked[n] ? 'works' : 'does not work'}${WAYS[way].window === false ? ' (has no window: only its API counts)' : ''}`), ''];
 appendFileSync(join(out, 'report.md'), summary.join('\n'));
 console.log(summary.join('\n'));
 writeFileSync(join(out, 'results.jsonl'), '');
-process.exitCode = ways.some((way, n) => worked[n] && way !== 'no-window') ? 0 : 1;
+process.exitCode = ways.some((way, n) => worked[n] && WAYS[way].window !== false) ? 0 : 1;

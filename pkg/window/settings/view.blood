@@ -20,6 +20,11 @@ pub enum Msg {
     Colours { at: u64 }
     /// The user wants to import from JDownloader.
     Import
+    /// The user wants the small dialog for the speed limit, and is done with it, or wants no limit any more.
+    LimitAsked
+    LimitDone
+    LimitOff
+    LimitLeft
     /// The kind of proxy, by its place in the choice.
     Kind { at: u64 }
     UseProxy
@@ -40,6 +45,7 @@ pub enum Request {
 }
 
 const PAGES_SWITCH: str = "Take links from web pages (Click'n'Load)"
+const LIMIT_HINT: str = "In KiB/s, for all downloads together. 0 or empty is no limit."
 const NAV_W: f32 = 180.0
 /// The room beside a field or switch for its `Reset` button.
 const RESET_W: f32 = 220.0
@@ -246,7 +252,7 @@ fn limits(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg
 }
 
 fn connection(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    number_row(mut v, .Speed, .Speed, "Speed limit", "In KiB/s, for all downloads together. 0 or empty is no limit.", shown, s, look)
+    number_row(mut v, .Speed, .Speed, "Speed limit", LIMIT_HINT, shown, s, look)
     let values = s.base(shown)
     let kind: Option<bd.model.ProxyKind> = s.kind ?? (if values.proxy is .Some(p) { .Some(p.kind) } else { .None })
     let picked: u64 = 0
@@ -356,6 +362,27 @@ pub fn draw_over(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         })
 }
 
+/// The small dialog for the speed limit, over whatever tab is open. It is the field of the settings.
+pub fn draw_limit(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    if !s.limiting { return }
+    let note: bd.window.parts.Note = if s.wrong(.Speed) is .Some(text) { .Wrong { text } } else { .Hint { text: LIMIT_HINT } }
+    bd.window.parts.dialog(mut v, "limit", "Limit the speed", look, .LimitLeft,
+        { mut v =>
+            bd.window.parts.field(mut v, "field", "Speed limit", s.field(.Speed, shown), note, look, .Some(.LimitDone)) { move change => .Typed { field: .Speed, change } }
+        },
+        { mut v =>
+            bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .LimitLeft)
+            bd.window.parts.button_if(mut v, "off", "No limit", .Plain, s.base(shown).speed_limit != 0, look, .LimitOff)
+            bd.window.parts.button(mut v, "done", "Use this limit", .Main, look, .LimitDone)
+        })
+}
+
+/// Closes the small dialog, and puts the focus back on the speed, which opened it.
+fn State.leave_limit(mut s: State, mut out: bd.window.Out<Msg, Request>) {
+    s.limiting = false
+    out.cmds.focus(ui.key("layers").child("window").child("status").child("fast").child("speed"))
+}
+
 /// Puts the focus back on the switch that opened the question.
 fn State.close_question(mut s: State, mut out: bd.window.Out<Msg, Request>) {
     s.asking = false
@@ -435,6 +462,26 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             values.theme = if at == 0 { .Dark } else { .Light }
             s.send(move values, mut out)
         }
+        .LimitAsked => {
+            s.limiting = true
+            s.refill(.Speed, s.base(shown))
+            out.cmds.focus(ui.key("layers").child("limit-over").child("limit").child("panel").child("field").child("input"))
+        },
+        .LimitDone => {
+            s.apply(.Speed, shown, mut out)
+            if s.wrong(.Speed).is_none() { s.leave_limit(mut out) }
+        },
+        .LimitOff => {
+            let values = s.base(shown)
+            values.speed_limit = 0
+            s.refill(.Speed, values)
+            s.send(move values, mut out)
+            s.leave_limit(mut out)
+        },
+        .LimitLeft => {
+            s.refill(.Speed, s.base(shown))
+            s.leave_limit(mut out)
+        },
         .Import => out.go = .Some(.Tab { tab: .Importing }),
         .Names { at } => {
             let values = s.base(shown)

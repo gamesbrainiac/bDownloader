@@ -130,6 +130,8 @@ struct Orders {
     /// See [[let_go]].
     send_again: bool = false
     start_all: bool = false
+    /// What the user started, to be taken again once the rest is done. See [[Control.is_way_changing]].
+    later: Vec<Event> = []
 }
 
 /// Runs the app until [[Event.End]]. Then every transfer has ended and all is saved. What only the
@@ -235,6 +237,7 @@ fn run_tasks(
             // First, so that nothing that the user asked for after it goes another way.
             c.follow_proxy(proxy, way, orders)
             let_go(orders)
+            for event in orders.later { let _ = inbox.send(event.clone()) }
             if !orders.checks.is_empty() { let _ = checks.send(orders.checks.clone()) }
             if orders.web_links is .Some(setting) { let _ = web_links.send(setting) }
             for ask in orders.outside {
@@ -312,7 +315,11 @@ fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Ru
             c.intake.paste(link)
             c.changed.grabber = true
         }
-        .Line { number, command } => c.orders.replies.push(LineReply { number, reply: c.serve_line(command) }),
+        .Line { number, command } => if command is .Start { .. } && c.is_way_changing() {
+            c.orders.later.push(.Line { number, command })
+        } else {
+            c.orders.replies.push(LineReply { number, reply: c.serve_line(command) })
+        },
         .Copied { text } => if c.settings.values().clipboard_watching {
             c.intake.add(bd.grabber.Batch { text, source: .Clipboard })
             c.changed.grabber = true
@@ -471,17 +478,17 @@ fn Control.look_at_captchas(mut c: Control) needs { Ways, bd.runner.Runner, std.
     let now = now_ms().to_i64()
     let turn: bd.accounts.Captchas.Turn = .Nothing
     bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b => turn = b.captchas.show(q, now) } }
-    if turn is .Renew { download, .. } { c.orders.answers.push(Answer { id: download, did: .CaptchaExpired }) }
     if turn_key(turn) != turn_key(c.turn) { c.changed.questions = true }
     c.turn = turn
 }
 
 /// What the window can see of it.
-fn turn_key(turn: bd.accounts.Captchas.Turn) -> (u64, u64, bool) {
+fn turn_key(turn: bd.accounts.Captchas.Turn) -> (u64, u64, u64) {
     match turn {
-        .Nothing => (0, 0, false),
-        .Ask { download, left, .. } => (download.n, left, true),
-        .Renew { download, left } | .Loading { download, left } => (download.n, left, false),
+        .Nothing => (0, 0, 0),
+        .Ask { download, left, .. } => (download.n, left, 1),
+        .TimeOver { download, left } => (download.n, left, 2),
+        .Loading { download, left } => (download.n, left, 3),
     }
 }
 

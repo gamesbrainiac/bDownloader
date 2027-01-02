@@ -72,6 +72,11 @@ struct Service {
     hosts: Vec<str>
 }
 
+/// How many requests the activity list has at most.
+pub const ACTIVITY_KEPT: u64 = 5_000
+/// So many older ones are thrown away at once, because that copies the list.
+const ACTIVITY_SLACK: u64 = 500
+
 /// Decides which requests may be made. It holds what the user added and agreed to, in memory.
 pub struct Gate {
     priv consents: Vec<Consent>
@@ -79,13 +84,16 @@ pub struct Gate {
     priv links: Vec<Link>
     priv accounts: Vec<Service>
     priv plugins: Vec<Service>
+    /// The newest requests, and at most [[ACTIVITY_SLACK]] older ones.
     priv log: Vec<Activity>
+    /// How many were thrown away.
+    priv dropped: u64
     /// The ids of the consents that the next request needs no agreement for.
     priv once: Vec<str>
 }
 
 pub fn Gate.new() -> Gate {
-    Gate { consents: [], records: [], links: [], accounts: [], plugins: [], log: [], once: [] }
+    Gate { consents: [], records: [], links: [], accounts: [], plugins: [], log: [], dropped: 0, once: [] }
 }
 
 /// Adds a consent that this version of the app can ask for. It is off until the user agrees.
@@ -294,7 +302,7 @@ fn Gate.allow(
     allows_private: bool,
 ) -> Permit fails { Refused } {
     if !allows_private && is_private_host(target.host) { fail Refused.PrivateAddress }
-    g.log.push(Activity { host: target.host.clone(), reason: reason.clone() })
+    g.note(Activity { host: target.host.clone(), reason: reason.clone() })
     Permit { url: url.clone(), host: target.host.clone(), reason, allows_private }
 }
 
@@ -321,10 +329,22 @@ pub fn Gate.redirect(mut g: Gate, permit: Permit, url: str) -> Permit fails { Re
     g.allow(permit.reason.clone(), url, target, permit.allows_private && is_private_host(permit.host))?
 }
 
-/// The activity list, oldest first. It is kept in memory only.
-pub fn Gate.activity(g: Gate) -> [Activity] from { g } {
-    g.log[..]
+fn Gate.note(mut g: Gate, move entry: Activity) {
+    if g.log.len() >= ACTIVITY_KEPT + ACTIVITY_SLACK {
+        let old = g.log.len() - ACTIVITY_KEPT
+        g.log = g.log[old..].to_vec()
+        g.dropped += old
+    }
+    g.log.push(entry)
 }
+
+/// The activity list: the newest [[ACTIVITY_KEPT]] requests, oldest first. It is kept in memory only.
+pub fn Gate.activity(g: Gate) -> [Activity] from { g } {
+    g.log[g.log.len().saturating_sub(ACTIVITY_KEPT)..]
+}
+
+/// How many requests were allowed in all, also those that the activity list no longer has.
+pub fn Gate.requests(g: Gate) -> u64 { g.dropped + g.log.len() }
 
 @derive(std.Eq, std.Show)
 pub struct Header {

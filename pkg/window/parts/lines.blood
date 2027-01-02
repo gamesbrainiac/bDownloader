@@ -1,0 +1,100 @@
+/// A text field of several lines, with a label. It scrolls so that the caret can be seen.
+namespace bd.window.parts
+
+/// How many lines can be seen at once.
+const LINES_SHOWN: u64 = 5
+const LINE_H: f32 = 17.0
+const LINES_PAD: f32 = 7.0
+/// How many lines one step of the mouse wheel goes.
+const WHEEL_LINES: u64 = 3
+
+/// The text of a [[lines_field]], which the view keeps.
+pub struct Lines {
+    priv doc: ui.SharedDocument
+    priv pane: ui.authority.Owner
+    /// The first line that can be seen, as long as none is wrapped.
+    priv top: u64 = 0
+}
+
+/// What the user does in a [[lines_field]], for [[Lines.edit]].
+pub enum LinesChange {
+    Edit { change: ui.EditorChange }
+    /// Up, or else down.
+    Scroll { up: bool, lines: u64 }
+}
+
+/// An empty text. `n` is to be another one each time, so that nothing meant for an old field gets into a new one.
+pub fn Lines.new(n: u64) -> Option<Lines> {
+    let doc = ui.SharedDocument.new(ui.key("lines-$n"), "", ui.doc.HistoryLimit {}, 1)?
+    // The app has one window, which `ui` gives this number.
+    let pane = doc.mount(ui.key("pane"), 1)?
+    .Some(Lines { doc: move doc, pane })
+}
+
+pub fn Lines.text(l: Lines) -> view str from { l } { l.doc.text() }
+
+pub fn Lines.edit(mut l: Lines, move change: LinesChange) {
+    match move change {
+        .Edit { change: edit } => {
+            let _ = l.doc.apply_change(edit)
+            let at = l.caret_line()
+            l.top = std.num.clamp(l.top, at.saturating_sub(LINES_SHOWN - 1), at)
+        },
+        // `ui` always shows the line with the caret, so the caret goes along.
+        .Scroll { up, lines } => {
+            let last = l.doc.line_count().saturating_sub(LINES_SHOWN)
+            l.top = if up { l.top.saturating_sub(lines) } else { std.num.min(l.top + lines, last) }
+            let to = line_start(l.doc.text(), if up { l.top } else { std.num.min(l.top + LINES_SHOWN, l.doc.line_count()) - 1 })
+            let _ = l.doc.position(l.pane, l.doc.rev(), ui.doc.Selection { anchor: to, caret: to }, 0.0)
+        },
+    }
+}
+
+fn Lines.caret_line(l: Lines) -> u64 {
+    let .Some(session) = l.doc.session(l.pane) else { return 0 }
+    let text = l.doc.text()
+    let n: u64 = 0
+    for i in 0..session.selection.caret { if text.byte(i) == '\n' { n += 1 } }
+    n
+}
+
+/// Where line `n` begins, counted from 0.
+fn line_start(text: str, n: u64) -> u64 {
+    let left = n
+    for i in 0..text.len() {
+        if left == 0 { return i }
+        if text.byte(i) == '\n' { left -= 1 }
+    }
+    text.len()
+}
+
+/// A field for several lines of text. Enter begins a line, so Ctrl+Enter, or Cmd+Enter on a Mac, sends `done`.
+pub fn lines_field<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    l: Lines,
+    note: Note,
+    look: Look,
+    move done: Msg,
+    send: |move LinesChange| -> Msg,
+) {
+    let (name, line, line_style, edge) = told(mut v, label, note, look)
+    let group = v.open_col(key, ui.Box { gap: 4.0 })
+    v.text("label", label, v.style(ui.Style {}))
+    v.decorative()
+    let style = input_style(mut v, edge, LINES_PAD, look)
+    v.editor("input", "", l.doc, l.pane, ui.EditorSpec { h: .Fixed(LINES_SHOWN.to_f32() * LINE_H + 2.0 * LINES_PAD), style }) { move change => send(.Edit { change }) }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel { dy, .. } && dy != 0.0 { .Send(send(.Scroll { up: dy < 0.0, lines: WHEEL_LINES })) } else { .Pass }
+    }
+    v.describe_label(name)
+    v.on_key(.Enter, ui.Mods { cmd: true }, move done)
+    v.on_key(.PageUp, ui.Mods {}, send(.Scroll { up: true, lines: LINES_SHOWN }))
+    v.on_key(.PageDown, ui.Mods {}, send(.Scroll { up: false, lines: LINES_SHOWN }))
+    if !line.is_empty() {
+        v.text("note", line, line_style)
+        v.decorative()
+    }
+    v.end(move group)
+}

@@ -6,15 +6,19 @@ pub struct State {
     pub offset: f32 = 0.0
     /// The packages that the user has closed.
     pub closed: Set<bd.model.PackageId> = Set.new()
+    /// The row that the keys are on, and the others that are picked.
     pub picked: Option<Picked> = .None
+    pub also: bd.window.parts.Also<Picked> = bd.window.parts.Also.new<Picked>()
+    /// Where the menu is open.
+    pub menu: Option<bd.window.parts.Spot> = .None
     /// The question that is open before downloaded bytes are thrown away.
     pub asking: Option<Question> = .None
     /// Says what has happened to the finished files that were removed. The next action clears it.
     pub note: str = ""
 }
 
-/// The row that the buttons above the list act on.
-@derive(Copy, Eq)
+/// A row that the buttons above the list act on.
+@derive(Copy, Eq, Hash)
 pub enum Picked {
     Package { id: bd.model.PackageId }
     File { id: bd.model.DownloadId }
@@ -26,6 +30,11 @@ pub enum Act {
     Pause
     StartOver
     ToTop
+    ToBottom
+    Retry
+    Remove
+    OpenFolder
+    Toggle
     Disable
     Enable
 }
@@ -41,20 +50,19 @@ pub enum Msg {
     StartAll
     /// The user picked a row of the list, or used its arrow.
     Pick { press: bd.window.parts.Press }
-    /// For the picked row.
+    /// Picks every row.
+    PickAll
+    /// The user wants the menu of what is picked, and goes to one of its items.
+    MenuAsked
+    MenuTo { item: u64 }
+    MenuClosed
+    /// For all that is picked.
     Do { act: Act }
-    /// Queues the failed files of the picked row again.
-    RetryPicked
     Retry { id: bd.model.DownloadId }
-    /// Closes an open package, and opens a closed one.
-    Toggle
+    /// Closes the package that the keys are on, or opens it.
     Close
     Open
-    /// Removes the picked row, after a question if that throws bytes away.
-    Remove
     ClearFinished
-    /// Shows the folder of the picked row.
-    OpenFolder
     /// The user's answers to the open question.
     Confirm
     Cancel
@@ -67,8 +75,8 @@ pub enum Request {
     Control { ids: Vec<bd.model.DownloadId>, action: bd.engine.Queue.Action }
     /// Starts them over, for `bd.runner.reset`.
     Reset { ids: Vec<bd.model.DownloadId> }
-    /// For `bd.runner.Runner.move_to_top`. Several are sent last one first, so that they keep their order.
-    MoveToTop { id: bd.model.DownloadId }
+    /// To the top of the list, or to its end. For `bd.runner.move_all`.
+    Move { ids: Vec<bd.model.DownloadId>, to_top: bool }
     /// For `bd.runner.Runner.remove`.
     Remove { ids: Vec<bd.model.DownloadId> }
     /// For `bd.runner.Runner.remove_finished`.
@@ -94,6 +102,12 @@ const PROGRESS_W: f32 = BAR_W + 8.0 + PERCENT_W
 const SPEED_W: f32 = 84.0
 const LEFT_W: f32 = 104.0
 const STATE_W: f32 = 226.0
+const HOST_W: f32 = 150.0
+/// From this width on, the sites have a column. In a narrower window, the line under the list says that of the picked row.
+const HOST_FROM_W: f32 = 1100.0
+/// The room in that line for the site, and for the word before it.
+const HOST_MAX_W: f32 = 200.0
+const FROM_W: f32 = 40.0
 /// How far the names of files are set in from those of packages.
 const INDENT: f32 = 16.0
 const NAME_MIN_W: f32 = 150.0
@@ -102,16 +116,18 @@ const NAME_MIN_W: f32 = 150.0
 @derive(Copy)
 struct Columns {
     name: f32
+    host: bool
     size: bool
     left: bool
 }
 
 fn Columns.of(room_w: f32) -> Columns {
-    let rest = room_w - 2.0 * EDGE - MARK_W - PROGRESS_W - SPEED_W - STATE_W - 4.0 * GAP
+    let host = room_w >= HOST_FROM_W
+    let rest = room_w - 2.0 * EDGE - MARK_W - PROGRESS_W - SPEED_W - STATE_W - 4.0 * GAP - if host { HOST_W + GAP } else { 0.0 }
     let (both, left) = (rest - SIZE_W - LEFT_W - 2.0 * GAP, rest - LEFT_W - GAP)
-    if both >= NAME_MIN_W { return Columns { name: both, size: true, left: true } }
-    if left >= NAME_MIN_W { return Columns { name: left, size: false, left: true } }
-    Columns { name: std.num.max<f32>(rest, NAME_MIN_W), size: false, left: false }
+    if both >= NAME_MIN_W { return Columns { name: both, host, size: true, left: true } }
+    if left >= NAME_MIN_W { return Columns { name: left, host, size: false, left: true } }
+    Columns { name: std.num.max<f32>(rest, NAME_MIN_W), host, size: false, left: false }
 }
 
 /// A row that is shown.
@@ -170,14 +186,6 @@ fn picked_line(shown: Shown, s: State) -> Option<Line> {
     .Some(line)
 }
 
-/// What the buttons above the list can do to this row.
-fn Shown.can(shown: Shown, line: Line) -> Can {
-    match line {
-        .Package { package } => shown.package_can(package),
-        .File { package, file } => shown.file_can(package, file),
-    }
-}
-
 fn row_of(starts: [u64], line: Line) -> u64 {
     match line {
         .Package { package } => starts[package],
@@ -187,10 +195,10 @@ fn row_of(starts: [u64], line: Line) -> u64 {
 
 pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let line = picked_line(shown, s)
+    let lines = chosen(shown, s)
     toolbar(shown, look, mut v)
-    let actions_h: f32 = if shown.len() == 0 { 0.0 } else if look.room.w < ONE_LINE_W { 2.0 * ACTIONS_H } else { ACTIONS_H }
-    if shown.len() > 0 { v.col("actions", ui.Box { h: .Fixed(actions_h) }) { mut v => actions(shown, s, line, look, mut v) } }
-    let note_h: f32 = if s.note.is_empty() { 0.0 } else { NOTE_H }
+    let (actions_h, note_h) = (actions_height(shown, look), note_height(s))
+    if shown.len() > 0 { v.col("actions", ui.Box { h: .Fixed(actions_h) }) { mut v => actions(shown, s, lines.view_of(), look, mut v) } }
     if note_h > 0.0 {
         let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
         v.row("note", ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
@@ -207,8 +215,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     let cols = Columns.of(look.room.w)
     header(cols, look, mut v)
     let at = starts(shown, s.closed)
-    let h = std.num.max<f32>(look.room.h - BAR_H - actions_h - note_h - HEAD_H - EXPLAINED_H, 0.0)
-    let rows = bd.window.parts.Rows { count: at[at.len() - 1], row_h: ROW_H, h, offset: s.offset }
+    let rows = list_rows(shown, s, at[at.len() - 1], look)
     let picked: Option<u64> = line.map({ move l => row_of(at.view_of(), l) })
     bd.window.parts.tree_list(
         mut v,
@@ -216,6 +223,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         "Download list",
         rows,
         picked,
+        { i => !s.also.rows.is_empty() && s.also.rows.contains(shown.picked_as(line_at(at.view_of(), i))) },
         look,
         { offset => .Scrolled { offset } },
         { press => .Pick { press } },
@@ -228,27 +236,62 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
             .File { package, file } => file_row(shown.file(package, file), cols, look, mut v),
         }
     }
-    if line.is_some() {
+    // A text field has this key for itself.
+    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .PickAll)
+    if !lines.is_empty() {
         // Only for the list, so that a text field keeps its keys. A Mac's delete key sends Backspace.
-        v.on_key(.Delete, ui.Mods {}, .Remove)
-        v.on_key(.Backspace, ui.Mods {}, .Remove)
+        v.on_key(.Delete, ui.Mods {}, .Do { act: .Remove })
+        v.on_key(.Backspace, ui.Mods {}, .Do { act: .Remove })
+        v.key(.F { n: 10 }, ui.Mods { shift: true }, .MenuAsked)
+        v.key(.Char { ch: bd.window.parts.MENU_KEY }, ui.Mods {}, .MenuAsked)
     }
     if line is .Some(.Package { .. }) {
         // Enter only while the list has the focus, so that on a button it presses the button.
-        v.on_key(.Enter, ui.Mods {}, .Toggle)
+        v.on_key(.Enter, ui.Mods {}, .Do { act: .Toggle })
         v.key(.Left, ui.Mods {}, .Close)
         v.key(.Right, ui.Mods {}, .Open)
     }
-    explained(if line is .Some(at) { shown.explanation(at) } else { "" }, look, mut v)
+    let (words, host) = if lines.len() == 1 { (shown.explanation(lines[0]), shown.host(lines[0])) } else { ("", "") }
+    explained(words, if cols.host { "" } else { host }, look, mut v)
 }
 
-/// Why the picked row has stopped, and what to do about it. It is marked to be read out by itself, which Blood's `ui` takes
+fn actions_height(shown: Shown, look: bd.window.parts.Look) -> f32 {
+    if shown.len() == 0 { 0.0 } else if look.room.w < ONE_LINE_W { 2.0 * ACTIONS_H } else { ACTIONS_H }
+}
+
+fn note_height(s: State) -> f32 { if s.note.is_empty() { 0.0 } else { NOTE_H } }
+
+fn list_rows(shown: Shown, s: State, count: u64, look: bd.window.parts.Look) -> bd.window.parts.Rows {
+    let h = look.room.h - BAR_H - actions_height(shown, look) - note_height(s) - HEAD_H - EXPLAINED_H
+    bd.window.parts.Rows { count, row_h: ROW_H, h: std.num.max<f32>(h, 0.0), offset: s.offset }
+}
+
+/// Where the menu opens without a pointer: under the start of the row that the keys are on.
+fn below_row(shown: Shown, s: State, look: bd.window.parts.Look) -> (f32, f32) {
+    let at = starts(shown, s.closed)
+    let rows = list_rows(shown, s, at[at.len() - 1], look)
+    let top = look.top + BAR_H + actions_height(shown, look) + note_height(s) + HEAD_H
+    let row: u64 = if picked_line(shown, s) is .Some(line) { row_of(at.view_of(), line) } else { 0 }
+    let y = (row + 1).to_f32() * ROW_H - rows.clamp(rows.offset)
+    (EDGE + MARK_W + GAP, top + std.num.clamp<f32>(y, 0.0, rows.h))
+}
+
+/// Why the picked row has stopped, and what to do about it, and at the right the site it is from. The first is marked to be read out by itself, which Blood's `ui` takes
 /// but does not pass on to a screen reader yet.
-fn explained(words: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    v.row("explained", ui.Box { h: .Fixed(EXPLAINED_H), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        if words.is_empty() { return }
-        bd.window.parts.cut_text(mut v, "words", words, look.room.w - 2.0 * EDGE, v.style(ui.Style {}), ui.Font {})
-        v.describe_live_polite()
+fn explained(words: str, host: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    v.row("explained", ui.Box { h: .Fixed(EXPLAINED_H), gap: 4.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        let host_w = std.num.min<f32>(v.measure_text(host, ui.Font {}).ceil() + 1.0, HOST_MAX_W)
+        let w = look.room.w - 2.0 * EDGE - if host.is_empty() { 0.0 } else { host_w + FROM_W + GAP }
+        if !words.is_empty() {
+            bd.window.parts.cut_text(mut v, "words", words, w, v.style(ui.Style {}), ui.Font {})
+            v.describe_live_polite()
+        }
+        if !host.is_empty() {
+            v.space()
+            let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+            v.text("from", "From", soft)
+            bd.window.parts.cut_host(mut v, "host", host, host_w, soft, ui.Font {})
+        }
     }
 }
 
@@ -268,45 +311,36 @@ fn toolbar(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     }
 }
 
-/// The buttons for the picked row. Without one, their place stays free, so that a pick moves nothing.
-fn actions(shown: Shown, s: State, line: Option<Line>, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+/// The buttons for what is picked. Without a pick, their place stays free, so that a pick moves nothing.
+fn actions(shown: Shown, s: State, lines: [Line], look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let pad = v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
-    let .Some(at) = line else {
+    let offer = Offer.of(shown, lines)
+    if lines.is_empty() {
         v.row("hint", ui.Box { h: .Fixed(ACTIONS_H), align: .Center, style: pad }) { mut v =>
             bd.window.parts.soft(mut v, "words", "Pick a package or a file to see what you can do with it.", look)
         }
         return
     }
     let box = ui.Box { h: .Fixed(ACTIONS_H), gap: 8.0, align: .Center, style: pad }
+    // The menu has these too, in another order, and some more.
+    let first: [Act; 5] = [.Start, .Pause, .Disable, .StartOver, .ToTop]
+    let second: [Act; 4] = [.Retry, .Remove, .OpenFolder, .Toggle]
     if look.room.w < ONE_LINE_W {
-        v.row("first", box) { mut v => first_actions(shown, at, look, mut v) }
-        v.row("second", box) { mut v => more_actions(shown, s, at, look, mut v) }
+        v.row("first", box) { mut v => for act in first { action(shown, s, lines, offer, act, look, mut v) } }
+        v.row("second", box) { mut v => for act in second { action(shown, s, lines, offer, act, look, mut v) } }
     } else {
         v.row("all", box) { mut v =>
-            first_actions(shown, at, look, mut v)
-            more_actions(shown, s, at, look, mut v)
+            for act in first { action(shown, s, lines, offer, act, look, mut v) }
+            for act in second { action(shown, s, lines, offer, act, look, mut v) }
         }
     }
 }
 
-fn first_actions(shown: Shown, line: Line, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    let can = shown.can(line)
-    bd.window.parts.button_if(mut v, "start", "Start", .Plain, can.start, look, .Do { act: .Start })
-    bd.window.parts.button_if(mut v, "pause", "Pause", .Plain, can.pause, look, .Do { act: .Pause })
-    let (words, act): (str, Act) = if can.enable { ("Enable", .Enable) } else { ("Disable", .Disable) }
-    bd.window.parts.button_if(mut v, "disable", words, .Plain, can.enable || can.disable, look, .Do { act })
-    bd.window.parts.button_if(mut v, "over", "Start over", .Plain, can.start_over, look, .Do { act: .StartOver })
-    bd.window.parts.button_if(mut v, "top", "Move to top", .Plain, !shown.is_top(line), look, .Do { act: .ToTop })
-}
-
-fn more_actions(shown: Shown, s: State, line: Line, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    bd.window.parts.button_if(mut v, "retry", "Try again", .Plain, shown.can(line).retry, look, .RetryPicked)
-    bd.window.parts.button(mut v, "remove", "Remove", .Plain, look, .Remove)
-    bd.window.parts.button(mut v, "folder", "Open folder", .Plain, look, .OpenFolder)
-    if line is .Package { package } {
-        let closed = s.closed.contains(shown.package_id(package))
-        bd.window.parts.button(mut v, "toggle", if closed { "Open package" } else { "Close package" }, .Plain, look, .Toggle)
-    }
+fn action(shown: Shown, s: State, lines: [Line], offer: Offer, act: Act, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    // Of several rows, these are only in the menu: there is no room for them beside the numbers.
+    if offer.many && act is .ToTop | .OpenFolder { return }
+    let .Some(item) = offer.item(shown, s, lines, act) else { return }
+    bd.window.parts.button_if(mut v, act.key(), item.label, .Plain, item.usable, look, .Do { act: item.act })
 }
 
 fn header(cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
@@ -315,6 +349,7 @@ fn header(cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { h: .Fixed(HEAD_H), gap: GAP, align: .Center, style }) { mut v =>
         v.spacer("mark", .Fixed(MARK_W), .Hug)
         v.text_box("name", "Name", .Fixed(cols.name), .Hug, soft)
+        if cols.host { v.text_box("host", "Site", .Fixed(HOST_W), .Hug, soft) }
         if cols.size { v.text_box("size", "Size", .Fixed(SIZE_W), .Hug, soft) }
         v.text_box("progress", "Progress", .Fixed(PROGRESS_W), .Hug, soft)
         v.text_box("speed", "Speed", .Fixed(SPEED_W), .Hug, soft)
@@ -354,6 +389,7 @@ fn file_row(f: FileRow, cols: Columns, look: bd.window.parts.Look, mut v: ui.Vie
 /// The columns between the name and the state.
 fn cells(c: Cells, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    if cols.host { bd.window.parts.cut_host(mut v, "host", c.host, HOST_W, soft, ui.Font {}) }
     if cols.size { cell(mut v, "size", c.size, SIZE_W, soft) }
     v.row("progress", ui.Box { w: .Fixed(PROGRESS_W), gap: 8.0, align: .Center }) { mut v =>
         v.col("bar", ui.Box { w: .Fixed(BAR_W) }) { mut v =>
@@ -380,7 +416,11 @@ fn cell(mut v: ui.View<Msg>, key: str, text: str, w: f32, style: ui.StyleId) {
 }
 
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
-    if !(msg is .Scrolled { .. }) { s.note = "" }
+    let was_menu = s.menu.is_some()
+    if !(msg is .Scrolled { .. } | .MenuTo { .. }) {
+        s.note = ""
+        s.menu = .None
+    }
     match move msg {
         .Scrolled { offset } => s.offset = offset,
         .Import => out.go = .Some(.Tab { tab: .Importing }),
@@ -391,62 +431,71 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             let at = starts(shown, s.closed)
             if press.row >= at[at.len() - 1] { return }
             s.offset = press.offset
-            let line = line_at(at.view_of(), press.row)
             let before = s.picked
-            s.picked = .Some(match line {
-                .Package { package } => .Package { id: shown.package_id(package) },
-                .File { package, file } => .File { id: shown.file_id(package, file) },
-            })
+            let closed = s.closed.clone()
+            s.also.take(mut s.picked, press.how, press.row, { i => shown.picked_as(line_at(at.view_of(), i)) }, { p => row_now(shown, closed, at.view_of(), p) })
+            if press.how == .Menu {
+                open_menu(mut s, shown, .At { x: press.x, y: press.y }, mut out)
+                return
+            }
             // Under the list it would only be found by looking there. What changes later is not said, as the user is
             // elsewhere by then.
-            let words = shown.explanation(line)
+            let lines = chosen(shown, s)
+            let words = if lines.len() == 1 { shown.explanation(lines[0]) } else { "" }
             if s.picked != before && !words.is_empty() { out.desktop.push(.Speak { words }) }
             if press.folds { toggle(mut s) }
         },
-        .Do { act } => {
-            match act {
-                .Start => {
-                    let ids = picked_ids(shown, s, { can => can.start })
-                    out.requests.push(.Control { ids, action: .Start })
-                },
-                .Pause => ask_or_stop(mut s, shown, .Pause, false, mut out),
-                .StartOver => start_over(mut s, shown, mut out),
-                .Disable => ask_or_stop(mut s, shown, .Disable, false, mut out),
-                .Enable => {
-                    let ids = picked_ids(shown, s, { can => can.enable })
-                    out.requests.push(.Control { ids, action: .Enable })
-                },
-                .ToTop => {
-                    let ids = picked_ids(shown, s, { _can => true })
-                    for i in 0..ids.len() { out.requests.push(.MoveToTop { id: ids[ids.len() - 1 - i] }) }
-                    // Where it has gone.
-                    s.offset = 0.0
-                },
-            }
+        .PickAll => {
+            let at = starts(shown, s.closed)
+            let closed = s.closed.clone()
+            s.also.take_all(mut s.picked, at[at.len() - 1], { i => shown.picked_as(line_at(at.view_of(), i)) }, { p => row_now(shown, closed, at.view_of(), p) })
         },
-        .RetryPicked => {
-            let ids = picked_ids(shown, s, { can => can.retry })
-            out.requests.push(.Control { ids, action: .Start })
+        .MenuAsked => open_menu(mut s, shown, .Row, mut out),
+        .MenuTo { item } => out.cmds.focus(bd.window.parts.menu_item(OVER, "menu", item)),
+        .MenuClosed => focus_list(mut out),
+        .Do { act } => {
+            // A button that is gone, or an item of the menu, had the focus. A question takes it on from there.
+            if act is .Remove || was_menu { focus_list(mut out) }
+            do(mut s, shown, act, mut out)
         },
         .Retry { id } => out.requests.push(.Control { ids: [id], action: .Start }),
-        .Toggle => toggle(mut s),
         .Close => {
             if s.picked is .Some(.Package { id }) { let _ = s.closed.insert(id) }
         },
         .Open => {
             if s.picked is .Some(.Package { id }) { let _ = s.closed.remove(id) }
         },
-        .Remove => ask_or_remove(mut s, shown, mut out),
         .ClearFinished => clear_finished(mut s, shown, mut out),
-        .OpenFolder => {
-            let .Some(line) = picked_line(shown, s) else { return }
-            out.desktop.push(.OpenFolder { path: shown.folder(line.package()) })
-        },
         .Confirm => confirm(mut s, shown, mut out),
         .Cancel => {
             s.asking = .None
             focus_list(mut out)
         },
+    }
+}
+
+/// Does this to all that is picked.
+fn do(mut s: State, shown: Shown, act: Act, mut out: bd.window.Out<Msg, Request>) {
+    match act {
+        .Start => out.requests.push(.Control { ids: picked_ids(shown, s, { can => can.start }), action: .Start }),
+        .Pause => ask_or_stop(mut s, shown, .Pause, false, mut out),
+        .StartOver => start_over(mut s, shown, mut out),
+        .Disable => ask_or_stop(mut s, shown, .Disable, false, mut out),
+        .Enable => out.requests.push(.Control { ids: picked_ids(shown, s, { can => can.enable }), action: .Enable }),
+        .ToTop | .ToBottom => {
+            let to_top = act == .ToTop
+            out.requests.push(.Move { ids: picked_ids(shown, s, { _can => true }), to_top })
+            // Where they have gone. What is too large counts as the end.
+            s.offset = if to_top { 0.0 } else { starts(shown, Set.new())[shown.len()].to_f32() * ROW_H }
+        },
+        .Retry => out.requests.push(.Control { ids: picked_ids(shown, s, { can => can.retry }), action: .Start }),
+        .Remove => ask_or_remove(mut s, shown, mut out),
+        .OpenFolder => {
+            let lines = chosen(shown, s)
+            if lines.is_empty() { return }
+            out.desktop.push(.OpenFolder { path: shown.folder(lines[0].package()) })
+        },
+        .Toggle => toggle(mut s),
     }
 }
 
@@ -457,13 +506,19 @@ fn toggle(mut s: State) {
     }
 }
 
-/// The downloads of the picked row that `wanted` takes.
+/// The downloads of what is picked that `wanted` takes.
 fn picked_ids(shown: Shown, s: State, wanted: |Can| -> bool) -> Vec<bd.model.DownloadId> {
-    match picked_line(shown, s) {
-        .Some(line) => {
-            let package = line.package()
-            [shown.file_id(package, i) for i in files_of(shown, line) if wanted(shown.file_can(package, i))]
-        },
-        .None => [],
+    let lines = chosen(shown, s)
+    ids_in(shown, lines.view_of(), wanted)
+}
+
+fn ids_in(shown: Shown, lines: [Line], wanted: |Can| -> bool) -> Vec<bd.model.DownloadId> {
+    let ids: Vec<bd.model.DownloadId> = []
+    for line in lines {
+        let package = line.package()
+        for i in files_of(shown, line) {
+            if wanted(shown.file_can(package, i)) { ids.push(shown.file_id(package, i)) }
+        }
     }
+    ids
 }

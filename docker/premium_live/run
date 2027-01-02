@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Tries the real Premiumize or TorBox plugin with your own account. Only for starting by hand: no check and no CI
+# job runs it, and it does nothing without your key. It shows neither the key nor anything about the account.
+#
+#   PM_API_KEY  the API key of a Premiumize account, for SERVICE premiumize
+#   TB_API_KEY  the API key of a TorBox account, for SERVICE torbox
+#
+#   docker/premium_live/run build                         builds the program, without the keys and without a request
+#   docker/premium_live/run SERVICE account               adds the account and checks it again: 2 requests
+#   docker/premium_live/run SERVICE wrong-key             tries a made-up key, once: 1 request
+#   docker/premium_live/run SERVICE hosts                 the hosts that the service supports: 2 requests
+#   docker/premium_live/run SERVICE link URL [SHA256]     downloads the file of a link through the service, and deletes
+#                                                         at TorBox what this made there: up to 18 requests
+#   docker/premium_live/run torbox left SINCE URL..       deletes what earlier runs left at TorBox of these links, if
+#                                                         it was made after SINCE, such as 2030-01-02T10:00:00Z: 2
+#                                                         requests, and 2 for each one found
+#
+# Take a small file that its makers publish freely. Each run may send 18 requests to the service and load 50 MB.
+#
+# Keep the key out of the command line, which other users of the machine can see: read it into the variable, and
+# export it. It reaches the container as a variable, and the service in a header, or in an address where TorBox
+# wants it there. Credentials and the file are only in the container's memory.
+#
+# IMAGE          the development image (default bdownloader-dev)
+# HTTPS_PROXY    used for all requests, if set
+# BUILD_CA_FILE  the CA bundle to trust, if the proxy needs one (default: SSL_CERT_FILE, else the image's)
+# LIVE_CACHE     where the built program is kept (default ~/.cache/bdownloader/premium_live)
+#
+# Exit: 0 as it should be, 1 not, 2 could not run.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=${IMAGE:-bdownloader-dev}
+cache=${LIVE_CACHE:-$HOME/.cache/bdownloader/premium_live}
+cannot() { echo "premium live: $1" >&2; exit 2; }
+
+service=${1:-}
+case "$service" in
+    build) variable= ;;
+    premiumize) variable=PM_API_KEY ;;
+    torbox) variable=TB_API_KEY ;;
+    *) cannot "say build, or a service and what to do: see the top of docker/premium_live/run" ;;
+esac
+[ -z "$variable" ] || [ -n "${!variable:-}" ] || cannot "$variable is not set"
+
+arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null) ||
+    cannot "there is no image $image; run scripts/docker-build"
+case $arch in
+    amd64) awslc=linux-x64 ;;
+    arm64) awslc=linux-arm64 ;;
+    *) cannot "no AWS-LC for $arch" ;;
+esac
+
+packages=(pkg/{model,consent,secrets,engine,net,curl,plugin,worker,accounts,pluginhost} plugins/{premiumize,torbox})
+key=$(cd "$root" && find "${packages[@]}" docker/premium_live packaging/libcurl workspace.blood -type f -print0 |
+    LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c 1-16)
+program=$cache/$key/premium_live
+if [ ! -x "$program" ]; then
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    # A workspace of its own, because only the app may link native code.
+    mkdir -p "$work/ws/pkg" "$work/ws/plugins"
+    for package in "${packages[@]}"; do cp -r "$root/$package" "$work/ws/$package"; done
+    cp -r "$here" "$work/ws/live"
+    cp "$here/package.lock" "$work/ws/"
+    libcurl=$("$root/packaging/libcurl/build") || exit 2
+    "$root/packaging/libcurl/link" "$work/ws/pkg/curl" "$libcurl"
+    toolchain=$(sed -n 's/^ *toolchain: *"\(.*\)".*/\1/p' "$root/workspace.blood")
+    cat >"$work/ws/workspace.blood" <<BLOOD
+Workspace {
+    toolchain: "$toolchain"
+    members: ["live", "pkg/*", "plugins/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+BLOOD
+    # The build has no network, so the packages come from here.
+    build() {
+        "$root/docker/net/awslc" "$awslc" || return
+        (cd "$work/ws" && blood pkg fetch) || return
+        docker run --rm --init --user "$(id -u):$(id -g)" --network none -v "$work/ws:/work" \
+            -v "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}:/pkgs" -e BLOOD_PKG_CACHE=/pkgs \
+            "$image" sh -c 'blood lint live && blood test live && blood build premium_live.main -o /work/premium_live'
+    }
+    if ! build >"$work/build.log" 2>&1; then
+        cat "$work/build.log" >&2
+        exit 2
+    fi
+    mkdir -p "$cache/$key"
+    cp "$work/ws/premium_live" "$program"
+fi
+[ "$service" != build ] || exit 0
+
+options=(--rm --init --user "$(id -u):$(id -g)" --tmpfs /state:mode=1777 -v "$program:/work/premium_live:ro" -e "$variable")
+ca=${BUILD_CA_FILE:-${SSL_CERT_FILE:-}}
+if [ -n "$ca" ] && [ -f "$ca" ]; then
+    options+=(-v "$ca:/run/host-ca.crt:ro" -e ROOTS=/run/host-ca.crt -e SSL_CERT_FILE=/run/host-ca.crt)
+else
+    options+=(-e ROOTS=/etc/ssl/certs/ca-certificates.crt)
+fi
+if [ -n "${HTTPS_PROXY:-}" ]; then
+    options+=(-e HTTPS_PROXY)
+    # A proxy on this machine's loopback is only reachable from the host network.
+    case $HTTPS_PROXY in
+        *//127.0.0.1:* | *//localhost:*) options+=(--network host) ;;
+    esac
+fi
+status=0
+docker run "${options[@]}" "$image" timeout 600 /work/premium_live "$@" || status=$?
+[ "$status" -le 2 ] || status=1
+exit "$status"
