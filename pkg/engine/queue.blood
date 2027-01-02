@@ -187,6 +187,23 @@ pub fn Queue.move_to_top(mut q: Queue, id: bd.model.DownloadId) fails { NotFound
     }
 }
 
+/// Moves downloads to the top of the list, or to its end. They keep their order, and so do the others.
+pub fn Queue.move_all(mut q: Queue, ids: [bd.model.DownloadId], to_top: bool) {
+    let wanted: Set<bd.model.DownloadId> = Set.new()
+    for id in ids { wanted.insert(id) }
+    let (moved, rest): (Vec<bd.model.Download>, Vec<bd.model.Download>) = ([], [])
+    for d in q.list {
+        if wanted.contains(d.id) { moved.push(d.clone()) } else { rest.push(d.clone()) }
+    }
+    if to_top {
+        moved.append_move(move rest)
+        q.list = move moved
+    } else {
+        rest.append_move(move moved)
+        q.list = move rest
+    }
+}
+
 fn Queue.position(q: Queue, id: bd.model.DownloadId) -> u64 fails { NotFound } {
     for i in 0..q.list.len() {
         if q.list[i].id == id {

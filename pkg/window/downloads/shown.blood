@@ -272,6 +272,15 @@ fn Shown.is_top(shown: Shown, line: Line) -> bool {
     }
 }
 
+/// Whether the files of a package, or one of them, are the last of the list.
+fn Shown.is_bottom(shown: Shown, line: Line) -> bool {
+    let all = shown.list.entries.len()
+    match line {
+        .File { package, file } => shown.groups[package].files[file] + 1 == all,
+        .Package { package } => shown.groups[package].files[0] + shown.groups[package].files.len() == all,
+    }
+}
+
 fn Shown.amount(shown: Shown, i: u64) -> Amount {
     let e = shown.list.entries[i]
     let speed = if e.download.state.phase == .Running { shown.list.speeds.lookup(e.download.id) ?? 0 } else { 0 }
