@@ -1,10 +1,12 @@
 // The server of the benchmark and the network in front of it: apps/fakehost behind HAProxy, in a Docker network without
 // a way out.
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { connect as dial } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { OTHER_CPUS } from './cases.mjs';
+import { untilQuiet } from './rounds.mjs';
 import { addressOf, ask, container, docker, now, pidOf, remove, run, sleep, until } from './tools.mjs';
 
 const UBUNTU = 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09';
@@ -69,10 +71,18 @@ export class Server {
   }
 
   resetPeak() { return this.own('/log/reset'); }
-  /** The most file requests at once since then, how many requests came in all, and what the first of them asked for. */
+  /** The most file requests at once since then, how many are open now, how many came in all, and what the first asked for. */
   async seen() {
-    const { peak, requests } = JSON.parse(await this.own('/log'));
-    return { peak, requests: requests.length, asked: requests.slice(0, 12).map((r) => `${r.method} ${r.range} ${r.status}`) };
+    const { peak, open, requests } = JSON.parse(await this.own('/log'));
+    return { peak, open, requests: requests.length, asked: requests.slice(0, 12).map((r) => `${r.method} ${r.range} ${r.status}`) };
+  }
+
+  /** The bytes that the server has sent, from the kernel. */
+  sentBytes() { return Number(/^\s*eth0:\s*(.*)$/m.exec(readFileSync(`/proc/${this.pid}/net/dev`, 'utf8'))[1].split(/\s+/)[8]); }
+
+  /** Until nothing is asked for and nothing is sent, such as after links were given: see `untilQuiet`. */
+  quiet() {
+    return untilQuiet({ look: () => this.seen(), sent: () => this.sentBytes(), hangUp: () => this.hangUp() });
   }
 
   /** The answers for files of this folder that began at `from` or later. */

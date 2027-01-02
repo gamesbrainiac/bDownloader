@@ -28,7 +28,7 @@ The design asks for 5 GB on each network. At 100 Mbit/s that is 7 minutes for ea
 | Number | How |
 |---|---|
 | Time, speed | From the first request for a file to the last byte, **in the server's log**: the same clock and the same meaning for both |
-| Until done | From the command that starts them until all files have their last names on the disk |
+| Until done | From the command that starts them until all files have their last names on the disk. From the first request, if a program asked before the command |
 | Processor time | The kernel's counter for the program's container, until 2 seconds after the end |
 | Display server | The same for the container of the X server, on its own and counted for nobody |
 | Memory | What the programs hold themselves (`anon` and `shmem`, which has the pictures of a window), read 10 times a second. Without program files, libraries and downloaded files that the kernel keeps in memory, and without what the kernel holds for a program |
@@ -64,12 +64,28 @@ keep what they have downloaded in their lists.
 | | bDownloader | JDownloader |
 |---|---|---|
 | Add links | `bdownloader add`, 200 at a time | `/linkgrabberv2/addLinks` |
-| Let them start | `bdownloader start` | `/linkgrabberv2/moveToDownloadlist` and `/downloadcontroller/start` |
+| Let them start | `bdownloader start` | `/downloadcontroller/stop`, `/linkgrabberv2/moveToDownloadlist` and `/downloadcontroller/start` |
 | Where the files go | The user's downloads folder, a new installation's choice | A folder for each run, by the API |
 | Packages | One for each name, as the app makes them | One for each run |
 
 The command line has no command for the download folder, the connections for each file or the files at once. None is needed here, as a new
 installation has the numbers that are compared. `docker/app/build` has no release build, so `build` makes one from its workspace.
+
+## What is part of a run
+The links are handed over first, and both programs look at each. Then the server has to be quiet for a second: no open connection and no
+new request. A connection that a look at a link left open is ended after 10 seconds, and a server that is not quiet after 30 fails the
+case. Only then does counting begin, so that nothing from before is in a run's requests or bytes.
+
+JDownloader's download controller stays on after a run and takes at once what is moved into its download list, so it is stopped before
+the move. In run 53344733666 this had not been done: two cases failed, one with a file that had been asked for before the command and
+one with a request too many. That this was the cause is likely, and not seen in JDownloader itself; `results.jsonl` now has the state it was
+in (`was`). A program that still asks for a file before it is told to start is timed from that request, and the report says so.
+
+## When a case fails
+The log has the reason and every request of the attempt (time, method, path, Range, status, bytes), with what was done in between. The
+case is tried once more in the same round, unless its program did not come up. The report names each repeated and each missing round and
+why, and the rounds that the time did not allow. The run fails (exit 1) only if a case has fewer than 3 good rounds, or fewer than were
+to have it if those were less than 3.
 
 ## When JDownloader's window does not come up
 A case that fails then names the windows that the program shows besides its own.
@@ -161,4 +177,12 @@ Only a run on GitHub shows:
 - **Delay and loss with `netem` itself.** The script measures the networks first, and leaves out one that is wrong.
 - How long a round takes, and how much the runs there differ.
 
-Begin with a `quick` run of 1 round: it takes every path in some minutes.
+Begin with a `quick` run of 1 round: it takes every path, and took about 25 minutes with building and installing (run 53344733666).
+
+## How long the full run takes
+**It will not have its 10 rounds.** This is worked out from the file sizes and the quick run, and no full run has been timed: each of the
+first 3 rounds (with JDownloader without a window, and the idle measurements) takes about 55 minutes, and each later one about 30. No
+round is begun that would not end within 290 minutes if it took as long as the longest so far, so expect **about 6 rounds**: rounds 7 to
+10 are left out, and the report says so, and that fewer than 10 are too few to publish. JDownloader's first settings take the longest, as
+one connection for each file is slow where packets are lost. Repeated cases cost more time. All 10 rounds would need about 6.5 hours, and a
+job may run for 6.
