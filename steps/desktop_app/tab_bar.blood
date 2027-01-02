@@ -3,15 +3,15 @@ namespace acceptance.steps.desktop_app
 /// @given an app in which nothing was ever imported
 pub fn nothing_was_imported(mut w: World) fails { haemo.Mismatch } {
     w.window = bd.window.TestWindow.open(bd.window.StandIn.new())
-    haemo.is_false("something was imported", w.window.state.shown.importing.done)?
+    haemo.is_false("something was imported", w.window.state.shown.importing.ever_imported)?
 }
 
 /// @given an app in which something was imported from JDownloader before
 pub fn something_was_imported(mut w: World) fails { haemo.Mismatch } {
     let engine = bd.window.StandIn.new()
-    engine.for_importing.done = true
+    engine.for_importing.ever_imported = true
     w.window = bd.window.TestWindow.open(move engine)
-    haemo.is_true("something was imported", w.window.state.shown.importing.done)?
+    haemo.is_true("something was imported", w.window.state.shown.importing.ever_imported)?
 }
 
 /// @then the tab `Import` is in the tab bar

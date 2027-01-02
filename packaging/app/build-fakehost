@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the fake host of the tests, for ../test-app.sh, into OUT/fakehost: in the app's build image, from a
-# copy of the checkout. It is no part of any release.
+# copy of the checkout. On Windows, in Git Bash: for ../test-windows.sh, into OUT/fakehost.exe, with the Blood on PATH. It is no part of any release.
 #
 #   packaging/app/build-fakehost OUT
 set -euo pipefail
@@ -8,12 +8,26 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+case "$(uname -s)" in
+    MINGW64_NT*) # as in ./build
+        windows=1
+        [ -z "${RUNNER_TEMP:-}" ] || TMPDIR=$(cygpath -u "$RUNNER_TEMP")
+        export TMPDIR
+        ;;
+    *) windows= ;;
+esac
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" || :' EXIT
 mkdir -p "$work/ws"
 cp -R "$root/pkg" "$root/plugins" "$root/apps" "$root/third_party" "$root/package.lock" "$work/ws/"
 # Without the root package and its tests, and without the examples.
 sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' "$root/workspace.blood" >"$work/ws/workspace.blood"
+if [ -n "$windows" ]; then
+    (cd "$work/ws" && blood pkg lock && blood pkg fetch && blood build --release bd.fakehost.main -o fakehost.exe) >"$work/build.log" 2>&1 ||
+        { cat "$work/build.log" >&2; exit 2; }
+    cp "$work/ws/fakehost.exe" "$out/"
+    exit
+fi
 # shellcheck source=../docker-args.sh
 . "$here/../docker-args.sh"
 DOCKER_BUILDKIT=1 docker build ${build_args[@]+"${build_args[@]}"} --target build -t bd-window-build "$root/docker/window" >"$work/image.log" 2>&1 ||

@@ -154,7 +154,7 @@ The link grabber SHALL show what it collects, and SHALL say where links go when 
 - **AND** it says that 3 links went to the downloads
 
 #### Scenario: Go to the started links
-- **GIVEN** three links that the user has just started in the link grabber
+- **GIVEN** three links that went from the link grabber to the downloads, while the link grabber is still open
 - **WHEN** the user presses the button `Go to downloads`
 - **THEN** the downloads are shown, with the three links
 

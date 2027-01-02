@@ -32,8 +32,8 @@ test "Link grabber view > Start all links" {
 
 priv fn case_10() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 11: Given three links that the user has just started in the link grabber
-    try { acceptance.steps.desktop_app.three_links_just_started(mut w)? } catch {
+    // 11: Given three links that went from the link grabber to the downloads, while the link grabber is still open
+    try { acceptance.steps.desktop_app.three_links_went_to_the_downloads(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/link_grabber_view.feature:11", 0, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/desktop_app/link_grabber_view.feature:11", 0, "$e")
     }

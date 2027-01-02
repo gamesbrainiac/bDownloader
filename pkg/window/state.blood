@@ -264,7 +264,7 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         for i in 0..TABS.len() {
             let tab = TABS[i]
             // Few people import twice. After that, the settings lead there.
-            if tab == .Importing && s.shown.importing.done && s.tab != .Importing { continue }
+            if tab == .Importing && s.shown.importing.ever_imported && s.tab != .Importing { continue }
             bd.window.parts.tab(mut v, tab.title(), tab == s.tab, look, .Open { tab })
         }
         v.space()

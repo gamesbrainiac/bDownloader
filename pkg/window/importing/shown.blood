@@ -11,7 +11,7 @@ pub struct Shown {
     pub reads: u64 = 0
     pub stage: Stage = .Folder { wrong: "" }
     /// Whether something was ever imported. Then this view is no tab any more.
-    pub done: bool = false
+    pub ever_imported: bool = false
 }
 
 /// Which step of the import the engine is at.
@@ -50,8 +50,8 @@ pub struct Line {
     pub heading: bool = false
 }
 
-pub fn Shown.of(suggested: str, reads: u64, stage: Stage, done: bool) -> Shown {
-    Shown { suggested: suggested.clone(), reads, stage: stage.clone(), done }
+pub fn Shown.of(suggested: str, reads: u64, stage: Stage, ever_imported: bool) -> Shown {
+    Shown { suggested: suggested.clone(), reads, stage: stage.clone(), ever_imported }
 }
 
 /// The step after `folder` was read.

@@ -52,6 +52,8 @@ If you turn on **Watch the clipboard**, bDownloader reads every text that you co
 
 There is no log file. Only if the app crashes, it leaves a file `crash.txt` in its own folder. The file says where in the program it happened, and has no links and no names. It is never sent, and **Delete all app data** removes it.
 
+**On Windows**, the system itself can write a report when a program crashes, with parts of the program's memory. That can hold links and passwords, and Windows may send it to Microsoft if your settings allow it. bDownloader ends before Windows does this, which we tried on Windows Server 2025. It cannot rule it out if Windows itself ends the app, for example because its memory is damaged. **Delete all app data** does not remove such a report.
+
 ## Delete everything
 
 1. Open **Privacy**, then **Your data**.

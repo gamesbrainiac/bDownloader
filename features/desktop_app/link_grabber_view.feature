@@ -8,7 +8,7 @@ Feature: Link grabber view
     And it says that 3 links went to the downloads
 
   Scenario: Go to the started links
-    Given three links that the user has just started in the link grabber
+    Given three links that went from the link grabber to the downloads, while the link grabber is still open
     When the user presses the button `Go to downloads`
     Then the downloads are shown, with the three links
 

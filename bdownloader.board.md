@@ -1882,15 +1882,19 @@ Log:
 - 2027-01-01T14:55:16Z opus-6: done
 
 ### P7R-113 Write the Windows versions of the parts that need one, and build the…
-status: ready
+status: done
 depends: P7R-112, P6DA-402
 group: phase-7-release
+updated: 2027-01-02T04:03:04Z
 x-model: opus
 x-openspec: phase-7-release#1.13
 
 Write the Windows versions of the parts that need one, and build the experimental installer. Cover "Experimental platform"
 
 verify: that scenario passes, and the installed app downloads a file on the runner
+
+Log:
+- 2027-01-02T04:03:04Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-101 Try installed plugins: build a `bd.plugin` plugin as WebAssembly, compare…
 status: done
@@ -2162,9 +2166,10 @@ Remove downloads, packages and finished ones, through the queue, the runner and 
 verify: those scenarios pass, and the headless container test removes a running download and finds no `.part` file after a restart
 
 ### P7R-114 Fix what the review of the whole app found
-status: ready
+status: done
 depends: P7R-107
 group: phase-7-release
+updated: 2027-01-02T02:42:43Z
 x-model: opus
 x-openspec: phase-7-release#1.14
 
@@ -2172,16 +2177,23 @@ Fix what the review of the whole app found (docs/findings/review.md), each with 
 
 verify: `scripts/verify --docker`, `scripts/privacy-test --app` and `docker/app/run` exit 0
 
+Log:
+- 2027-01-02T02:42:43Z board-sync: moved to done: ticked in tasks.md
+
 ### P6DA-501 Close a package with its arrow, say where started links went, let Delete work…
-status: ready
+status: done
 depends: P6DA-402
 group: phase-6-desktop-app
+updated: 2027-01-02T01:42:25Z
 x-model: opus
 x-openspec: phase-6-desktop-app#5.1
 
 Close a package with its arrow, say where started links went, let Delete work in every list, show row actions only for a pick, and fit small windows
 
 verify: scenarios and unit tests pass, and `docker/window/run` exits 0
+
+Log:
+- 2027-01-02T01:42:25Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-502 Pick several rows with mouse and keyboard, act on all of them, and offer the…
 status: ready

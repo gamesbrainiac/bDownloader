@@ -25,8 +25,8 @@ pub fn says_where_they_went(mut w: World) fails { haemo.Mismatch } {
     haemo.contains("the link grabber", w.window.words(), "3 links went to Downloads., text")?
 }
 
-/// @given three links that the user has just started in the link grabber
-pub fn three_links_just_started(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+/// @given three links that went from the link grabber to the downloads, while the link grabber is still open
+pub fn three_links_went_to_the_downloads(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
     w.window.paste(THREE_LINKS)
     w.window.press("Link grabber, button")?
     w.window.press("Start all, button")?

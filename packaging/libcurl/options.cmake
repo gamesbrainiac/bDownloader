@@ -1,6 +1,6 @@
 # What bDownloader needs of libcurl: HTTP, HTTPS and proxies (HTTP, HTTPS, SOCKS), in one static library.
 # Use: cmake -C options.cmake -S <curl> -B <build> -DCURL_USE_OPENSSL=ON -DOPENSSL_ROOT_DIR=<AWS-LC>
-# The Windows trial proved the same options with Visual Studio (docs/findings/windows/curl).
+# Windows builds with them too (../windows/functions.ps1), also with its own TLS in the trial (docs/findings/windows/trial.ps1).
 macro(off)
   foreach(name ${ARGN})
     set(${name} OFF CACHE BOOL "")

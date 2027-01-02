@@ -41,7 +41,7 @@ It stays on your computer. How well it is protected there depends on the system:
 
 - **macOS:** in the Keychain, under the name bDownloader. We have not tried this on a Mac yet.
 - **Linux:** in a file that only your user can open. **The file is not encrypted unless you set a passphrase.** Without one, programs that you run, administrators, and anyone with your disk or a backup can read it.
-- **Windows:** in files that Windows encrypts for your user. Programs that you run can still read them. This part is written, but [there is no bDownloader for Windows yet](install.md#what-differs-between-the-systems).
+- **Windows:** in files that Windows encrypts for your user. Programs that you run can still read them. We tried this storage on Windows, but not yet with an account of a real service.
 
 ### A passphrase on Linux
 

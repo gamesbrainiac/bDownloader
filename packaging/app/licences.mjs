@@ -3,7 +3,7 @@
 // What is in it is read from the workspace that was built: the packages that the app depends on, and the
 // native libraries that those link. ./build runs it.
 //
-//   node licences.mjs linux|macos <workspace> <checkout> <libcurl licenses> <blood licences> <out> [libwgpu_native.a]
+//   node licences.mjs linux|macos|windows <workspace> <checkout> <libcurl licenses> <blood licences> <out> [libwgpu_native.a]
 //
 // Exit: 0 written, 1 a part has no licence, 2 could not run.
 import { execFileSync } from 'node:child_process';
@@ -22,6 +22,11 @@ const LIBRARIES = {
   wgpu_native: ['wgpu-native.txt'],
   'wayland-client': [], xkbcommon: [], xcb: [], 'xcb-randr': [], harfbuzz: [], fontconfig: [], freetype: [],
   'dbus-1': [], dl: [],
+  // The names of AWS-LC's libraries beside our libcurl on Windows (../windows/functions.ps1).
+  libssl: ['LICENSE.aws-lc', 'NOTICE.aws-lc'],
+  libcrypto: ['LICENSE.aws-lc', 'NOTICE.aws-lc'],
+  ...Object.fromEntries(['ws2_32', 'crypt32', 'advapi32', 'bcrypt', 'iphlpapi', 'secur32', 'user32', 'gdi32', 'shell32', 'ole32', 'oleaut32',
+    'uuid', 'd3d12', 'dxgi', 'dxguid', 'dwrite', 'dcomp', 'dwmapi', 'imm32'].map((name) => [name, []])),
 };
 // Blood's own packages that link AWS-LC, which their package.blood, in Blood's cache, says.
 const FETCHED_LINKS = { 'tls.awslc': ['anomaly_awslc_ssl', 'anomaly_awslc_crypto'], 'crypto.awslc': ['anomaly_awslc_crypto', 'anomaly_argon2'] };
@@ -116,8 +121,8 @@ export function unnamedCrates(members, notice) {
 }
 
 function main([system, workspace, root, curl, blood, out, wgpu]) {
-  if (!['linux', 'macos'].includes(system) || !out) {
-    console.error('usage: licences.mjs linux|macos <workspace> <checkout> <libcurl licenses> <blood licences> <out> [libwgpu_native.a]');
+  if (!['linux', 'macos', 'windows'].includes(system) || !out) {
+    console.error('usage: licences.mjs linux|macos|windows <workspace> <checkout> <libcurl licenses> <blood licences> <out> [libwgpu_native.a]');
     return 2;
   }
   const sources = {

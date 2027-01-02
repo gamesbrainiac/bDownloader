@@ -69,7 +69,7 @@ test "after an import the tab goes with the view, and the settings and the empty
     assert w.state.tab == .Importing && w.says("Import, button, selected")
 
     let again = bd.window.StandIn.new()
-    again.for_importing.done = true
+    again.for_importing.ever_imported = true
     let w = bd.window.TestWindow.open(move again)
     assert !w.says("Import, button")
     w.press("Import from JDownloader, button")?

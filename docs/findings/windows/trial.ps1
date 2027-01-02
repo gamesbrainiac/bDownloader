@@ -17,19 +17,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference = $false
 
-# Blood 0.0.30, from its GitHub release. The checksum is the one in the release's SHA256SUMS.txt.
 $BloodVersion = '0.0.30'
-$BloodZip = 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec'
-$BloodCommit = 'c28f09053cb2fdabfd3bd6ee6aa8222ad3614309'
-$InstallerSum = '65312de2da87419dd4a60c38e50d41441c3e292e21a97235ced05e5b0eee9c50'
-$CurlVersion = '8.24.0'
-$CurlSum = 'fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174'
-# The archive that Blood's tls.awslc pins.
-$AwslcName = 'awslc-5.19.0-1-windows-x64'
-$AwslcSum = '8abe41202f62287f19b816838cccf3aa258d0e39f399bf1a2a77abac702524b3'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-. (Join-Path $Root 'packaging/windows/runtime.ps1')
+# The checked downloads, libcurl, and the C runtime, as the release has them.
+. (Join-Path $Root 'packaging/windows/functions.ps1')
 # What each program or part needs of this repository. tools/windows-trial.mjs checks the same workspaces on Linux.
 $Workspaces = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'workspaces.json') | ConvertFrom-Json -AsHashtable
 New-Item -ItemType Directory -Force -Path $Out, $Work | Out-Null
@@ -130,22 +122,6 @@ function Add-Reported([string]$Program, $Run) {
     }
 }
 
-function Get-Checked([string]$Url, [string]$Sum, [string]$To) {
-    Invoke-WebRequest -Uri $Url -OutFile $To -MaximumRetryCount 3 -RetryIntervalSec 5
-    $found = (Get-FileHash -LiteralPath $To -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($found -ne $Sum) { Remove-Item -LiteralPath $To; throw "wrong checksum for ${Url}: $found" }
-}
-
-function Get-Awslc {
-    $folder = Join-Path $Work $AwslcName
-    if (-not (Test-Path -LiteralPath $folder)) {
-        $zip = Join-Path $Work 'awslc.zip'
-        Get-Checked "https://github.com/anomalyco/awslc/releases/download/v5.19.0-1/$AwslcName.zip" $AwslcSum $zip
-        Expand-Archive -LiteralPath $zip -DestinationPath $Work
-    }
-    $folder
-}
-
 function Add-Measure([string]$Name, [string]$File) {
     $mb = '{0:n2} MB' -f ((Get-Item -LiteralPath $File).Length / 1MB)
     $dumpbin = Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
@@ -201,7 +177,7 @@ function Build-Trial([string]$Name, [scriptblock]$Change = {}) {
         Add-Result 'no' 'Blood downloads AWS-LC by itself' (Get-Gist $run) $run.Log
         $slot = Join-Path $env:BLOOD_PKG_CACHE "native/$AwslcSum"
         New-Item -ItemType Directory -Force -Path $slot | Out-Null
-        Copy-Item -Path (Join-Path (Get-Awslc) '*') -Destination $slot -Recurse -Force
+        Copy-Item -Path (Join-Path (Get-Awslc $Work) '*') -Destination $slot -Recurse -Force
         [System.IO.File]::WriteAllText((Join-Path $slot '.archive-sha256'), "$AwslcSum`n")
         $run = & $build
     }
@@ -223,27 +199,10 @@ function Invoke-InstallPart {
         }
     }
     Ask 'install Blood' {
-        $name = "blood-$BloodVersion-windows-x86_64.zip"
-        $zip = Join-Path $Work $name
-        Get-Checked "https://github.com/anomalyco/blood/releases/download/v$BloodVersion/$name" $BloodZip $zip
-        Add-Result 'yes' "download Blood $BloodVersion and check it" $BloodZip
-        # Blood's own installer, at the commit of the release. It also keeps the file times that Blood
-        # needs to trust its bundled proof of `std`.
-        $script = Join-Path $Work 'install.ps1'
-        Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/$BloodCommit/tools/install/install.ps1" $InstallerSum $script
-        $sums = Join-Path $Work 'SHA256SUMS.txt'
-        Set-Content -LiteralPath $sums -Value "$BloodZip  $name" -Encoding utf8NoBOM
         $home2 = Join-Path $Work 'blood'
-        $run = Invoke-Tool 'pwsh' @('-NoProfile', '-File', $script, '-ArchivePath', $zip, '-ChecksumsPath', $sums,
-            '-ExpectedSha256', $BloodZip, '-InstallRoot', $home2, '-NoPathUpdate') 180 'install'
-        Add-Run "Blood's own installer" $run
+        Add-Run "download Blood $BloodVersion, check it, and run its own installer" (Invoke-Tool 'pwsh' @('-NoProfile', '-File',
+                (Join-Path $Root 'packaging/windows/install-blood.ps1'), $home2) 240 'install')
         $bin = Join-Path $home2 'bin'
-        if (-not (Test-Path -LiteralPath (Join-Path $bin 'blood.exe'))) {
-            $plain = Join-Path $Work 'blood-unpacked'
-            Expand-Archive -LiteralPath $zip -DestinationPath $plain
-            $bin = Join-Path $plain 'bin'
-        }
-        Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin -Encoding utf8NoBOM
         $version = Invoke-Tool (Join-Path $bin 'blood.exe') @('--version') 120 'version'
         Add-Result $(if ($version.Text -match [regex]::Escape("blood $BloodVersion")) { 'yes' } else { 'no' }) 'Blood starts' $version.Text $version.Log
     }
@@ -260,7 +219,7 @@ function Invoke-PackagesPart {
     Ask 'a workspace of our own packages' {
         [void](New-Workspace 'packages')
         # The tests of bd.curl link it.
-        if (Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' -ErrorAction SilentlyContinue) { Use-OurCurl $copy }
+        if (Get-CurlLibrary $Work 'awslc') { Use-OurCurl $copy $Work }
         else { Add-Result 'unknown' 'unit tests of pkg/curl' "there is no libcurl: the part 'curl' has to run first" }
         Add-Run 'lock our own packages alone' (Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock' $copy)
     }
@@ -589,6 +548,10 @@ function Invoke-PartsPart {
                 foreach ($what in $marks.Keys) {
                     $as, $file = $marks[$what]
                     $run = Invoke-Tool $exe @('mark', $as) 30 "mark $what"
+                    # PowerShell cannot read the streams of a file with a long path. The mark goes along to a short one.
+                    $short = "$there\read.exe"
+                    [System.IO.File]::Move($file, $short, $true)
+                    $file = $short
                     # What Windows itself lists beside the content.
                     $streams = @(Get-Item -LiteralPath $file -Stream * -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Stream) $($_.Length)" }) -join ', '
                     Add-Check ((Get-Mark $file) -ceq $FromInternet) "$what is marked as one from the internet, also after it was renamed" "$($run.Text.Trim()); streams: $streams; content: $(Get-Mark $file)" $run.Log
@@ -709,63 +672,25 @@ function Invoke-WindowPart {
     }
 }
 
-# Makes the copy of pkg/curl in $Folder link the libcurl of the part 'curl', as packaging/libcurl/link does on the other systems.
-function Use-OurCurl([string]$Folder) {
-    $lib = Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' | Select-Object -First 1
-    $source = Join-Path $Work "curl-$CurlVersion"
-    $vendor = New-Item -ItemType Directory -Force -Path (Join-Path $Folder 'pkg/curl/vendor/lib')
-    Copy-Item -LiteralPath (Join-Path $source 'include') -Destination (Join-Path $Folder 'pkg/curl/vendor') -Recurse
-    Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $vendor 'curl.lib')
-    Copy-Item -Path (Join-Path $Work 'openssl/lib/*.lib') -Destination $vendor
-    $file = Join-Path $Folder 'pkg/curl/package.blood'
-    $text = Get-Content -Raw -LiteralPath $file
-    $new = $text.Replace('libs: ["curl"]', 'include_dirs: ["vendor/include"], lib_dirs: ["vendor/lib"], libs: ["curl", "libssl", "libcrypto", "ws2_32", "crypt32", "advapi32", "bcrypt", "iphlpapi", "secur32", "user32"]').Replace('"-O2"]', '"-O2", "-DCURL_STATICLIB"]')
-    if ($new -eq $text) { throw 'pkg/curl links in another way now' }
-    Set-Content -LiteralPath $file -Value $new -Encoding utf8NoBOM
-}
-
 function Invoke-CurlPart {
-    $source = Join-Path $Work "curl-$CurlVersion"
     Ask 'libcurl source' {
-        $archive = Join-Path $Work 'curl.tar.xz'
-        $tag = $CurlVersion -replace '\.', '_'
-        Get-Checked "https://github.com/curl/curl/releases/download/curl-$tag/curl-$CurlVersion.tar.xz" $CurlSum $archive
-        # Windows' own tar: the one from Git takes C: for the name of a host.
-        $run = Invoke-Tool (Join-Path $env:SystemRoot 'System32/tar.exe') @('-xf', $archive, '-C', $Work) 120 'unpack curl'
-        Add-Run "unpack curl $CurlVersion" $run
+        $source = Get-CurlSource $Work
+        Add-Result 'yes' 'download curl, check it and unpack it' (Split-Path -Leaf $source)
         Copy-Item -LiteralPath (Join-Path $source 'COPYING') -Destination (Join-Path $Out 'curl-licence.txt')
-        Copy-Item -Path (Join-Path (Get-Awslc) 'licenses/*aws-lc') -Destination $Out
+        Copy-Item -Path (Join-Path (Get-Awslc $Work) 'licenses/*aws-lc') -Destination $Out
     }
     foreach ($tls in 'awslc', 'schannel') {
         Ask "libcurl with $tls" {
-            $build = Join-Path $Work "curl-$tls"
-            $options = @('-C', (Join-Path $PSScriptRoot 'curl/options.cmake'), '-S', $source, '-B', $build, '-A', 'x64')
-            $libs = @()
-            if ($tls -eq 'awslc') {
-                # CMake looks for OpenSSL by these names.
-                $openssl = Join-Path $Work 'openssl'
-                New-Item -ItemType Directory -Force -Path (Join-Path $openssl 'lib') | Out-Null
-                $awslc = Get-Awslc
-                Copy-Item -LiteralPath (Join-Path $awslc 'include') -Destination $openssl -Recurse -Force
-                Copy-Item -LiteralPath (Join-Path $awslc 'lib/anomaly_awslc_crypto.lib') -Destination (Join-Path $openssl 'lib/libcrypto.lib')
-                Copy-Item -LiteralPath (Join-Path $awslc 'lib/anomaly_awslc_ssl.lib') -Destination (Join-Path $openssl 'lib/libssl.lib')
-                $options += @('-DCURL_USE_OPENSSL=ON', "-DOPENSSL_ROOT_DIR=$($openssl -replace '\\', '/')")
-                $libs = @((Join-Path $openssl 'lib/libssl.lib'), (Join-Path $openssl 'lib/libcrypto.lib'))
-            } else {
-                $options += @('-DCURL_USE_SCHANNEL=ON', '-DCURL_USE_OPENSSL=OFF')
-            }
-            $run = Invoke-Tool 'cmake' $options 300 "configure $tls"
+            $run = Invoke-Tool 'cmake' (Get-CurlOptions $Work $tls) 300 "configure $tls"
             Add-Run "configure libcurl with $tls" $run
             if ($run.Code -ne 0) { return }
-            $run = Invoke-Tool 'cmake' @('--build', $build, '--config', 'Release', '--parallel') 420 "build $tls"
+            $run = Invoke-Tool 'cmake' @('--build', (Get-CurlBuild $Work $tls), '--config', 'Release', '--parallel') 420 "build $tls"
             Add-Run "build libcurl with $tls" $run
-            $lib = Get-ChildItem -Path $build -Recurse -Filter 'libcurl*.lib' | Select-Object -First 1
+            $lib = Get-CurlLibrary $Work $tls
             if (-not $lib) { return }
             Add-Result 'note' "size of the libcurl library with $tls" ('{0:n2} MB' -f ($lib.Length / 1MB))
             $exe = Join-Path $Work "probe-$tls.exe"
-            $system = 'ws2_32', 'crypt32', 'advapi32', 'bcrypt', 'iphlpapi', 'secur32', 'user32' | ForEach-Object { "-l$_" }
-            $run = Invoke-Tool 'clang' (@('-O2', '-fuse-ld=lld', '-fms-runtime-lib=dll', '-DCURL_STATICLIB', '-I', (Join-Path $source 'include'),
-                    (Join-Path $PSScriptRoot 'curl/probe.c'), $lib.FullName) + $libs + $system + @('-o', $exe)) 120 "link $tls"
+            $run = Invoke-Tool 'clang' (Get-CurlProgram $Work $tls (Join-Path $PSScriptRoot 'curl/probe.c') $exe) 120 "link $tls"
             Add-Run "link a program with libcurl and $tls" $run
             if ($run.Code -ne 0) { return }
             Add-Measure "a program with libcurl and $tls" $exe
@@ -774,15 +699,14 @@ function Invoke-CurlPart {
     }
     Ask 'our shim' {
         $object = Join-Path $Work 'shim.obj'
-        $run = Invoke-Tool 'clang' @('-std=c11', '-DCURL_STATICLIB', '-c', '-I', (Join-Path $source 'include'), (Join-Path $Root 'pkg/curl/shim.c'), '-o', $object) 60 'shim'
+        $run = Invoke-Tool 'clang' @('-std=c11', '-DCURL_STATICLIB', '-c', '-I', (Join-Path (Get-CurlSource $Work) 'include'), (Join-Path $Root 'pkg/curl/shim.c'), '-o', $object) 60 'shim'
         Add-Run 'pkg/curl/shim.c compiles as it is' $run
     }
     Ask 'our curl package' {
-        $lib = Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' | Select-Object -First 1
-        if (-not $lib) { Add-Result 'unknown' 'our curl package' 'there is no libcurl with AWS-LC to link'; return }
+        if (-not (Get-CurlLibrary $Work 'awslc')) { Add-Result 'unknown' 'our curl package' 'there is no libcurl with AWS-LC to link'; return }
         $exe = Build-Trial 'transfer' {
             param($folder)
-            Use-OurCurl $folder
+            Use-OurCurl $folder $Work
         }
         if (-not $exe) { return }
         $roots = Join-Path $Work 'roots.pem'
@@ -802,20 +726,16 @@ function Invoke-CurlPart {
 # The app itself. It needs the libcurl of the part 'curl', and the folder of this user for its data, which it deletes.
 function Invoke-AppPart {
     $folder = Join-Path $Work 'app'
-    if (-not (Get-ChildItem -Path (Join-Path $Work 'curl-awslc') -Recurse -Filter 'libcurl*.lib' -ErrorAction SilentlyContinue)) {
+    if (-not (Get-CurlLibrary $Work 'awslc')) {
         Add-Result 'unknown' 'the app' 'there is no libcurl with AWS-LC to link'
         return
     }
     $script:appExe = $null
     Ask 'build the app' {
         [void](New-Workspace 'app')
-        Use-OurCurl $folder
-        $run = Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock the app' $folder
-        if ($run.Code -ne 0) { Add-Run 'lock the packages of the app' $run; return }
         $exe = Join-Path $folder 'bdownloader.exe'
-        $before = $env:LINK
-        $env:LINK = New-StaticRuntime (Join-Path $Work 'crt')
-        try { $run = Invoke-Tool 'blood' @('build', '--release', 'bd.app.main', '-o', $exe) 600 'build the app' $folder } finally { $env:LINK = $before }
+        $run = Invoke-Tool 'pwsh' @('-NoProfile', '-File', (Join-Path $Root 'packaging/windows/build.ps1'),
+            '-Workspace', $folder, '-Work', $Work, '-Program', $exe) 700 'build the app'
         Add-Run 'the app builds' $run
         if ($run.Code -ne 0) { return }
         $script:appExe = $exe
@@ -873,9 +793,77 @@ function Invoke-AppPart {
             Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    Ask 'the memory of a crash' { Test-Dumps $exe $data }
     Ask 'a download to another drive' {
         $there = Join-Path (Get-OtherDrive) 'bdownloader-trial'
         try { Test-Download $exe $exe $there $data 'the app' } finally { Remove-Item -LiteralPath $there, $data -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Whether Windows writes the memory of a program to a file when it crashes. It is told to, for these programs only. The
+# program `dump` crashes without our function first: if that leaves no file, the other answers would mean nothing.
+function Test-Dumps([string]$Exe, [string]$Data) {
+    $dump = Join-Path $Work 'dump.exe'
+    $run = Invoke-Tool 'clang' @('-O2', '-o', $dump, (Join-Path $PSScriptRoot 'dump/dump.c')) 60 'build dump'
+    if ($run.Code -ne 0) { Add-Run 'the program that crashes builds' $run; return }
+    $to = (New-Item -ItemType Directory -Force -Path (Join-Path $Work 'dumps')).FullName
+    $names = (Split-Path -Leaf $dump), (Split-Path -Leaf $Exe)
+    $keys = $names | ForEach-Object { "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$_" }
+    $reports = Join-Path $env:ProgramData 'Microsoft\Windows\WER'
+    # The files and reports about a program since the last look, within some seconds: Windows writes them after its end.
+    $look = {
+        param([string]$Name, [int]$Seconds)
+        for ($i = 0; $i -lt $Seconds; $i++) {
+            Start-Sleep -Seconds 1
+            $found = @(Get-ChildItem -LiteralPath $to -Filter "$Name*" -ErrorAction SilentlyContinue)
+            if ($found) { Start-Sleep -Seconds 3; break }
+        }
+        $found = @(Get-ChildItem -LiteralPath $to -Filter "$Name*" -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1:n1} MB' -f $_.Name, ($_.Length / 1MB) })
+        $found += @(Get-ChildItem -Path "$reports\ReportQueue", "$reports\ReportArchive" -Filter "*_$Name*" -ErrorAction SilentlyContinue | ForEach-Object Name)
+        Remove-Item -Path "$to\*", "$reports\ReportQueue\*_$Name*", "$reports\ReportArchive\*_$Name*" -Recurse -Force -ErrorAction SilentlyContinue
+        $found
+    }
+    try {
+        foreach ($key in $keys) {
+            [void](New-Item -Path $key -Force)
+            [void](New-ItemProperty -LiteralPath $key -Name DumpFolder -PropertyType ExpandString -Value $to)
+            # 2: all of its memory.
+            [void](New-ItemProperty -LiteralPath $key -Name DumpType -PropertyType DWord -Value 2)
+        }
+        $works = @{}
+        foreach ($kind in 'access', 'abort', 'failfast') {
+            $run = Invoke-Tool $dump @('plain', $kind) 60 "dump plain $kind"
+            $found = @(& $look 'dump.exe' 15)
+            $works[$kind] = [bool]$found
+            Add-Result $(if ($found) { 'yes' } elseif ($kind -eq 'failfast') { 'note' } else { 'unknown' }) "Windows writes the memory of a program that does nothing about it ($kind)" "code $($run.Code); $($found -join ', ')" $run.Log
+            $run = Invoke-Tool $dump @('ours', $kind) 60 "dump ours $kind"
+            $found = @(& $look 'dump.exe' 15)
+            $detail = "code $($run.Code); $($run.Text.Trim()); $(if ($found) { $found -join ', ' } else { 'no file' })"
+            # Nothing that a program does can stop the last kind for sure, so it is only looked at.
+            if ($kind -eq 'failfast') { Add-Result 'note' "the same after our function ($kind)" $detail $run.Log }
+            elseif ($works[$kind]) { Add-Check (-not $found) "but not after our function ($kind)" $detail $run.Log }
+            else { Add-Result 'unknown' "but not after our function ($kind)" "Windows writes none at all here; $detail" $run.Log }
+        }
+        foreach ($kind in 'access', 'abort') {
+            $tool = Start-Tool $Exe
+            Start-Sleep -Seconds 5
+            $run = Invoke-Tool $dump @('remote', $kind, "$($tool.Process.Id)") 60 "dump remote $kind"
+            $ended = $run.Code -eq 0
+            $app = Wait-Tool $tool 10 "the app crashes, $kind"
+            if (-not $ended) { Add-Result 'unknown' "the app crashes ($kind)" $run.Text.Trim() $run.Log; continue }
+            $found = @(& $look (Split-Path -Leaf $Exe) 15)
+            $detail = "code $($app.Code); $(if ($found) { $found -join ', ' } else { 'no file' })"
+            if ($works[$kind]) { Add-Check (-not $found) "a crash of the app leaves none of its memory ($kind)" $detail $app.Log }
+            else { Add-Result 'unknown' "a crash of the app leaves none of its memory ($kind)" "Windows writes none at all here; $detail" $app.Log }
+            $file = Join-Path $Data 'crash-new.txt'
+            $words = if (Test-Path -LiteralPath $file) { (Get-Content -Raw -LiteralPath $file).Trim() } else { 'no crash file' }
+            if ($kind -eq 'access') { Add-Check (Test-Path -LiteralPath $file) 'and the crash watch still hears of it' $words $app.Log }
+            else { Add-Result 'note' 'what the crash watch says after abort()' $words $app.Log }
+            Remove-Item -LiteralPath $Data -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } finally {
+        foreach ($key in $keys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $to, $Data -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -7,7 +7,7 @@ bDownloader is a separate project and has no connection with JDownloader or its 
 ## Import your lists
 
 1. Close JDownloader.
-2. In bDownloader, open **Import**. If JDownloader is in its usual place, its folder is filled in. If not, give the folder in which JDownloader is installed.
+2. In bDownloader, open **Import**. After your first import it is no tab any more: open **Settings**, then **JDownloader**, and press **Import from JDownloader**. If JDownloader is in its usual place, its folder is filled in. If not, give the folder in which JDownloader is installed.
 3. Press **Read folder**.
 4. Look at what would change, and press **Import now**, or **Cancel**.
 
