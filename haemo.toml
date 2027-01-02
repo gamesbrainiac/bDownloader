@@ -2,7 +2,7 @@
 # A suite name may hold only letters, digits and _, so saved-state is saved_state.
 [suites.privacy]
 world = "acceptance.steps.privacy.World"
-layers = ["std.sys.MemFs", "acceptance.steps.privacy.Kill.Memory", "acceptance.steps.privacy.KillableDisk", "bd.secrets.SystemStore.Fake"]
+layers = ["std.sys.MemFs", "acceptance.steps.privacy.Kill.Memory", "acceptance.steps.privacy.KillableDisk", "bd.secrets.SystemStore.Fake", "std.sys.Clock.Fixed", "std.tasks.PoolTasks"]
 
 [suites.transfers]
 world = "acceptance.steps.transfers.World"
@@ -60,7 +60,7 @@ layers = ["std.sim.SimTapeStore", "std.sim.SimClockStore", "std.sim.SimNetStore"
 
 [suites.command_line]
 world = "acceptance.steps.command_line.World"
-layers = ["std.sys.Clock.Test", "bd.cli.App.Made", "bd.cli.Line.Memory", "acceptance.steps.command_line.NoLaunch"]
+layers = ["std.sys.Clock.Test", "std.sys.MemFs", "bd.cli.App.Made", "bd.cli.Line.Memory", "acceptance.steps.command_line.NoLaunch"]
 
 [suites.plugin_sdk]
 world = "acceptance.steps.plugin_sdk.World"

@@ -173,6 +173,52 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 - **WHEN** the user presses `Start over`
 - **THEN** the download runs again, from the beginning
 
+### Requirement: Passphrase for saved logins
+Where saved logins are in a file, the user SHALL be able to set, change and remove a passphrase in the window. Changing and removing it SHALL need the present one. The window SHALL never show it.
+
+#### Scenario: Passphrase asked at the start
+- **WHEN** the app starts with locked accounts
+- **THEN** a dialog asks for the passphrase, with the keyboard in its field
+
+#### Scenario: Passphrase put off
+- **GIVEN** the dialog that asks for the passphrase
+- **WHEN** the user presses `Later`
+- **THEN** the dialog is gone
+- **AND** the window says that the accounts are locked, and has a button to unlock them
+
+#### Scenario: Wrong passphrase
+- **GIVEN** the dialog that asks for the passphrase
+- **WHEN** the user enters a wrong one
+- **THEN** the dialog says that the passphrase is wrong
+- **AND** the accounts are still locked
+
+#### Scenario: Setting a passphrase
+- **WHEN** the user types the new passphrase `open sesame` twice and saves it
+- **THEN** the saved logins are encrypted with `open sesame`
+- **AND** the window does not show `open sesame`
+
+#### Scenario: Typing mistake in a new passphrase
+- **WHEN** the user types `open sesame` and then `open sesam` as the new passphrase
+- **THEN** the dialog says that the two were not the same
+- **AND** no passphrase is set
+
+#### Scenario: Changing the passphrase
+- **GIVEN** unlocked accounts with the passphrase `open sesame`
+- **WHEN** the user enters `open sesame` and twice the new passphrase `open barley`
+- **THEN** the saved logins are encrypted with `open barley`
+
+#### Scenario: Removing without knowing the passphrase
+- **GIVEN** unlocked accounts with the passphrase `open sesame`
+- **WHEN** the user tries to remove the passphrase with `open sesam`
+- **THEN** the dialog to remove it says that the passphrase is wrong
+- **AND** the saved logins are encrypted with `open sesame`
+
+#### Scenario: Forgotten passphrase
+- **GIVEN** the dialog that asks for the passphrase
+- **WHEN** the user says that they forgot it
+- **THEN** the dialog warns that the saved logins will be lost
+- **AND** the saved logins are still there
+
 ### Requirement: Privacy view
 The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.
 

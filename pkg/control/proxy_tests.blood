@@ -11,3 +11,18 @@ test "both kinds of proxy get the user name and the password, and one without a 
         assert proxy_of(values, .Some(std.Redacted.new("proxy-pass"))) is .Some(open) && open.login.is_none()
     }
 }
+
+test "a password that is still saved for an earlier proxy is not given to the next one" {
+    let values = bd.model.Settings.new().values()
+    values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128, user: .Some("ann") })
+    let .Some(login) = proxy_login(values) else { fail std.NotFound {} }
+    let kept = kept_for(login, std.Redacted.new("a\nb"))
+    assert password_for(values, kept) is .Some(same) && same.expose() == "a\nb"
+    let others: Vec<(str, u64, str)> = [("other.test", 3128, "ann"), ("proxy.test", 3129, "ann"), ("proxy.test", 3128, "bob")]
+    for (host, port, user) in others {
+        values.proxy = .Some(bd.model.Proxy { kind: .Http, host: host.clone(), port, user: .Some(user.clone()) })
+        assert password_for(values, kept).is_none()
+    }
+    values.proxy = .None
+    assert password_for(values, kept).is_none()
+}

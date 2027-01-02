@@ -32,8 +32,11 @@ COPY --from=sysroot /usr/lib /sysroot/usr/lib
 COPY --from=sysroot /usr/lib64 /sysroot/usr/lib64
 # Ubuntu keeps these as links into /usr, and the linker scripts name them.
 RUN ln -s usr/lib /sysroot/lib && ln -s usr/lib64 /sysroot/lib64 && cp /usr/local/lib/libwgpu_native.a /sysroot/usr/lib/
+# An absolute link in the sysroot would lead to this image's own libraries.
+COPY --chmod=755 sysroot-links /usr/local/bin/sysroot-links
+RUN sysroot-links /sysroot
 # The compiler that Blood calls (BLOOD_CC): it compiles as usual, and links against the old system. Relocations
-# are not packed, which glibc 2.35 cannot load.
+# are not packed, which glibc 2.35 cannot load. Each link leaves a map of what it took from where, for glibc-check.
 RUN <<'SH'
 set -eu
 cat > /usr/local/bin/bd-cc <<'CC'
@@ -42,7 +45,8 @@ for arg in "$@"; do
     case $arg in -c | -E) exec clang-19 "$@" ;; esac
 done
 exec clang-19 --sysroot=/sysroot --gcc-toolchain=/sysroot/usr -fuse-ld=lld \
-    -Wno-unused-command-line-argument "$@" -Wl,-z,nopack-relative-relocs
+    -Wno-unused-command-line-argument "$@" -Wl,-z,nopack-relative-relocs \
+    -Wl,-Map=/work/link.map -Wl,--cref
 CC
 chmod 755 /usr/local/bin/bd-cc
 SH

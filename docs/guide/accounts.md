@@ -40,8 +40,20 @@ If signing in fails twice in a row, the app pauses the account, so that the serv
 It stays on your computer. How well it is protected there depends on the system:
 
 - **macOS:** in the Keychain, under the name bDownloader. We have not tried this on a Mac yet.
-- **Linux:** in a file that only your user can open. **The file is not encrypted.** Programs that you run, administrators, and anyone with your disk or a backup can read it.
+- **Linux:** in a file that only your user can open. **The file is not encrypted unless you set a passphrase.** Without one, programs that you run, administrators, and anyone with your disk or a backup can read it.
 - **Windows:** in files that Windows encrypts for your user. Programs that you run can still read them. This part is written, but [there is no bDownloader for Windows yet](install.md#what-differs-between-the-systems).
+
+### A passphrase on Linux
+
+Open **Accounts** and press **Set a passphrase**. Your saved logins are then encrypted with it.
+
+- bDownloader asks for the passphrase each time it starts. You can press **Later**: downloads that need an account wait, and the others go on. **Unlock accounts** at the top asks again.
+- To change or remove it, you enter the present one.
+- **Nobody can recover a passphrase.** If you forget it, press **I forgot it**. Your saved logins are then lost, and you add your accounts again.
+- Whoever gets the file can try passphrases, so take a long one. A few words are better than one.
+- While the accounts are unlocked, a program that you run could still get at them. An older copy of the file, from before you set the passphrase, can stay in a backup or on the disk.
+
+If your proxy needs a password, that is locked too, so all downloads wait until you enter the passphrase.
 
 **Remove** deletes what you signed in with from this computer. It does not close your account with the service.
 

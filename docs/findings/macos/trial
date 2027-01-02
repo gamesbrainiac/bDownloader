@@ -5,7 +5,8 @@
 #   docs/findings/macos/trial PART OUT WORK
 #
 # install  Blood, from its release; and what the machine is
-# probe    what sandbox_init takes away, with our profile and with others, also in a signed program
+# probe    what sandbox_init takes away, with our profile and with others, also in a signed program; and whether
+#          files get the mark of the internet
 # packages `blood check` and every unit test
 # plugins  hostile plugin files and the attempts to break out, in our engine; also with a ban on new code,
 #          signed with the hardened runtime, as a release is; and what a worker gets open
@@ -99,6 +100,8 @@ ask_sign() {
 
 probe() {
     echo test >"$work/probe.txt"
+    ask own-build 120 "the app's own C code compiles" clang -std=gnu11 -Wall -Wextra -o "$work/own" "$here/own.c" &&
+        ask own 60 "a crash writes no memory to a file; an open data folder is closed; finished and unpacked files get the mark of the internet, without a link" "$work/own" "$work"
     ask probe-build 120 "the probe compiles" clang -Wall -Wno-deprecated-declarations -o "$work/probe" "$here/probe.c" || return
     ask probe 300 "the probe ran: its table is below" "$work/probe" "$work/probe.txt"
     [ "$(uname)" = Darwin ] || return

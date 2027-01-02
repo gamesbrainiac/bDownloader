@@ -9,8 +9,14 @@ const LOOK_EVERY_MS: u64 = 1_000
 /// How long after an event something can still start or end because of it.
 const LIVELY_MS: u64 = 1_000
 
+/// How often what the online checks find, and the requests for the activity list, are looked at and shown. Both can come
+/// thousands at a time, and each look copies the whole list for the window.
+const NEWS_EVERY_MS: u64 = 500
+
 /// The ids that the gate knows the links of the grabber by. Those of the list are far lower.
 const CHECK_IDS: u64 = 4_611_686_018_427_387_904
+/// How many ids each opening of the intake has, see [[Control.opening]].
+const IDS_OF_OPENING: u64 = 1_099_511_627_776
 
 /// Which parts of the window have to be drawn again.
 @derive(Copy)
@@ -52,6 +58,8 @@ struct Control {
     refused: Vec<bd.window.settings.Unusable> = []
     folders: InUse
     intake: bd.intake.Intake
+    /// How often the intake was opened anew. Each time it numbers its links anew, so the ids of checks count this too.
+    opening: u64 = 0
     /// The links in the grabber that somebody is asking a server about, or has.
     asked: Set<bd.model.DownloadId>
     speeds: Speeds
@@ -60,6 +68,12 @@ struct Control {
     /// What the user was told and has not closed yet, oldest first.
     notices: Vec<str>
     changed: Changed = Changed {}
+    /// A check has found something since the last look at the grabber.
+    news: bool = false
+    /// When it is looked at, at the earliest.
+    next_news_ms: u64 = 0
+    /// When the activity list may be shown again, at the earliest.
+    next_requests_ms: u64 = 0
     /// The gate's activity list was this long at the last look.
     requests: u64 = 0
     /// The next snapshot goes then at the earliest.
@@ -89,6 +103,8 @@ struct Control {
     check: bd.window.privacy.Check = .None
     next_update_look_ms: u64 = 0
     orders: Orders = Orders {}
+    /// What the user has to look at before anything is sent. Empty if nothing.
+    hold: str = ""
     deleting: bool = false
     /// Every folder that downloads were saved to when the deletion began.
     download_folders: Vec<str> = []
@@ -102,11 +118,16 @@ struct Orders {
     web_links: Option<bd.model.WebLinks> = .None
     /// The proxy has to be worked out again. True if it is for the same host and user, so the password stays.
     proxy: Option<bool> = .None
+    /// The user has typed it for the proxy of the settings.
+    proxy_password: Option<std.Redacted<str>> = .None
     outside: Vec<Outside> = []
     jobs: Vec<Job> = []
     answers: Vec<Answer> = []
     unpack: Vec<UnpackJob> = []
     replies: Vec<LineReply> = []
+    /// See [[let_go]].
+    send_again: bool = false
+    start_all: bool = false
 }
 
 /// Runs the app until [[Event.End]]. Then every transfer has ended and all is saved. What only the
@@ -123,20 +144,27 @@ pub fn run(
 ) -> Option<Leaving> needs {
     Screen, Ways, bd.runner.Runner, bd.runner.Before, bd.engine.Transfer, bd.plugin.Steps, bd.worker.Describer,
     bd.extract.SevenZip, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock,
-    std.sys.Random, std.tasks.Tasks,
+    std.sys.Random, std.tasks.Tasks, bd.store.Marks,
 } fails { std.sys.IoError, bd.store.Newer } {
     let Start { places, settings, suggested, checks, notices, .. } = start.clone()
     read_proxy_password(settings.values(), proxy)
+    if locked() {
+        let held = Ways.held()
+        defer Held.release(move held)
+        std.sync.Shared.with_mutex(held.people) { mut p => remember_hosts(mut p.services, places.state) }
+    }
     let folders = in_use(places, settings.values())
     let intake = bd.intake.Intake.open(places.state, folders.downloads, folders.watch, folders.unpack)?
     let c = Control {
         places, suggested, settings, folders, intake, asked: Set.new(), speeds: Speeds.new(), notices, finished: Set.new(),
         list_version: (0, 0), checks,
     }
+    // Before anything else touches the queue, which would start a download then.
+    c.begin(start)
     if make_watch_folder(c.places, c.folders) is .Some(why) { c.tell(why) }
     for row in bd.runner.Runner.snapshot().rows { let _ = c.note_finished(row.download) }
     ask_again()
-    run_tasks(mut c, proxy, inbox, outside, snapshots, replies)
+    provide { OnlyAfterLook } { run_tasks(mut c, proxy, inbox, outside, snapshots, replies) }
     if c.deleting { .Some(leaving(c)) } else { .None }
 }
 
@@ -147,7 +175,7 @@ fn read_proxy_password(values: bd.model.SettingValues, proxy: std.sync.Shared<st
     defer Held.release(move held)
     // Without a proxy the vault is not opened, which may ask the user.
     let password: Option<std.Redacted<str>> = if values.proxy is .Some(_) {
-        std.sync.Shared.with_mutex(held.people) { mut p => try p.vault.get(PROXY_SECRET) }
+        std.sync.Shared.with_mutex(held.people) { mut p => saved_password(p.vault, values) }
     } else {
         .None
     }
@@ -165,10 +193,12 @@ fn run_tasks(
 ) needs {
     Screen, Ways, bd.runner.Runner, bd.runner.Before, bd.engine.Transfer, bd.plugin.Steps, bd.worker.Describer,
     bd.extract.SevenZip, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock,
-    std.sys.Random, std.tasks.Tasks,
+    std.sys.Random, std.tasks.Tasks, bd.store.Marks,
 } {
     let checks: std.sync.Channel<Vec<bd.grabber.Entry>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move checks)
+    let way = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move way)
     let web_links: std.sync.Channel<bd.model.WebLinks> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move web_links)
     let quick: std.sync.Channel<Job> = std.sync.Channel.unbounded()
@@ -183,7 +213,7 @@ fn run_tasks(
     c.orders.unpack.push(.Begin)
     scope {
         let runner = fork { bd.runner.run_finding() }
-        let checker = fork { check(checks, inbox) }
+        let checker = fork { check(checks, way, inbox) }
         let listener = fork { listen(web_links, inbox) }
         let first = fork { work(quick, proxy) }
         // Three wait for services and plugins for the user, such as to sign in, and two give answers to captchas.
@@ -200,9 +230,11 @@ fn run_tasks(
             while move inbox.try_recv() is .Ok(event) { c.take(move event) }
             c.look()
             let orders = move std.mem.take(mut c.orders)
+            // First, so that nothing that the user asked for after it goes another way.
+            c.follow_proxy(proxy, way, orders)
+            let_go(orders)
             if !orders.checks.is_empty() { let _ = checks.send(orders.checks.clone()) }
             if orders.web_links is .Some(setting) { let _ = web_links.send(setting) }
-            if orders.proxy is .Some(same) { c.use_proxy(proxy, same) }
             for ask in orders.outside {
                 let _ = outside.send(ask.clone())
                 Screen.wake()
@@ -220,14 +252,7 @@ fn run_tasks(
         std.sync.Channel.close(answers)
         std.sync.Channel.close(archives)
         std.sync.Channel.close(quick)
-        if c.deleting {
-            c.download_folders = [c.folders.downloads.clone()]
-            if c.folders.unpack is .Some(folder) { c.download_folders.push(folder.clone()) }
-            for p in bd.runner.Runner.snapshot().packages { if !c.download_folders.contains(p.folder) { c.download_folders.push(p.folder.clone()) } }
-            bd.runner.Runner.remove([row.download.id for row in bd.runner.Runner.snapshot().rows])
-        } else {
-            c.intake.save() ?? ()
-        }
+        c.before_closing()
         bd.runner.Runner.close()
         runner.join_ok()
         checker.join_ok()
@@ -253,9 +278,26 @@ fn Control.use_proxy(c: Control, proxy: std.sync.Shared<std.sync.Mutex<Option<bd
     }
 }
 
+/// Changes the way of every request from now on. What runs ends its connections and goes on by the new way, because the
+/// old one shows the user's address to servers, or goes through a proxy that the user no longer wants.
+fn Control.follow_proxy(
+    c: Control,
+    proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>,
+    way: std.sync.Shared<std.sync.Mutex<u64>>,
+    orders: Orders,
+) needs { bd.runner.Runner } {
+    if orders.proxy.is_none() && orders.proxy_password.is_none() { return }
+    if orders.proxy is .Some(same) { c.use_proxy(proxy, same) }
+    if orders.proxy_password is .Some(password) {
+        std.sync.Shared.with_mutex(proxy) { mut now => now = proxy_of(c.settings.values(), .Some(password.clone())) }
+    }
+    std.sync.Shared.with_mutex(way) { mut n => n += 1 }
+    bd.runner.start_anew()
+}
+
 /// How long nothing has to be done if nothing happens.
 fn Control.wait_ms(c: Control) -> u64 needs { std.sys.Clock } {
-    if c.unsent.is_some() || c.changed.any() || now_ms() < c.lively_until_ms { bd.window.SNAPSHOT_EVERY_MS.to_u64() } else { LOOK_EVERY_MS }
+    if c.unsent.is_some() || c.changed.any() || c.news || now_ms() < c.lively_until_ms { bd.window.SNAPSHOT_EVERY_MS.to_u64() } else { LOOK_EVERY_MS }
 }
 
 fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
@@ -274,10 +316,14 @@ fn Control.take(mut c: Control, move happened: Event) needs { Ways, bd.runner.Ru
             c.changed.grabber = true
         },
         .Checked { found } => {
-            let own = found.clone()
-            own.id = .{ n: found.id.n - CHECK_IDS }
-            c.intake.record(own)
-            c.changed.grabber = true
+            let n = found.id.n - CHECK_IDS
+            // An answer from before the last opening would be for another link.
+            if n / IDS_OF_OPENING == c.opening {
+                let own = found.clone()
+                own.id = .{ n: n % IDS_OF_OPENING }
+                c.intake.record(own)
+                c.news = true
+            }
         }
         .Page { event } => {
             c.intake.page(event)
@@ -336,6 +382,11 @@ fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / MS }
 /// What is done now and then, without anybody asking.
 fn Control.look(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     let now = now_ms()
+    if c.news && now >= c.next_news_ms {
+        c.news = false
+        c.next_news_ms = now + NEWS_EVERY_MS
+        c.changed.grabber = true
+    }
     c.ask_servers()
     if now < c.looked_ms + LOOK_EVERY_MS && !c.changed.grabber { return }
     c.looked_ms = now
@@ -349,8 +400,8 @@ fn Control.look(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.
         bd.store.Newer { file, needs_version } => c.tell((bd.store.Newer { file, needs_version }).words()),
     }
     // The link grabber says itself what the last adding did.
-    let (_, _, added) = c.intake.parts()
-    let adding = if added is .Some(last) { last.words() } else { "" }
+    let adding = ""
+    c.intake.see { _, _, added => if added is .Some(last) { adding = last.words() } }
     for message in c.intake.take_messages() { if message != adding { c.tell(message) } }
     if c.intake.len() != before {
         c.changed.grabber = true
@@ -435,11 +486,12 @@ fn turn_key(turn: bd.accounts.Captchas.Turn) -> (u64, u64, bool) {
 /// Has the links checked that are new in the grabber. A link that a plugin takes leads to a page of its site, and only
 /// the plugin knows what that says, so nobody is asked before the download starts.
 fn Control.ask_servers(mut c: Control) needs { Ways } {
-    if !c.changed.grabber { return }
+    if !c.changed.grabber || c.is_held() { return }
     let held = Ways.held()
     defer Held.release(move held)
     let built_in = Ways.built_in()
-    for entry in c.intake.unchecked() {
+    for id in c.intake.take_forgotten() { let _ = c.asked.remove(id) }
+    for entry in c.intake.unasked(c.asked) {
         let taken: bool = std.sync.Shared.with_mutex(held.plugins) { mut p => p.handler(built_in, entry.link.url).is_some() }
         if taken {
             c.intake.record(bd.grabber.Checked { id: entry.id, state: .Unknown })
@@ -447,7 +499,7 @@ fn Control.ask_servers(mut c: Control) needs { Ways } {
         }
         if !c.asked.insert(entry.id) { continue }
         let one = entry.clone()
-        one.id = .{ n: entry.id.n + CHECK_IDS }
+        one.id = .{ n: entry.id.n + c.opening * IDS_OF_OPENING + CHECK_IDS }
         c.orders.checks.push(one)
     }
 }

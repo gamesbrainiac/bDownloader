@@ -52,7 +52,7 @@ parts.field(mut v, "name", "Name", s.name, .None, look, .Some(.Save)) { move cha
 - The window is never smaller than `bd.window.SMALLEST`. **Every control of a view fits into that**, because `ui` leaves out of the Tab order what is scrolled out. Divide a long form into parts that the user opens, such as the groups of the settings.
 - `page` scrolls with the wheel when there is less room, such as while a question is open.
 - `pick_list` is a long list with one picked row. The arrow keys move it, and the controls for the picked row are beside the list and not in every row.
-- `dialog` covers the window if `draw_over` draws it. The link grabber, the accounts and the questions have that function. To add it to a view, call it in `dialogs` in `state.blood`.
+- `dialog` covers the window if `draw_over` draws it. The link grabber, the accounts and the questions have that function. To add it to a view, call it in `dialogs` in `state.blood`. `passphrase` has no tab: its line is under the accounts, and its dialog can open over any view.
 
 ## Rules
 - **A focus ring needs room.** A control's style names it in `focus_for`, and the control is 4 points or

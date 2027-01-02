@@ -402,6 +402,29 @@ test "in every dialog Tab stays inside, reaches everything, and Escape closes it
     none(found)
 }
 
+test "the dialogs about the passphrase are like the others" {
+    let found: Vec<str> = []
+    for (locked, steps) in [
+        (true, "Accounts, button"),
+        (true, "Accounts, button;Add account, button"),
+        (true, "Accounts, button;Unlock accounts, button;I forgot it, button"),
+        (false, "Accounts, button;Set a passphrase, button"),
+        (false, "Accounts, button;Set a passphrase, button;fill New passphrase|one;fill The same again|two;Save passphrase, button"),
+        (false, "Accounts, button;Set a passphrase, button;fill New passphrase|one;fill The same again|one;Save passphrase, button;Remove passphrase, button"),
+        (false, "Accounts, button;Set a passphrase, button;fill New passphrase|one;fill The same again|one;Save passphrase, button;Change passphrase, button"),
+    ] {
+        let e = full()
+        if locked { bd.window.passphrase.lock(mut e, "open sesame") }
+        let w = bd.window.TestWindow.open(move e)
+        if locked { w.press("Later, button")? }
+        for step in steps.split(";") { act(mut w, step)? }
+        // Without a dialog, the view itself is checked, with the locked accounts in the status line.
+        if dialog_open(w) { for p in dialog_problems(mut w, "Accounts, button, selected") { found.push("$steps: $p") } }
+        for p in problems(mut w) { found.push("$steps: $p") }
+    }
+    none(found)
+}
+
 test "the question before a pause is a dialog like the others" {
     let w = go(bd.window.StandIn.sample("downloads-pause"), ["Downloads, button", "Pause all, button"])?
     none(dialog_problems(mut w, "Download list, list"))

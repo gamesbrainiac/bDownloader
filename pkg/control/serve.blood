@@ -4,7 +4,8 @@ namespace bd.control
 fn Control.serve(mut c: Control, move request: bd.window.Request) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     match move request {
         .Downloads { request: asked } => {
-            serve_downloads(move asked)
+            let starts = asked is .StartAll | .Control { action: .Start, .. }
+            if !starts || c.may_start() { serve_downloads(move asked) }
             c.changed.downloads = true
             c.changed.questions = true
         }
@@ -15,6 +16,10 @@ fn Control.serve(mut c: Control, move request: bd.window.Request) needs { Ways, 
         }
         .Accounts { request: asked } => {
             c.serve_accounts(move asked)
+            c.changed.accounts = true
+        }
+        .Passphrase { request: asked } => {
+            c.serve_passphrase(move asked)
             c.changed.accounts = true
         }
         .Plugins { request: asked } => {
@@ -34,6 +39,8 @@ fn Control.serve(mut c: Control, move request: bd.window.Request) needs { Ways, 
         .CloseTold => {
             if !c.notices.is_empty() { c.notices = c.notices.slice(1, c.notices.len()) }
             c.changed.told = true
+            // One can have waited for the message about damaged settings.
+            c.changed.questions = true
         }
     }
 }
@@ -56,8 +63,8 @@ fn Control.serve_grabber(mut c: Control, move request: bd.window.grabber.Request
             let plain: Vec<str> = [p.expose().to_owned() for p in passwords]
             c.intake.add(bd.grabber.Batch { text, source: .User, package_name, passwords: plain, folder })
         }
-        .Start { package } => c.start_package(package),
-        .StartAll => for p in c.intake.packages() { c.start_package(p.id) },
+        .Start { package } => if c.may_start() { c.start_package(package) },
+        .StartAll => if c.may_start() { if c.start_grabber() is .Err(why) { c.tell(why) } },
         .RemovePackage { package } => for p in c.intake.packages() {
             if p.id != package { continue }
             for link in p.downloads { let _ = c.intake.remove(link) }
@@ -87,11 +94,7 @@ fn Control.settle_folder(mut c: Control, package: bd.model.PackageId, agreed: bo
 /// A package that asks for a folder outside the download folder stays until the user has agreed to that folder.
 fn Control.start_package(mut c: Control, id: bd.model.PackageId) needs { bd.runner.Runner, std.sys.Fs } {
     if c.intake.asks_folder(id) is .Some(folder) {
-        for p in c.intake.packages() {
-            if p.id == id {
-                c.tell("${p.name} was not started. It asks to be saved in $folder, which is not your download folder, and you have not agreed to that.")
-            }
-        }
+        for p in c.intake.packages() { if p.id == id { c.tell_folder(p.name, folder) } }
         return
     }
     try {
@@ -102,7 +105,30 @@ fn Control.start_package(mut c: Control, id: bd.model.PackageId) needs { bd.runn
     }
 }
 
+/// "Start all" of the link grabber, in the window and for the command line. Gives the names of the packages that ask for
+/// a folder outside the download folder: they stay until the user has agreed, and the window says so. `.Err` says why
+/// nothing could be moved.
+fn Control.start_grabber(mut c: Control) -> Result<Vec<str>, str> needs { bd.runner.Runner, std.sys.Fs } {
+    try { c.intake.start_all()? } catch {
+        std.sys.IoError { .. } => return .Err("The links could not be moved to the download list: the app's data cannot be saved."),
+        bd.store.Newer { file, needs_version } => return .Err((bd.store.Newer { file, needs_version }).words()),
+    }
+    let asking: Vec<str> = []
+    for p in c.intake.packages() {
+        let .Some(folder) = c.intake.asks_folder(p.id) else { continue }
+        c.tell_folder(p.name, folder)
+        asking.push(p.name.clone())
+    }
+    .Ok(asking)
+}
+
+fn Control.tell_folder(mut c: Control, package: str, folder: str) {
+    c.tell("$package was not started. It asks to be saved in $folder, which is not your download folder, and you have not agreed to that.")
+}
+
 fn Control.serve_accounts(mut c: Control, move request: bd.window.accounts.Request) needs { Ways } {
+    // The service is not asked then.
+    if c.is_held() && request is .Add { .. } | .Check { .. } { c.tell_hold() }
     match move request {
         .Add { attempt, service, secrets } => {
             let held = Ways.held()
@@ -170,6 +196,9 @@ fn Control.serve_settings(mut c: Control, move request: bd.window.settings.Reque
             c.use_values(move values)
         }
         .ProxyPassword { password } => if proxy_login(c.settings.values()) is .Some(login) {
+            // It is used before it is saved, so that what runs does not go to the proxy without it.
+            c.orders.proxy_password = .Some(password.clone())
+            c.check_again_by_new_way()
             c.orders.jobs.push(.KeepProxyPassword { password, login })
         },
     }
@@ -177,19 +206,32 @@ fn Control.serve_settings(mut c: Control, move request: bd.window.settings.Reque
     c.changed.settings = true
 }
 
-/// Uses these values if all are allowed, and saves them.
+/// For the checks that the old proxy refused. The running ones see to themselves, see [[check]].
+fn Control.check_again_by_new_way(mut c: Control) {
+    c.intake.forget_proxy_failures()
+    c.changed.grabber = true
+}
+
+/// Uses these values, and saves them. One that is not allowed stays as it was, and the user hears why.
 fn Control.use_values(mut c: Control, move values: bd.model.SettingValues)
     needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     let old = c.settings.values()
-    // The window has said before what is not allowed, so nothing changes then.
-    c.settings.change(move values) catch { bd.model.NotAllowed { .. } => return }
+    for refused in c.settings.change_allowed(move values) { c.tell("A setting was not changed: ${refused.words()}.") }
     let now = c.settings.values()
     if now == old { return }
     c.save_settings()
     bd.runner.use_settings(c.settings)
     let same = proxy_login(now) == proxy_login(old)
-    if now.proxy != old.proxy { c.orders.proxy = .Some(same) }
-    if !same { c.orders.jobs.push(.ForgetProxyPassword) }
+    if now.proxy != old.proxy {
+        c.orders.proxy = .Some(same)
+        c.check_again_by_new_way()
+        // The user has set again what was lost. Downloads still wait for the user.
+        if c.is_held() && now.proxy.is_some() { c.end_hold() }
+    }
+    if !same {
+        c.orders.proxy_password = .None
+        c.orders.jobs.push(.ForgetProxyPassword)
+    }
     if now.click_n_load != old.click_n_load { c.orders.web_links = .Some(now.click_n_load) }
     if now.archive_passwords != old.archive_passwords { c.orders.unpack.push(.MorePasswords) }
     let folders = in_use(c.places, now)
@@ -220,6 +262,7 @@ fn Control.reopen_intake(mut c: Control) needs { bd.runner.Runner, std.sys.Fs } 
         c.intake.save()?
         c.intake = bd.intake.Intake.open(c.places.state, c.folders.downloads, c.folders.watch, c.folders.unpack)?
         // It numbers its links anew, so the answers about the old ones are not for these.
+        c.opening += 1
         c.asked = Set.new()
         c.feed = bd.window.grabber.Feed.new()
     } catch {
@@ -378,10 +421,18 @@ fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys
         new.downloads = [d.id for d in mine]
         bd.runner.Runner.add(new, mine)
     }
-    let values = wanted.values()
-    check_folders(mut values, c.settings.values(), mut c.refused)
+    let agreed = wanted.values()
+    let values = agreed.clone()
+    let unusable: Vec<bd.window.settings.Unusable> = []
+    check_folders(mut values, c.settings.values(), mut unusable)
+    let refused = done.refused.clone()
+    for one in unusable {
+        refused.push("${one.setting}, because ${one.why}")
+        c.refused.push(one.clone())
+    }
     c.use_values(move values)
-    c.import_stage = .Imported { packages, links, settings: done.settings, left: done.left }
+    // Only the download folder of JDownloader is taken over, and it was counted as changed.
+    c.import_stage = .Imported { packages, links, settings: done.settings - unusable.len(), left: done.left, refused }
     c.changed.downloads = true
     c.changed.grabber = true
     c.changed.settings = true

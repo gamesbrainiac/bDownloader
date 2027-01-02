@@ -1649,10 +1649,9 @@ Log:
 - 2027-01-01T15:20:25Z architect: dependencies changed to match tasks.md
 
 ### P7R-104 Add the update check
-status: done
+status: ready
 depends: P6DA-402
 group: phase-7-release
-updated: 2027-01-01T22:33:46Z
 x-model: sonnet
 x-openspec: phase-7-release#1.4
 
@@ -1660,14 +1659,11 @@ Add the update check. Cover "Update check by choice"
 
 verify: those scenarios pass
 
-Log:
-- 2027-01-01T22:33:46Z board-sync: moved to done: ticked in tasks.md
-
 ### P7R-105 Write the user guide: install, first download, accounts, privacy, and moving…
-status: done
+status: ready
 depends: P6DA-402, P8PS-401
 group: phase-7-release
-updated: 2027-01-01T22:33:46Z
+updated: 2027-01-01T15:42:06Z
 x-model: haiku
 x-openspec: phase-7-release#1.5
 
@@ -1677,7 +1673,6 @@ verify: every command in it runs in the container
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
-- 2027-01-01T22:33:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-106 Write `scripts/prepare-release`
 status: done
@@ -1984,19 +1979,15 @@ Log:
 - 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-302 Add `bdownloader plugin new` and `plugin check`
-status: done
+status: ready
 depends: P8PS-202, P8PS-301, P6DA-302
 group: phase-8-plugin-sdk
-updated: 2027-01-01T22:33:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.2
 
 Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a plugin"
 
 verify: those scenarios pass
-
-Log:
-- 2027-01-01T22:33:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-303 Make the reference from the doc comments, and check that it is complete
 status: done
@@ -2032,19 +2023,15 @@ Log:
 - 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-305 Run the tutorial in a container, and put the pages on the website
-status: done
+status: ready
 depends: P8PS-302, P8PS-303, P8PS-304
 group: phase-8-plugin-sdk
-updated: 2027-01-01T22:33:46Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.5
 
 Run the tutorial in a container, and put the pages on the website. Cover "Tutorial from start to end"
 
 verify: that scenario passes, and the website's own scenarios still do
-
-Log:
-- 2027-01-01T22:33:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-306 Keep a built plugin of the first SDK as a test file
 status: done
@@ -2094,9 +2081,10 @@ Log:
 
 ### P6DA-103 Write `apps/bdownloader`: all real layers in `main`, and the engine behind the…
 status: done
+agent: opus-10
 depends: P6DA-101, P2E-602, P4AP-601, P5EI-401
 group: phase-6-desktop-app
-updated: 2027-01-01T22:33:46Z
+updated: 2027-01-01T22:54:13Z
 x-model: opus
 x-openspec: phase-6-desktop-app#1.3
 
@@ -2105,7 +2093,8 @@ Write `apps/bdownloader`: all real layers in `main`, and the engine behind the w
 verify: the app downloads one file in the container, and a closed window leaves no process
 
 Log:
-- 2027-01-01T22:33:46Z board-sync: moved to done: ticked in tasks.md
+- 2027-01-01T20:10:01Z opus-10: claimed
+- 2027-01-01T22:54:13Z opus-10: done
 
 ### P8PS-204 Take from the worker what it does not need before it loads a plugin file…
 status: done

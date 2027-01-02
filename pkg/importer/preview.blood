@@ -21,6 +21,8 @@ pub struct Agreed {
     pub settings: u64
     /// The names of the settings that the user changed after the preview, so the import left them alone.
     pub left: Vec<str>
+    /// The settings that are not allowed beside one that the user changed after the preview, and why.
+    pub refused: Vec<str>
 }
 
 /// What [[Preview.agree]] would do to the state that [[preview]] was given, for a view to draw.
@@ -297,7 +299,7 @@ fn take_settings(found: Found, mut settings: bd.model.Settings, mut changes: Vec
 
 /// Makes the changes that were shown, and no others. One whose setting is no longer as it was shown is left alone.
 fn make_changes(shown_changes: Vec<SettingChange>, wanted: Vec<Setting>, mut settings: bd.model.Settings) -> Agreed {
-    let done = Agreed { settings: 0, left: [] }
+    let done = Agreed { settings: 0, left: [], refused: [] }
     for i in 0..wanted.len() {
         let change = shown_changes[i]
         let values = settings.values()
@@ -309,8 +311,8 @@ fn make_changes(shown_changes: Vec<SettingChange>, wanted: Vec<Setting>, mut set
         }
         set(wanted[i], mut values)
         settings.change(move values) catch {
-            bd.model.NotAllowed { .. } => {
-                done.left.push(change.name.clone())
+            bd.model.NotAllowed { range, .. } => {
+                done.refused.push("${change.name}, because it must be $range")
                 continue
             }
         }

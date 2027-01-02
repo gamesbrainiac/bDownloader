@@ -73,6 +73,11 @@ struct Board {
     /// Found after a captcha, for the next transfer of the download.
     ready: Map<u64, Found>
     proxy_password_stored: bool
+    /// Nothing may be sent, see [[OnlyAfterLook]].
+    held: bool
+    stored: Stored
+    /// What the user typed about the passphrase, until its job takes it.
+    typed: Option<Typed> = .None
     /// Where downloads go if the settings name no folder.
     folder: str
     settings: bd.model.SettingValues
@@ -108,8 +113,8 @@ fn Held.release(move held: Held) {
 }
 
 pub layer Ways.Live(start: Start, move vault: bd.secrets.Vault, plugins: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>, inbox: std.sync.Channel<Event>): Ways {
+    let board_held: std.sync.Shared<std.sync.Mutex<Board>> = hold_board(start, vault)
     let people_held: std.sync.Shared<std.sync.Mutex<People>> = hold_people(start, move vault)
-    let board_held: std.sync.Shared<std.sync.Mutex<Board>> = hold_board(start)
     let waiting: std.sync.Shared<std.sync.Mutex<u64>> = nobody()
 
     fn held() -> Held {
@@ -136,11 +141,11 @@ fn hold_people(start: Start, move vault: bd.secrets.Vault) -> std.sync.Shared<st
     std.sync.Shared.new_mutex<People>(People { list: start.accounts.clone(), vault, jars: Map.new(), services: bd.pluginhost.Services.new() })
 }
 
-fn hold_board(start: Start) -> std.sync.Shared<std.sync.Mutex<Board>> {
+fn hold_board(start: Start, vault: bd.secrets.Vault) -> std.sync.Shared<std.sync.Mutex<Board>> {
     std.sync.Shared.new_mutex<Board>(Board {
         accounts: start.accounts.clone(), checking: Set.new(), last: Map.new(), plugin_notices: start.plugins.notices.clone(),
         captchas: bd.accounts.Captchas.new(), asked: Map.new(), holds: bd.pluginhost.Holds.new(), notes: Map.new(),
-        files: Map.new(), ready: Map.new(), proxy_password_stored: false, settings: start.settings.values(),
+        files: Map.new(), ready: Map.new(), proxy_password_stored: false, held: start.hold != "", stored: Stored.of(vault), settings: start.settings.values(),
         folder: in_use(start.places, start.settings.values()).downloads,
     })
 }

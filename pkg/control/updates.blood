@@ -16,20 +16,19 @@ struct Checks {
 /// Asks at the start and then every hour whether a check is due.
 fn Control.look_for_update(mut c: Control) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     let now = now_ms()
-    if now < c.next_update_look_ms { return }
+    if now < c.next_update_look_ms || c.is_held() { return }
     c.next_update_look_ms = now + LOOK_FOR_UPDATES_MS
     let gate = bd.runner.gate()
     defer std.sync.Shared.release_mutex(move gate)
-    let request: Option<bd.engine.Transfer.Request> = std.sync.Shared.with_mutex(gate) { mut g => bd.update.daily(mut g, c.checks.at_ms, wall_ms()) }
-    if request is .Some(due) {
-        // If it cannot be saved, it would ask at every start, which is not what the user agreed to.
-        if c.note_check() { c.orders.jobs.push(.CheckForUpdate { request: due.clone(), by_hand: false }) }
-    }
+    let due = std.sync.Shared.with_mutex(gate) { mut g => bd.update.wanted(g, c.checks.at_ms, wall_ms()) }
+    // If it cannot be saved, it would ask at every start, which is not what the user agreed to.
+    if due && c.note_check() { c.orders.jobs.push(.CheckForUpdate { request: .None }) }
 }
 
 /// The button "Check now". While one check runs there is no second one.
 fn Control.check_for_update_now(mut c: Control) needs { bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     if c.check == .Asking { return }
+    if c.is_held() { return c.tell_hold() }
     let gate = bd.runner.gate()
     defer std.sync.Shared.release_mutex(move gate)
     let request: Option<bd.engine.Transfer.Request> = std.sync.Shared.with_mutex(gate) { mut g => try bd.update.by_hand(mut g) }
@@ -40,7 +39,7 @@ fn Control.check_for_update_now(mut c: Control) needs { bd.runner.Runner, std.sy
     let _ = c.note_check()
     c.check = .Asking
     c.changed.privacy = true
-    c.orders.jobs.push(.CheckForUpdate { request: now.clone(), by_hand: true })
+    c.orders.jobs.push(.CheckForUpdate { request: .Some(now.clone()) })
 }
 
 /// It is saved before the request, so that no answer, a kill or a crash makes the next start ask again. False if it
@@ -71,6 +70,13 @@ fn Control.checked_for_update(mut c: Control, found: bd.update.Found, by_hand: b
     c.orders.outside.push(.Say { text: bd.update.found_words(found) })
 }
 
-fn ask_for_update(request: bd.engine.Transfer.Request, by_hand: bool) needs { Ways, bd.engine.Transfer } {
-    Ways.tell(.CheckedForUpdate { found: bd.update.ask(request, Ways.version()), by_hand })
+/// `by_hand` is the request that the user asked for. Without one it is the daily check. The gate is asked about that only
+/// now, because the job can have waited for minutes, and the user can have taken the consent back.
+fn ask_for_update(by_hand: Option<bd.engine.Transfer.Request>) needs { Ways, bd.engine.Transfer, bd.runner.Runner, std.sys.Clock } {
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let request: Option<bd.engine.Transfer.Request> = if by_hand is .Some(wanted) { .Some(wanted.clone()) } else {
+        std.sync.Shared.with_mutex(gate) { mut g => bd.update.daily(mut g, .None, wall_ms()) }
+    }
+    if request is .Some(now) { Ways.tell(.CheckedForUpdate { found: bd.update.ask(now, Ways.version()), by_hand: by_hand.is_some() }) }
 }

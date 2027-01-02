@@ -7,6 +7,7 @@ pub struct Snapshot {
     pub downloads: Option<bd.window.downloads.List> = .None
     pub grabber: Option<bd.window.grabber.Shown> = .None
     pub accounts: Option<bd.window.accounts.Shown> = .None
+    pub passphrase: Option<bd.window.passphrase.Shown> = .None
     pub plugins: Option<bd.window.plugins.Shown> = .None
     pub settings: Option<bd.window.settings.Shown> = .None
     pub privacy: Option<bd.window.privacy.Shown> = .None
@@ -50,6 +51,7 @@ pub enum Request {
     Downloads { request: bd.window.downloads.Request }
     Grabber { request: bd.window.grabber.Request }
     Accounts { request: bd.window.accounts.Request }
+    Passphrase { request: bd.window.passphrase.Request }
     Plugins { request: bd.window.plugins.Request }
     Settings { request: bd.window.settings.Request }
     Privacy { request: bd.window.privacy.Request }

@@ -100,6 +100,8 @@ struct Desk {
 struct Run {
     /// The user started it over, so what it has is thrown away when its task ends.
     forget: bool
+    /// Its connections end, and it goes on with new ones, see [[start_anew]].
+    again: bool
     shown: bd.engine.Shown
     waiting: Option<bd.engine.Waiting>
 }
@@ -432,7 +434,7 @@ fn Desk.reset(mut desk: Desk, ids: Vec<bd.model.DownloadId>) {
         let d = (desk.queue.get(id) catch { NotFound {} => continue }).to_owned()
         let _ = desk.queue.reset([id], folder)
         if desk.runs.lookup(id.n) is .Some(run) {
-            desk.runs.insert(id.n, Run { forget: true, shown: run.shown, waiting: run.waiting })
+            desk.runs.insert(id.n, Run { forget: true, again: false, shown: run.shown, waiting: run.waiting })
         }
         desk.leave(d, folder)
     }
@@ -454,7 +456,7 @@ fn Desk.folder_of(desk: Desk, id: bd.model.DownloadId) -> Option<str> {
 fn Desk.must_stop(desk: Desk, id: bd.model.DownloadId) -> bool {
     if desk.closing { return true }
     if desk.runs.lookup(id.n) is .Some(run) {
-        if run.forget { return true }
+        if run.forget || run.again { return true }
     }
     !desk.is_running(id)
 }

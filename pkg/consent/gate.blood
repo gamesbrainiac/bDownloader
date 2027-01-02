@@ -170,13 +170,20 @@ pub fn Gate.restore(mut g: Gate, saved: str) fails { std.json.Bad } {
 }
 
 /// Adds a link that the user typed, pasted or chose. Only such a link may lead to a private network.
-pub fn Gate.add_link(mut g: Gate, id: u64, url: str) {
-    g.links.push(Link { id, url: url.clone(), by_hand: true })
-}
+pub fn Gate.add_link(mut g: Gate, id: u64, url: str) { g.know_link(id, url, true) }
 
 /// Adds a link that a web page or a plugin gave, also if the user agreed to download it.
-pub fn Gate.add_page_link(mut g: Gate, id: u64, url: str) {
-    g.links.push(Link { id, url: url.clone(), by_hand: false })
+pub fn Gate.add_page_link(mut g: Gate, id: u64, url: str) { g.know_link(id, url, false) }
+
+/// Who added a link can change: the user pastes one that a page gave. What was said last counts.
+fn Gate.know_link(mut g: Gate, id: u64, url: str, by_hand: bool) {
+    for link in mut g.links {
+        if link.id == id && link.url == url {
+            link.by_hand = by_hand
+            return
+        }
+    }
+    g.links.push(Link { id, url: url.clone(), by_hand })
 }
 
 /// The host of a URL without a trailing dot, with the port when it is not the scheme's own.

@@ -1,0 +1,61 @@
+namespace bd.control
+
+/// Imports these settings of JDownloader into the app with `mine`, and says what came of it.
+fn imported(mine: bd.model.SettingValues, general: str) -> (bd.model.SettingValues, bd.window.importing.Stage)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore }
+    fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error, bd.importer.NotJDownloader, bd.importer.CloseFirst } {
+    let start = load(places(), system())?
+    let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move inbox)
+    let plugins = start.plugins()
+    defer std.sync.Shared.release_mutex(move plugins)
+    let (_, settings, gate, list) = start.saved()
+    provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+        let c = control()?
+        c.use_values(mine.clone())
+        std.sys.Fs.make_dir_all("/jd/cfg")?
+        std.sys.Fs.write("/jd/cfg/org.jdownloader.settings.GeneralSettings.json", std.bytes.of_str(general))?
+        c.take(.ReadJDownloader { folder: "/jd", found: .Some(bd.importer.read_folder("/jd")?), wrong: "" })
+        c.serve(.Importing { request: .Agree { reads: 1 } })
+        (c.settings.values(), c.import_stage.clone())
+    }
+}
+
+test "import: a folder that cannot be used does not count as imported, and the others do" {
+    provide { Device } {
+        // Below a file, so nothing can be made there.
+        let general = "{\"defaultdownloadfolder\":\"/jd/cfg/org.jdownloader.settings.GeneralSettings.json/films\",\"maxsimultanedownloads\":5}"
+        let (now, stage) = imported(.{}, general)?
+        assert now.downloads_at_once == 5 && now.download_folder.is_none()
+        let .Imported { settings, .. } = stage else { assert false; return }
+        assert settings == 1
+    }
+}
+
+test "settings: a value that is not allowed is named, and the others are used" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.serve(.Settings { request: .Change { values: .{ watch_folder: .Some("/home/me/all/watch"), retries: 7 } } })
+            assert c.settings.values().watch_folder == .Some("/home/me/all/watch")
+            let values = c.settings.values()
+            values.download_folder = .Some("/home/me/all")
+            values.watch_folder = .Some("/home/me/all/other")
+            values.retries = 1000
+            values.downloads_at_once = 6
+            c.serve(.Settings { request: .Change { values } })
+            let now = c.settings.values()
+            assert now.downloads_at_once == 6 && now.retries == 7
+            // Neither folder, because the old watch folder is not allowed beside the new download folder either.
+            assert now.watch_folder == .Some("/home/me/all/watch") && now.download_folder.is_none()
+            let said = std.text.join(c.notices, " ")
+            assert said.contains("retries must be from 0 to 100") && said.contains("watch folder must be a folder outside")
+        }
+    }
+}

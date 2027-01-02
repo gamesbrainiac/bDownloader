@@ -15,28 +15,28 @@ test "a request comes back as it was sent" {
 }
 
 test "only exactly what the app writes is accepted" {
-    assert !refused("{\"v\":1,\"ask\":\"List\"}")
+    assert !refused("{\"v\":2,\"ask\":\"List\"}")
     for text in [
         "",
         "{",
         "null",
         "[]",
-        "{\"v\":1}",
-        "{\"v\":1,\"ask\":\"Fly\"}",
-        "{\"v\":2,\"ask\":\"List\"}",
-        "{\"v\":1,\"ask\":\"List\",\"also\":1}",
-        "{\"v\":1,\"v\":1,\"ask\":\"List\"}",
-        "{\"v\":1,\"ask\":\"List\"}{}",
-        "{\"v\":1,\"ask\":\"List\"} ",
+        "{\"v\":2}",
+        "{\"v\":2,\"ask\":\"Fly\"}",
+        "{\"v\":1,\"ask\":\"List\"}",
+        "{\"v\":2,\"ask\":\"List\",\"also\":1}",
+        "{\"v\":2,\"v\":2,\"ask\":\"List\"}",
+        "{\"v\":2,\"ask\":\"List\"}{}",
+        "{\"v\":2,\"ask\":\"List\"} ",
         "{\"v\":-1,\"ask\":\"List\"}",
-        "{\"v\":1,\"ask\":{\"Start\":{\"ids\":[1.5]}}}",
+        "{\"v\":2,\"ask\":{\"Start\":{\"ids\":[1.5]}}}",
     ] {
         assert refused(text)
     }
 }
 
 test "deep nesting is refused without a crash" {
-    let deep = "{\"v\":1,\"ask\":"
+    let deep = "{\"v\":2,\"ask\":"
     for _ in 0..100_000 { deep.push("[") }
     assert refused(deep)
 }
@@ -82,4 +82,11 @@ test "names are cut, so that no server can make an answer too long" {
     let one = Entry { id: bd.model.DownloadId { n: 1 }, name, state: bd.model.State { phase: .Running, disabled: false }, done: 0, size: .None }
     let read = decode_answer(encode_answer(.List { downloads: [one] }))
     assert read is .Ok(.List { downloads }) && downloads[0].name.len() == MAX_NAME
+}
+
+test "the names of packages that ask are cut too" {
+    let name = ""
+    while name.len() < 5000 { name.push("ü") }
+    let read = decode_answer(encode_answer(.Started { all: Started { changed: 1, asking: [name, "b"] } }))
+    assert read is .Ok(.Started { all }) && all.changed == 1 && all.asking[0].len() == MAX_NAME && all.asking[1] == "b"
 }

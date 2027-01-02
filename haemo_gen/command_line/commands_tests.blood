@@ -25,7 +25,7 @@ priv fn case_4() needs { bd.cli.Desk, bd.cli.Launch, bd.cli.Line, bd.cli.Made, s
 
 @tag("command-line")
 test "Commands > Add a link" {
-    provide { std.sys.Clock.Test, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/command_line/commands.feature:4")) }
     }
 }
@@ -47,7 +47,7 @@ priv fn case_9() needs { bd.cli.App, bd.cli.Launch, bd.cli.Line, std.sys.Clock }
 
 @tag("command-line")
 test "Commands > List as JSON" {
-    provide { std.sys.Clock.Test, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/command_line/commands.feature:9")) }
     }
 }
@@ -67,7 +67,7 @@ priv fn case_13() needs { bd.cli.Launch, bd.cli.Line, std.sys.Clock } fails { ha
 
 @tag("command-line")
 test "Commands > Unknown command" {
-    provide { std.sys.Clock.Test, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
         try { case_13()? } catch { e => std.test.fail_msg(e.report("features/command_line/commands.feature:13")) }
     }
 }
@@ -92,7 +92,7 @@ priv fn case_17() needs { bd.cli.Desk, bd.cli.Launch, bd.cli.Line, std.sys.Clock
 
 @tag("command-line")
 test "Commands > No running app" {
-    provide { std.sys.Clock.Test, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
         try { case_17()? } catch { e => std.test.fail_msg(e.report("features/command_line/commands.feature:17")) }
     }
 }

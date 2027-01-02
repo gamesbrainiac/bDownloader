@@ -1,0 +1,13 @@
+#!/bin/sh
+# Makes every absolute link of a sysroot lead into it. Ubuntu's development packages have such links, as
+# libm.so -> /lib/aarch64-linux-gnu/libm.so.6 on arm64: a linker would follow it out, to the newer library of
+# the image that builds.
+#
+#   sysroot-links <sysroot>
+set -eu
+[ $# = 1 ] && [ -d "$1" ] || { echo "usage: $0 <sysroot>" >&2; exit 2; }
+root=$(cd "$1" && pwd)
+find "$root" -type l -lname '/*' | while IFS= read -r link; do
+    ln -sfn "$(realpath -m -s --relative-to="$(dirname "$link")" "$root$(readlink "$link")")" "$link"
+done
+[ -z "$(find "$root" -type l -lname '/*')" ] || { echo "sysroot-links: a link still leads outside" >&2; exit 1; }

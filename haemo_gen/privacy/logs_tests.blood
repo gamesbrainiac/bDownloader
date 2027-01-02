@@ -4,19 +4,30 @@ namespace acceptance.haemo_gen.privacy.logs
 // If this does not compile, the `haemo` package does not fit the command that wrote this file.
 priv fn check_runtime() { haemo.interface_1() }
 
-priv fn case_4() fails { haemo.StepFailure } {
+// acceptance.steps.privacy.downloaded_and_saved needs std.sys.Clock.
+// acceptance.steps.privacy.downloaded_and_saved needs std.sys.Fs.
+// acceptance.steps.privacy.downloaded_and_saved needs std.tasks.Tasks.
+priv fn case_4() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.privacy.World.new()
-    // 5: When a download of "https://files.test/a.zip?token=abc" is logged
-    acceptance.steps.privacy.log_download(mut w, "https://files.test/a.zip?token=abc")
-    // 6: Then the log has "https://files.test/a.zip" and not "abc"
-    try { acceptance.steps.privacy.log_has(mut w, "https://files.test/a.zip", "abc")? } catch {
+    // 5: When "https://files.test/a.zip?token=abc" is downloaded and the app saves its data
+    try { acceptance.steps.privacy.downloaded_and_saved(mut w, "https://files.test/a.zip?token=abc")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/logs.feature:5", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/privacy/logs.feature:5", 0, "failed with std.sys.IoError or bd.store.Newer")
+    }
+    // 6: Then only the saved download list has "abc"
+    try { acceptance.steps.privacy.only_in_the_list(mut w, "abc")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/logs.feature:6", 1, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/privacy/logs.feature:6", 1, "$e")
+    }
+    // 7: And the privacy view names "https://files.test/a.zip", and not "abc"
+    try { acceptance.steps.privacy.view_names(mut w, "https://files.test/a.zip", "abc")? } catch {
+        e => fail haemo.step_failure("features/privacy/logs.feature:7", 2, "$e")
     }
 }
 
 @tag("privacy")
-test "Logs stay private > Link with a token" {
-    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
+test "No log > Link with a token" {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/privacy/logs.feature:4")) }
     }
 }

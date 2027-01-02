@@ -23,6 +23,8 @@ pub enum Stage {
         settings: u64
         /// The settings that the user changed after the preview, which the import left alone.
         left: Vec<str>
+        /// The settings that the app does not take, and why.
+        refused: Vec<str>
     }
 }
 

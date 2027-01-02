@@ -1,0 +1,94 @@
+/// The scenario in which the user sets a proxy during a download. The runner and the engine are the real ones. The server is
+/// simulated, and so is the layer that gives each request its proxy, whose own test is in pkg/control/way_tests.blood.
+namespace acceptance.steps.transfers
+
+/// The user sets the proxy when this much of the file has arrived.
+const UNTIL_PROXY: u64 = 500_000
+/// More than the engine reads at once, so that much is left then.
+const LONG_FILE: u64 = 3_000_000
+
+/// The server below, and the user, who does that once.
+layer UserSetsProxy(proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>, before: std.sync.Shared<std.sync.Mutex<u64>>): bd.engine.Transfer
+    needs { bd.engine.Transfer, bd.engine.Transfer.FakeControl, bd.runner.Runner } {
+    fn read(mut body: bd.engine.Transfer.Body, max_bytes: u64) -> Option<Vec<u8>> fails { bd.engine.Transfer.Error } {
+        let now = std.sync.Shared.with_mutex(proxy) { mut set =>
+            if set.is_some() || bd.engine.Transfer.FakeControl.bytes_read() < UNTIL_PROXY { return false }
+            set = .Some(.{ kind: .Http, host: PROXY_HOST, port: 3128 })
+            true
+        }
+        if now {
+            std.sync.Shared.with_mutex(before) { mut n => n = bd.engine.Transfer.FakeControl.seen().len() }
+            // What bd.control does when the setting has changed.
+            bd.runner.start_anew()
+        }
+        bd.engine.Transfer.read(mut body, max_bytes)?
+    }
+    ..
+}
+
+/// As `bd.control.ThroughProxy`.
+layer ThroughSetProxy(proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>): bd.engine.Transfer needs { bd.engine.Transfer } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        let sent = request.clone()
+        sent.proxy = std.sync.Shared.with_mutex(proxy) { mut now => now.clone() }
+        bd.engine.Transfer.open(sent)?
+    }
+    ..
+}
+
+fn has_ended() -> bool needs { bd.runner.Runner } {
+    let now = bd.runner.Runner.snapshot()
+    now.running == 0 && now.rows[0].download.state.phase is .Finished { .. } | .Failed { .. }
+}
+
+/// Runs the app's runner until its one download has ended, for at most 20 seconds.
+fn run_until_it_ends() needs { bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let work = fork { bd.runner.run() }
+        for _ in 0..4_000 {
+            if has_ended() { break }
+            std.tasks.sleep(std.time.millis(5)) catch { std.tasks.Cancelled {} => break }
+        }
+        bd.runner.Runner.close()
+        work.join_ok()
+    }
+}
+
+/// @when the user sets a proxy while a file is downloaded without one
+pub fn sets_proxy_during_download(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    w.network.file = content(LONG_FILE)
+    add_link(mut w.network, NET_URL)
+    let download = haemo.some("the added link", w.network.download.clone())?
+    let list = bd.store.List { packages: [.{ id: .{ n: 1 }, name: "film", folder: NET_FOLDER, downloads: [download.id] }], downloads: [download] }
+    let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+    defer std.sync.Shared.release_mutex(move proxy)
+    let before = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move before)
+    provide { bd.engine.Transfer.Fake, bd.runner.Runner.Live("/state", bd.model.Settings.new(), w.network.gate.clone(), list) } {
+        bd.engine.Transfer.FakeControl.serve(NET_URL, .{ bytes: w.network.file.clone(), validator: .Some(.ETag("\"v1\"")) })
+        provide { UserSetsProxy(proxy, before) } {
+            provide { ThroughSetProxy(proxy) } {
+                run_until_it_ends()
+            }
+        }
+        w.network.ways = [seen.proxy.clone() ?? "directly" for seen in bd.engine.Transfer.FakeControl.seen()]
+        w.network.download = .Some(bd.runner.Runner.snapshot().rows[0].download.clone())
+    }
+    w.network.before_proxy = std.sync.Shared.with_mutex(before) { mut n => n }
+    haemo.is_true("the user has set a proxy during the download", w.network.before_proxy > 0)?
+}
+
+/// @then the download goes on through the proxy at once, and no later request goes another way
+pub fn goes_on_through_proxy(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("there were requests after the change", w.network.ways.len() > w.network.before_proxy)?
+    for i in 0..w.network.ways.len() {
+        let want = if i < w.network.before_proxy { "directly" } else { "$PROXY_HOST:3128" }
+        haemo.equal("the way of request ${i + 1}", w.network.ways[i], want)?
+    }
+}
+
+/// @then the finished file is identical to the server's
+pub fn finished_file_is_the_servers(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    has_the_servers_file(w.network)?
+}

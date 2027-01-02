@@ -1,0 +1,93 @@
+# shellcheck shell=bash
+# Sourced by ./inside. What must not go out after the settings were damaged, and what must stay if all data cannot be deleted.
+
+stop() { kill "$app"; within 20 ended || bad "the app ends"; }
+settings() {
+    mkdir -p -m 700 "$data"
+    printf '{"version":1,"app":"0.1.0","data":{%s}}' "$1" >"$data/settings.json"
+    chmod 600 "$data/settings.json"
+}
+# "Start all" of the downloads. start_all is that of the link grabber.
+start_downloads() { click 64 22; click 230 67; }
+size() { stat -c %s "$1" 2>/dev/null || echo 0; }
+# Everything that the servers were asked, by any way.
+all_asked() { { get /log; files_log; } | wc -c; }
+
+screen
+mkdir -p "$data"
+chmod 777 "$data"
+open
+check "a data folder that is open to others is closed" test "$(stat -c %a "$data")" = 700
+stop
+# One of somebody else. Only root can make one, and everybody else has /usr.
+mkdir -p /tmp/other
+if [ "$(id -u)" = 0 ]; then mkdir /tmp/other/bdownloader; chown 1234 /tmp/other/bdownloader; else ln -s /usr /tmp/other/bdownloader; fi
+XDG_DATA_HOME=/tmp/other /app/bdownloader >/tmp/said 2>&1 && code=0 || code=$?
+check "  and one of another user is refused, with the reason" sh -c "test $code = 1 && grep -q 'belongs to another user' /tmp/said"
+rm -r "$data"
+
+settings '"click_n_load":"Refused","proxy":{"kind":"Http","host":"proxy.test","port":3128,"user":null}'
+open
+paste_link "$direct/files/8000000/held.bin?rate=200000"
+start_all
+within 30 parts || bad "a slow download runs through the proxy"
+stop
+for file in settings.json settings.previous.json; do
+    [ ! -e "$data/$file" ] || printf '{"version":1,' >"$data/$file"
+done
+before=$(all_asked)
+open
+import -window "$win" /out/damaged.png
+paste_link "$direct/files/1000/unchecked.bin"
+start_all
+start_downloads
+sleep 5
+check "after damaged settings nothing is sent, also if Start all is pressed" test "$(all_asked)" = "$before"
+check "  and the command line says why" sh -c "! /app/bdownloader start >/tmp/said 2>&1 && grep -q 'a proxy may have been among them' /tmp/said"
+stop
+open
+sleep 5
+check "  and the next start does not forget it" test "$(all_asked)" = "$before"
+close_messages
+sleep 5
+check "  and closing the message sends nothing" test "$(all_asked)" = "$before"
+start_downloads
+check "  and after that Start all goes on" within 60 same held.bin 8000000
+
+# A disk that is taken away.
+stop
+mkdir -p /tmp/disk/films
+settings '"click_n_load":"Refused"'
+open
+paste_link "$direct/files/8000000/here.bin?rate=200000"
+start_all
+within 30 parts || bad "a slow download runs"
+stop
+settings '"click_n_load":"Refused","download_folder":"/tmp/disk/films"'
+open
+paste_link "$direct/files/8000000/there.bin?rate=200000"
+start_all
+within 30 test -s /tmp/disk/films/there.bin.part || bad "a slow download runs on the other disk"
+mv /tmp/disk /tmp/unplugged
+click 414 22  # Privacy
+click 218 67  # Your data
+click 223 171 # Delete all app data
+click "${DELETE_X:-545}" "${DELETE_Y:-360}"
+sleep 4
+import -window "$win" /out/refused.png
+here=$(size "$downloads/here.bin.part")
+check "all data is not deleted if a download folder is gone: the list stays" grep -q here.bin "$data/downloads.json"
+check "  and the unfinished files" test "$here" -gt 0
+stop
+mv /tmp/unplugged /tmp/disk
+open
+check "  and the next start goes on" within 60 same here.bin 8000000
+check "  with both" sh -c "/app/bdownloader list | grep -q there.bin"
+click 414 22
+click 218 67
+click 223 171
+click "${DELETE_X:-545}" "${DELETE_Y:-360}"
+check "  and with the disk all data is deleted" within 20 sh -c "! ls $data/*.json >/dev/null 2>&1"
+check "  with the unfinished files" sh -c "! find $downloads /tmp/disk -name '*.part' | grep -q ."
+check "  and the finished ones stay" same here.bin 8000000
+stop

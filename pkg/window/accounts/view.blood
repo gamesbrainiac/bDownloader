@@ -311,7 +311,7 @@ fn dialog_id(dialog: str, path: [str]) -> ui.Id {
 
 /// The id of a button above the list.
 fn tool_id(key: str) -> ui.Id {
-    ui.Id.root().child("layers").child("window").child("view").child("accounts").child("tools").child(key)
+    ui.Id.root().child("layers").child("window").child("view").child("above").child("accounts").child("tools").child(key)
 }
 
 /// Opens the way to sign in of a service. A code is asked for at once, which is why this comes after the

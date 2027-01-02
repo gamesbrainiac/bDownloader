@@ -1,0 +1,16 @@
+/// What the app asks of the system about its own memory and files, and Blood does not have. The C code is in own.c.
+namespace bd.app
+
+shareable extern service Own {
+    /// No memory of this process is written to a file when it crashes, and on Linux no other program of the user reads it.
+    fn keep_memory() -> i32 = "bd_own_keep_memory"
+    /// Lets nobody but the user into the folder. 1 if it belongs to somebody else, and -1 if it cannot be done.
+    fn close_folder(path: [u8]) -> i32 = "bd_own_close_folder"
+    fn mark(path: [u8]) -> i32 = "bd_own_mark"
+    fn copy_mark(from: [u8], to: [u8]) -> i32 = "bd_own_copy_mark"
+}
+
+layer SystemMarks: bd.store.Marks needs { Own } {
+    fn mark(path: str) { let _ = Own.mark(std.bytes.of_str(path).view_of()) }
+    fn copy(from: str, to: str) { let _ = Own.copy_mark(std.bytes.of_str(from).view_of(), std.bytes.of_str(to).view_of()) }
+}

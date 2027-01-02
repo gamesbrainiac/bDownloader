@@ -6,6 +6,11 @@ Feature: Deleting all app data
     When the user chooses to delete all app data
     Then only the downloaded file is left in the data folder, and all downloaded files are kept
 
+  Scenario: Unfinished downloads
+    Given an unfinished download next to a file of the user
+    When the user chooses to delete all app data
+    Then its `.part` file is removed, and the file of the user is kept
+
   Scenario: Plugins are deleted too
     Given an installed plugin
     When the user chooses to delete all app data
@@ -23,6 +28,7 @@ Feature: Deleting all app data
 
   Scenario: Download folder that cannot be found
     Given the download folder `/media/disk/films` on a disk that is not connected
+    And an unfinished download in another folder
     When the user chooses to delete all app data
     Then nothing is deleted
     And the message names the folder `/media/disk/films`

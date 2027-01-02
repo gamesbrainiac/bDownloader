@@ -59,7 +59,7 @@ priv struct CheckJob {
 
 /// The jobs that wait for a place of their host, and how many are left in all.
 priv struct CheckPlan {
-    waiting: std.BTreeMap<str, Vec<CheckJob>>
+    waiting: std.BTreeMap<str, std.VecDeque<CheckJob>>
     left: u64
 }
 
@@ -77,7 +77,7 @@ pub fn check_links(
     if links.is_empty() { return }
     // The jobs that may start now: at most `per_host` of each host are here or being checked.
     let ready: std.sync.Channel<CheckJob> = std.sync.Channel.unbounded()
-    let waiting: std.BTreeMap<str, Vec<CheckJob>> = std.BTreeMap.new()
+    let waiting: std.BTreeMap<str, std.VecDeque<CheckJob>> = std.BTreeMap.new()
     let started: std.BTreeMap<str, u64> = std.BTreeMap.new()
     let per_host = std.num.max(limits.per_host, 1)
     for entry in links {
@@ -94,8 +94,9 @@ pub fn check_links(
             started.insert(host.clone(), n + 1)
             let _ = ready.try_send(move job)
         } else {
-            let queue = waiting.get_cloned(host.clone()) ?? []
-            queue.push(move job)
+            // Taken out and put back, so that no job is copied.
+            let queue = waiting.remove(host.clone()) ?? std.VecDeque.new()
+            queue.push_back(move job)
             waiting.insert(host.clone(), move queue)
         }
     }
@@ -123,14 +124,9 @@ pub fn check_links(
 fn CheckPlan.finished(mut p: CheckPlan, host: str) -> (Option<CheckJob>, bool) {
     p.left -= 1
     let next: Option<CheckJob> = .None
-    if p.waiting.get_cloned(host.clone()) is .Some(queue) {
-        let rest = queue.slice(1, queue.len())
-        next = .Some(queue[0].clone())
-        if rest.is_empty() {
-            let _ = p.waiting.remove(host.clone())
-        } else {
-            p.waiting.insert(host.clone(), move rest)
-        }
+    if move p.waiting.remove(host.clone()) is .Some(queue) {
+        next = queue.pop_front()
+        if !queue.is_empty() { p.waiting.insert(host.clone(), move queue) }
     }
     (next, p.left == 0)
 }
@@ -225,6 +221,13 @@ pub fn Checks.new() -> Checks { Checks { states: std.BTreeMap.new(), local: std.
 /// The state of the link, if it was checked.
 pub fn Checks.state(c: Checks, id: bd.model.DownloadId) -> Option<LinkState> {
     c.states.get_cloned(id.n)
+}
+
+/// The links of the grabber that were not checked yet and are not in `but`, in the order in which they arrived.
+pub fn Checks.unchecked(c: Checks, g: Grabber, but: Set<bd.model.DownloadId>) -> Vec<Entry> {
+    let links: Vec<Entry> = []
+    for e in g.entries { if !e.removed && !c.states.contains(e.id.n) && !but.contains(e.id) { links.push(e.clone()) } }
+    links
 }
 
 /// Why the check could not tell the state of the link, if that is known.

@@ -174,26 +174,53 @@ test "Backend choice > SOCKS proxy resolves names" {
     }
 }
 
+// acceptance.steps.transfers.sets_proxy_during_download needs std.sys.Clock.
+// acceptance.steps.transfers.sets_proxy_during_download needs std.sys.Fs.
+// acceptance.steps.transfers.sets_proxy_during_download needs std.tasks.Tasks.
+priv fn case_41() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
+    let w = acceptance.steps.transfers.World.new()
+    // 42: When the user sets a proxy while a file is downloaded without one
+    try { acceptance.steps.transfers.sets_proxy_during_download(mut w)? } catch {
+        e => fail haemo.step_failure("features/transfers/backends.feature:42", 0, "$e")
+    }
+    // 43: Then the download goes on through the proxy at once, and no later request goes another way
+    try { acceptance.steps.transfers.goes_on_through_proxy(mut w)? } catch {
+        e => fail haemo.step_failure("features/transfers/backends.feature:43", 1, "$e")
+    }
+    // 44: And the finished file is identical to the server's
+    try { acceptance.steps.transfers.finished_file_is_the_servers(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/transfers/backends.feature:44", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/transfers/backends.feature:44", 2, "$e")
+    }
+}
+
+@tag("transfers")
+test "Backend choice > Proxy is set during a download" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
+        try { case_41()? } catch { e => std.test.fail_msg(e.report("features/transfers/backends.feature:41")) }
+    }
+}
+
 // acceptance.steps.transfers.a_file_is_requested needs std.sys.Clock.
 // acceptance.steps.transfers.a_file_is_requested needs std.sys.Fs.
 // acceptance.steps.transfers.a_file_is_requested needs std.tasks.Tasks.
-priv fn case_41() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
+priv fn case_46() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { haemo.StepFailure } {
     let w = acceptance.steps.transfers.World.new()
-    // 42: Given a proxy that refuses connections
+    // 47: Given a proxy that refuses connections
     acceptance.steps.transfers.proxy_that_refuses(mut w)
-    // 43: When a file is requested
+    // 48: When a file is requested
     try { acceptance.steps.transfers.a_file_is_requested(mut w)? } catch {
-        e => fail haemo.step_failure("features/transfers/backends.feature:43", 1, "$e")
+        e => fail haemo.step_failure("features/transfers/backends.feature:48", 1, "$e")
     }
-    // 44: Then the download fails with `proxy`, and no direct connection is made
+    // 49: Then the download fails with `proxy`, and no direct connection is made
     try { acceptance.steps.transfers.fails_without_direct_connection(mut w, "proxy")? } catch {
-        e => fail haemo.step_failure("features/transfers/backends.feature:44", 2, "$e")
+        e => fail haemo.step_failure("features/transfers/backends.feature:49", 2, "$e")
     }
 }
 
 @tag("transfers")
 test "Backend choice > Proxy is down" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, acceptance.steps.transfers.DiskSpace.Memory, acceptance.steps.transfers.LimitedDisk } {
-        try { case_41()? } catch { e => std.test.fail_msg(e.report("features/transfers/backends.feature:41")) }
+        try { case_46()? } catch { e => std.test.fail_msg(e.report("features/transfers/backends.feature:46")) }
     }
 }

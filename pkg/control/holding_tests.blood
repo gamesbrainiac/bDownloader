@@ -1,0 +1,178 @@
+namespace bd.control
+
+const SLOW: str = "https://direct.test/film.bin"
+
+/// The list has a download that waits, and the settings are this text.
+fn saved_with(settings: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    std.sys.Fs.make_dir_all(STATE)?
+    bd.store.save(STATE, bd.store.List {
+        packages: [.{ id: .{ n: 1 }, name: "p1", folder: DL, downloads: [.{ n: 1 }] }],
+        downloads: [link(1, SLOW)],
+    })?
+    std.sys.write_text("$STATE/settings.json", settings)?
+}
+
+/// What the user does, see [[Control.act]].
+@derive(Copy, Eq)
+enum Act {
+    /// Presses everything that starts something, with the message still open.
+    PressAll
+    /// Closes every message, and a while later presses "Start all".
+    CloseAndStart
+    SetProxy
+    /// Nothing but close the message, to see the questions before and after.
+    LookAtQuestions
+    /// A part of the app that forgot to ask whether it may.
+    SendAnyway
+    Nothing
+}
+
+/// Runs the app on what is saved, as [[run]] does, and gives what [[Control.act]] saw.
+fn with_app(act: Act) -> Vec<str> needs {
+    std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bd.engine.Transfer, bd.engine.Transfer.FakeControl, bd.secrets.SystemStore,
+} fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
+    let start = load(places(), system())?
+    let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move inbox)
+    let plugins = start.plugins()
+    defer std.sync.Shared.release_mutex(move plugins)
+    let (_, settings, gate, list) = start.saved()
+    let seen: Vec<str> = []
+    provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+        let c = control()?
+        c.settings = start.settings.clone()
+        c.notices = start.notices.clone()
+        c.begin(start)
+        provide { OnlyAfterLook } {
+            scope {
+                let runner = fork { bd.runner.run() }
+                seen = c.act(act)
+                c.before_closing()
+                bd.runner.Runner.close()
+                runner.join_ok()
+            }
+        }
+    }
+    seen
+}
+
+fn wait_a_while() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.seconds(3)) catch { std.tasks.Cancelled {} => return } }
+
+/// What the loop does with the orders that matter here.
+fn Control.obey(mut c: Control) needs { Ways, bd.runner.Runner, std.tasks.Tasks } {
+    c.ask_servers()
+    let_go(c.orders)
+    c.orders.send_again = false
+    c.orders.start_all = false
+    wait_a_while()
+}
+
+/// What has gone out, or is on its way.
+fn Control.sent(c: Control) -> str needs { bd.engine.Transfer.FakeControl, bd.runner.Runner } {
+    let done = phase(1) is .Some(.Finished { .. })
+    "${bd.engine.Transfer.FakeControl.seen().len()} requests, ${c.orders.checks.len()} checks, ${c.orders.jobs.len()} jobs, finished: $done"
+}
+
+fn Control.act(mut c: Control, act: Act) -> Vec<str> needs {
+    Ways, bd.runner.Runner, bd.engine.Transfer, bd.engine.Transfer.FakeControl, std.sys.Fs, std.sys.Clock, std.tasks.Tasks,
+} {
+    let seen: Vec<str> = [if c.notices.is_empty() { "" } else { c.notices[0].clone() }]
+    match act {
+        .PressAll => {
+            c.take(.Handed { link: "https://direct.test/b.bin" })
+            c.serve(.Downloads { request: .StartAll })
+            c.serve(.Downloads { request: .Control { ids: [.{ n: 1 }], action: .Start } })
+            c.serve(.Grabber { request: .StartAll })
+            seen.push(if c.serve_line(.Start { ids: [] }) is .Refused { .. } { "refused" } else { "started" })
+            c.look_for_update()
+            c.check_for_update_now()
+            c.obey()
+            seen.push(c.sent())
+        }
+        .CloseAndStart => {
+            while !c.notices.is_empty() { c.serve(.CloseTold) }
+            c.obey()
+            seen.push(c.sent())
+            c.serve(.Downloads { request: .StartAll })
+            c.obey()
+            seen.push(c.sent())
+        }
+        .SetProxy => {
+            c.take(.Handed { link: "https://direct.test/b.bin" })
+            let values = c.settings.values()
+            values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128 })
+            c.serve(.Settings { request: .Change { values } })
+            c.obey()
+            seen.push(c.sent())
+        }
+        .LookAtQuestions => {
+            c.take(.NeedsPassword { package: .{ n: 1 }, name: "p1", archive: "$DL/a.zip" })
+            seen.push("${c.questions(bd.runner.Runner.snapshot()).passwords.len()} questions")
+            c.serve(.CloseTold)
+            seen.push("${c.questions(bd.runner.Runner.snapshot()).passwords.len()} questions")
+        }
+        .SendAnyway => {
+            let shared = bd.runner.gate()
+            defer std.sync.Shared.release_mutex(move shared)
+            let permit = std.sync.Shared.with_mutex(shared) { mut g => try g.permit(.UserLink { link: 1, url: SLOW }, SLOW) }
+            if permit is .Ok(allowed) {
+                match move (try bd.engine.Transfer.open(.{ permit: allowed, headers: [] })) {
+                    .Ok((_, body)) => {
+                        bd.engine.Transfer.close(move body)
+                        seen.push("sent")
+                    }
+                    .Err(_) => seen.push("refused"),
+                }
+            }
+        }
+        .Nothing => {},
+    }
+    seen
+}
+
+const DAMAGED: str = "{\"version\":1,"
+const NO_HOST: str = "{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"retries\":9,\"proxy\":{\"kind\":\"Http\",\"host\":\"\",\"port\":1,\"user\":null}}}"
+const TOLD: str = "The settings were damaged, and a proxy may have been among them. Set it again before you start."
+
+test "damaged settings: nothing is sent until the user has closed the message and starts, also after a restart" {
+    for text in [DAMAGED, NO_HOST] {
+        provide { Device } {
+            saved_with(text)?
+            bd.engine.Transfer.FakeControl.serve(SLOW, .{ bytes: std.bytes.of_str("film") })
+            for _ in 0..2 {
+                let seen = with_app(.PressAll)?
+                assert seen[0].starts_with(TOLD) && seen[1] == "refused" && seen[2] == "0 requests, 0 checks, 0 jobs, finished: false"
+            }
+            let seen = with_app(.CloseAndStart)?
+            assert seen[1] == "0 requests, 0 checks, 0 jobs, finished: false"
+            assert seen[2].contains(" 1 checks,") && seen[2].ends_with("finished: true")
+            // The user has looked, and the file is whole again.
+            assert with_app(.Nothing)? == [""]
+        }
+    }
+}
+
+test "damaged settings: a proxy that is set again lets links be checked, and downloads wait for the user" {
+    provide { Device } {
+        saved_with(DAMAGED)?
+        bd.engine.Transfer.FakeControl.serve(SLOW, .{ bytes: std.bytes.of_str("film") })
+        // The job forgets the password of an earlier proxy.
+        assert with_app(.SetProxy)?[1] == "0 requests, 1 checks, 1 jobs, finished: false"
+        assert with_app(.Nothing)? == [""]
+    }
+}
+
+test "damaged settings: the message is in front of every question" {
+    provide { Device } {
+        saved_with(DAMAGED)?
+        let seen = with_app(.LookAtQuestions)?
+        assert seen[1] == "0 questions" && seen[2] == "1 questions"
+    }
+}
+
+test "damaged settings: a request that somebody makes all the same is refused" {
+    provide { Device } {
+        saved_with(DAMAGED)?
+        assert with_app(.SendAnyway)?[1] == "refused"
+    }
+}

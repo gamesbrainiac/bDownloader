@@ -26,7 +26,7 @@ priv fn case_4() needs { bd.cli.App, bd.cli.Desk, bd.cli.Launch, bd.cli.Line, st
 
 @tag("command-line")
 test "Only the same user > Another user" {
-    provide { std.sys.Clock.Test, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, bd.cli.App.Made, bd.cli.Line.Memory, acceptance.steps.command_line.NoLaunch } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/command_line/same_user.feature:4")) }
     }
 }

@@ -20,7 +20,7 @@ priv fn case_4() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Every request has a reason > Request for an added link" {
-    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         try { case_4()? } catch { e => std.test.fail_msg(e.report("features/privacy/requests.feature:4")) }
     }
 }
@@ -43,7 +43,7 @@ priv fn case_9() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Every request has a reason > Request without consent" {
-    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         try { case_9()? } catch { e => std.test.fail_msg(e.report("features/privacy/requests.feature:9")) }
     }
 }
@@ -64,7 +64,7 @@ priv fn case_14() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Every request has a reason > Reason that does not fit the address" {
-    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         try { case_14()? } catch { e => std.test.fail_msg(e.report("features/privacy/requests.feature:14")) }
     }
 }
@@ -83,7 +83,7 @@ priv fn case_19() fails { haemo.StepFailure } {
 
 @tag("privacy")
 test "Every request has a reason > No identifying headers" {
-    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake } {
+    provide { std.sys.MemFs, acceptance.steps.privacy.Kill.Memory, acceptance.steps.privacy.KillableDisk, bd.secrets.SystemStore.Fake, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         try { case_19()? } catch { e => std.test.fail_msg(e.report("features/privacy/requests.feature:19")) }
     }
 }

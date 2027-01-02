@@ -17,11 +17,12 @@ pub struct ProtectedWorld {
     pub password: std.Redacted<str>
     /// Everything that the user was told.
     pub messages: Vec<str>
-    pub log: bd.consent.Log
+    /// Whether each try with a wrong passphrase was refused.
+    pub refused: Vec<bool>
 }
 
 pub fn ProtectedWorld.new() -> ProtectedWorld {
-    ProtectedWorld { vault: .None, password: std.Redacted.new(""), messages: [], log: bd.consent.Log.new() }
+    ProtectedWorld { vault: .None, password: std.Redacted.new(""), messages: [], refused: [] }
 }
 
 /// Opens the credentials as the app does when it starts on this system, and keeps what it tells the user.
@@ -173,7 +174,6 @@ pub fn added_used_and_fails(
 
     // Added: the service accepts it.
     add(mut w, password, accepting())?
-    for account in w.managing.list.accounts() { w.protected.log.write("added ${account.id} ${std.text.show(account)}") }
     std.sys.Fs.write("$STATE/accounts.json", std.bytes.of_str(w.managing.list.saved()))?
 
     // Used: its saved credentials are sent to the service again, which now refuses them and
@@ -193,17 +193,8 @@ pub fn added_used_and_fails(
     let reason: bd.model.FailReason = .Server { status: 403 }
     download.apply(.Fail { reason })?
     w.protected.messages.push(verdict.words())
-    w.protected.log.write("signing in to $FIRST failed: ${verdict.words()} ${std.text.show(w.managing.gate.activity().to_vec())}")
     std.sys.Fs.write("$STATE/accounts.json", std.bytes.of_str(w.managing.list.saved()))?
     bd.store.save(STATE, bd.store.List { packages: [], downloads: [download] })?
-}
-
-/// @then the log names the account, and does not have `{}`
-pub fn not_in_log(mut w: World, password: str) fails { haemo.Mismatch } {
-    let log = std.text.join(w.protected.log.lines().to_vec(), "\n")
-    haemo.contains_text("the log", log, "added $FIRST")?
-    haemo.contains_text("the log", log, "signing in to $FIRST failed")?
-    haemo.is_false("the log has the password", log.contains(password))?
 }
 
 /// @then the saved state has the download and the account, and does not have `{}`

@@ -1,0 +1,354 @@
+# shellcheck shell=bash
+# Sourced by ./inside. Downloads, a plugin, a captcha, an account, a kill, the command line, archives, the list, a crash,
+# closing, deleting all data, and Wayland.
+
+env -u DISPLAY /app/bdownloader >/tmp/app.log 2>&1 && code=0 || code=$?
+check "without a display it says why and ends with 2" test "$code" = 2 -a -s /tmp/app.log
+
+screen
+
+open
+ok "the app opens"
+before=$(sent)
+sleep 8
+check "a new app that nobody uses sends nothing" test "$(sent)" = "$before"
+
+paste_link "$direct/files/3000000/first.bin"
+start_all
+check "a pasted link is downloaded and is identical" within 30 same first.bin 3000000
+
+# A process that writes no memory to a file when it crashes, and that no other program of the user can look into.
+keeps_memory() { # keeps_memory PROCESS
+    [ -n "$1" ] && grep -Eq '^Max core file size +0 +0 ' "/proc/$1/limits" && ! cat "/proc/$1/environ" >/dev/null 2>&1
+}
+worker_keeps_memory() { keeps_memory "$(pgrep -f -- '^/app/bdownloader --plugin-worker' | head -n 1)"; }
+sleep 60 &
+check "another process can be looked into" sh -c "cat /proc/$!/environ >/dev/null"
+check "  but not the app, and a crash writes no memory" keeps_memory "$app"
+check "  nor the crash watch" keeps_memory "$(pgrep -f -- --crash-watch)"
+
+paste_link "$host/f/free?wait=3&captcha=none&size=2000000"
+start_all
+check "  nor a worker with a plugin" within 10 worker_keeps_memory
+check "a plugin finds a file after a wait" within 40 same file-free.bin 2000000
+
+paste_link "$host/f/asked?wait=0&size=3000" # with a text captcha
+start_all
+captcha() { get /log | grep -o '/captcha/[0-9]*\.png' | tail -1 | tr -dc 0-9; }
+there_is_a_captcha() { [ -n "$(captcha)" ]; }
+check "a captcha is fetched" within 20 there_is_a_captcha
+sleep 2
+import -window "$win" /out/captcha.png
+check "  and the file is not there before the answer" test ! -e "$downloads/file-asked.bin"
+click 477 475
+xdotool type "$(get "/captcha/$(captcha)/answer" | sed -n 's/^text=//p')"
+xdotool key Return
+check "  and is after the right one" within 20 same file-asked.bin 3000
+
+click 259 22 # Accounts
+click 60 67  # Add account
+click 302 255
+xdotool type premium
+xdotool key Tab
+xdotool type premium-pass
+xdotool key Return
+check "an account is added" within 20 grep -qs fakehost "$data/accounts.json"
+sleep 1
+click 611 330 # Done
+check "the password is not in the list of accounts" sh -c "! grep -rl premium-pass $data --exclude-dir=credentials"
+paste_link "$host/f/premium?size=1500000"
+start_all
+check "a file is downloaded with the account" within 30 same file-premium.bin 1500000
+check "  without the wait of free users" not_asked /f/premium/free
+
+# The name of the login and its password, in the file that the app says it is in.
+login_is_there() { grep -rq premium-pass "$data/credentials"; }
+type_passphrases() { # one for each field, and Return in the last
+    xdotool type "$1"
+    shift
+    for more in "$@"; do xdotool key Tab; xdotool type "$more"; done
+    xdotool key Return
+}
+no_login() { ! grep -rq premium-pass "$data"; }
+check "without a passphrase the password is in its file" login_is_there
+check "until now the app has written nothing to its output" test ! -s /tmp/app.log
+click 259 22  # Accounts
+click 818 524 # Set a passphrase
+type_passphrases "open sesame" "open sesame"
+check "with one it is in no file" within 10 no_login
+check "  and neither is the passphrase" sh -c "! grep -rq 'open sesame' $data"
+/app/close-window "$win"
+within 20 ended || bad "the app ends"
+open
+sleep 1
+import -window "$win" /out/locked.png
+xdotool type "open sesam" # The field has the keyboard.
+xdotool key Return
+sleep 2
+import -window "$win" /out/wrong-passphrase.png
+xdotool key Escape # Later
+paste_link "$host/f/locked?size=1200000"
+start_all
+paste_link "$direct/files/40000/unlocked.bin"
+start_all
+check "with locked accounts a download without one goes on" within 20 same unlocked.bin 40000
+check "  and one that needs an account waits" sh -c "/app/bdownloader list | grep -q 'waiting: accounts are locked'"
+check "  which scripts can see" sh -c "/app/bdownloader list --json | grep -q '\"reason\":\"accounts are locked\"'"
+check "  and its site is asked nothing" not_asked "/f/locked"
+click 720 22 # Unlock accounts
+xdotool type "open sesame"
+xdotool key Return
+check "  until the passphrase is entered" within 30 same file-locked.bin 1200000
+check "  and the account was used" not_asked "/f/locked/free"
+click 259 22  # Accounts
+sealed=$(sha256sum <"$data/credentials/accounts")
+sealed_anew() { [ "$(sha256sum <"$data/credentials/accounts")" != "$sealed" ]; }
+click 810 506 # Change passphrase
+type_passphrases "open sesam" "open barley" "open barley"
+sleep 3
+check "the passphrase is not changed without the present one" test "$(sha256sum <"$data/credentials/accounts")" = "$sealed"
+type_passphrases "open sesame" "open barley" "open barley"
+check "  and is with it" within 10 sealed_anew
+/app/close-window "$win"
+within 20 ended || bad "the app ends"
+open
+sleep 1
+type_passphrases "open sesame"
+sleep 2
+import -window "$win" /out/old-passphrase.png
+xdotool key Escape
+paste_link "$host/f/changed?size=1100000"
+start_all
+check "  and the old one is refused at the next start" within 10 sh -c "/app/bdownloader list | grep -q 'accounts are locked.*changed'"
+click 720 22 # Unlock accounts
+type_passphrases "open barley"
+check "  and the new one unlocks" within 30 same file-changed.bin 1100000
+click 259 22
+click 810 542 # Remove passphrase
+type_passphrases "open sesame"
+sleep 3
+check "the passphrase is not removed without it" no_login
+type_passphrases "open barley"
+check "  and is with it, and the password is in its file again" within 10 login_is_there
+
+paste_link "$direct/files/60000000/slow.bin?rate=1500000"
+start_all
+check "a slow download runs" within 30 parts
+sleep 4 # the app saves how far it is every 8 MiB
+kill -9 "$app"
+wait "$app" 2>/dev/null || :
+check "after a kill no worker is left" within 10 alone
+check "  and no crash file" sh -c "! ls $data/crash* 2>/dev/null"
+open
+# The download goes on by itself.
+check "after a kill and a new start the download is complete and identical" within 60 same slow.bin 60000000
+check "  and only the rest was asked for" asked_for_rest
+
+/app/bdownloader "$direct/files/50000/handed.bin" && code=0 || code=$?
+check "a second start hands its link over and ends" test "$code" = 0
+click 160 22
+sleep 2
+start_all
+check "  and the first app has it" within 20 same handed.bin 50000
+
+check "a terminal sees the finished downloads" sh -c "/app/bdownloader list | grep -q handed.bin && /app/bdownloader status | grep -q '9 finished'"
+check "  adds a link" cli add "$direct/files/60000/typed.bin"
+click 160 22
+sleep 2
+start_all
+check "  which is downloaded like the others" within 20 same typed.bin 60000
+cli nonsense >/dev/null 2>&1 && code=0 || code=$?
+check "  and is told of a wrong command with 2" test "$code" = 2
+
+# A file that becomes another one on the server while it is downloaded.
+paste_link "http://files.test:8000/changing.bin"
+start_all
+begun() { find "$downloads" -name 'changing.bin*.part' -size +100k | grep -q .; }
+check "a file that will change is being downloaded" within 20 begun
+sleep 2
+new=$(from_files /change)
+stopped() { /app/bdownloader list | grep changing.bin | grep -q paused; }
+check "  when it changes, its download stops" within 60 stopped
+sleep 3
+import -window "$win" /out/changed.png
+check "  and waits for the user" stopped
+check "  and nothing passes for the file" test ! -e "$downloads/changing.bin"
+click 56 535 # Start over
+is_new() { [ -f "$downloads/changing.bin" ] && [ "$(sha256sum <"$downloads/changing.bin" | cut -d' ' -f1)" = "$new" ]; }
+check "  and Start over gets the whole new file" within 30 is_new
+
+paste_link "http://files.test:8000/open.zip"
+start_all
+check "an archive is unpacked" within 20 grep -qs 'what was inside' "$downloads/inner/open.txt"
+paste_link "http://files.test:8000/secret.7z"
+start_all
+sleep 5
+answer_password() { click 170 521; xdotool type "$1"; xdotool key Return; }
+answer_password wrong
+sleep 3
+check "  not with a wrong password" test ! -e "$downloads/inner/secret.txt"
+answer_password correct-horse
+check "  with the right password" within 20 grep -qs 'what was inside' "$downloads/inner/secret.txt"
+
+# One slow download alone in the list, so that it is always in the same place.
+listed() { /app/bdownloader list | grep -q "$1"; }
+not_listed() { ! listed "$1"; }
+done_bytes() { /app/bdownloader list | sed -n 's/.*  \([0-9]*\) of [0-9]* bytes  tools.bin$/\1/p'; }
+at_least() { [ "$(done_bytes)" -ge "$1" ]; }
+click 55 22  # Downloads
+click 331 67 # Clear finished
+check "finished downloads are cleared from the list" within 5 not_listed first.bin
+check "  and their files stay" test -f "$downloads/first.bin"
+paste_link "$direct/files/60000000/tools.bin?rate=200000"
+start_all
+check "another slow download runs" within 20 at_least 3000000
+click 55 22
+click 100 182 # its package
+click 270 107 # Start over
+import -window "$win" /out/start-over.png
+xdotool key Return # Cancel
+sleep 1
+check "  and goes on after Cancel" at_least 3000000
+click 270 107
+xdotool key Tab Return
+sleep 1.5
+check "  and begins again after Start over" test "$(done_bytes)" -lt 3000000
+click 177 107 # Disable
+check "  and stops when it is disabled" within 5 listed 'disabled.*tools.bin'
+stopped_at=$(done_bytes)
+sleep 2
+check "  for good" test "$(done_bytes)" = "$stopped_at"
+click 177 107 # Enable
+check "  and goes on when it is enabled" within 15 at_least $((stopped_at + 500000))
+click 657 107 # Open folder
+check "  and its folder is opened" within 5 grep -qx "$downloads" /tmp/opened
+click 561 107 # Remove
+xdotool key Return # Cancel
+sleep 1
+check "  and it stays after Cancel" listed tools.bin
+click 561 107
+xdotool key Tab Return
+check "  and is gone after Remove" within 5 not_listed tools.bin
+no_parts() { ! find "$downloads" -name '*.part' | grep -q .; }
+check "  with its unfinished file" within 5 no_parts
+click 414 22 # Privacy
+click 142 67 # Activity
+sleep 1
+import -window "$win" /out/activity.png
+
+/app/close-window "$win"
+check "a closed window ends the app" within 20 ended
+wait "$app" && code=0 || code=$?
+check "  with 0" test "$code" = 0
+check "  and leaves no process" within 5 alone
+cli status >/dev/null 2>&1 && code=0 || code=$?
+check "  so that a terminal hears that it is not running" test "$code" = 3
+
+open
+check "an app that ended normally leaves no crash file" sh -c "! ls $data/crash* 2>/dev/null"
+paste_link "$direct/files/8000000/crash.bin?rate=200000&token=abcsecret"
+start_all
+within 30 parts || bad "a slow download runs"
+touch /tmp/crash-now # only this build looks for it
+check "the app crashes" within 10 ended
+rm /tmp/crash-now
+check "  and leaves no process" within 5 alone
+check "  and a file that only the user can read" test "$(stat -c %a "$data/crash-new.txt")" = 600
+check "  which says where" grep -q 'bd.app.take_handed at apps/bdownloader/main.blood' "$data/crash-new.txt"
+check "  and has no link, name or folder of the user" sh -c "! grep -Eq 'http|crash.bin|home|premium|abcsecret' $data/crash-new.txt"
+check "  and neither has what the app wrote to its output" sh -c "! grep -Eq 'http|crash.bin|premium|abcsecret' /tmp/app.log"
+check "  but the list has the link, and only the user can read it" sh -c "grep -q abcsecret $data/downloads.json && test \$(stat -c %a $data/downloads.json) = 600"
+before=$(files_log | wc -c)$(get /log | grep -v '/files/8000000/crash.bin' | wc -l)
+open
+import -window "$win" /out/crashed.png
+check "  which the next start tells of" sh -c "test -f $data/crash.txt && ! test -e $data/crash-new.txt"
+sleep 3
+check "  and sends to nobody" test "$(files_log | wc -c)$(get /log | grep -v '/files/8000000/crash.bin' | wc -l)" = "$before"
+close_messages
+kill -SEGV "$app"
+check "  a signal is a crash too" within 10 grep -qs SIGSEGV "$data/crash-new.txt"
+check "  and its file is the only one" test ! -e "$data/crash.txt"
+open
+close_messages
+paste_link "$direct/files/8000000/gone.bin?rate=200000"
+start_all
+within 30 parts || bad "a slow download runs"
+/app/close-window "$win"
+sleep 1
+import -window "$win" /out/close.png
+check "closing during a download asks first" kill -0 "$app"
+click 447 330 # Keep downloading
+/app/close-window "$win"
+sleep 1
+click 582 330 # Close anyway
+check "  and ends the app after Close anyway" within 20 ended
+check "  and leaves no process" within 5 alone
+check "  and its unfinished file stays" parts
+open
+within 30 parts || bad "a slow download runs"
+kill "$app"
+check "SIGTERM ends the app during a download" within 20 ended
+check "  and leaves no process" within 5 alone
+check "  and its unfinished file stays" parts
+open
+click 259 22  # Accounts
+click 818 524 # Set a passphrase
+type_passphrases "open sesame" "open sesame"
+check "a passphrase is set again" within 10 no_login
+/app/close-window "$win"
+sleep 1
+click 582 330 # Close anyway
+within 20 ended || bad "the app ends"
+open
+sleep 1
+click 455 372 # I forgot it
+import -window "$win" /out/forgotten.png
+check "  and nothing is lost before the user agrees" test ! -e "$data/credentials/accounts.old"
+xdotool key Tab Return # Give them up
+check "  and who forgot it can give up the logins" within 10 test -f "$data/credentials/accounts.old"
+no_accounts() { [ -s "$data/accounts.json" ] && ! grep -q fakehost "$data/accounts.json"; }
+check "  which empties the list of accounts" within 5 no_accounts
+click 259 22
+import -window "$win" /out/given-up.png
+# Only services have this file, and the fake host is none.
+echo '{"version":1,"app":"0.1.0","data":{"hosts":{}}}' >"$data/service-hosts.json"
+click 414 22  # Privacy
+click 218 67  # Your data
+click 223 171 # Delete all app data
+import -window "$win" /out/delete.png
+click "${DELETE_X:-545}" "${DELETE_Y:-360}"
+check "all app data is deleted" within 20 sh -c "! ls $data/*.json >/dev/null 2>&1 && ! test -e $data/credentials"
+check "  with the logins that were given up and the hosts of services" sh -c "! test -e $data/credentials/accounts.old && ! test -e $data/service-hosts.json"
+check "  with the unfinished file" sh -c "! find $downloads -name '*.part' | grep -q ."
+check "  and the finished ones stay" test -f "$downloads/first.bin"
+kill "$app"
+check "the app ends afterwards" within 20 ended
+check "  and saves nothing" sh -c "! ls $data/*.json >/dev/null 2>&1"
+
+# On Wayland, in a window of the same screen, so that the same hands reach it.
+rm -rf "$data"
+weston --backend=x11 --renderer=pixman --width=1000 --height=700 --socket=wl-app >/tmp/weston.log 2>&1 &
+weston=$!
+sleep 3
+env -u DISPLAY WAYLAND_DISPLAY=wl-app /app/bdownloader >/tmp/app.log 2>&1 &
+app=$!
+for _ in $(seq 100); do
+    import -window root -crop 1000x668+0+32 +repage /tmp/now.png
+    # The window is dark and the desktop is not, and the desktop puts it where it likes.
+    place=$(convert /tmp/now.png -threshold 30% -negate -format '%@' info:)
+    case $place in 900x6*) break ;; esac
+    sleep 0.2
+done
+import -window root /out/wayland.png
+check "the app opens on Wayland, with its own title bar" test "${place%%+*}" = 900x600
+place=${place#*+}
+at() { xdotool mousemove $((${place%+*} + $1)) $((32 + ${place#*+} + $2)) click 1; sleep 0.5; }
+check "  takes a link" cli add "$direct/files/3000000/wayland.bin"
+at 160 62  # Link grabber
+sleep 2
+at 140 107 # Start all
+check "  downloads its file" within 30 same wayland.bin 3000000
+import -window root /out/wayland-done.png
+at 882 19  # The cross of its title bar
+check "  and ends when it is closed" within 20 ended
+check "  and leaves no process" within 5 alone

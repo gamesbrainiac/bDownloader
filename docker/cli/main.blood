@@ -93,7 +93,7 @@ fn send_and_count(path: str, bytes: [u8]) -> u64 needs { std.sys.Unix, std.sys.N
 
 /// A request as the command writes it, with its length before it.
 fn list_request() -> Vec<u8> {
-    let body = "{\"v\":1,\"ask\":\"List\"}"
+    let body = "{\"v\":2,\"ask\":\"List\"}"
     let out: Vec<u8> = [0, 0, 0, body.len().to_u8()]
     for b in std.bytes.of_str(body) { out.push(b) }
     out

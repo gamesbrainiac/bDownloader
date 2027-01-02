@@ -10,7 +10,7 @@ Feature: Clipboard watching
   Scenario: Text without a link is forgotten
     Given clipboard watching is on
     When the user copies a password
-    Then it is not in the grabber, the log or the saved state
+    Then it is not in the grabber, in the saved state or in what the user is told
 
   Scenario: Local address from the clipboard
     Given clipboard watching is on

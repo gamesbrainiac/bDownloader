@@ -1,0 +1,36 @@
+/// The steps of features/extraction/marks.feature. What gives the files the mark is the app's own.
+namespace acceptance.steps.extraction
+
+/// Remembers the marks. Only a file that is there counts, and none that is in the user's folder already.
+layer MarksSeen(marked: std.sync.Shared<std.sync.Mutex<Vec<(str, str)>>>): bd.store.Marks needs { std.sys.Fs } {
+    fn mark(_path: str) {}
+    fn copy(from: str, to: str) {
+        let there = (std.sys.Fs.exists(to) ?? false) && !(std.sys.Fs.exists("$FOLDER/inside.txt") ?? true)
+        if there { std.sync.Shared.with_mutex(marked) { mut all => all.push((std.path.file_name(to) ?? "", from.clone())) } }
+    }
+}
+
+/// @when an archive from the internet is unpacked
+pub fn marked_archive_unpacked(mut w: World) needs { std.sys.Fs, bd.extract.SevenZip, std.tasks.Tasks }
+    fails { std.sys.IoError, zip.Error, bd.model.Refused, haemo.Mismatch } {
+    std.sys.Fs.make_dir_all(FOLDER)?
+    std.sys.Fs.write("$FOLDER/a.zip", zip_archive()?)?
+    add_download(mut w, "a.zip", FINISHED)?
+    let marked = std.sync.Shared.new_mutex<Vec<(str, str)>>([])
+    defer std.sync.Shared.release_mutex(move marked)
+    let package = bd.model.Package { id: .{ n: 1 }, name: "package", folder: "", passwords: [], downloads: [w.downloads[0].id] }
+    let list = w.downloads.clone()
+    provide { MarksSeen(marked) } {
+        w.reports = w.unpacker.finished(package, [], list.view_of(), w.settings, FOLDER, { _ => true }, { step =>
+            bd.store.mark_unpacked(step, FOLDER, list)
+            true
+        })?
+    }
+    w.marked = std.sync.Shared.with_mutex(marked) { mut all => all.clone() }
+    haemo.is_true("it was unpacked", std.sys.Fs.exists("$FOLDER/inside.txt")?)?
+}
+
+/// @then each of its files got the archive's mark before it came into the user's folder
+pub fn files_got_the_mark(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("files and where their mark is from", w.marked, [("inside.txt", "$FOLDER/a.zip")])?
+}

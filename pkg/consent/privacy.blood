@@ -31,7 +31,7 @@ fn redact_url(token: str) -> str {
     "${token[0..start]}${token[host_from..cut]}"
 }
 
-/// Redacts every URL in a piece of log text. A URL ends at white space.
+/// Redacts every URL in a text that the user is shown. A URL ends at white space.
 pub fn redact(text: str) -> str {
     let out = ""
     let from = 0
@@ -42,19 +42,4 @@ pub fn redact(text: str) -> str {
         from = i + 1
     }
     out
-}
-
-/// A log that stays in memory on this device. Every line is redacted as it is written.
-pub struct Log {
-    priv written: Vec<str>
-}
-
-pub fn Log.new() -> Log { Log { written: [] } }
-
-pub fn Log.write(mut log: Log, text: str) {
-    log.written.push(redact(text))
-}
-
-pub fn Log.lines(log: Log) -> [str] from { log } {
-    log.written[..]
 }

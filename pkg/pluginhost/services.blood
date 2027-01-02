@@ -30,6 +30,12 @@ pub fn Services.remember(mut services: Services, account: str, hosts: Vec<str>) 
     services.hosts.insert(account.clone(), hosts.clone())
 }
 
+/// The hosts of each service account that the app knows, for [[Services.remember]] at a start with locked accounts.
+pub fn Services.known(services: Services) -> Map<str, Vec<str>> { services.hosts.clone() }
+
+/// Has every service asked for its hosts again.
+pub fn Services.forget_hosts(mut services: Services) { services.hosts = Map.new() }
+
 /// A link that needs a file, and who could give it.
 pub struct Request {
     /// The plugin of the link's own host, if there is one.
@@ -48,6 +54,8 @@ pub enum Found {
     Through { resolved: Resolved }
     /// Everyone who could give the file has to be left alone for now. Hold the download with [[Holds.hold]].
     Waits { until_ms: i64, why: str, notices: Vec<str> }
+    /// An account could give the file, and the user has not entered the passphrase yet. Nobody was asked.
+    Locked
     /// No plugin and no service takes this link: download it as it is.
     Direct { notices: Vec<str> }
 }
@@ -87,6 +95,7 @@ pub fn find_file(
     let notices: Vec<str> = []
     // What the last one that failed said, if nothing better comes.
     let failed: Option<Resolved> = .None
+    if needs_passphrase(list, vault, services, request, own_id) { return .Locked }
     for id in list.candidates(own_id, [service.id.clone() for service in request.services]) {
         let .Some(manifest) = manifest_of(list, request, id) else { continue }
         let now_ms = time_ms(request, started_ns)
@@ -169,6 +178,17 @@ pub fn find_file(
     .Direct { notices }
 }
 
+/// Whether an account that cannot be used before the passphrase is entered would be tried for this link. So it is if
+/// nobody knows yet which hosts its service takes: the link must not be taken for a direct one.
+fn needs_passphrase(list: bd.accounts.List, vault: bd.secrets.Vault, services: Services, request: Request, own_id: str) -> bool {
+    if !vault.locked() { return false }
+    for id in list.candidates(own_id, [service.id.clone() for service in request.services]) {
+        let .Some(manifest) = manifest_of(list, request, id) else { continue }
+        if !manifest.links.is_empty() || !services.hosts.contains(id) || services.takes(id, request.url) { return true }
+    }
+    false
+}
+
 /// The wall-clock time now, in a search that started at `started_ns` of `std.sys.Clock`.
 fn time_ms(request: Request, started_ns: u64) -> i64 needs { std.sys.Clock } {
     request.now_ms + ((std.sys.Clock.now() - started_ns) / 1_000_000).to_i64()
@@ -227,8 +247,13 @@ fn supports(
             }
         }
     }
-    let url: Option<std.url.Url> = try std.url.parse(request.url)
-    let .Some(link) = url else { return false }
+    services.takes(id, request.url)
+}
+
+/// Whether the link is to a host that this account's service listed.
+fn Services.takes(services: Services, id: str, url: str) -> bool {
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    let .Some(link) = parsed else { return false }
     for host in services.hosts.lookup(id) ?? [] {
         if link.host == host || link.host.ends_with(".$host") { return true }
     }

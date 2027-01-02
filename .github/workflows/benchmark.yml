@@ -15,6 +15,10 @@ on:
         description: Small files, to try the benchmark. The numbers mean nothing
         type: boolean
         default: false
+      only_start:
+        description: Only start JDownloader with its window, and print what it does (under 10 minutes, nothing is measured)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +45,7 @@ jobs:
           }
 
       - name: Build the development image
+        if: ${{ !inputs.only_start }}
         timeout-minutes: 20
         run: scripts/docker-build
 
@@ -49,8 +54,14 @@ jobs:
         env:
           ROUNDS: ${{ inputs.rounds }}
           QUICK: ${{ inputs.quick && '--quick' || '' }}
+          ONLY_START: ${{ inputs.only_start && '--only-start' || '' }}
           JD_INSTALL_SECONDS: '900'
-        run: bench/run benchmark --rounds "$ROUNDS" --minutes 290 $QUICK
+        run: |
+          if [ -n "$ONLY_START" ]; then
+            bench/run benchmark "$ONLY_START"
+          else
+            bench/run benchmark --rounds "$ROUNDS" --minutes 290 $QUICK
+          fi
 
       - name: Show the report
         if: ${{ !cancelled() }}

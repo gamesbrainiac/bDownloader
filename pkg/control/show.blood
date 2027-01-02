@@ -15,7 +15,7 @@ fn Control.show(mut c: Control, snapshots: std.sync.Channel<bd.window.Snapshot>)
         c.lively_until_ms = now + LIVELY_MS
         c.changed.downloads = true
     }
-    c.note_requests()
+    c.note_requests(now)
     if !c.changed.any() || now < c.next_shown_ms { return }
     let snapshot = bd.window.Snapshot {}
     if c.changed.downloads || c.changed.questions {
@@ -35,11 +35,15 @@ fn Control.show(mut c: Control, snapshots: std.sync.Channel<bd.window.Snapshot>)
         }
     }
     if c.changed.grabber {
-        let (grabber, checks, added) = c.intake.parts()
-        snapshot.grabber = c.feed.next(grabber, checks, added)
+        let feed = std.mem.replace(mut c.feed, bd.window.grabber.Feed.new())
+        c.intake.see { grabber, checks, added => snapshot.grabber = feed.next(grabber, checks, added) }
+        c.feed = move feed
     }
     if c.changed.settings || c.changed.privacy { c.show_choices(mut snapshot) }
-    if c.changed.accounts { snapshot.accounts = .Some(show_accounts()) }
+    if c.changed.accounts {
+        snapshot.accounts = .Some(show_accounts())
+        snapshot.passphrase = .Some(show_passphrase())
+    }
     if c.changed.plugins { snapshot.plugins = .Some(show_plugins()) }
     if c.changed.importing { snapshot.importing = .Some(bd.window.importing.Shown.of(c.suggested, c.import_reads, c.import_stage)) }
     if c.changed.told { snapshot.told = .Some(c.notices.clone()) }
@@ -65,6 +69,7 @@ fn Control.show_choices(c: Control, mut snapshot: bd.window.Snapshot) needs { Wa
 }
 
 fn Control.questions(c: Control, list: bd.runner.Snapshot) -> bd.window.questions.Shown needs { Ways } {
+    if c.is_hold_told() { return bd.window.questions.Shown {} }
     // Only these can be asked about.
     let downloads = [r.download.clone() for r in list.rows if r.download.state.phase is .Running | .WaitingFor { need: .Captcha } | .Paused { reason: .FileChanged }]
     let asked = [p.question.clone() for p in c.passwords]
@@ -164,12 +169,14 @@ fn Control.send(mut c: Control, move snapshot: bd.window.Snapshot, snapshots: st
 }
 
 /// The privacy view lists every request.
-fn Control.note_requests(mut c: Control) needs { bd.runner.Runner } {
+fn Control.note_requests(mut c: Control, now: u64) needs { bd.runner.Runner } {
+    if now < c.next_requests_ms { return }
     let gate = bd.runner.gate()
     defer std.sync.Shared.release_mutex(move gate)
     let count = std.sync.Shared.with_mutex(gate) { mut g => g.activity().len() }
     if count != c.requests {
         c.requests = count
+        c.next_requests_ms = now + NEWS_EVERY_MS
         c.changed.privacy = true
     }
 }
