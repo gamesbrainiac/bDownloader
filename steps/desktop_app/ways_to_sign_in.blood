@@ -1,0 +1,51 @@
+/// The steps of features/desktop_app/ways_to_sign_in.feature. The service is `Example Box` of the engine's stand-in.
+namespace acceptance.steps.desktop_app
+
+const TWO_WAYS: str = "Example Box"
+
+/// @given a service that signs in with a code, or else with an API key
+pub fn service_with_two_ways(mut w: World) fails { haemo.Mismatch } {
+    let named = bd.window.accounts.manifests().filter { m => m.name == TWO_WAYS }
+    haemo.equal("the plugins of $TWO_WAYS", named.len(), 1)?
+    let key: bd.plugin.SignInWay = .Form { fields: [bd.plugin.SignInField { secret: "key", label: "API key" }] }
+    haemo.equal("the ways to sign in that its plugin names", named[0].sign_in, [.Code, key])?
+    let offered = [service.name.clone() for service in w.window.state.shown.accounts.services]
+    haemo.contains("the services that the window knows", offered, TWO_WAYS)?
+}
+
+/// @when the user starts to add an account of it
+pub fn starts_to_add_account(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Accounts, button")?
+    w.window.press("Add account, button")?
+    w.window.press("$TWO_WAYS, button")?
+    w.window.press("Agree and continue, button")?
+}
+
+/// @then the window shows the code, and offers the API key as the other way
+pub fn code_with_the_other_way(mut w: World) fails { haemo.Mismatch } {
+    let asked = dialog_words(w.window)
+    for part in ["Sign in to $TWO_WAYS, heading", "https://box.test/link, text", "BOX-4711, text", "Use an API key, button"] {
+        haemo.contains("the dialog", asked, part)?
+    }
+}
+
+/// @given the window shows a code, and offers the API key as the other way
+pub fn a_code_is_shown(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    starts_to_add_account(mut w)?
+    code_with_the_other_way(mut w)?
+    haemo.is_true("the app waits for the code", w.window.engine.for_accounts.pending.is_some())?
+}
+
+/// @when the user takes the API key instead
+pub fn takes_the_key(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Use an API key, button")?
+}
+
+/// @then the window asks for the API key and offers the code, and the app no longer waits for that code
+pub fn asks_for_the_key(mut w: World) fails { haemo.Mismatch } {
+    let asked = dialog_words(w.window)
+    haemo.contains("the dialog", asked, "API key, text field")?
+    haemo.contains("the dialog", asked, "Use a code, button")?
+    haemo.is_false("the dialog still shows the code", asked.contains("BOX-4711, text"))?
+    haemo.is_true("the app waits for the code no longer", w.window.engine.for_accounts.pending.is_none())?
+}

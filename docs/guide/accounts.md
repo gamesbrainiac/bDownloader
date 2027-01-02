@@ -7,7 +7,7 @@ You need an account only for sites that ask for one. Most direct links work with
 | Service | How you sign in |
 |---|---|
 | **Real-Debrid** | With a code: the app shows a page and a code, and you enter the code there in your browser. |
-| **TorBox** | With a code, in the same way |
+| **TorBox** | With a code, in the same way, or with an API key from your TorBox settings |
 | **Premiumize** | With the API key of your account page |
 
 These services download from many file hosts for you. You need a paid account with them; bDownloader sells nothing and is not connected with them.
@@ -21,7 +21,7 @@ A [plugin file](plugins.md) can add other sites.
 1. Open **Accounts** and press **Add account**.
 2. Choose the service.
 3. Read what the service will see, and press **Agree and continue** or **Cancel**.
-4. Sign in as the window says.
+4. Sign in as the window says. If the service has another way, a button below offers it, such as **Use an API key**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/accounts-notice-dark.png">

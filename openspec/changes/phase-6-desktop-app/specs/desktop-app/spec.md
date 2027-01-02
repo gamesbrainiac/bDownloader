@@ -236,6 +236,19 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 - **WHEN** the user presses `Start over`
 - **THEN** the download runs again, from the beginning
 
+### Requirement: Ways to sign in
+The window SHALL offer every way to sign in that a service's plugin names, in the plugin's order, and begin with the first.
+
+#### Scenario: Service with two ways to sign in
+- **GIVEN** a service that signs in with a code, or else with an API key
+- **WHEN** the user starts to add an account of it
+- **THEN** the window shows the code, and offers the API key as the other way
+
+#### Scenario: Taking the other way
+- **GIVEN** the window shows a code, and offers the API key as the other way
+- **WHEN** the user takes the API key instead
+- **THEN** the window asks for the API key and offers the code, and the app no longer waits for that code
+
 ### Requirement: Passphrase for saved logins
 Where saved logins are in a file, the user SHALL be able to set, change and remove a passphrase in the window. Changing and removing it SHALL need the present one. The window SHALL never show it.
 

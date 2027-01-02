@@ -219,7 +219,8 @@ autoStart=TRUE</pre>
       <p class="tag">Built, not released yet</p>
       <p>The first services are Real-Debrid, TorBox and Premiumize. If several can handle a link, the app uses them in the order that you set. Captchas are shown to you, and never sent to anyone to solve.</p>
       <ul>
-        <li>Each service sees the links that go through it. The app says so before you add an account.</li>
+        <li>Each service sees the links that go through it. The app says so before you add an account. Links to sites such as GitHub, which the app can download from itself, are not sent.</li>
+        <li>You sign in the way that the service offers: with a code in your browser, or with an API key.</li>
         <li>Your sign-in is kept in the macOS Keychain. On Linux it is in a file that only your user can open. It is not encrypted unless you set a passphrase.</li>
       </ul>
     </div>

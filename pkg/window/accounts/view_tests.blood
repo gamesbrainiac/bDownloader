@@ -135,6 +135,56 @@ test "a code is shown with its page, which the user can open, until the service 
     assert row(w, "Example Box").contains("works, text")
 }
 
+test "the other way to sign in is one press away, and the code is asked for again when the user comes back" {
+    let w = opened()?
+    choose(mut w, "Example Box")?
+    let first = w.state.accounts.attempt
+    w.press("Use an API key, button")?
+    assert w.engine.for_accounts.pending.is_none()
+    assert w.focused().starts_with("API key, ")
+    assert !w.says("BOX-4711") && !w.says("Use an API key")
+    w.fill("API key", "guess")?
+    w.press("Use a code, button")?
+    assert w.says("BOX-4711") && !w.says("Use a code")
+    assert w.state.accounts.attempt > first
+    assert w.state.accounts.fields.is_empty()
+    w.press("Use an API key, button")?
+    w.fill("API key", "guess")?
+    w.press("Sign in, button")?
+    // Also while the key is checked.
+    w.press("Use a code, button")?
+    w.pass(2000)
+    assert w.says("BOX-4711") && names(w).is_empty()
+    w.press("Use an API key, button")?
+    w.fill("API key", "box-key")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    assert w.says("The account works.")
+    assert !w.says("Use a code")
+    w.press("Done, button")?
+    assert names(w) == ["Example Box"]
+}
+
+test "a service with one way to sign in offers no other" {
+    let w = opened()?
+    choose(mut w, "Example Cloud")?
+    assert !w.says("Use a")
+}
+
+test "trying again after a failure stays with the way that the user took" {
+    let w = opened()?
+    choose(mut w, "Example Box")?
+    w.press("Use an API key, button")?
+    w.fill("API key", "guess")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    assert w.says("The API key is not valid.")
+    w.fill("API key", "box-key")?
+    w.press("Sign in, button")?
+    w.pass(2000)
+    assert w.says("The account works.")
+}
+
 test "Escape and Cancel stop adding at every step" {
     let w = opened()?
     w.press("Add account, button")?
@@ -335,6 +385,17 @@ test "without an account the view says that most links need none, and names the 
     w.press("Accounts, button")?
     assert w.says("No accounts yet. Most links need none.")
     for service in w.state.shown.accounts.services { assert w.says(service.name) }
-    let many = Shown { services: [Service { id: "s$i", name: "Service $i", notice: .None, way: .Code } for i in 0..6] }
+    let many = Shown { services: [Service { id: "s$i", name: "Service $i", notice: .None, ways: [.Code] } for i in 0..6] }
     assert many.known_services() == "If you pay for one of these services, add your account: Service 0, Service 1, Service 2, Service 3 and 2 more."
+}
+
+fn form(labels: [str]) -> bd.plugin.SignInWay {
+    .Form { fields: [bd.plugin.SignInField { secret: "s$i", label: labels[i].clone() } for i in 0..labels.len()] }
+}
+
+test "the other way is named as in a sentence" {
+    assert name_of_way(.Code) == "Use a code"
+    assert name_of_way(form(["API key"])) == "Use an API key"
+    assert name_of_way(form(["Password"])) == "Use a password"
+    assert name_of_way(form(["User name", "Password"])) == "Use user name and password"
 }

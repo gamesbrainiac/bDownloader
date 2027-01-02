@@ -33,10 +33,10 @@ pub struct Attempt {
     pub result: bd.accounts.Verdict
 }
 
-/// A service that takes an API key, a file host with a user name and password, and a service with a code.
-/// The right key is `cloud-key`, and the right password `letmein`. `offline` in the first field is a
+/// A service that takes an API key, a file host with a user name and password, and a service with a code or else
+/// an API key. The right keys are `cloud-key` and `box-key`, and the right password `letmein`. `offline` in the first field is a
 /// service that does not answer.
-fn manifests() -> Vec<bd.plugin.Manifest> {
+pub fn manifests() -> Vec<bd.plugin.Manifest> {
     [
         bd.plugin.Manifest {
             id: "cloud",
@@ -58,7 +58,12 @@ fn manifests() -> Vec<bd.plugin.Manifest> {
                 },
             ],
         },
-        bd.plugin.Manifest { id: "box", name: "Example Box", hosts: ["box.test"], sign_in: [.Code] },
+        bd.plugin.Manifest {
+            id: "box",
+            name: "Example Box",
+            hosts: ["box.test"],
+            sign_in: [.Code, .Form { fields: [bd.plugin.SignInField { secret: "key", label: "API key" }] }],
+        },
     ]
 }
 
@@ -157,10 +162,10 @@ fn sign_in(id: str, service: str, secrets: Vec<bd.plugin.Secret>) -> bd.accounts
     let right = secrets.is_empty()
     for secret in secrets {
         if std.Redacted.eq_str(secret.value, "offline") { return .Unchecked { trouble: .NoAnswer } }
-        if secret.hidden { right = std.Redacted.eq_str(secret.value, if service == "cloud" { "cloud-key" } else { "letmein" }) }
+        if secret.hidden { right = std.Redacted.eq_str(secret.value, if service == "files" { "letmein" } else { "$service-key" }) }
     }
     if !right {
-        return .Rejected { reason: if service == "cloud" { "The API key is not valid." } else { "Wrong user name or password." } }
+        return .Rejected { reason: if service == "files" { "Wrong user name or password." } else { "The API key is not valid." } }
     }
     .Valid { account: made_account(id, service, "Pro", .Some(UNTIL)) }
 }
