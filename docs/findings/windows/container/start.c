@@ -32,7 +32,7 @@ void forget_profile(void)
     DeleteAppContainerProfile(OTHER_NAME);
 }
 
-static void places_of(const wchar_t *name, wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH], wchar_t storage[MAX_PATH])
+void places_of(const wchar_t *name, wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH], wchar_t storage[MAX_PATH])
 {
     PSID sid = NULL;
     wchar_t *text = NULL, *found = NULL;
@@ -164,6 +164,7 @@ DWORD start(const wchar_t *program, wchar_t *command, int how, started *s)
     if (how & OWN_LIBRARIES) rules |= ALWAYS(32) | ALWAYS(52) | ALWAYS(56) | ALWAYS(60);
     if (how & NO_NEW_CODE) rules |= ALWAYS(36);
     memset(s, 0, sizeof *s);
+    if (how & APP) return app_start(command, s);
 
     STARTUPINFOEXW info = { 0 };
     info.StartupInfo.cb = sizeof info;
@@ -237,6 +238,10 @@ end:
 
 void stop(started *s)
 {
+    if (s->app) {
+        app_stop(s);
+        return;
+    }
     if (s->job) TerminateJobObject(s->job, 1);
     else if (s->process) TerminateProcess(s->process, 1);
     shut(&s->to), shut(&s->from), shut(&s->process), shut(&s->job);

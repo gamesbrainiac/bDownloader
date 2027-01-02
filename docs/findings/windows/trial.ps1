@@ -8,7 +8,7 @@
   (the test itself did not work, so it says nothing about Windows).
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi', 'container', 'report')][string]$Part,
+    [Parameter(Mandatory)][ValidateSet('install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi', 'container', 'plugins', 'report')][string]$Part,
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$Work
 )
@@ -910,6 +910,22 @@ function Test-Download([string]$Exe, [string]$Command, [string]$There, [string]$
     }
 }
 
+# The installer with this program, marked as a test. Nothing if it cannot be made.
+function New-TestInstaller([string]$Program) {
+    $dist = Join-Path $Work 'dist'
+    Remove-Item -LiteralPath $dist -Recurse -Force -ErrorAction SilentlyContinue
+    $env:BD_TEST = '1'
+    try { $run = Invoke-Tool (Get-Bash) @('packaging/windows.sh', $Program.Replace('\', '/'), '0.1.0', $dist.Replace('\', '/')) 300 'make the installer' $Root }
+    finally { $env:BD_TEST = $null }
+    Add-Run 'the installer is made' $run
+    $made = Get-ChildItem -Path $dist -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($made) { Add-Result 'note' 'size of the installer' ('{0:n2} MB' -f ($made.Length / 1MB)) }
+    $made
+}
+
+# Git's, and not the one of Windows, which wants a Linux.
+function Get-Bash { Join-Path (Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)) 'bin/bash.exe' }
+
 # The installer, made of the app that the part 'app' built, as a user has it. It is marked as a test.
 function Invoke-MsiPart {
     $folder = Join-Path $Work 'app'
@@ -920,16 +936,7 @@ function Invoke-MsiPart {
     if ((Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $there)) { Add-Result 'unknown' 'the installer' 'bDownloader is installed or was used here, and this test would delete it'; return }
     $files = Join-Path $Work 'msi-files'
     $script:msi = $null
-    Ask 'the installer is made' {
-        # Not the bash of Windows, which wants a Linux.
-        $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
-        $env:BD_TEST = '1'
-        try { $run = Invoke-Tool $bash @('packaging/windows.sh', $program.Replace('\', '/'), '0.1.0', (Join-Path $Work 'dist').Replace('\', '/')) 300 'make the installer' $Root }
-        finally { $env:BD_TEST = $null }
-        Add-Run 'the installer is made' $run
-        $script:msi = Get-ChildItem -Path (Join-Path $Work 'dist') -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($script:msi) { Add-Result 'note' 'size of the installer' ('{0:n2} MB' -f ($script:msi.Length / 1MB)) }
-    }
+    Ask 'the installer is made' { $script:msi = New-TestInstaller $program }
     if (-not $script:msi) { return }
     $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
     $exe = Join-Path $there 'bdownloader.exe'; $com = Join-Path $there 'bdownloader.com'
@@ -1004,6 +1011,14 @@ function Start-FileServer([string]$Folder, [int]$Port) {
             }
         } finally { $listener.Close() }
     }
+}
+
+# Gives a copy of pkg/wasm the source of the engine. Says whether that worked.
+function Add-Engine([string]$Package) {
+    $env:BD_WAMR_CACHE = (Join-Path $Work 'wamr') -replace '\\', '/'
+    $run = Invoke-Tool (Get-Bash) @(((Join-Path $Root 'packaging/wamr/add') -replace '\\', '/'), ($Package -replace '\\', '/')) 180 'engine'
+    Add-Run 'fetch the engine' $run
+    $run.Code -eq 0
 }
 
 # The engine for the probe: the C files that pkg/wasm compiles on Linux, with WAMR's own for Windows in the place of those for Linux.
@@ -1085,18 +1100,13 @@ function Invoke-ContainerPart {
         Add-Check $good "'$Name' needs nothing of the window system to start" ($all -join ', ')
         $good
     }
-    $ok = & $build 'probe' @('start.c', 'attempts.c', 'probe.c' | ForEach-Object { Join-Path $source $_ }) @('ws2_32', 'userenv', 'advapi32', 'crypt32', 'user32', 'gdi32', 'ole32', 'shell32')
+    $ok = & $build 'probe' @('start.c', 'attempts.c', 'probe.c', 'app.c' | ForEach-Object { Join-Path $source $_ }) @('ws2_32', 'userenv', 'advapi32', 'crypt32', 'user32', 'gdi32', 'ole32', 'shell32')
     $ok = (& $build 'inside' @('attempts.c', 'confined.c', 'inside.c' | ForEach-Object { Join-Path $source $_ }) @('ws2_32', 'advapi32')) -and $ok
     $ok = (& $build 'libraries' @(Join-Path $source 'libraries.c') @('user32', 'gdi32', 'ole32', 'd3d12', 'dxgi', 'dwrite')) -and $ok
     $wasm = Join-Path $Work 'wasm'
     Remove-Item -LiteralPath $wasm -Recurse -Force -ErrorAction SilentlyContinue
     Copy-Item -LiteralPath (Join-Path $Root 'pkg/wasm') -Destination $wasm -Recurse
-    # Git's Bash, and not the one of WSL.
-    $bash = Join-Path (Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)) 'bin/bash.exe'
-    $env:BD_WAMR_CACHE = (Join-Path $Work 'wamr') -replace '\\', '/'
-    $run = Invoke-Tool $bash @(((Join-Path $Root 'packaging/wamr/add') -replace '\\', '/'), ($wasm -replace '\\', '/')) 180 'engine'
-    Add-Run 'fetch the engine' $run
-    if ($run.Code -ne 0) { return }
+    if (-not (Add-Engine $wasm)) { return }
     $ok = (& $build 'worker' ((Get-EngineOptions $wasm) + @('confined.c', 'worker.c' | ForEach-Object { Join-Path $source $_ })) @('advapi32')) -and $ok
     if (-not $ok) { return }
     $ok = & $check 'inside'
@@ -1139,9 +1149,177 @@ function Invoke-ContainerPart {
     }
 }
 
+# What Windows keeps of the containers for plugin files: one folder for each.
+function Get-KeptContainers { @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Packages') -Filter 'bdownloader.plugin.*' -Name -ErrorAction SilentlyContinue) }
+
+# The app with the engine for plugin files, which a release does not have, installed as a user has it: does it run the good files and hold the
+# hostile ones, and is nothing left of it? docs/findings/windows-plugins.md.
+function Invoke-PluginsPart {
+    $data = Join-Path $env:LOCALAPPDATA 'bdownloader'
+    $there = Join-Path $env:LOCALAPPDATA 'Programs\bDownloader'
+    if ((Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $there)) { Add-Result 'unknown' 'plugin files in the app' 'bDownloader is installed or was used here, and this test would delete it'; return }
+    $app = Join-Path $there 'bdownloader.exe'; $com = Join-Path $there 'bdownloader.com'; $worker = Join-Path $there 'bdownloader-plugins.exe'
+    $checks = Join-Path $Work 'checks'
+    $files = Join-Path $Work 'plugin-files'
+    $tutorial = Join-Path $Work 'fakehost.wasm'
+    $script:msi = $null
+    Ask 'the app with the engine' {
+        $folder = New-Workspace 'app'
+        if (-not (Add-Engine (Join-Path $folder 'pkg/wasm'))) { return }
+        $run = Invoke-Tool 'node' @((Join-Path $Root 'packaging/wamr/windows.mjs'), (Join-Path $folder 'pkg/wasm')) 30 'switch the engine on'
+        if ($run.Code -ne 0) { Add-Run 'the engine is switched on for this trial' $run; return }
+        $program = Join-Path $folder 'bdownloader.exe'
+        $run = Invoke-Tool 'pwsh' @('-NoProfile', '-File', (Join-Path $Root 'packaging/windows/build.ps1'), '-Workspace', $folder, '-Work', $Work, '-Program', $program) 1100 'build the app with the engine'
+        Add-Run 'the app builds with the engine' $run
+        if ($run.Code -ne 0) { return }
+        $all = @(Get-StartLibraries (Join-Path $folder 'bdownloader-plugins.exe'))
+        Add-Check ($all.Count -gt 0 -and -not ($all | Where-Object { $_ -in 'user32.dll', 'gdi32.dll', 'ole32.dll', 'shell32.dll', 'comctl32.dll' })) 'the program for plugin files needs nothing of the window system to start' ($all -join ', ')
+        $script:msi = New-TestInstaller $program
+    }
+    if (-not $script:msi) { return }
+    $script:checker = $null
+    Ask 'the program with the checks, and the plugin of the tutorial' {
+        Remove-Item -LiteralPath $checks, $files -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $checks, $files | Out-Null
+        $run = Invoke-Tool (Get-Bash) @(((Join-Path $Root 'docker/pluginfiles/workspace') -replace '\\', '/'), ($checks -replace '\\', '/')) 120 'workspace of the checks'
+        if ($run.Code -ne 0) { Add-Run 'the workspace of the checks' $run; return }
+        Copy-Item -LiteralPath (Join-Path $Root 'examples/fakehost') -Destination (Join-Path $checks 'tutorial') -Recurse
+        $list = Join-Path $checks 'workspace.blood'
+        Set-Content -LiteralPath $list -Value ((Get-Content -Raw -LiteralPath $list) -replace '"sample"\]', '"sample", "tutorial"]') -Encoding utf8NoBOM
+        $run = Invoke-Tool 'blood' @('pkg', 'lock') 180 'lock the checks' $checks
+        if ($run.Code -ne 0) { Add-Run 'lock the packages of the checks' $run; return }
+        # The command of docs/plugins/tutorial.md.
+        $before = $env:BLOOD_CPU; $env:BLOOD_CPU = '-mno-simd128'
+        try { $run = Invoke-Tool 'blood' @('build', 'fakehost', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '--opt', 's', '-o', $tutorial) 300 'build the plugin of the tutorial' $checks }
+        finally { $env:BLOOD_CPU = $before }
+        Add-Run 'the plugin of the tutorial is built on Windows, with its own command' $run
+        $exe = Join-Path $checks 'files_check.exe'
+        $run = Invoke-Tool 'blood' @('build', '--release', 'files_check.main', '-o', $exe) 420 'build the checks' $checks
+        Add-Run 'the program with the checks is built' $run
+        if ($run.Code -ne 0) { return }
+        Copy-Item -Path (Join-Path $Root 'docker/pluginfiles/hostile/*.wasm') -Destination $files
+        $sample = [System.IO.File]::ReadAllBytes((Join-Path $Root 'docker/pluginfiles/kept/sdk-1.0.wasm'))
+        [System.IO.File]::WriteAllBytes((Join-Path $files 'sample.wasm'), $sample)
+        [System.IO.File]::WriteAllBytes((Join-Path $files 'cut.wasm'), $sample[0..49999])
+        [System.IO.File]::WriteAllText((Join-Path $files 'text.wasm'), "hello`n")
+        [System.IO.File]::WriteAllBytes((Join-Path $files 'empty.wasm'), [byte[]]::new(0))
+        $run = Invoke-Tool 'node' @((Join-Path $Root 'docker/pluginfiles/attacks.mjs'), $files) 60 'write the attacks'
+        if ($run.Code -ne 0) { Add-Run 'write the other hostile files' $run; return }
+        $script:checker = $exe
+    }
+    $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+    try {
+        Ask 'installing' {
+            $log = Join-Path $Work 'install.log'
+            $run = Invoke-Tool $msiexec @('/i', $script:msi.FullName, '/qn', '/norestart', '/l*v', $log) 120 'install'
+            Add-Check ($run.Code -eq 0 -and (Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath $worker)) 'the app and its program for plugin files are installed' "code $($run.Code)" $log
+        }
+        if (-not (Test-Path -LiteralPath $worker)) { return }
+        Ask 'the installed app looks at plugin files' {
+            foreach ($good in @((Join-Path $files 'sample.wasm'), $tutorial | Where-Object { Test-Path -LiteralPath $_ })) {
+                $run = Invoke-Tool $com @('plugin', 'check', $good) 60 "check $(Split-Path -Leaf $good)"
+                Add-Check ($run.Code -eq 0) "the command plugin check takes $(Split-Path -Leaf $good)" "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+            }
+            foreach ($bad in 'loop_at_start', 'huge_memory', 'imports', 'text') {
+                $run = Invoke-Tool $com @('plugin', 'check', (Join-Path $files "$bad.wasm")) 60 "check $bad"
+                Add-Check ($run.Code -eq 1 -and $run.Text.Trim() -and $run.Text -notmatch 'do not work on Windows') "and refuses the hostile file $bad" "$($run.Text.Trim()) (code $($run.Code))" $run.Log
+            }
+            $kept = Get-KeptContainers
+            Add-Check ($kept.Count -eq 0) 'nothing is left of their containers' ($kept -join ', ')
+        }
+        if ($script:checker) {
+            Ask 'every plugin file in the installed worker' {
+                $run = Invoke-Tool $script:checker @($worker, $files) 420 'all plugin files' $checks
+                $lines = @($run.Text -split "`r?`n")
+                $wrong = @($lines | Where-Object { $_ -match '^FAIL' })
+                Add-Check ($run.Code -eq 0 -and $lines -contains '0 failed') 'good plugin files work, hostile ones are held, and others go on meanwhile' "$(@($lines | Where-Object { $_ -match '^ok' }).Count) right; $($wrong -join '; ') (code $($run.Code))" $run.Log
+            }
+            if (Test-Path -LiteralPath $tutorial) { Ask 'the plugin of the tutorial in the app' { Test-TutorialPlugin $app $com $worker $tutorial $data } }
+            Ask 'a killed program' {
+                $tool = Start-Tool $script:checker @($worker, $files) $checks
+                $running = { @(Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue) }
+                for ($i = 0; $i -lt 200 -and -not (& $running); $i++) { Start-Sleep -Milliseconds 50 }
+                $seen = @(& $running).Count
+                $tool.Process.Kill($false)
+                [void](Wait-Tool $tool 10 'killed on purpose')
+                for ($i = 0; $i -lt 30 -and (& $running); $i++) { Start-Sleep -Milliseconds 100 }
+                $left = @(& $running).Count
+                Add-Check ($seen -gt 0 -and $left -eq 0) 'its programs for plugin files end with it' "$seen before, $left after"
+                # So that the removal below has something to take back.
+                $script:kept = Get-KeptContainers
+                Add-Result $(if ($script:kept.Count) { 'note' } else { 'unknown' }) 'what Windows keeps then' ($script:kept -join ', ')
+            }
+        }
+    } finally {
+        Ask 'removing' {
+            $log = Join-Path $Work 'remove.log'
+            $run = Invoke-Tool $msiexec @('/x', $script:msi.FullName, '/qn', '/norestart', '/l*v', $log) 120 'remove'
+            $kept = Get-KeptContainers
+            Add-Check ($run.Code -eq 0 -and -not (Test-Path -LiteralPath $there)) 'removing the app leaves nothing of it' "code $($run.Code)" $log
+            Add-Check ($kept.Count -eq 0) 'nor of the containers' ($kept -join ', ') $log
+            Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# A link of the fake host in the installed app, as docker/tutorial/run does it: with the plugin of the tutorial, and the site at its real address. The
+# site is on this computer, at an address that is not private, because a plugin may not go to one. The plugin asks for the page, waits, and
+# asks for the captcha. Nobody answers it here; the checks above go on to the file with the sample plugin.
+function Test-TutorialPlugin([string]$Exe, [string]$Command, [string]$Worker, [string]$Plugin, [string]$Data) {
+    $site = New-Item -ItemType Directory -Force -Path (Join-Path $Work 'tutorial-site')
+    $address = '44.128.7.1'
+    $names = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+    $namesBefore = [System.IO.File]::ReadAllText($names)
+    $host1 = $null; $host2 = $null; $tool = $null; $trusted = $null
+    try {
+        $run = Invoke-Tool (Get-Bash) @(((Join-Path $Root 'packaging/app/build-fakehost') -replace '\\', '/'), ($site.FullName -replace '\\', '/')) 420 'build the fake host'
+        if ($run.Code -ne 0) { Add-Run 'the fake host is built' $run; return }
+        Copy-Item -LiteralPath (Join-Path $Root 'docker/tutorial/host.mjs'), (Join-Path $Root 'tools/sdk-git.mjs') -Destination $site
+        # Git's Bash would make a path of a name such as /CN=.
+        $env:MSYS_NO_PATHCONV = '1'
+        try { $run = Invoke-Tool (Get-Bash) @(((Join-Path $Root 'docker/tutorial/certs') -replace '\\', '/'), ($site.FullName -replace '\\', '/')) 60 'certificate' } finally { $env:MSYS_NO_PATHCONV = $null }
+        if ($run.Code -ne 0) { Add-Run 'a certificate for the fake host' $run; return }
+        $trusted = Import-Certificate -FilePath (Join-Path $site 'ca.pem') -CertStoreLocation Cert:\LocalMachine\Root
+        New-NetIPAddress -InterfaceIndex 1 -IPAddress $address -PrefixLength 32 -SkipAsSource $true -PolicyStore ActiveStore | Out-Null
+        [System.IO.File]::AppendAllText($names, "`r`n$address fakehost.test`r`n")
+        $host1 = Start-Tool (Join-Path $site 'fakehost.exe')
+        $host2 = Start-Tool 'node' @((Join-Path $site 'host.mjs'), $site.FullName, (Join-Path $site 'cert.pem'), (Join-Path $site 'key.pem'))
+        $log = { try { (Invoke-WebRequest -Uri 'https://fakehost.test/log' -TimeoutSec 5).Content } catch { "no answer: $($_.Exception.Message)" } }
+        $within = { param([int]$Seconds, [string]$What) for ($i = 0; $i -lt $Seconds; $i++) { if ((& $log) -match $What) { return $true }; Start-Sleep -Seconds 1 }; $false }
+        if (-not (& $within 20 '"requests"')) { Add-Result 'unknown' 'the fake host answers' (& $log); return }
+
+        # As when the user has chosen the file and agreed, and links that start by themselves.
+        New-Item -ItemType Directory -Force -Path $Data | Out-Null
+        $settings = @{ version = 1; app = '0.1.0'; data = @{ start_automatically = $true } } | ConvertTo-Json
+        Set-Content -LiteralPath (Join-Path $Data 'settings.json') -Value $settings -Encoding utf8NoBOM
+        $run = Invoke-Tool $script:checker @($Worker, 'add', $Plugin, $Data) 60 'add the plugin of the tutorial' $checks
+        Add-Check ($run.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Data 'plugins.json'))) 'the plugin of the tutorial is added' $run.Text.Trim() $run.Log
+        $tool = Start-Tool $Exe
+        Start-Sleep -Seconds 4
+        $run = Invoke-Tool $Command @('add', 'https://fakehost.test/f/1') 30 'add a link of the tutorial'
+        if ($run.Code -ne 0) { Add-Result 'unknown' 'the link of the tutorial' "$($run.Text.Trim()) (code $($run.Code))" $run.Log }
+        $asked = & $within 30 '/f/1/free'
+        $workers = @(Get-Process -Name 'bdownloader-plugins' -ErrorAction SilentlyContinue).Count
+        Add-Check $asked 'in the installed app the plugin of the tutorial asks for the page of its link' "$workers programs for plugin files; $((Invoke-Tool $Command @('list') 30 'list with the plugin').Text.Trim())"
+        Add-Check (& $within 60 '/captcha/') 'waits, and then asks for the captcha' (& $log)
+        $tool.Process.Refresh()
+        [void]$tool.Process.CloseMainWindow()
+        $run = Wait-Tool $tool 30 'the app with a plugin'
+        $tool = $null
+        $kept = Get-KeptContainers
+        Add-Check ($run.Code -eq 0 -and $kept.Count -eq 0) 'the app ends, and nothing is left of its containers' "$($run.Text.Trim()) (code $($run.Code)) $($kept -join ', ')" $run.Log
+    } finally {
+        foreach ($one in $tool, $host2, $host1) { if ($one) { [void](Wait-Tool $one 0 'end what the tutorial needed') } }
+        [System.IO.File]::WriteAllText($names, $namesBefore)
+        Remove-NetIPAddress -IPAddress $address -Confirm:$false -ErrorAction SilentlyContinue
+        if ($trusted) { Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$($trusted.Thumbprint)" -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $site -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Format-Cell([string]$Text) {
     $one = ($Text -replace '\s+', ' ').Trim()
-    if ($one.Length -gt 400) { $one = $one.Substring(0, 400) + '…' }
+    if ($one.Length -gt 1000) { $one = $one.Substring(0, 1000) + '…' }
     $one -replace '&', '&amp;' -replace '<', '&lt;' -replace '\|', '\|' -replace '`', "'" -replace '@', '&#64;'
 }
 
@@ -1154,7 +1332,7 @@ function Invoke-ReportPart {
     $count = @('yes', 'no', 'unknown', 'note' | ForEach-Object { $a = $_; "$(@($answers | Where-Object { $_.answer -eq $a }).Count) $a" }) -join ', '
     [void]$text.AppendLine("$count. ``unknown`` means that the test itself did not work.`n")
     # The container is a run of its own.
-    $parts = if ($rows | Where-Object { $_.part -eq 'container' }) { @('container') } else { 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi' }
+    $parts = if ($rows | Where-Object { $_.part -eq 'container' }) { 'container', 'plugins' } else { 'install', 'parts', 'packages', 'programs', 'window', 'curl', 'app', 'msi' }
     foreach ($name in $parts) {
         $mine = @($rows | Where-Object { $_.part -eq $name })
         [void]$text.AppendLine("## $name`n")
@@ -1197,6 +1375,7 @@ switch ($Part) {
     'app' { Invoke-AppPart }
     'msi' { Invoke-MsiPart }
     'container' { Invoke-ContainerPart }
+    'plugins' { Invoke-PluginsPart }
 }
 Add-Result 'end' $Part
 exit 0

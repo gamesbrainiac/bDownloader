@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0A00
 #include <winsock2.h>
 #include <windows.h>
+#include <stdint.h>
 
 enum {
     CONTAINER = 1,      /* an AppContainer without capabilities */
@@ -23,6 +24,7 @@ enum {
     OWN_DESKTOP = 8192, /* a desktop where nothing else is: only if NO_WINDOWS does not work */
     SECOND = 16384,     /* in a second container, as two workers at the same time would be */
     HELD = 32768,       /* does not run yet: only to see what the start alone makes */
+    APP = 65536,        /* by the code of the app itself, which then decides all of the above */
     PLAIN = CONTAINER | JOB | ONLY_PIPES,
     TIGHT = PLAIN | LESS | NO_CHILD | NO_WINDOWS | NO_NEW_CODE | OWN_LIBRARIES | LOCKED,
 };
@@ -31,6 +33,7 @@ typedef struct {
     DWORD number;
     HDESK desktop;
     HANDLE process, job, to, from; /* `to` is its standard input, `from` its standard output */
+    int64_t app;        /* for APP, in the place of the last three: what the app knows it by */
 } started;
 
 /* Which call failed last. */
@@ -39,10 +42,23 @@ extern const char *start_call;
 DWORD start(const wchar_t *program, wchar_t *command, int how, started *s);
 /* Ends it, if it still runs, and closes everything. */
 void stop(started *s);
+/* For APP, see app.c. */
+DWORD app_start(const wchar_t *command, started *s);
+int64_t app_write(const started *s, const void *from, size_t size);
+int64_t app_read(const started *s, void *to, size_t room, DWORD ms);
+int app_ended(const started *s);
+void app_end(const started *s);
+void app_lose(const started *s);
+void app_stop(started *s);
+int app_forget(void);
+const wchar_t *app_container(const started *s);
+int app_numbers(void);
 /* Takes away what PROFILE made. */
 void forget_profile(void);
 /* The folder that a registered container has of its own, where the registry names it, and its place there. Empty if there is none. */
 void own_places(wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH], wchar_t storage[MAX_PATH]);
+/* The same for the container with this name. */
+void places_of(const wchar_t *name, wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH], wchar_t storage[MAX_PATH]);
 /* The folder above it, which Windows makes too. 0 if it is not one of ours. */
 int package_folder(const wchar_t *own, wchar_t to[MAX_PATH]);
 /* For the worker: NULL if this process is in such a container and job, or what is missing. */

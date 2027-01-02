@@ -2,6 +2,9 @@
 /// files, ../attacks.mjs writes more, and it starts this: `files_check PROGRAM FOLDER`, where PROGRAM is this program.
 /// `files_check PROGRAM kept FILE` only uses that plugin file for a link. `files_check attempt NAME [FILE]` and `files_check PROGRAM open-files` are for
 /// `attempts`. With the argument `plugin-file` it is a worker process, as the app will be.
+///
+/// On Windows, PROGRAM is the app's own for plugin files, started as the app does, and `files_check PROGRAM add FILE STATE` adds a plugin to the
+/// app whose data is in STATE. docs/findings/windows/trial.ps1 runs it.
 namespace files_check
 
 const STATE: str = "/tmp/state"
@@ -39,21 +42,35 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, bd.store.Newer } {
         let installed = std.sync.Shared.new_mutex<bd.pluginstore.Plugins>(bd.pluginstore.Plugins.new(STATE))
         defer std.sync.Shared.release_mutex(move installed)
         let r = Report { failed: 0 }
-        provide { std.tasks.PoolTasks, bd.worker.Programs.Live, bd.worker.Pace.Live, NoBuiltIn, bd.pluginstore.Files(installed) } {
-            provide { bd.worker.DescribeInWorkers(worker), bd.worker.FilesInWorkers(worker) } {
-                if args[1] == "kept" {
-                    kept(mut r, std.sys.Fs.read(args[2])?, installed)?
-                } else {
-                    let files = Folder { path: args[1].clone() }
-                    adding(mut r, files)
-                    running(mut r, files, installed)?
-                    sample(mut r, files, installed)?
-                    attacks(mut r, files, args[0], installed)?
-                }
-            }
+        if std.os.target() is .Windows {
+            provide { std.tasks.PoolTasks, bd.windows.Sys } { provide { bd.windows.Contained } { check(mut r, args, worker, installed)? } }
+        } else {
+            provide { std.tasks.PoolTasks, bd.worker.Programs.Live } { check(mut r, args, worker, installed)? }
         }
         std.sys.Stdio.write_out("${r.failed} failed\n")?
         if r.failed == 0 { 0 } else { 1 }
+    }
+}
+
+fn check(mut r: Report, args: Vec<str>, worker: bd.worker.WorkerCommand, installed: std.sync.Shared<std.sync.Mutex<bd.pluginstore.Plugins>>)
+    needs { bd.worker.Programs, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, bd.store.Newer } {
+    provide { bd.worker.Pace.Live, NoBuiltIn, bd.pluginstore.Files(installed) } {
+        provide { bd.worker.DescribeInWorkers(worker), bd.worker.FilesInWorkers(worker) } {
+            if args[1] == "kept" {
+                kept(mut r, std.sys.Fs.read(args[2])?, installed)?
+            } else if args[1] == "add" {
+                let chosen: Option<bd.pluginstore.Chosen> = try bd.pluginstore.choose(std.sys.Fs.read(args[2])?)
+                r.check("the plugin can be added", chosen.is_some(), "it is refused")
+                let plugins = bd.pluginstore.Plugins.new(args[3])
+                if chosen is .Some(file) { plugins.install(file)? }
+            } else {
+                let files = Folder { path: args[1].clone() }
+                adding(mut r, files)
+                running(mut r, files, installed)?
+                sample(mut r, files, installed)?
+                attacks(mut r, files, args[0], installed)?
+            }
+        }
     }
 }
 

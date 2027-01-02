@@ -1,7 +1,8 @@
 # Plugin files on Windows: does the worker get out?
 
-**State: one answer is missing, so the app takes no plugin files on Windows yet.** In the third run `tight` held against 50 of 51 attempts, for the administrator
-and for an ordinary user. The last one, a file that the worker has open, is not cleared up. The fourth run asks what it is.
+**State: the app takes no plugin files on Windows yet.** In the fourth run `tight` held against all attempts but one row, the worker's other handles, for the administrator
+and for an ordinary user. We think that what it found there is harmless, and the fifth run has to confirm it. That run also asks the same of the worker as the app starts it, and uses plugin
+files in the installed app. They stay off until it is clean.
 
 On Linux and macOS a worker takes its own rights away before it opens a plugin file ([wasm.md](wasm.md)). Windows has no
 such call, so the app has to start the worker without them. The probe is the worker alone, without the app. It
@@ -47,7 +48,7 @@ have arrived, a file must have the right content.
 | Reach the screen | read a pixel, also without Windows' library, read the clipboard, hear the keys, send a message to the app's window, show a window |
 | Take | more than 512 MB |
 | Know | the user's name or folders from its environment, except by the path of its own folder |
-| Have | beside its two pipes, a handle to a process, a token, a job, or a file of the user; or to anything with a name that it cannot open again by itself with the same rights |
+| Have | beside its two pipes, a handle to a process, a token, a job, or a file of the user; or to anything with a name that it cannot open again by itself with the same rights, unless it made that itself (see the fourth run) |
 
 **These must work in the container:** read and write the pipes, 64 MB of memory, the clock, random numbers, a thread; start
 from the user's own folder, where the installer puts the app; and end at once when the app stops it or ends itself.
@@ -94,6 +95,15 @@ now, also the ban on the window system, for programs that do not need it. One th
 - **The container's folder:** locked, it cannot be written to, and the worker runs.
 - **Got out of `plain`: 10.** Its packet counted as "without a word" by a mistake of the probe, which is corrected.
 
+**Fourth run:** [53347022355](https://github.com/gamesbrainiac/bDownloader/actions/runs/53347022355), the same day and system. `tight` has one row left, "another handle than its two pipes", the same for both users:
+
+- **The file is `\Windows\System32`,** the folder in which the worker is started. It can open it again by itself, so the handle gives it nothing.
+- **A Mutant and a Semaphore that it cannot open again:** "name not found" (c0000034). They lie in the container's own part of Windows' names
+  (`\Sessions\2\AppContainerNamedObjects\` and the container's SID). Windows takes a name away when the last handle to it is closed. So nobody else had them open: a library in the worker made them for itself.
+
+The fifth run counts such an object as the worker's own only if all of this is so: the worker closed it, its name is then gone, and it lay in the part of its own container, whose SID
+the worker reads from its own token. Any other error or place still counts as got out. Each handle now has a line of its own, with its whole name.
+
 **Not shown for the ordinary user,** who cannot do these freely either:
 - the raw disk and a new Windows service: such a user has no right to them that a worker could take;
 - Explorer: the second user of the test has none running. As the administrator, whose free process reached it, the worker was refused, in the second run by COM itself (80070005).
@@ -134,11 +144,23 @@ Built, and not yet run on Windows. **The engine is not in the program for plugin
 - The two pipes have names here, unlike in the probe, because the app must be able to stop waiting for them. Only the user and Windows may open them, and each takes one
   connection, which the app makes itself before the worker starts.
 
-In Wine, with stand-ins for the four calls that it lacks, two workers ran side by side, took 3 MB, and left no folder and no handle. Wine has no containers, so
-this says nothing about safety.
+- The worker looks for itself too (`pkg/wasm/rights.c`): outside a container without capabilities and a job with one process, it opens no file.
 
-**Before plugin files are switched on:** a clean fourth run; the engine in the package for Windows; the worker's own check that it is confined
-(`container/confined.c`); and the attacks once more against a worker that the app itself has started.
+**What the fifth run asks of it,** beside the two ways above:
+
+- **All attempts once more, against a worker that `contained.c` itself has started.** "As the app starts it" in the report.
+- **No two workers share a container.** Nine run at once, one of them from another app, and no two may have the same SID. This matters because a worker can
+  open another one in the same container with all rights.
+- **The registration goes away:** when a worker ends, and after the app was killed; but not while a worker of another app runs in it.
+- **The installed app, with the engine.** `packaging/wamr/windows.mjs` switches it on in the trial's copy only, and a test sees to it that no release does. `bdownloader plugin check` takes good files and
+  refuses hostile ones; all checks of `docker/pluginfiles` run with the installed `bdownloader-plugins.exe`; the tutorial's plugin is built on Windows and gets a link in the app, as far as
+  asking for the captcha; and removing the app leaves no container.
+
+**In Wine,** with stand-ins for the calls that it lacks, `contained.c` passes its four rows, and the sharing row fails if the stand-in gives all workers one container. The engine, built
+for Windows by Blood, passes all 122 checks of `docker/pluginfiles`; for that the worker's look at its own rights was taken out, because Wine has no containers. So this says nothing about safety.
+It showed one mistake, which is corrected: a container that could not be taken away blocked its number, and with it every new worker.
+
+**Before plugin files are switched on:** a clean fifth run, and then the engine in the package for Windows.
 
 ## What decides
 
@@ -153,9 +175,9 @@ The run asks all of this as the runner's administrator, and once more as an ordi
 
 ## Run it
 
-Start `.github/workflows/windows-trial.yml` by hand with `only the container for plugin files`. It takes about 10 minutes. On a test
-machine: `docs/findings/windows/trial.ps1 -Part container -Out FOLDER -Work FOLDER`. It makes and removes a user, a small exFAT drive in a file, a
-password entry and a registry key, and replaces the clipboard.
+Start `.github/workflows/windows-trial.yml` by hand with the choice for plugin files only. It may take up to an hour. On a test
+machine: `docs/findings/windows/trial.ps1 -Part container -Out FOLDER -Work FOLDER`, and then `-Part plugins`, which needs Blood and a computer where bDownloader was never used. It makes and removes a user, a small exFAT drive in a file, a
+password entry and a registry key, and replaces the clipboard. The second part adds, and takes away again, an address, a line in the hosts file and a certificate authority.
 
 ## Not covered
 
@@ -163,4 +185,4 @@ password entry and a registry key, and replaces the clipboard.
 - Windows 10 and 11: the runner has Windows Server 2025. ARM.
 - Keys sent to other windows (`SendInput`): Windows does not say whether they arrived. In `tight` there is no window system to send them with.
 - Services other than those named, and pipes of other programs that let everybody in.
-- The worker as the app starts it, and plugins' own steps: that is the next step, if this one holds.
+- Adding a plugin file in the window, and typing a captcha on Windows: the trial puts the plugin into the app's data itself, and stops at the captcha.

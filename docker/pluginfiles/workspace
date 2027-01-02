@@ -10,7 +10,7 @@ work=$1
 
 # A workspace of its own, because only the app may link native code.
 mkdir -p "$work/pkg" "$work/sample" "$work/file"
-for name in accounts consent engine model plugin pluginhost pluginstore secrets store wasm worker; do cp -r "$root/pkg/$name" "$work/pkg/"; done
+for name in accounts cli consent engine model plugin pluginhost pluginstore secrets store wasm windows worker; do cp -r "$root/pkg/$name" "$work/pkg/"; done
 "$root/packaging/wamr/add" "$work/pkg/wasm" || exit 2
 cp -r "$here" "$work/check"
 [ ! -f "$here/package.lock" ] || cp "$here/package.lock" "$work/"

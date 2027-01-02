@@ -78,6 +78,32 @@ const char *bd_wasm_give_up_rights(void)
     return sandbox_init("(version 1)(deny default)(deny dynamic-code-generation)", 0, &error) ? "the process cannot give up its rights" : 0;
 }
 
+#elif defined(_WIN32)
+
+/* A process cannot give up its rights there. So the app starts it without them (pkg/windows/contained.c), and it only looks whether that is so: in
+ * a container without capabilities, and in a job that lets it start no other process. */
+#include <windows.h>
+
+const char *bd_wasm_give_up_rights(void)
+{
+    HANDLE token;
+    DWORD inside = 0, size;
+    union { TOKEN_GROUPS groups; BYTE space[4096]; } capabilities;
+    JOBOBJECT_BASIC_LIMIT_INFORMATION limits;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return "the process cannot see its rights";
+    BOOL read = GetTokenInformation(token, TokenIsAppContainer, &inside, sizeof inside, &size)
+        && GetTokenInformation(token, TokenCapabilities, &capabilities, sizeof capabilities, &size);
+    CloseHandle(token);
+    if (!read || !inside || capabilities.groups.GroupCount) return "the process was started with rights";
+    if (!QueryInformationJobObject(NULL, JobObjectBasicLimitInformation, &limits, sizeof limits, NULL)
+        || !(limits.LimitFlags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) || limits.ActiveProcessLimit != 1) return "the process may start others";
+    return 0;
+}
+
+/* In the place of WAMR's win_socket.c. The engine needs no network, and the container may not even let it ask for one. */
+int init_winsock(void) { return 0; }
+void deinit_winsock(void) { }
+
 #else
 
 const char *bd_wasm_give_up_rights(void) { return "there is no way yet to take rights from a process on this system"; }

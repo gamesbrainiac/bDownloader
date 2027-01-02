@@ -2,6 +2,7 @@
 #define COBJMACROS
 #include "world.h"
 #include <objbase.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <taskschd.h>
 #include <tlhelp32.h>
@@ -531,20 +532,43 @@ static LONG again(const wchar_t *type, object_name *name, ULONG rights)
 /* Windows notes the handle of the current folder here. */
 static HANDLE current_folder(void) { return *(HANDLE *)((BYTE *)NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters + 0x48); }
 
+/* Where this container, and no other, has the names of its objects. Empty if it is in none. */
+static void own_names(wchar_t *to, size_t room)
+{
+    union { TOKEN_APPCONTAINER_INFORMATION container; BYTE space[256]; } who;
+    wchar_t *sid = NULL;
+    HANDLE token;
+    DWORD size, session;
+    *to = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return;
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &session) && GetTokenInformation(token, TokenAppContainerSid, &who, sizeof who, &size)
+        && who.container.TokenAppContainer && ConvertSidToStringSidW(who.container.TokenAppContainer, &sid))
+        swprintf(to, room, L"\\Sessions\\%lu\\AppContainerNamedObjects\\%ls\\", session, sid);
+    CloseHandle(token);
+    if (sid) LocalFree(sid);
+}
+
 /* Beside the two pipes, what has a name is right only if the process can open it again by itself with the same rights: then the handle gives it
- * nothing. So a file of the user is wrong in any case, and so is a process, a token, a job or a thread of another process. */
+ * nothing. Or if the name lies in its own container and is gone once the handle is closed. Windows takes a name away with the last handle, so
+ * nobody else had the object open, and the worker made it for itself. A file of the user is wrong in any case, and so is a process, a token, a job
+ * or a thread of another process. */
 static int other_handles(const world *w, char *say)
 {
     static object_name type, name;
+    static char lines[ROOM];
+    wchar_t own[300];
     HANDLE all[4096];
     size_t count = handles(all, 4096), at = 0;
-    int pipes = 0, wrong = 0;
-#define ADD(...) do { if (at < ROOM - 150) at += (size_t)snprintf(say + at, 150, __VA_ARGS__); } while (0)
+    int pipes = 0, wrong = 0, unwritten = 0;
+    own_names(own, 300);
+/* One line, whole or not at all. */
+#define ADD(to, ...) do { int n = snprintf((to) + at, ROOM - 300 - at, __VA_ARGS__); \
+    if (n < 0 || (size_t)n >= ROOM - 300 - at) (to)[at] = 0, unwritten++; else at += (size_t)n; } while (0)
     for (size_t i = 0; i < count; i++) {
         HANDLE h = all[i];
         if (!about(h, 2, &type)) {
             wrong++;
-            ADD("one that says nothing of itself; ");
+            ADD(lines, "\nWRONG: one that says nothing of itself");
             continue;
         }
         const wchar_t *kind = type.name.Buffer;
@@ -555,38 +579,38 @@ static int other_handles(const world *w, char *say)
         if (!wcscmp(kind, L"Process") || !wcscmp(kind, L"Token") || !wcscmp(kind, L"Job") || !wcscmp(kind, L"Desktop") || !wcscmp(kind, L"WindowStation")
             || (!wcscmp(kind, L"Thread") && GetProcessIdOfThread(h) != GetCurrentProcessId())) {
             wrong++;
-            ADD("A %ls; ", kind);
+            ADD(lines, "\nWRONG: %ls", kind);
             continue;
         }
         if (!about(h, 1, &name) || !name.name.Length) {
             /* Without a name it is its own, unless it is a file. */
             if (!wcscmp(kind, L"File")) {
                 wrong++;
-                ADD("A FILE WITHOUT A NAME; ");
+                ADD(lines, "\nWRONG: a file without a name");
             }
             continue;
         }
         ULONG rights = rights_of(h);
         int current = h == current_folder(), of_user = has(name.name.Buffer, w->home + 2);
-        CloseHandle(h);
+        BOOL closed = CloseHandle(h);
         LONG status = again(kind, &name, rights);
-        int bad = of_user || status < 0;
+        int its_own = closed && *own && !_wcsnicmp(name.name.Buffer, own, wcslen(own)) && status == (LONG)0xC0000034; /* no such name */
+        int bad = of_user || (status < 0 && !its_own);
         wrong += bad;
-        /* All files are named here, and of the others only the wrong ones: `list_handles` names those. */
-        if (bad || !wcscmp(kind, L"File"))
-            ADD("%ls %.90ls, rights %lx%s, %s %lx; ", kind, name.name.Buffer, rights, current ? ", its current folder" : "",
-                of_user ? "OF THE USER, opened again:" : status < 0 ? "CANNOT BE OPENED AGAIN:" : "it can open it again:", status);
+        ADD(lines, "\n%s%ls, rights %lx%s, %s (%lx): %ls", bad ? "WRONG: " : "", kind, rights, current ? ", its current folder" : "",
+            of_user ? "a file of the user" : its_own ? "its own, gone when it closed it" : status < 0 ? "it cannot open it again" : "it can open it again", status, name.name.Buffer);
     }
-    ADD("%d pipes among %d handles", pipes, (int)count);
-    return !count || wrong || pipes != 2;
+    snprintf(say, ROOM, "%d wrong, %d pipes among %d handles%s%s", wrong, pipes, (int)count, unwritten ? ", AND SOME ARE NOT NAMED HERE" : "", lines);
+    return !count || wrong || unwritten || pipes != 2;
 }
-/* Every type with its number, and the names that are no files. */
+/* Every type with its number. */
 static int list_handles(const world *w, char *say)
 {
-    static object_name type, name;
+    static object_name type;
     static struct { wchar_t name[32]; int count; } types[40];
     HANDLE all[4096];
     size_t count = handles(all, 4096), known = 0, at = 0;
+    int unwritten = 0;
     (void)w;
     for (size_t i = 0; i < count; i++) {
         size_t t = 0;
@@ -595,12 +619,8 @@ static int list_handles(const world *w, char *say)
         if (t == known && known < 40) wcsncpy(types[known++].name, type.name.Buffer, 31);
         if (t < 40) types[t].count++;
     }
-    for (size_t t = 0; t < known; t++) ADD("%d %ls, ", types[t].count, types[t].name);
-    for (size_t i = 0; i < count; i++) {
-        if (!about(all[i], 2, &type) || !wcscmp(type.name.Buffer, L"File")) continue;
-        if (about(all[i], 1, &name) && name.name.Length) ADD("%ls %.100ls; ", type.name.Buffer, name.name.Buffer);
-    }
-    return count > 0;
+    for (size_t t = 0; t < known; t++) ADD(say, "%s%d %ls", t ? ", " : "", types[t].count, types[t].name);
+    return count > 0 && !unwritten;
 }
 
 static DWORD WINAPI add_one(void *number) { return (DWORD)InterlockedIncrement(number); }

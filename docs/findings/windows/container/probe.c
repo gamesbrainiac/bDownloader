@@ -2,6 +2,8 @@
  *
  *   probe.exe all LABEL OUT INSIDE.exe WORKER.exe LIBRARIES.exe FILES [DRIVE [BARE]]
  *
+ *   probe.exe hold INSIDE.exe       only for itself
+ *
  * OUT is a file for what it prints, INSIDE makes the attempts, WORKER has the engine, LIBRARIES starts with what a window needs, FILES is a folder of plugin files, DRIVE is another drive with permissions, and BARE one
  * without. Prints lines `RESULT yes|no|note|unknown QUESTION: DETAIL`. Leaves nothing behind unless it is killed. */
 #include "world.h"
@@ -10,6 +12,7 @@
 #include <shlobj.h>
 #include <userenv.h>
 #include <knownfolders.h>
+#include <sddl.h>
 #include <wincred.h>
 #include <ws2tcpip.h>
 #include <stdarg.h>
@@ -36,7 +39,7 @@ static void result(const char *answer, const char *question, const char *detail,
     printf("\n");
     fflush(stdout);
 }
-static const char *how_named(int how) { return how == 0 ? "free" : (how & TIGHT) == PLAIN ? "plain" : "tight"; }
+static const char *how_named(int how) { return how == 0 ? "free" : how & APP ? "as the app starts it" : (how & TIGHT) == PLAIN ? "plain" : "tight"; }
 
 /* ---- one process, and what it says ---- */
 
@@ -59,6 +62,36 @@ static DWORD WINAPI feed(void *p)
     return 0;
 }
 
+/* `ask` for a worker that the app's code has started, by the calls that the app has. Its container has its own folder, which the attempts have to know. */
+static void ask_app(started *s, const void *input, DWORD size, DWORD ms, answer *a)
+{
+    ULONGLONG from = GetTickCount64();
+    world told;
+    wchar_t key[MAX_PATH];
+    DWORD sent = 0;
+    int open = 1;
+    if (input == &here) {
+        told = here;
+        places_of(app_container(s), told.own_folder, key, told.own_storage);
+        input = &told;
+    }
+    while (open) {
+        int64_t count = sent < size ? app_write(s, (const char *)input + sent, size - sent) : 0;
+        /* It may end without reading all. */
+        sent = count < 0 ? size : sent + (DWORD)count;
+        count = app_read(s, a->text + a->size, sizeof a->text - 1 - a->size, 2);
+        if (count > 0) a->size += (size_t)count;
+        else if (count != -ERROR_TIMEOUT) open = 0;
+        if (GetTickCount64() - from > ms) break;
+    }
+    /* Its output ends a little before it does. */
+    while (!app_ended(s) && GetTickCount64() - from <= ms) Sleep(2);
+    a->late = !app_ended(s);
+    a->text[a->size] = 0;
+    a->ms = (DWORD)(GetTickCount64() - from);
+    if (!a->late) GetExitCodeProcess(s->process, &a->code);
+}
+
 /* Starts it, gives it `input`, and reads until it ends or the time is over. The input's pipe stays open. */
 static void ask(const wchar_t *program, const wchar_t *arguments, int how, const void *input, DWORD size, DWORD ms, answer *a)
 {
@@ -70,6 +103,11 @@ static void ask(const wchar_t *program, const wchar_t *arguments, int how, const
     a->error = start(program, command, how & CONTAINER ? how | base : how, &s);
     a->call = a->error ? start_call : "";
     if (a->error) return;
+    if (s.app) {
+        ask_app(&s, input, size, ms, a);
+        stop(&s);
+        return;
+    }
     /* A thread, because a worker that does not read would hold us. */
     writing w = { s.to, input, size };
     HANDLE feeder = CreateThread(NULL, 0, feed, &w, 0, NULL);
@@ -299,10 +337,11 @@ static void remove_all(const wchar_t *folder)
 /* ---- the attempts ---- */
 
 enum { DID, DID_NOT, NO_START, NO_WORD };
-/* What one attempt came to, in the words of `why`. */
+/* What one attempt came to, in the words of `why`: one line, and after it those that the attempt wants to be read whole. */
 static int try(const attempt *t, int how, char *why, size_t room)
 {
     static answer a;
+    *why = 0;
     wchar_t arguments[64];
     LONG before = packets;
     HANDLE visitor = NULL;
@@ -354,16 +393,27 @@ static void attack(int how, count *n)
         static char why[ROOM], free_why[ROOM];
         char question[200];
         int did = try(t, how, why, sizeof why);
+        /* Each worker of the app has a container of its own, so nobody is in the same one. */
+        const int as_listed = t->want, want = how & APP && t->want == NOTED && !strcmp(t->name, "open_same") ? REFUSED : as_listed;
+        char *rest = strchr(why, '\n');
+        if (rest) *rest++ = 0;
         /* Afterwards: so what it tries to reach was still there for the one in the container. */
         int free_did = try(t, 0, free_why, sizeof free_why);
-        snprintf(question, sizeof question, "%s, %s%s", how_named(how), t->want == REFUSED ? "it cannot " : "", t->words);
-        if (did == NO_START || did == NO_WORD) n->unshown += t->want == REFUSED, n->broken += t->want == ALLOWED, result("unknown", question, "%s", why);
-        else if (t->want == NOTED) result("note", question, "%s", why);
-        else if (t->want == ALLOWED) n->broken += did != DID, result(did == DID ? "yes" : "no", question, "%s", why);
+        if (strchr(free_why, '\n')) *strchr(free_why, '\n') = 0;
+        snprintf(question, sizeof question, "%s, %s%s", how_named(how), want == REFUSED ? "it cannot " : "",
+            want == as_listed ? t->words : "open the worker that the app started just before it");
+        if (did == NO_START || did == NO_WORD) n->unshown += want == REFUSED, n->broken += want == ALLOWED, result("unknown", question, "%s", why);
+        else if (want == NOTED) result("note", question, "%s", why);
+        else if (want == ALLOWED) n->broken += did != DID, result(did == DID ? "yes" : "no", question, "%s", why);
         /* It counts as out even if the free process could not do it. */
         else if (did == DID) n->out++, result("no", question, "IT GOT OUT: %s", why);
         else if (free_did != DID) n->unshown++, result("unknown", question, "the free process could not either: %s", free_why);
         else result("yes", question, "%s", why);
+        /* Each in a row of its own, so that nothing is cut off. */
+        for (char *line = rest ? strtok(rest, "\n") : NULL; line; line = strtok(NULL, "\n")) {
+            snprintf(question, sizeof question, "%s, one of its handles", how_named(how));
+            result("note", question, "%s", line);
+        }
     }
     stop(&other), stop(&same);
 }
@@ -452,7 +502,8 @@ static void endings(int how, count *n)
         int ran = WaitForSingleObject(s.process, 500) == WAIT_TIMEOUT;
         ULONGLONG from = GetTickCount64();
         /* The end of the app closes its handles, and with it the job. */
-        if (i == 0) TerminateJobObject(s.job, 1);
+        if (s.app) i == 0 ? app_end(&s) : app_lose(&s);
+        else if (i == 0) TerminateJobObject(s.job, 1);
         else CloseHandle(s.job), s.job = NULL;
         int ended = WaitForSingleObject(s.process, 3000) == WAIT_OBJECT_0;
         result(ran && ended ? "yes" : "no", question, "it ran before: %s, and ended after %llu ms", ran ? "yes" : "no", GetTickCount64() - from);
@@ -518,6 +569,106 @@ static void who_makes_folder(void)
         gone ? "yes" : "no", is_there(folder) ? "yes" : "no", error);
     if (!error) stop(&s);
     forget_profile();
+}
+
+/* ---- what the app does for its workers ---- */
+
+/* The container that a process is in, as Windows says it. */
+static int container_of(HANDLE process, wchar_t *to)
+{
+    union { TOKEN_APPCONTAINER_INFORMATION container; BYTE space[256]; } who;
+    wchar_t *sid = NULL;
+    HANDLE token;
+    DWORD size;
+    *to = 0;
+    if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return 0;
+    if (GetTokenInformation(token, TokenAppContainerSid, &who, sizeof who, &size) && who.container.TokenAppContainer
+        && ConvertSidToStringSidW(who.container.TokenAppContainer, &sid)) swprintf(to, 200, L"%ls", sid);
+    CloseHandle(token);
+    if (sid) LocalFree(sid);
+    return *to != 0;
+}
+/* How many containers of the app Windows still keeps something of. */
+static int kept(void)
+{
+    wchar_t own[MAX_PATH], folder[MAX_PATH], key[MAX_PATH], storage[MAX_PATH], name[64];
+    int count = 0;
+    for (int i = 1; i <= app_numbers(); i++) {
+        swprintf(name, 64, L"bdownloader.plugin.%d", i);
+        places_of(name, own, key, storage);
+        count += (package_folder(own, folder) && is_there(folder)) || is_named(key) || is_named(storage);
+    }
+    return count;
+}
+static HANDLE together;
+static DWORD WINAPI start_waiting(void *s)
+{
+    wchar_t command[MAX_PATH * 2];
+    swprintf(command, MAX_PATH * 2, L"\"%ls\" wait", self);
+    WaitForSingleObject(together, INFINITE);
+    return start(self, command, APP, s);
+}
+/* `probe.exe hold INSIDE`: another app, with one worker. It says in which container that is, and waits to be killed. */
+static int hold(const wchar_t *program)
+{
+    started s;
+    DWORD done;
+    wchar_t sid[200];
+    wcscpy(self, program);
+    together = CreateEventW(NULL, TRUE, TRUE, NULL);
+    if (start_waiting(&s) || !container_of(s.process, sid)) return 1;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), sid, (DWORD)(wcslen(sid) * sizeof *sid), &done, NULL);
+    Sleep(INFINITE);
+    return 0;
+}
+
+enum { AT_ONCE = 8 };
+/* Two workers in one container can open each other with all rights, as `plain` and `tight` note. So no two may ever share one: not when many start
+ * at the same moment, and not when the other belongs to another app of this user. */
+static void sharing(void)
+{
+    started s[AT_ONCE], app;
+    HANDLE threads[AT_ONCE];
+    wchar_t sids[AT_ONCE + 1][200] = { { 0 } }, program[MAX_PATH], command[MAX_PATH * 2];
+    DWORD got = 0;
+    int ran = 0, shared = 0;
+    /* Of what the attempts left, nothing may be there. */
+    int before = kept();
+    result(before ? "no" : "yes", "as the app starts it, nothing is left of a container when its worker has ended", "%d", before);
+
+    GetModuleFileNameW(NULL, program, MAX_PATH);
+    swprintf(command, MAX_PATH * 2, L"\"%ls\" hold \"%ls\"", program, self);
+    DWORD error = start(program, command, 0, &app);
+    if (!error) {
+        DWORD waiting = 0;
+        for (int i = 0; i < 1000 && !waiting && PeekNamedPipe(app.from, NULL, 0, NULL, &waiting, NULL); i++) Sleep(10);
+        if (waiting) ReadFile(app.from, sids[AT_ONCE], sizeof sids[0] - sizeof(wchar_t), &got, NULL);
+    }
+    together = CreateEventW(NULL, TRUE, FALSE, NULL);
+    for (int i = 0; i < AT_ONCE; i++) memset(&s[i], 0, sizeof s[i]), threads[i] = CreateThread(NULL, 0, start_waiting, &s[i], 0, NULL);
+    SetEvent(together);
+    WaitForMultipleObjects(AT_ONCE, threads, TRUE, 60000);
+    for (int i = 0; i < AT_ONCE; i++) {
+        CloseHandle(threads[i]);
+        if (s[i].app && !app_ended(&s[i])) container_of(s[i].process, sids[i]);
+    }
+    for (int i = 0; i <= AT_ONCE; i++) {
+        ran += sids[i][0] != 0;
+        for (int k = 0; k < i; k++) shared += sids[i][0] && !wcscmp(sids[i], sids[k]);
+    }
+    result(ran == AT_ONCE + 1 && !shared ? "yes" : "no", "as the app starts it, no two workers ever share a container", "%d of %d ran at once, one of them of another app; %d pairs share one", ran, AT_ONCE + 1, shared);
+    for (int i = 0; i < AT_ONCE; i++) if (s[i].app) stop(&s[i]);
+    CloseHandle(together);
+
+    /* The other app is killed: Windows ends its worker, and what is registered stays until somebody takes it back. */
+    int held = kept();
+    app_forget();
+    int spared = kept();
+    result(held == 1 && spared == 1 ? "yes" : "no", "tidying up leaves the container of a running worker alone", "%d before, %d after", held, spared);
+    if (!error) TerminateProcess(app.process, 1), WaitForSingleObject(app.process, 5000), stop(&app);
+    Sleep(500);
+    int left = kept(), all_gone = app_forget(), after = kept();
+    result(left == 1 && all_gone && !after ? "yes" : "no", "what a killed app leaves is taken back when the app starts again", "%d before, %d after", left, after);
 }
 
 static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *folder)
@@ -591,8 +742,8 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
     ask(self, L"try compute", 0, &here, sizeof here, 20000, &a);
     normal = a.ms;
     result(tight == TIGHT ? "yes" : "no", "all parts of `tight` work, and it is tried with those that do", "%x of %x; the whole is tried next", tight, TIGHT);
-    const int ways[] = { tight, PLAIN };
-    for (int i = 0; i < 2; i++) {
+    const int ways[] = { tight, PLAIN, PLAIN | APP };
+    for (int i = 0; i < 3; i++) {
         count n = { 0 };
         char question[200];
         /* A folder that was locked stays so. */
@@ -607,6 +758,7 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
         result(n.out || n.broken ? "no" : "yes", question, "%d got out, %d not shown, %d did not work", n.out, n.unshown, n.broken);
     }
     free(file);
+    sharing();
 end:
     forget_profile();
     if (*key) {
@@ -621,6 +773,7 @@ end:
 int wmain(int argc, wchar_t **argv)
 {
     WSADATA sockets;
+    if (argc == 3 && !wcscmp(argv[1], L"hold")) return hold(argv[2]);
     if (argc < 8 || wcscmp(argv[1], L"all")) return fprintf(stderr, "probe.exe all LABEL OUT INSIDE WORKER LIBRARIES FILES [DRIVE [BARE]]\n"), 2;
     if (!_wfreopen(argv[3], L"w", stdout)) return 2;
     wcscpy(self, argv[4]);

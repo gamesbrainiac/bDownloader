@@ -1,4 +1,15 @@
 /* What an attacker would do from inside the worker. Each gives 1 if the system let it. */
+#ifdef _WIN32
+
+/* There docs/findings/windows/container has them. */
+#include <stddef.h>
+int bd_prepare(void) { return 0; }
+int bd_attempt(const unsigned char *name, size_t size) { return (void)name, (void)size, 0; }
+int bd_leak(void) { return 0; }
+int bd_open_files(unsigned char *out, size_t size) { return (void)out, (void)size, 0; }
+
+#else
+
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -135,3 +146,5 @@ int bd_open_files(unsigned char *out, size_t size)
     }
     return n;
 }
+
+#endif

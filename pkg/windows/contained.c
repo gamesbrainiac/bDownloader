@@ -6,8 +6,12 @@
 #ifdef _WIN32
 
 #define WIN32_LEAN_AND_MEAN
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -247,19 +251,18 @@ int64_t bd_windows_contain(const uint8_t *command, size_t size, uint64_t memory)
     TRY(user(sid));
     TRY(w->wrote = CreateEventW(NULL, TRUE, FALSE, NULL));
     TRY(w->read = CreateEventW(NULL, TRUE, FALSE, NULL));
-    for (int i = 1; i <= CONTAINERS && !w->number; i++) w->number = reserve(i, sid, w->name);
-    if (!w->number) {
-        error = ERROR_TOO_MANY_SESS;
-        goto end;
+    error = ERROR_TOO_MANY_SESS;
+    for (int i = 1; i <= CONTAINERS && !w->registered; i++) {
+        w->number = reserve(i, sid, w->name);
+        if (!w->number) continue;
+        /* Anew for each worker, so that nothing is left of the one before. If that cannot be taken away, another number is as good. */
+        DeleteAppContainerProfile(w->name);
+        HRESULT made_it = CreateAppContainerProfile(w->name, L"bDownloader plugin", L"Runs a plugin file of bDownloader without any rights.", NULL, 0, &container);
+        w->registered = SUCCEEDED(made_it);
+        error = w->registered ? 0 : HRESULT_CODE(made_it) ? HRESULT_CODE(made_it) : ERROR_GEN_FAILURE;
+        if (error) shut(&w->number);
     }
-    /* Anew for each worker, so that nothing is left of the one before. */
-    DeleteAppContainerProfile(w->name);
-    HRESULT registered = CreateAppContainerProfile(w->name, L"bDownloader plugin", L"Runs a plugin file of bDownloader without any rights.", NULL, 0, &container);
-    if (FAILED(registered)) {
-        error = HRESULT_CODE(registered) ? HRESULT_CODE(registered) : ERROR_GEN_FAILURE;
-        goto end;
-    }
-    w->registered = 1;
+    if (error) goto end;
     error = lock_folder(w->name, sid);
     if (error) goto end;
     TRY(new_pipe(sid, TRUE, &w->to, &ends[0]));

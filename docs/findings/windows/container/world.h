@@ -16,14 +16,14 @@ typedef struct {
     wchar_t own_folder[MAX_PATH], own_storage[MAX_PATH], user_name[256];
     wchar_t home[MAX_PATH], self[MAX_PATH], pipe[MAX_PATH], memory[MAX_PATH];
     uint64_t open_file, window;
-    uint32_t app, app_thread, other_worker, same_worker; /* the second is in the same container */
+    uint32_t app, app_thread, other_worker, same_worker; /* the second is in the same container, if the app lets two share one */
     struct sockaddr_in local, own, distant, packet, listen;
     uint32_t sealed_size;
     uint8_t sealed[1024];
 } world;
 
-#define ROOM 1200
-/* 1 if it worked. `say` has that much room. */
+#define ROOM 20000
+/* 1 if it worked. `say` has that much room: one line for the answer, and after it one for each thing that has to be read whole. */
 typedef struct {
     const char *name;
     int (*run)(const world *w, char *say);

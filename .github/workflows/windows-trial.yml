@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       container:
-        description: Only the container for plugin files (docs/findings/windows-plugins.md)
+        description: Only plugin files, in their container and in the installed app (docs/findings/windows-plugins.md)
         type: boolean
         default: false
 
@@ -37,7 +37,6 @@ jobs:
           persist-credentials: false
 
       - name: Install Blood
-        if: ${{ !inputs.container }}
         continue-on-error: true
         timeout-minutes: 5
         run: docs/findings/windows/trial.ps1 -Part install -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
@@ -87,8 +86,14 @@ jobs:
       - name: Try to get out of the container for plugin files
         if: ${{ inputs.container }}
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 18
         run: docs/findings/windows/trial.ps1 -Part container -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
+
+      - name: Use plugin files in the installed app
+        if: ${{ !cancelled() && inputs.container }}
+        continue-on-error: true
+        timeout-minutes: 33
+        run: docs/findings/windows/trial.ps1 -Part plugins -Out $env:OUT -Work "$env:RUNNER_TEMP\trial"
 
       - name: Write the report
         if: ${{ !cancelled() }}
