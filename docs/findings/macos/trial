@@ -242,7 +242,7 @@ report() {
         printf '\n## What failed\n'
         # Every "no", also one that was not asked with a command and so has no log.
         awk -F '\t' '$2 == "no" { printf "- %s: %s\n", $1, $3 }' "$out/results.tsv"
-        for name in $parts; do grep -q "^$name	" "$out/results.tsv" || echo "- $name: did not run"; missing=1; done
+        for name in $parts; do grep -q "^$name	" "$out/results.tsv" || { echo "- $name: did not run"; missing=1; }; done
         [ "$missing" = 1 ] || grep -q '	no	' "$out/results.tsv" || echo "Nothing."
         [ ! -f "$out/failed.txt" ] || { echo '```'; cat "$out/failed.txt"; echo '```'; }
     } >"$out/report.md"
