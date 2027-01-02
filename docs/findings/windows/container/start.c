@@ -1,4 +1,5 @@
 #include "start.h"
+#include <sddl.h>
 #include <stdlib.h>
 #include <userenv.h>
 #include <wchar.h>
@@ -19,15 +20,35 @@
 #define NAME L"bdownloader.plugin.trial"
 #define MEMORY (512ull * 1024 * 1024)
 
+const char *start_call = "";
+
 void forget_profile(void) { DeleteAppContainerProfile(NAME); }
+
+void own_places(wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH])
+{
+    PSID sid = NULL;
+    wchar_t *text = NULL, *found = NULL;
+    folder[0] = key[0] = 0;
+    if (FAILED(DeriveAppContainerSidFromAppContainerName(NAME, &sid))) return;
+    if (ConvertSidToStringSidW(sid, &text)) {
+        wcscpy(key, L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings\\");
+        wcscat(key, text);
+        /* It also gives a path for a container that is not registered. */
+        if (SUCCEEDED(GetAppContainerFolderPath(text, &found)) && wcslen(found) < MAX_PATH) wcscpy(folder, found);
+        LocalFree(text);
+    }
+    FreeSid(sid);
+}
 
 static DWORD container(int how, PSID *sid)
 {
     if (how & PROFILE) {
+        start_call = "CreateAppContainerProfile";
         HRESULT made = CreateAppContainerProfile(NAME, NAME, NAME, NULL, 0, sid);
         if (SUCCEEDED(made)) return 0;
         if (made != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) return (DWORD)made;
     }
+    start_call = "DeriveAppContainerSidFromAppContainerName";
     return (DWORD)DeriveAppContainerSidFromAppContainerName(NAME, sid);
 }
 
@@ -77,7 +98,7 @@ DWORD start(const wchar_t *program, wchar_t *command, int how, started *s)
     SECURITY_CAPABILITIES none = { 0 };
     InitializeProcThreadAttributeList(NULL, 6, 0, &size);
     info.lpAttributeList = calloc(1, size);
-#define TRY(what) do { if (!(what)) { error = GetLastError(); if (!error) error = ERROR_GEN_FAILURE; goto end; } } while (0)
+#define TRY(what) do { start_call = #what; if (!(what)) { error = GetLastError(); if (!error) error = ERROR_GEN_FAILURE; goto end; } } while (0)
 #define GIVE(attribute, value, bytes) TRY(UpdateProcThreadAttribute(info.lpAttributeList, 0, attribute, value, bytes, NULL, NULL))
     TRY(info.lpAttributeList && InitializeProcThreadAttributeList(info.lpAttributeList, 6, 0, &size));
     TRY(CreatePipe(&ends[0], &s->to, &inherit, 1 << 16) && SetHandleInformation(s->to, HANDLE_FLAG_INHERIT, 0));
@@ -100,14 +121,22 @@ DWORD start(const wchar_t *program, wchar_t *command, int how, started *s)
         GIVE(PROC_THREAD_ATTRIBUTE_JOB_LIST, &s->job, sizeof s->job);
     }
     /* Of the app's environment it gets only where Windows is, and it starts in a folder that it may read. */
-    wchar_t folder[MAX_PATH], environment[MAX_PATH + 32] = L"SystemRoot=";
+    wchar_t folder[MAX_PATH], environment[4 * (MAX_PATH + 16)] = L"", *at = environment;
     TRY(GetWindowsDirectoryW(folder, MAX_PATH));
-    wcscat(environment, folder);
-    environment[wcslen(environment) + 1] = 0;
+    /* In the order of the alphabet, as Windows wants it. */
+    static const struct { int how; const wchar_t *name; } variables[] = {
+        { LOCAL, L"LOCALAPPDATA=" }, { 0, L"SystemRoot=" }, { TEMPORARY, L"TEMP=" }, { TEMPORARY, L"TMP=" } };
+    for (int i = 0; i < 4; i++) {
+        if (variables[i].how && !(how & variables[i].how)) continue;
+        wcscpy(at, variables[i].name);
+        wcscat(at, folder);
+        at += wcslen(at) + 1;
+    }
+    *at = 0;
     wcscat(folder, L"\\System32");
     TRY(CreateProcessW(program, command, NULL, NULL, TRUE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
-        how & CONTAINER ? environment : NULL, folder, &info.StartupInfo, &made));
+        how & CONTAINER && !(how & INHERITED) ? environment : NULL, folder, &info.StartupInfo, &made));
     CloseHandle(made.hThread);
     s->process = made.hProcess;
 end:

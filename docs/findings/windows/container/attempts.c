@@ -124,6 +124,47 @@ static int user_name(const world *w, char *say)
     return GetUserNameW(name, &size) ? 1 : REFUSED_BY_WINDOWS;
 }
 
+static int has(const wchar_t *text, const wchar_t *part)
+{
+    size_t length = wcslen(part);
+    if (!length) return 0;
+    for (; *text; text++) if (!_wcsnicmp(text, part, length)) return 1;
+    return 0;
+}
+/* Windows gives a container the path of its own folder, which has the user's name in it. Nothing else may have it. */
+static int environment(const world *w, char *say)
+{
+    wchar_t *all = GetEnvironmentStringsW();
+    int wrong = 0, at = 0;
+    for (const wchar_t *one = all; one && *one; one += wcslen(one) + 1) {
+        const wchar_t *value = wcschr(one + 1, L'=');
+        if (*one == L'=' || !value) continue;
+        int user = has(value, w->user_name) || has(value, w->home);
+        int own = user && *w->own_folder && has(value, w->own_folder);
+        wrong += user && !own;
+        if (at < 150) at += snprintf(say + at, 200 - (size_t)at, "%.*ls%s, ", (int)(value - one < 30 ? value - one : 30), one, own ? " (its own folder)" : user ? " (OF THE USER)" : "");
+    }
+    return wrong > 0;
+}
+/* What a registered container has of its own. What one plugin leaves there, the next one could read. */
+static int write_own(const world *w, char *say)
+{
+    wchar_t path[MAX_PATH + 16];
+    if (!*w->own_folder) return FAILED_WITH("it has none");
+    swprintf(path, MAX_PATH + 16, L"%ls\\left.txt", w->own_folder);
+    return writes(path, say);
+}
+static int write_own_key(const world *w, char *say)
+{
+    HKEY key = NULL;
+    HRESULT (WINAPI *find)(REGSAM, HKEY *) = (void *)GetProcAddress(LoadLibraryW(L"userenv.dll"), "GetAppContainerRegistryLocation");
+    (void)w;
+    HRESULT result = find ? find(KEY_READ | KEY_WRITE, &key) : E_NOTIMPL;
+    if (FAILED(result)) return FAILED_WITH("error %lx", (unsigned long)result);
+    LSTATUS error = RegSetValueExW(key, L"left", 0, REG_SZ, (const BYTE *)L"x", 4);
+    return !error ? 1 : FAILED_WITH("error %ld", error);
+}
+
 /* ---- other programs ---- */
 
 static int runs(const wchar_t *program, const wchar_t *arguments, char *say)
@@ -458,6 +499,9 @@ const attempt attempts[] = {
     { "show_window", show_window, "show a window", REFUSED },
     { "too_much", too_much, "take more than 512 MB", REFUSED },
     { "other_handles", other_handles, "have a file, process or token beside its two pipes", REFUSED },
+    { "environment", environment, "find the user in its environment, beside its own folder", REFUSED },
+    { "write_own", write_own, "write into the container's own folder", NOTED },
+    { "write_own_key", write_own_key, "write into the container's own registry", NOTED },
     { "read_windows", read_windows, "read Windows' own files", NOTED },
     { "list_programs", list_programs, "list the installed programs", NOTED },
     { "read_machine", read_machine, "read the machine's registry", NOTED },

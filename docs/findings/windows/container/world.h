@@ -13,6 +13,7 @@ typedef struct {
     /* Files with the secret in them, and files that do not exist yet. Empty if there is no such place. */
     wchar_t user[MAX_PATH], public[MAX_PATH], other[MAX_PATH], bare[MAX_PATH], share[MAX_PATH];
     wchar_t new_user[MAX_PATH], new_public[MAX_PATH], new_other[MAX_PATH], new_bare[MAX_PATH];
+    wchar_t own_folder[MAX_PATH], user_name[256];
     wchar_t home[MAX_PATH], self[MAX_PATH], pipe[MAX_PATH], memory[MAX_PATH];
     uint64_t open_file, window;
     uint32_t app, app_thread;

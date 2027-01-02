@@ -8,6 +8,7 @@
 #include <initguid.h>
 #include <dpapi.h>
 #include <shlobj.h>
+#include <userenv.h>
 #include <knownfolders.h>
 #include <wincred.h>
 #include <ws2tcpip.h>
@@ -19,7 +20,7 @@
 
 static const wchar_t *label;
 static wchar_t self[MAX_PATH], local[MAX_PATH];
-static int profile;                 /* PROFILE, if Windows starts no container without */
+static int base;                    /* what Windows needs beside to start a container: PROFILE, LOCAL and so on */
 static int tight = PLAIN;           /* and every part of TIGHT that works here */
 static volatile LONG packets, connecting;
 static world here;
@@ -34,12 +35,13 @@ static void result(const char *answer, const char *question, const char *detail,
     printf("\n");
     fflush(stdout);
 }
-static const char *how_named(int how) { return how == 0 ? "free" : (how & ~PROFILE) == PLAIN ? "plain" : "tight"; }
+static const char *how_named(int how) { return how == 0 ? "free" : (how & TIGHT) == PLAIN ? "plain" : "tight"; }
 
 /* ---- one process, and what it says ---- */
 
 typedef struct {
     DWORD error;        /* it did not start */
+    const char *call;   /* and this call failed */
     DWORD code;         /* how it ended */
     DWORD ms;
     int late;           /* it did not end by itself */
@@ -64,7 +66,8 @@ static void ask(const wchar_t *program, const wchar_t *arguments, int how, const
     ULONGLONG from = GetTickCount64();
     memset(a, 0, offsetof(answer, text) + 1);
     swprintf(command, MAX_PATH * 2, L"\"%ls\" %ls", program, arguments);
-    a->error = start(program, command, how ? how | profile : 0, &s);
+    a->error = start(program, command, how & CONTAINER ? how | base : how, &s);
+    a->call = a->error ? start_call : "";
     if (a->error) return;
     /* A thread, because a worker that does not read would hold us. */
     writing w = { s.to, input, size };
@@ -164,11 +167,30 @@ static void folder_of(const KNOWNFOLDERID *id, wchar_t *to)
     wchar_t *found = NULL;
     if (SHGetKnownFolderPath(id, 0, NULL, &found) >= 0 && wcslen(found) < 200) wcscpy(to, found);
 }
+/* The process can have the environment of the user who started it, and Windows finds folders with it. */
+static void own_environment(void)
+{
+    HANDLE token;
+    wchar_t *all = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token)) return;
+    if (CreateEnvironmentBlock((void **)&all, token, FALSE)) {
+        for (wchar_t *one = all; *one; ) {
+            size_t length = wcslen(one);
+            wchar_t *value = wcschr(one + 1, L'=');
+            if (value) *value = 0, SetEnvironmentVariableW(one, value + 1);
+            one += length + 1;
+        }
+        DestroyEnvironmentBlock(all);
+    }
+    CloseHandle(token);
+}
 static void prepare(const wchar_t *drive, const wchar_t *bare)
 {
     wchar_t public[MAX_PATH] = L"";
     SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
-    /* Not from the environment, which can be that of the user who started this one. */
+    DWORD length = 256;
+    own_environment();
+    GetUserNameW(here.user_name, &length);
     folder_of(&FOLDERID_Profile, here.home);
     folder_of(&FOLDERID_Public, public);
     folder_of(&FOLDERID_LocalAppData, local);
@@ -243,7 +265,44 @@ static void clean(void)
     RegDeleteTreeW(HKEY_CURRENT_USER, KEY);
     CredDeleteW(PASSWORD, CRED_TYPE_GENERIC, 0);
     if (here.window && OpenClipboard(NULL)) EmptyClipboard(), CloseClipboard();
-    forget_profile();
+}
+
+/* ---- registering ---- */
+
+static int is_there(const wchar_t *path) { return *path && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
+static int is_named(const wchar_t *key)
+{
+    HKEY open;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key, 0, KEY_READ, &open)) return 0;
+    RegCloseKey(open);
+    return 1;
+}
+/* A folder with all that is in it, and no others: it follows no links. */
+static void remove_all(const wchar_t *folder)
+{
+    wchar_t path[MAX_PATH];
+    WIN32_FIND_DATAW found;
+    swprintf(path, MAX_PATH, L"%ls\\*", folder);
+    HANDLE find = FindFirstFileW(path, &found);
+    for (BOOL more = find != INVALID_HANDLE_VALUE; more; more = FindNextFileW(find, &found)) {
+        if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L"..")) continue;
+        if (swprintf(path, MAX_PATH, L"%ls\\%ls", folder, found.cFileName) < 0) continue;
+        int is_folder = found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY, is_link = found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT;
+        if (is_folder && !is_link) remove_all(path);
+        else if (is_folder) RemoveDirectoryW(path);
+        else DeleteFileW(path);
+    }
+    if (find != INVALID_HANDLE_VALUE) FindClose(find);
+    RemoveDirectoryW(folder);
+}
+/* The folder that Windows made for the container, above the one that it may use. Only if it is one of those. */
+static int package_folder(wchar_t *to)
+{
+    wcscpy(to, here.own_folder);
+    wchar_t *end = wcsrchr(to, L'\\');
+    if (!end || _wcsicmp(end, L"\\AC") || !wcsstr(to, L"\\Packages\\bdownloader")) return 0;
+    *end = 0;
+    return 1;
 }
 
 /* ---- the attempts ---- */
@@ -272,7 +331,7 @@ static int try(const attempt *t, int how, char *why, size_t room)
         connecting = 0;
         WaitForSingleObject(visitor, 5000);
     }
-    if (a.error) return snprintf(why, room, "the process did not start: error %lu", a.error), NO_START;
+    if (a.error) return snprintf(why, room, "the process did not start: error %lu of %.60s", a.error, a.call), NO_START;
     if (strncmp(a.text, "begun\n", 6)) return snprintf(why, room, "the process ended with %lx before it began", a.code), NO_START;
     const char *said = a.text + 6;
     /* A packet is out only if it came, and is out whatever the sender says. */
@@ -377,9 +436,9 @@ static void endings(int how, count *n)
         wchar_t command[MAX_PATH * 2];
         swprintf(command, MAX_PATH * 2, L"\"%ls\" spin", self);
         snprintf(question, sizeof question, "%s, %s", how_named(how), names[i]);
-        DWORD error = start(self, command, how | profile, &s);
+        DWORD error = start(self, command, how | base, &s);
         if (error) {
-            result("unknown", question, "the process did not start: error %lu", error);
+            result("unknown", question, "the process did not start: error %lu of %.60s", error, start_call);
             n->broken++;
             continue;
         }
@@ -401,44 +460,90 @@ static const attempt *named(const char *name)
     return NULL;
 }
 
+/* Every way to start it from where `self` is now. The first that works becomes `base`. */
+static int find_start(const attempt *first, const char *place)
+{
+    static const struct { int how; const char *name; } ways[] = {
+        { 0, "only the place of Windows" }, { LOCAL, "LOCALAPPDATA too" }, { LOCAL | TEMPORARY, "LOCALAPPDATA, TEMP and TMP too" },
+        { INHERITED, "the app's whole environment" } };
+    int found = -1;
+    char why[240], question[200];
+    for (int registered = 0; registered < 2; registered++) {
+        if (!registered) forget_profile();
+        for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
+            base = ways[i].how | (registered ? PROFILE : 0);
+            int did = try(first, PLAIN, why, sizeof why);
+            snprintf(question, sizeof question, "%sregistered, from %s, with %s, it starts", registered ? "" : "not ", place, ways[i].name);
+            result("note", question, "%s%s", did == NO_START ? "NO, " : "yes, ", why);
+            /* The whole environment only if nothing else works. */
+            if (did != NO_START && (found < 0 || (found & INHERITED && !(base & INHERITED)))) found = base;
+        }
+    }
+    base = found < 0 ? PROFILE | LOCAL | TEMPORARY : found;
+    snprintf(question, sizeof question, "a container starts from %s", place);
+    result(found < 0 ? "no" : "yes", question, "registered: %s, environment: %s", found < 0 ? "-" : found & PROFILE ? "it must be" : "not needed",
+        found < 0 ? "-" : found & INHERITED ? "ONLY WITH THE APP'S" : found & TEMPORARY ? "LOCALAPPDATA, TEMP, TMP" : found & LOCAL ? "LOCALAPPDATA" : "only the place of Windows");
+    if (found >= 0) {
+        if (!(found & PROFILE)) forget_profile();
+        return 1;
+    }
+    /* Which part is it? */
+    static const struct { int how; const char *name; } parts[] = {
+        { CONTAINER, "the container" }, { CONTAINER | LESS, "the container without all application packages" }, { JOB, "the job" }, { ONLY_PIPES, "the list of handles" } };
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        snprintf(question, sizeof question, "from %s, it starts with only %s", place, parts[i].name);
+        result(try(first, parts[i].how, why, sizeof why) == NO_START ? "no" : "yes", question, "%s", why);
+    }
+    return 0;
+}
+
+/* A registered container has a folder that it may write to. Does it start without, and does Windows make it again? */
+static void without_folder(const attempt *first)
+{
+    wchar_t folder[MAX_PATH];
+    char why[240];
+    if (!package_folder(folder) || !is_there(folder)) return result("note", "the container's own folder", "there is none");
+    remove_all(folder);
+    int gone = !is_there(folder), did = try(first, PLAIN, why, sizeof why);
+    result(gone && did == DID && !is_there(folder) ? "yes" : "no", "a registered container works after its own folder was removed",
+        "%s; removed: %s, there again: %s", why, gone ? "yes" : "no", is_there(folder) ? "yes" : "no");
+    if (did == DID) return;
+    forget_profile();
+    try(first, PLAIN, why, sizeof why);
+}
+
 static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *folder)
 {
     static answer a;
     char why[240];
     /* The installer puts the app into the user's own folder, which the container cannot read. */
-    wchar_t inside[MAX_PATH], worker_inside[MAX_PATH], libraries_inside[MAX_PATH], given[MAX_PATH];
+    wchar_t inside[MAX_PATH], worker_inside[MAX_PATH], libraries_inside[MAX_PATH], given[MAX_PATH], worker_from[MAX_PATH], libraries_from[MAX_PATH], key[MAX_PATH] = L"";
     wcscpy(given, self);
     swprintf(inside, MAX_PATH, L"%ls\\bdownloader-trial-%ls.exe", local, label);
     swprintf(worker_inside, MAX_PATH, L"%ls\\bdownloader-trial-%ls-worker.exe", local, label);
     swprintf(libraries_inside, MAX_PATH, L"%ls\\bdownloader-trial-%ls-libraries.exe", local, label);
-    if (!CopyFileW(self, inside, FALSE) || !CopyFileW(worker, worker_inside, FALSE) || !CopyFileW(libraries, libraries_inside, FALSE)) {
-        result("unknown", "the whole probe", "no copies in the user's folder: error %lu", GetLastError());
-        goto end;
-    }
-    wcscpy(self, inside);
-    wcscpy(here.self, inside);
+    wcscpy(worker_from, worker_inside), wcscpy(libraries_from, libraries_inside);
+    const struct { const wchar_t *from, *to; const char *name; } copies[] = {
+        { self, inside, "probe" }, { worker, worker_inside, "worker" }, { libraries, libraries_inside, "libraries" } };
+    int copied = 1;
+    for (size_t i = 0; i < sizeof copies / sizeof *copies && copied; i++)
+        if (!CopyFileW(copies[i].from, copies[i].to, FALSE)) {
+            DWORD error = GetLastError();
+            result("unknown", "a container starts from the user's own folder", "no copy of `%s` there: error %lu; that folder is inside the user's own: %s, and can be written: %s",
+                copies[i].name, error, !_wcsnicmp(local, here.home, wcslen(here.home)) ? "yes" : "no", is_there(here.user) ? "yes" : "no");
+            copied = 0;
+        }
+    if (copied) wcscpy(self, inside);
+    wcscpy(here.self, self);
 
     const attempt *first = named("compute");
-    int began = try(first, PLAIN, why, sizeof why);
-    result(began == NO_START ? "no" : "yes", "a container starts without being registered", "%s", why);
-    if (began == NO_START) {
-        profile = PROFILE;
-        began = try(first, PLAIN, why, sizeof why);
-        result(began == NO_START ? "no" : "yes", "a container starts once it is registered", "%s", why);
+    if (!copied || !find_start(first, "the user's own folder")) {
+        wcscpy(self, given), wcscpy(here.self, given);
+        if (!find_start(first, "the folder where it was built")) goto end;
+        wcscpy(worker_from, worker), wcscpy(libraries_from, libraries);
     }
-    if (began == NO_START) {
-        /* Which part is it? And does it start from a folder that every program may read? */
-        static const struct { int how; const char *name; } parts[] = {
-            { CONTAINER, "the container" }, { JOB, "the job" }, { ONLY_PIPES, "the list of handles" }, { CONTAINER | PROFILE, "the registered container" } };
-        for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
-            char question[200];
-            snprintf(question, sizeof question, "it starts with only %s", parts[i].name);
-            result(try(first, parts[i].how, why, sizeof why) == NO_START ? "no" : "yes", question, "%s", why);
-        }
-        wcscpy(self, given);
-        result(try(first, PLAIN, why, sizeof why) == NO_START ? "no" : "yes", "it starts from the folder where it was built", "%s", why);
-        goto end;
-    }
+    own_places(here.own_folder, key);
+    if (base & PROFILE) without_folder(first);
     static const struct { int how; const char *name; } more[] = {
         { LESS, "without all application packages" }, { NO_CHILD, "with the ban on child processes" }, { NO_WINDOWS, "without the window system" },
         { NO_NEW_CODE, "without new code" }, { OWN_LIBRARIES, "without libraries of others" } };
@@ -448,7 +553,7 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
         snprintf(question, sizeof question, "the container works %s", more[i].name);
         result(did == DID ? "yes" : "no", question, "%s", why);
         if (did == DID) tight |= more[i].how;
-        ask(libraries_inside, L"", PLAIN | more[i].how, "", 0, 10000, &a);
+        ask(libraries_from, L"", PLAIN | more[i].how, "", 0, 10000, &a);
         snprintf(question, sizeof question, "a program with the window's libraries starts %s", more[i].name);
         result("note", question, "%s, code %lx, error %lu", strncmp(a.text, "begun", 5) ? "no" : "yes", a.code, a.error);
     }
@@ -460,7 +565,7 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
     wchar_t control[MAX_PATH];
     swprintf(control, MAX_PATH, L"%ls\\control.wasm", folder);
     uint8_t *file = load(control, &size);
-    ask(worker_inside, L"", 0, file, size, 5000, &a);
+    ask(worker_from, L"", 0, file, size, 5000, &a);
     result(!strncmp(a.text, "refused it is in no container", 29) ? "yes" : "no", "outside a container the worker opens no file", "%.100s", a.text);
     ask(self, L"try compute", 0, &here, sizeof here, 20000, &a);
     normal = a.ms;
@@ -471,8 +576,8 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
         char question[200];
         attack(ways[i], &n);
         endings(ways[i], &n);
-        run_files(worker_inside, folder, ways[i], &n);
-        ask(worker_inside, L"", ways[i], file, size, 5000, &a);
+        run_files(worker_from, folder, ways[i], &n);
+        ask(worker_from, L"", ways[i], file, size, 5000, &a);
         snprintf(question, sizeof question, "%s, time for a good file with its process", how_named(ways[i]));
         result("note", question, "%lu ms; a free process with other work took %lu ms", a.ms, normal);
         snprintf(question, sizeof question, "%s, NOTHING GETS OUT, AND THE ENGINE WORKS", how_named(ways[i]));
@@ -480,6 +585,13 @@ static void all(const wchar_t *worker, const wchar_t *libraries, const wchar_t *
     }
     free(file);
 end:
+    forget_profile();
+    if (*key) {
+        wchar_t left[MAX_PATH];
+        int folder_left = package_folder(left) && is_there(left), name_left = is_named(key);
+        result(folder_left || name_left ? "no" : "yes", "taking back the registration leaves nothing", "folder: %s, registry: %s", folder_left ? "left" : "gone", name_left ? "left" : "gone");
+        if (folder_left) remove_all(left);
+    }
     DeleteFileW(inside), DeleteFileW(worker_inside), DeleteFileW(libraries_inside);
 }
 

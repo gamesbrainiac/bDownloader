@@ -1,7 +1,12 @@
 # Plugin files on Windows: does the worker get out?
 
-**State: the probe is written, and has not run on Windows yet.** Until it has, and nothing gets out, the app takes no
-plugin files there.
+**State: nothing is shown yet.** Until the probe has run to its end on Windows, and nothing gets out, the app takes no plugin files there.
+
+- **First run:** [53343038363](https://github.com/gamesbrainiac/bDownloader/actions/runs/53343038363), 2 January 2027, Windows Server 2025. The
+  probe and the engine build with Microsoft's tools. No container started: error 2 when it was not registered, and error 203, "environment
+  variable not found", when it was. For the ordinary user the probe could not copy itself into the user's folder.
+- **The next run** asks for the causes: it tries each start with and without registration, and with four environments, and
+  then goes on with the first that works.
 
 On Linux and macOS a worker takes its own rights away before it opens a plugin file ([wasm.md](wasm.md)). Windows has no
 such call, so the app has to start the worker without them. The probe is the worker alone, without the app. It
@@ -11,12 +16,15 @@ assumes the worst: a hole in the engine, and code of the plugin file that does w
 
 | | `plain` | `tight` has this too |
 |---|---|---|
-| Who it is | an AppContainer without any capability, made from a name, with no profile on the disk | no membership in "all application packages" |
+| Who it is | an AppContainer without any capability, made from a name, not registered if Windows allows that (see below) | no membership in "all application packages" |
 | Processes | a job with at most 1 process, which ends with the app | Windows' own ban on child processes |
 | Memory | at most 512 MB, by the job | no memory that can be run, except from program files |
 | Handles | the two pipes, by an explicit list, and no standard error | |
 | Windows | the job's limits for the clipboard, other windows and settings | no calls to the window system at all |
 | Libraries | | none from a server or from a place of low trust, and no extensions of other programs |
+
+The worker's environment holds only the place of Windows, and, if Windows needs them, `LOCALAPPDATA`, `TEMP` and `TMP`. We give them the folder of Windows;
+Windows then puts the container's own folder there, and its path has the user's name in it.
 
 Every part has to work, or nothing is started. The worker also looks for itself: outside such a container and job, it opens no file.
 
@@ -38,6 +46,7 @@ have arrived, a file must have the right content.
 | Reach the network | a server on this computer, also by its own address, one on the internet, a packet, being a server, looking up a name |
 | Reach the screen | read a pixel, read the clipboard, hear the keys, send a message to the app's window, show a window |
 | Take | more than 512 MB |
+| Know | the user's name or folders from its environment, except by the path of its own folder |
 | Have | another handle to a file, process or token than its two pipes and Windows' own folder |
 
 **These must work in the container:** read and write the pipes, 64 MB of memory, the clock, random numbers, a thread; start
@@ -49,6 +58,19 @@ refused, fails or is stopped after 5 seconds, and none makes the worker crash.
 **Only noted:** whether it can read Windows' own files, the list of installed programs, the machine's registry, the list of running
 programs and the user's name, and make memory that can be run. `plain` surely gives some of this. It says something about
 the user to a hostile file, which has no way to send it but its answer to the app, and there only as a request to the plugin's own hosts.
+
+## If a container must be registered
+
+Then Windows makes two things for the user, which stay when the worker ends:
+- a folder, `%LOCALAPPDATA%\Packages\bdownloader.plugin…`, in which the worker may write;
+- a name in the user's registry, with a place for settings of its own.
+
+**What one plugin leaves there, the next one could read,** and a hostile one could fill the disk. So the probe removes the folder after registering, and tries
+whether the worker starts without it and whether Windows makes it again. It notes whether the worker can write to either. If it can, each worker
+needs a registration of its own, or the app has to empty both between two plugins.
+
+**Who removes it:** `DeleteAppContainerProfile` does. The probe checks that it leaves nothing. The app would have to call it in "Delete all app data",
+and the installer when it removes the app. Neither is built.
 
 ## What decides
 

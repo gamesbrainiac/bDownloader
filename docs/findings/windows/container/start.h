@@ -14,7 +14,11 @@ enum {
     NO_WINDOWS = 32,    /* no calls to the window system */
     NO_NEW_CODE = 64,   /* no memory that can be run, except from program files */
     OWN_LIBRARIES = 128,/* no libraries from servers or places of low trust, and no extensions */
-    PROFILE = 256,      /* registers the container first, if Windows wants that */
+    PROFILE = 256,      /* registers the container first */
+    /* What its environment has beside the place of Windows. Windows may want them, and puts its own in their place. */
+    LOCAL = 512,        /* LOCALAPPDATA, which is the folder of Windows and not the user's */
+    TEMPORARY = 1024,   /* TEMP and TMP, the same */
+    INHERITED = 2048,   /* the app's own environment: only to find out why a start fails */
     PLAIN = CONTAINER | JOB | ONLY_PIPES,
     TIGHT = PLAIN | LESS | NO_CHILD | NO_WINDOWS | NO_NEW_CODE | OWN_LIBRARIES,
 };
@@ -23,11 +27,15 @@ typedef struct {
     HANDLE process, job, to, from; /* `to` is its standard input, `from` its standard output */
 } started;
 
+/* Which call failed last. */
+extern const char *start_call;
 /* 0, or the error of Windows: then nothing runs. `command` is changed by Windows. */
 DWORD start(const wchar_t *program, wchar_t *command, int how, started *s);
 /* Ends it, if it still runs, and closes everything. */
 void stop(started *s);
 /* Takes away what PROFILE made. */
 void forget_profile(void);
+/* The folder that a registered container has of its own, and where the registry names it. Empty if there is none. */
+void own_places(wchar_t folder[MAX_PATH], wchar_t key[MAX_PATH]);
 /* For the worker: NULL if this process is in such a container and job, or what is missing. */
 const char *confined(void);
