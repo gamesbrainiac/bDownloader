@@ -288,6 +288,49 @@ done:
     return result;
 }
 
+/* Writes `text` into the stream `name` beside the content of the file `path`, both in UTF-8. Blood refuses a path with a
+ * `:`. 0 or an error. */
+int64_t bd_windows_stream(const uint8_t *path, size_t size, const uint8_t *name, size_t name_size, const uint8_t *text, size_t text_size)
+{
+    enum { ROOM = 32767, PREFIX = 8 }; /* the longest path, and \\?\UNC\ */
+    wchar_t *given = calloc(2 * ROOM + PREFIX + 2, sizeof *given), *whole = given + ROOM + 1;
+    if (!given) return -(int64_t)ERROR_NOT_ENOUGH_MEMORY;
+    int64_t result = -(int64_t)ERROR_INVALID_PARAMETER;
+    if (!size || size > ROOM || text_size > BUFFER || memchr(path, 0, size)) goto done;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)size, given, ROOM)) goto failed;
+    /* With \\?\ a path can be longer than 260 characters. That form is taken as it stands, so it has to be a whole path. */
+    wchar_t *full = whole + PREFIX, *start;
+    DWORD length = GetFullPathNameW(given, ROOM, full, NULL);
+    if (!length) goto failed;
+    if (length + 1 + name_size >= ROOM) goto done;
+    if (full[0] == L'\\' && full[1] == L'\\' && (full[2] == L'?' || full[2] == L'.')) start = full;
+    /* \\server\share becomes \\?\UNC\server\share: the last two of these take the place of its first two. */
+    else if (full[0] == L'\\' && full[1] == L'\\') memcpy(start = full - 6, L"\\\\?\\UNC\\", 8 * sizeof *full);
+    else memcpy(start = full - 4, L"\\\\?\\", 4 * sizeof *full);
+    /* To open a stream makes the file if there is none. */
+    DWORD kind = GetFileAttributesW(start);
+    if (kind == INVALID_FILE_ATTRIBUTES) goto failed;
+    if (kind & FILE_ATTRIBUTE_DIRECTORY) goto done;
+    wchar_t *end = full + length;
+    *end++ = L':';
+    int named = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)name, (int)name_size, end, (int)(ROOM - length - 1));
+    if (!named) goto failed;
+    end[named] = 0;
+    HANDLE file = CreateFileW(start, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) goto failed;
+    DWORD written = 0;
+    /* What was there before could be longer. */
+    BOOL ok = WriteFile(file, text, (DWORD)text_size, &written, NULL) && SetEndOfFile(file);
+    result = !ok ? last_error() : written == text_size ? 0 : -(int64_t)ERROR_WRITE_FAULT;
+    CloseHandle(file);
+    goto done;
+failed:
+    result = last_error();
+done:
+    free(given);
+    return result;
+}
+
 #else
 
 enum { NOT_HERE = -120 }; /* ERROR_CALL_NOT_IMPLEMENTED */
@@ -310,5 +353,9 @@ int64_t bd_windows_pipe_write(int64_t a, const uint8_t *b, size_t c, uint32_t d)
 void bd_windows_pipe_hang_up(int64_t a) { UNUSED(a); }
 void bd_windows_pipe_close(int64_t a) { UNUSED(a); }
 int64_t bd_windows_hear(const uint8_t *a, size_t b) { return UNUSED(a), UNUSED(b), NOT_HERE; }
+int64_t bd_windows_stream(const uint8_t *a, size_t b, const uint8_t *c, size_t d, const uint8_t *e, size_t f)
+{
+    return UNUSED(a), UNUSED(b), UNUSED(c), UNUSED(d), UNUSED(e), UNUSED(f), NOT_HERE;
+}
 
 #endif

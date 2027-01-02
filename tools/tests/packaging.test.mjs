@@ -117,6 +117,10 @@ test('packaging: the Windows installer is named experimental', (t) => {
   const real = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'real')], { BD_DRY_RUN: '1', BD_LICENSES: dir });
   assert.equal(real.status, 1);
   assert.match(real.stderr, /the program must have a window/);
+  writeFileSync(join(dir, 'needy'), 'MZ ... VCRUNTIME140_1.dll ...');
+  const needy = sh('windows.sh', [join(dir, 'needy'), '1.2.3', join(dir, 'needy-out')], { BD_DRY_RUN: '1', BD_TEST: '1' });
+  assert.equal(needy.status, 1);
+  assert.match(needy.stderr, /needs a DLL of Visual C\+\+/);
 });
 
 test('packaging: the program for terminals is the app, marked as one with a console', () => {
