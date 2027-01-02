@@ -362,10 +362,10 @@ test "a package goes to the folder that the user has seen and agreed to, or to t
             // The last one, and its link goes to a package of its own choice only while both are there.
             let .Some(last) = c.intake.packages().view_of().find({ p => p.id == ids[2] }) else { fail std.NotFound {} }
             let link = last.downloads[0]
-            c.serve(.Grabber { request: .MoveLinks { links: [link], to: bd.model.PackageId { n: 99 } } })
+            c.serve(.Grabber { request: .MoveLink { link, to: bd.model.PackageId { n: 99 } } })
             c.intake.add(bd.grabber.Batch { text: "https://direct.test/new.zip", source: .User, package_name: .Some("New") })
             let .Some(new) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
-            c.serve(.Grabber { request: .MoveLinks { links: [link], to: new.id } })
+            c.serve(.Grabber { request: .MoveLink { link, to: new.id } })
             let .Some(after) = c.intake.packages().view_of().find({ p => p.name == "New" }) else { fail std.NotFound {} }
             assert after.downloads.contains(link)
         }

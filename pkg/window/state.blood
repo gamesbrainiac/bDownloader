@@ -153,7 +153,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let asked_h = bd.window.questions.height(s.shown.questions, s.questions)
     let room = ui.Size { w: v.width(), h: std.num.max<f32>(v.height() - bar_h - TABS_H - told_height(s) - asked_h - STATUS_H, 0.0) }
     let look = bd.window.parts.Look.new(s.theme(), room)
-    look.top = v.height() - STATUS_H - room.h
     look.dialogs = s.dialogs
     look.notifications = s.notifications
     look.web_links = s.shown.settings.values.click_n_load == .Allowed

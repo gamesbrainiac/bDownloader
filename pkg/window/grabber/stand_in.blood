@@ -56,8 +56,8 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             if p.id != package { continue }
             for link in p.downloads { remove(mut engine, link) }
         },
-        .RemoveLinks { links } => for link in links { remove(mut engine, link) },
-        .MoveLinks { links, to } => for link in links { engine.grabber.move_link(link, to) catch { NotFound {} => continue } },
+        .RemoveLink { link } => remove(mut engine, link),
+        .MoveLink { link, to } => engine.grabber.move_link(link, to) catch { NotFound {} => return },
     }
 }
 

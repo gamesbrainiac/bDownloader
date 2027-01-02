@@ -17,9 +17,10 @@ pub enum Risk {
 }
 
 /// An open question. What it says is made from the newest snapshot each time.
+@derive(Copy)
 pub struct Question {
-    /// The rows that it is about. `.None` for the whole list.
-    pub about: Option<Vec<Picked>>
+    /// `.None` for the whole list.
+    pub about: Option<Picked>
     pub risk: Risk
 }
 
@@ -47,36 +48,18 @@ fn files_of(shown: Shown, line: Line) -> std.Range {
 }
 
 /// Of removing and starting over. Both lose the bytes of unfinished files only, because finished files stay.
-fn stake(shown: Shown, lines: [Line], risk: Risk) -> Stake {
+fn stake(shown: Shown, line: Line, risk: Risk) -> Stake {
     let stake = Stake { lost: 0, again: 0, finished: 0 }
-    for line in lines {
-        for i in files_of(shown, line) {
-            let (done, finished) = shown.done(line.package(), i)
-            if !finished {
-                stake.lost = stake.lost.saturating_add(done)
-                continue
-            }
-            stake.finished += 1
-            if risk == .StartOver { stake.again = stake.again.saturating_add(done) }
+    for i in files_of(shown, line) {
+        let (done, finished) = shown.done(line.package(), i)
+        if !finished {
+            stake.lost = stake.lost.saturating_add(done)
+            continue
         }
+        stake.finished += 1
+        if risk == .StartOver { stake.again = stake.again.saturating_add(done) }
     }
     stake
-}
-
-/// Where the finished files of these rows are: `in /downloads`, or only that they stay there if they are in several folders.
-fn finished_place(shown: Shown, lines: [Line]) -> str {
-    let folder: Option<str> = .None
-    for line in lines {
-        for i in files_of(shown, line) {
-            let (_, finished) = shown.done(line.package(), i)
-            if !finished { continue }
-            let this = shown.folder(line.package())
-            if folder is .Some(other) && other != this { return "where they are" }
-            folder = .Some(this)
-            break
-        }
-    }
-    "in ${folder ?? ""}"
 }
 
 /// What a pause loses: the files that run from a server which cannot go on with them. `.None` if it loses nothing.
@@ -104,30 +87,24 @@ fn restarting(shown: Shown, lines: [Line]) -> Option<Restarting> {
 }
 
 /// The rows that a question is about, or none if they are gone.
-fn lines_of(shown: Shown, about: Option<Vec<Picked>>) -> Vec<Line> {
+fn lines_of(shown: Shown, about: Option<Picked>) -> Vec<Line> {
     match about {
         .None => [.Package { package } for package in 0..shown.len()],
-        .Some(rows) => {
-            let lines: Vec<Line> = []
-            for row in rows { if line_of(shown, row) is .Some(line) { lines.push(line) } }
-            lines
-        },
+        .Some(picked) => if line_of(shown, picked) is .Some(line) { [line] } else { [] },
     }
 }
 
-/// What a question is about, for all that is picked.
-fn about(shown: Shown, lines: [Line]) -> Option<Vec<Picked>> { .Some([shown.picked_as(line) for line in lines]) }
-
 /// Pauses or disables the picked row, or pauses the whole list, and asks first if that throws bytes away.
 fn ask_or_stop(mut s: State, shown: Shown, risk: Risk, whole: bool, mut out: bd.window.Out<Msg, Request>) {
-    let rows: Option<Vec<Picked>> = if whole { .None } else {
-        let lines = chosen(shown, s)
-        if lines.is_empty() { return }
-        about(shown, lines.view_of())
+    let about: Option<Picked> = if whole { .None } else {
+        let .Some(line) = picked_line(shown, s) else { return }
+        .Some(shown.picked_as(line))
     }
-    let loses = restarting(shown, lines_of(shown, rows).view_of()).is_some()
-    let question = Question { about: move rows, risk }
-    if loses { ask(mut s, move question, mut out) } else { stop(shown, question, mut out) }
+    if restarting(shown, lines_of(shown, about).view_of()) is .Some(_) {
+        ask(mut s, Question { about, risk }, mut out)
+    } else {
+        stop(shown, Question { about, risk }, mut out)
+    }
 }
 
 fn stop(shown: Shown, question: Question, mut out: bd.window.Out<Msg, Request>) {
@@ -135,12 +112,18 @@ fn stop(shown: Shown, question: Question, mut out: bd.window.Out<Msg, Request>) 
         out.requests.push(.PauseAll)
         return
     }
-    let lines = lines_of(shown, question.about)
-    if question.risk == .Disable {
-        out.requests.push(.Control { ids: ids_in(shown, lines.view_of(), { can => can.disable }), action: .Disable })
-    } else {
-        out.requests.push(.Control { ids: ids_in(shown, lines.view_of(), { can => can.pause }), action: .Pause })
+    for line in lines_of(shown, question.about) {
+        let package = line.package()
+        if question.risk == .Disable {
+            out.requests.push(.Control { ids: [shown.file_id(package, i) for i in files_of(shown, line) if shown.file_can(package, i).disable], action: .Disable })
+        } else {
+            out.requests.push(.Control { ids: [shown.file_id(package, i) for i in files_of(shown, line) if shown.file_can(package, i).pause], action: .Pause })
+        }
     }
+}
+
+fn ids_of(shown: Shown, line: Line) -> Vec<bd.model.DownloadId> {
+    [shown.file_id(line.package(), i) for i in files_of(shown, line)]
 }
 
 /// Whether there is a finished file in the list.
@@ -154,21 +137,24 @@ pub fn Shown.some_finished(shown: Shown) -> bool {
     false
 }
 
-/// What is picked once these rows are gone: the one below the last, or else the one above the first.
-fn neighbour(shown: Shown, lines: [Line]) -> Option<Picked> {
-    let last = lines[lines.len() - 1]
-    let below: Option<Line> = match last {
-        .File { package, file } => if file + 1 < shown.files(package) { .Some(.File { package, file: file + 1 }) } else { .None },
-        .Package { .. } => .None,
+/// What is picked once the row at `line` is gone: its neighbour below, or else the one above.
+fn neighbour(shown: Shown, line: Line) -> Option<Picked> {
+    match line {
+        .Package { package } => {
+            if shown.len() < 2 { return .None }
+            let next = if package + 1 < shown.len() { package + 1 } else { package - 1 }
+            .Some(.Package { id: shown.package_id(next) })
+        },
+        .File { package, file } => {
+            let files = shown.files(package)
+            if files == 1 { return neighbour(shown, .Package { package }) }
+            let next = if file + 1 < files { file + 1 } else { file - 1 }
+            .Some(.File { id: shown.file_id(package, next) })
+        },
     }
-    // A file above is in the same package, which would be gone without one.
-    if below.is_none() && lines[0] is .File { package, file } && file > 0 && package == last.package() { below = .Some(.File { package, file: file - 1 }) }
-    if below.is_none() && last.package() + 1 < shown.len() { below = .Some(.Package { package: last.package() + 1 }) }
-    if below.is_none() && lines[0].package() > 0 { below = .Some(.Package { package: lines[0].package() - 1 }) }
-    below.map({ move line => shown.picked_as(line) })
 }
 
-fn ask(mut s: State, move question: Question, mut out: bd.window.Out<Msg, Request>) {
+fn ask(mut s: State, question: Question, mut out: bd.window.Out<Msg, Request>) {
     s.asking = .Some(question)
     // On the answer that does no harm.
     out.cmds.focus(ui.key("layers").child("downloads-over").child("ask").child("panel").child("buttons").child("cancel"))
@@ -179,34 +165,31 @@ fn focus_list(mut out: bd.window.Out<Msg, Request>) {
     out.cmds.focus(ui.key("layers").child("window").child("view").child("downloads").child("list"))
 }
 
-/// Several rows are never removed without a question, as they are easily picked by mistake.
 fn ask_or_remove(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
-    let lines = chosen(shown, s)
-    if lines.is_empty() { return }
-    if lines.len() > 1 || stake(shown, lines.view_of(), .Remove).lost > 0 {
-        ask(mut s, Question { about: about(shown, lines.view_of()), risk: .Remove }, mut out)
+    let .Some(line) = picked_line(shown, s) else { return }
+    if stake(shown, line, .Remove).lost > 0 {
+        ask(mut s, Question { about: s.picked, risk: .Remove }, mut out)
     } else {
-        remove(mut s, shown, lines.view_of(), mut out)
+        remove(mut s, shown, line, mut out)
     }
 }
 
-fn remove(mut s: State, shown: Shown, lines: [Line], mut out: bd.window.Out<Msg, Request>) {
-    let finished = stake(shown, lines, .Remove).finished
+fn remove(mut s: State, shown: Shown, line: Line, mut out: bd.window.Out<Msg, Request>) {
+    let finished = stake(shown, line, .Remove).finished
     if finished > 0 {
+        let folder = shown.folder(line.package())
         let files = if finished == 1 { "The file stays" } else { "The files stay" }
-        s.note = "Removed from the list. $files ${finished_place(shown, lines)}."
+        s.note = "Removed from the list. $files in $folder."
     }
-    s.picked = neighbour(shown, lines)
-    s.also = bd.window.parts.Also.new<Picked>()
-    out.requests.push(.Remove { ids: ids_in(shown, lines, { _can => true }) })
+    s.picked = neighbour(shown, line)
+    out.requests.push(.Remove { ids: ids_of(shown, line) })
 }
 
 fn start_over(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
-    let lines = chosen(shown, s)
-    if lines.is_empty() { return }
-    let at_stake = stake(shown, lines.view_of(), .StartOver)
+    let .Some(line) = picked_line(shown, s) else { return }
+    let at_stake = stake(shown, line, .StartOver)
     if at_stake.lost > 0 || at_stake.again > 0 {
-        ask(mut s, Question { about: about(shown, lines.view_of()), risk: .StartOver }, mut out)
+        ask(mut s, Question { about: s.picked, risk: .StartOver }, mut out)
     } else {
         out.requests.push(.Reset { ids: picked_ids(shown, s, { can => can.start_over }) })
     }
@@ -219,11 +202,11 @@ fn confirm(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
         stop(shown, question, mut out)
         return
     }
-    let lines = lines_of(shown, question.about)
-    if lines.is_empty() { return }
+    let .Some(about) = question.about else { return }
+    let .Some(line) = line_of(shown, about) else { return }
     match question.risk {
-        .Remove => remove(mut s, shown, lines.view_of(), mut out),
-        .StartOver => out.requests.push(.Reset { ids: ids_in(shown, lines.view_of(), { can => can.start_over }) }),
+        .Remove => remove(mut s, shown, line, mut out),
+        .StartOver => out.requests.push(.Reset { ids: ids_of(shown, line) }),
         .Pause | .Disable => {},
     }
 }
@@ -255,13 +238,7 @@ fn draw_stop(shown: Shown, question: Question, look: bd.window.parts.Look, mut v
     let lines = lines_of(shown, question.about)
     if lines.is_empty() { return }
     let loss = restarting(shown, lines.view_of())
-    let many = question.about.is_some() && lines.len() > 1
-    let o = Offer.of(shown, lines.view_of())
-    let (title, verb) = if question.risk == .Disable {
-        (if many { "Disable ${downloads_words(o.disable)}?" } else { "Disable this download?" }, "Disable")
-    } else {
-        (if many { "Pause ${downloads_words(o.pause)}?" } else { "Pause?" }, "Pause")
-    }
+    let (title, verb) = if question.risk == .Disable { ("Disable this download?", "Disable") } else { ("Pause?", "Pause") }
     bd.window.parts.dialog(mut v, "ask", title, look, .Cancel,
         { mut v =>
             let plain = ui.StyleId.none()
@@ -283,39 +260,32 @@ fn draw_stop(shown: Shown, question: Question, look: bd.window.parts.Look, mut v
         })
 }
 
-/// The menu and the dialogs of this view, over the whole window. A question about downloads that are gone is not drawn.
+/// The dialogs of this view, over the whole window. A question about downloads that are gone is not drawn.
 pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    if s.menu is .Some(spot) { draw_menu(shown, s, spot, look, mut v) }
     let .Some(question) = s.asking else { return }
     if question.risk is .Pause | .Disable {
         draw_stop(shown, question, look, mut v)
         return
     }
-    let lines = lines_of(shown, question.about)
-    if lines.is_empty() { return }
-    let at_stake = stake(shown, lines.view_of(), question.risk)
-    let o = Offer.of(shown, lines.view_of())
-    let (title, confirm): (str, str) = match question.risk {
+    let .Some(about) = question.about else { return }
+    let .Some(line) = line_of(shown, about) else { return }
+    let at_stake = stake(shown, line, question.risk)
+    let name = match line {
+        .Package { package } => shown.package(package).name,
+        .File { package, file } => shown.file(package, file).cells.name,
+    }
+    let (title, confirm) = match question.risk {
         .Remove => (
-            if o.many { "Remove ${downloads_words(o.all)}?" } else { "Remove from the list?" },
+            "Remove from the list?",
             if at_stake.lost > 0 { "Remove and throw away" } else { "Remove from the list" },
         ),
-        _ => (
-            if o.many { "Start ${downloads_words(o.start_over)} over?" } else { "Start over?" },
-            if at_stake.lost > 0 { "Start over and throw away" } else { "Start over now" },
-        ),
+        _ => ("Start over?", if at_stake.lost > 0 { "Start over and throw away" } else { "Start over now" }),
     }
     bd.window.parts.dialog(mut v, "ask", title, look, .Cancel,
         { mut v =>
             let font = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
             let bold = v.style(ui.Style { font })
-            if !o.many {
-                let name = match lines[0] {
-                    .Package { package } => shown.package(package).name,
-                    .File { package, file } => shown.file(package, file).cells.name,
-                }
-                bd.window.parts.cut_text(mut v, "name", name, ASK_W, bold, font)
-            }
+            bd.window.parts.cut_text(mut v, "name", name, ASK_W, bold, font)
             let plain = v.style(ui.Style {})
             if at_stake.lost > 0 {
                 v.text("lost", "${bd.window.parts.bytes(at_stake.lost)} would be thrown away.", plain)
@@ -324,14 +294,8 @@ pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.V
                 v.text("again", "${bd.window.parts.bytes(at_stake.again)} would be downloaded again.", plain)
             }
             if at_stake.finished > 0 {
-                let files = match at_stake.finished {
-                    1 => "The finished file stays",
-                    n => if o.many { "The $n finished files stay" } else { "The finished files stay" },
-                }
-                v.text("stays", "$files ${finished_place(shown, lines.view_of())}.", plain)
-            }
-            if o.many && question.risk == .Remove && at_stake.lost == 0 && at_stake.finished < o.all {
-                v.text("links", "Their links go from the list too.", plain)
+                let files = if at_stake.finished == 1 { "The finished file stays" } else { "The finished files stay" }
+                v.text("stays", "$files in ${shown.folder(line.package())}.", plain)
             }
         },
         { mut v =>
