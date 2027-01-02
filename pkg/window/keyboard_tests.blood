@@ -183,6 +183,20 @@ test "a message takes no control's place" {
     none(problems(mut w))
 }
 
+test "a message covers no control of a dialog" {
+    let found: Vec<str> = []
+    for place in every_dialog() {
+        let w = go(full(), place.steps.split(";").view_of())?
+        w.send(.Say { text: "A download is finished." })
+        let said = w.place("A download is finished.") ?? ui.Rect.zero()
+        for c in w.controls() {
+            let at = w.place(c.words) ?? ui.Rect.zero()
+            if at.y < said.y + said.h && at.y + at.h > said.y { found.push("${place.steps}: ${c.words}") }
+        }
+    }
+    none(found)
+}
+
 test "the same holds with our own title bar" {
     let w = bd.window.TestWindow.open_framed(full(), ui.WaylandFrame { app_draws: true })
     none(problems(mut w))
