@@ -22,6 +22,16 @@ You can name several links, with a space between them. Put a link with `&` or `?
 bdownloader add 'https://example.org/get?file=1&part=a' https://example.org/notes.pdf
 ```
 
+Start everything that waits in the link grabber. You do not have to wait until the links are checked.
+
+```sh
+bdownloader start
+```
+
+The answer says how many downloads it started.
+
+If a package asks to be saved outside your download folder, it stays in the link grabber. The command says so and names it. Open the window and press **Start package** to decide: no command answers that for you.
+
 See what is going on.
 
 ```sh
@@ -34,7 +44,7 @@ List the downloads. The number at the start of each line is the download's ID.
 bdownloader list
 ```
 
-Pause all downloads, and start them again.
+Pause all downloads, and start them again. `start` also starts what waits in the link grabber.
 
 ```sh
 bdownloader pause
@@ -61,7 +71,12 @@ With `--json`, each command prints one JSON document.
 ```sh
 bdownloader list --json
 bdownloader status --json
+bdownloader start --json
 ```
+
+In the list, `state` is one word, and `reason` says why if there is a reason. So a download that waits for your [passphrase](accounts.md#a-passphrase-on-linux) has the state `waiting` and the reason `accounts are locked`.
+
+`bdownloader start --json` says how many downloads it started in `changed`, and names the packages that wait for your answer in `asking`.
 
 | Exit code | Meaning |
 |---|---|

@@ -5,22 +5,93 @@ namespace bd.store
 pub struct LoadedSettings {
     pub settings: bd.model.Settings
     pub notices: Vec<Notice>
+    /// Whether some of the user's settings are lost. Then nothing may be sent before the user has looked at them,
+    /// because a proxy can be among those.
+    pub lost: Option<LostSettings> = .None
+}
+
+/// Which settings the user has to look at.
+@derive(Copy, Eq, std.Show)
+pub enum LostSettings {
+    /// A proxy can be among them: nobody knows what was saved, or it was the proxy.
+    MaybeProxy
+    /// The proxy is as it was.
+    Others
+}
+
+/// The words that the user sees, in front of everything else.
+pub fn LostSettings.words(lost: LostSettings) -> str {
+    match lost {
+        .MaybeProxy => "The settings were damaged, and a proxy may have been among them. Set it again before you start. Until you start, nothing is sent.",
+        .Others => "Some settings were damaged. Look at them before you start. Until you start, nothing is sent.",
+    }
 }
 
 /// Reads the settings. One that was not saved has its first value, and so has one whose saved
-/// value is not allowed.
+/// value cannot be read or is not allowed. The others stay.
 pub fn load_settings(folder: str) -> LoadedSettings needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
-    let found = read_state<bd.model.SettingValues>(folder, "settings")?
-    let notices = found.notices.clone()
-    let values = match move found.data {
-        .Some(values) => values,
-        .None => bd.model.SettingValues {},
+    let notices: Vec<Notice> = []
+    let lost: Option<LostSettings> = .None
+    let values = bd.model.SettingValues {}
+    if readable_settings(std.path.join(folder, "settings.json"))? is .Some(part) {
+        values = part.values.clone()
+        for key in part.unreadable {
+            notices.push(.Unreadable { setting: std.text.replace(key, "_", " ") })
+            lost = .Some(worse(lost, key))
+        }
+    } else {
+        let found = read_state<bd.model.SettingValues>(folder, "settings")?
+        notices = found.notices.clone()
+        // The copy before can lack what the user set last.
+        if !notices.is_empty() { lost = .Some(.MaybeProxy) }
+        if move found.data is .Some(saved) { values = saved }
     }
     let restored = bd.model.Settings.restore(move values)
     for refused in restored.rejected {
         notices.push(.FirstValueUsed { setting: refused.setting.clone(), range: refused.range.clone() })
+        lost = .Some(worse(lost, refused.setting))
     }
-    LoadedSettings { settings: restored.settings.clone(), notices }
+    LoadedSettings { settings: restored.settings.clone(), notices, lost }
+}
+
+fn worse(known: Option<LostSettings>, setting: str) -> LostSettings {
+    if known == .Some(.MaybeProxy) || setting.starts_with("proxy") { .MaybeProxy } else { .Others }
+}
+
+/// What can be read of a file with a value that cannot be.
+struct ReadablePart {
+    values: bd.model.SettingValues
+    unreadable: Vec<str>
+}
+
+/// `.None` if the whole file can be read, or nothing of it: then it is like every other state file.
+fn readable_settings(path: str) -> Option<ReadablePart> needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => return .None,
+        e => fail e,
+    }
+    refuse_newer(path, text)?
+    try readable_part(text)
+}
+
+fn readable_part(text: str) -> ReadablePart fails { std.json.Bad, std.Malformed, std.NotFound } {
+    let bytes = std.bytes.of_str(text)
+    let top = std.json.Cursor.new(bytes)
+    if top.field("version")?.as_u64()? != FORMAT { fail std.NotFound {} }
+    let whole: Option<bd.model.SettingValues> = try std.json.decode_bytes<bd.model.SettingValues>(top.field("data")?.raw()?)
+    if whole.is_some() { fail std.NotFound {} }
+    // Each value alone, as every setting that is missing gets its first value.
+    let good: Vec<str> = []
+    let unreadable: Vec<str> = []
+    let data = top.field("data")?
+    while data.next_field()? is .Some(field) {
+        let key = std.json.key_str(field.key_raw)?
+        let member = "\"$key\":${std.text.from_utf8(field.value.raw()?.to_vec())?}"
+        let alone: Option<bd.model.SettingValues> = try std.json.decode<bd.model.SettingValues>("{$member}")
+        if alone.is_some() { good.push(member) } else { unreadable.push(key) }
+    }
+    ReadablePart { values: std.json.decode<bd.model.SettingValues>("{${std.text.join(good, ",")}}")?, unreadable }
 }
 
 /// Writes the settings, and keeps what was saved before as the previous copy.

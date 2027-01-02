@@ -9,6 +9,8 @@ pub struct World {
     pub resume: ResumeWorld
     pub network: NetworkWorld
     pub retries: RetriesWorld
+    /// The files that were marked as from the internet, with their names at that moment.
+    pub marked: Vec<str>
 }
 
 pub fn World.new() -> World {
@@ -19,5 +21,6 @@ pub fn World.new() -> World {
         resume: ResumeWorld.new(),
         network: NetworkWorld.new(),
         retries: RetriesWorld.new(),
+        marked: [],
     }
 }

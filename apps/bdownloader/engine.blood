@@ -32,7 +32,7 @@ fn run_engine(
     replies: std.sync.Channel<bd.control.LineReply>,
 ) needs {
     bd.control.Screen, bd.engine.Transfer, bd.windows.Seal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
-    std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.desktop.CredentialHost,
+    std.sys.Process, std.sys.Random, std.tasks.Tasks, ui.desktop.CredentialHost, crypto.awslc.Sys, Own,
 } fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
     if !on_windows() {
         provide { bd.control.Keychain } { return run_on(start, program, proxy, inbox, outside, snapshots, replies)? }
@@ -54,16 +54,15 @@ fn run_on(
     replies: std.sync.Channel<bd.control.LineReply>,
 ) needs {
     bd.control.Screen, bd.engine.Transfer, bd.secrets.SystemStore, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll,
-    std.sys.Process, std.sys.Random, std.tasks.Tasks,
+    std.sys.Process, std.sys.Random, std.tasks.Tasks, crypto.awslc.Sys, Own,
 } fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error } {
     let vault = bd.control.open_vault(start)?
     let (folder, settings, gate, list) = start.saved()
     let plugins = start.plugins()
     defer std.sync.Shared.release_mutex(move plugins)
     let leaving: Option<bd.control.Leaving> = .None
-    // Nothing is encrypted without a passphrase, which the app has no dialog for yet, so there is no cryptography.
-    provide { crypto.Disabled, bd.worker.Programs.Live, bd.worker.Pace.Live, bd.extract.SevenZip.Installed } {
-        provide { bd.worker.InWorkers(worker(program, PLUGIN_WORKER)), bd.pluginstore.Files(plugins) } {
+    provide { crypto.awslc.Live, SystemMarks, bd.worker.Programs.Live, bd.worker.Pace.Live, bd.extract.SevenZip.Installed } {
+        provide { bd.worker.InWorkers(worker(program, PLUGIN_WORKER)), bd.pluginstore.Files(plugins), bd.store.MarkFinished } {
             let files = worker(program, PLUGIN_FILE_WORKER)
             provide { bd.worker.DescribeInWorkers(files), bd.worker.FilesInWorkers(files) } {
                 provide { bd.runner.Runner.Live(folder, settings, move gate, list), bd.control.Ways.Live(start, move vault, plugins, inbox) } {

@@ -63,6 +63,23 @@ Credentials SHALL be stored in the system's keychain, or in a file that only the
 - **WHEN** the app starts
 - **THEN** accounts are locked until the passphrase is entered
 
+#### Scenario: Passphrase needed to change the protection
+- **GIVEN** unlocked accounts with the passphrase `open sesame`
+- **WHEN** someone tries to change and to remove the passphrase with a wrong one
+- **THEN** both are refused
+- **AND** the saved logins are still encrypted with `open sesame`
+
+#### Scenario: Locked accounts hold up only what needs them
+- **GIVEN** locked accounts, one of which is for `fakehost.test`
+- **WHEN** the app looks for a file of `fakehost.test` and for one of `other.test`
+- **THEN** the file of `fakehost.test` has to wait for the passphrase
+- **AND** the file of `other.test` does not have to wait
+
+#### Scenario: Unlocked accounts are used again
+- **GIVEN** a file that has to wait because the accounts are locked
+- **WHEN** the user enters the right passphrase
+- **THEN** the file is downloaded with the account
+
 #### Scenario: File open to others
 - **GIVEN** a credentials file that other users can read
 - **WHEN** the app starts
@@ -71,7 +88,6 @@ Credentials SHALL be stored in the system's keychain, or in a file that only the
 #### Scenario: Not in logs or state
 - **GIVEN** an account with the password `hunter2`
 - **WHEN** it is added, used and fails
-- **THEN** the log names the account, and does not have `hunter2`
-- **AND** the saved state has the download and the account, and does not have `hunter2`
+- **THEN** the saved state has the download and the account, and does not have `hunter2`
 - **AND** the user is told of the failure, and no message has `hunter2`
 - **AND** the only file with `hunter2` is the credentials file

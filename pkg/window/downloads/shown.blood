@@ -360,7 +360,7 @@ fn state_of(state: bd.model.State, waiting: Option<bd.engine.Waiting>) -> (bd.wi
         .Paused { reason } => (.Paused, reason.words().clone()),
         .WaitingFor { need } => match need {
             .Captcha => (.NeedsUser, "waiting for a captcha"),
-            .Account => (.NeedsUser, "waiting for an account"),
+            .Account => (.NeedsUser, "accounts are locked"),
             .Time { .. } => (.Waiting, "waiting for the site"),
         },
         .Finished { .. } => (.Finished, "finished"),

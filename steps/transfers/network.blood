@@ -51,6 +51,10 @@ pub struct NetworkWorld {
     pub download: Option<bd.model.Download>
     pub connections: Vec<Connection>
     pub lookups: Vec<Lookup>
+    /// The proxy of each request, in order, and `directly` for none.
+    pub ways: Vec<str>
+    /// How many requests had been made when the user set a proxy.
+    pub before_proxy: u64
 }
 
 pub fn NetworkWorld.new() -> NetworkWorld {
@@ -64,6 +68,8 @@ pub fn NetworkWorld.new() -> NetworkWorld {
         download: .None
         connections: []
         lookups: []
+        ways: []
+        before_proxy: 0
     }
 }
 

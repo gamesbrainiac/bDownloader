@@ -118,6 +118,49 @@ pub fn Settings.change(mut s: Settings, move values: SettingValues) fails { NotA
     s.values = values
 }
 
+/// Takes the new values. One that is not allowed stays as it was. Says which, and what is allowed instead.
+pub fn Settings.change_allowed(mut s: Settings, move values: SettingValues) -> Vec<NotAllowed> {
+    let old = s.values.clone()
+    let all: Vec<NotAllowed> = []
+    loop {
+        let refused = not_allowed(values)
+        if refused.is_empty() { break }
+        for one in refused {
+            // The old watch folder can lie in a new folder too. Together, all the old ones are allowed.
+            let again = all.view_of().any({ it => it.setting == one.setting })
+            if again {
+                values.download_folder = old.download_folder.clone()
+                values.unpack_folder = old.unpack_folder.clone()
+            } else {
+                all.push(one.clone())
+            }
+            put_back(one.setting, mut values, old)
+        }
+    }
+    s.values = values
+    all
+}
+
+/// Gives the setting that [[NotAllowed.setting]] names the value that `from` has.
+fn put_back(setting: str, mut to: SettingValues, from: SettingValues) {
+    match setting {
+        "download folder" => to.download_folder = from.download_folder.clone(),
+        "downloads at once" => to.downloads_at_once = from.downloads_at_once,
+        "downloads per host" => to.downloads_per_host = from.downloads_per_host,
+        "connections per file" => to.connections_per_file = from.connections_per_file,
+        "retries" => to.retries = from.retries,
+        "speed limit" => to.speed_limit = from.speed_limit,
+        "proxy host" | "proxy port" | "proxy user name" => to.proxy = from.proxy.clone(),
+        "unpack folder" => to.unpack_folder = from.unpack_folder.clone(),
+        "unpacked size" => to.max_unpacked_bytes = from.max_unpacked_bytes,
+        "unpacked files" => to.max_unpacked_files = from.max_unpacked_files,
+        "watch folder" => to.watch_folder = from.watch_folder.clone(),
+        _ => {
+            assert false
+        },
+    }
+}
+
 /// Settings read from disk, and the values that were not allowed.
 pub struct RestoredSettings {
     pub settings: Settings
@@ -128,24 +171,7 @@ pub struct RestoredSettings {
 pub fn Settings.restore(move values: SettingValues) -> RestoredSettings {
     let first = SettingValues {}
     let rejected = not_allowed(values)
-    for refused in rejected {
-        match refused.setting {
-            "download folder" => values.download_folder = .None,
-            "downloads at once" => values.downloads_at_once = first.downloads_at_once,
-            "downloads per host" => values.downloads_per_host = first.downloads_per_host,
-            "connections per file" => values.connections_per_file = first.connections_per_file,
-            "retries" => values.retries = first.retries,
-            "speed limit" => values.speed_limit = first.speed_limit,
-            "proxy host" | "proxy port" | "proxy user name" => values.proxy = .None,
-            "unpack folder" => values.unpack_folder = .None,
-            "unpacked size" => values.max_unpacked_bytes = first.max_unpacked_bytes,
-            "unpacked files" => values.max_unpacked_files = first.max_unpacked_files,
-            "watch folder" => values.watch_folder = .None,
-            _ => {
-                assert false
-            },
-        }
-    }
+    for refused in rejected { put_back(refused.setting, mut values, first) }
     RestoredSettings { settings: Settings { values }, rejected }
 }
 

@@ -55,28 +55,82 @@ test "Damaged state > Both copies damaged" {
     }
 }
 
-// acceptance.steps.saved_state.newer_state needs std.sys.Fs.
+// acceptance.steps.saved_state.settings_damaged needs std.sys.Fs.
 priv fn case_14() needs { std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.saved_state.World.new()
-    // 15: Given state written by a newer version of the app
-    try { acceptance.steps.saved_state.newer_state(mut w)? } catch {
+    // 15: Given settings with a proxy, and both copies of them are damaged
+    try { acceptance.steps.saved_state.settings_damaged(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/damaged.feature:15", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/saved_state/damaged.feature:15", 0, "failed with std.sys.IoError or std.json.Bad")
+        _ => fail haemo.step_failure("features/saved_state/damaged.feature:15", 0, "failed with std.sys.IoError or std.Malformed or bd.store.Newer or bd.model.NotAllowed")
     }
     // 16: When the app starts
     try { acceptance.steps.saved_state.start(mut w)? } catch {
         e => fail haemo.step_failure("features/saved_state/damaged.feature:16", 1, "$e")
     }
-    // 17: Then it refuses to change it and says which version is needed
+    // 17: Then the user is told that a proxy may be lost, and that nothing is sent until they start
+    try { acceptance.steps.saved_state.told_of_a_lost_proxy(mut w)? } catch {
+        e => fail haemo.step_failure("features/saved_state/damaged.feature:17", 2, "$e")
+    }
+}
+
+@tag("saved-state")
+test "Damaged state > Damaged settings" {
+    provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
+        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/saved_state/damaged.feature:14")) }
+    }
+}
+
+// acceptance.steps.saved_state.retries_not_a_number needs std.sys.Fs.
+priv fn case_19() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.saved_state.World.new()
+    // 20: Given settings with a proxy and a number of retries that is not a number
+    try { acceptance.steps.saved_state.retries_not_a_number(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/damaged.feature:20", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/saved_state/damaged.feature:20", 0, "failed with std.sys.IoError or std.Malformed or bd.store.Newer or bd.model.NotAllowed")
+    }
+    // 21: When the app starts
+    try { acceptance.steps.saved_state.start(mut w)? } catch {
+        e => fail haemo.step_failure("features/saved_state/damaged.feature:21", 1, "$e")
+    }
+    // 22: Then the proxy is kept, and the retries have their first value
+    try { acceptance.steps.saved_state.only_retries_lost(mut w)? } catch {
+        e => fail haemo.step_failure("features/saved_state/damaged.feature:22", 2, "$e")
+    }
+    // 23: And the user is told that the retries could not be read
+    try { acceptance.steps.saved_state.told_of_retries(mut w)? } catch {
+        e => fail haemo.step_failure("features/saved_state/damaged.feature:23", 3, "$e")
+    }
+}
+
+@tag("saved-state")
+test "Damaged state > One setting that cannot be read" {
+    provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
+        try { case_19()? } catch { e => std.test.fail_msg(e.report("features/saved_state/damaged.feature:19")) }
+    }
+}
+
+// acceptance.steps.saved_state.newer_state needs std.sys.Fs.
+priv fn case_25() needs { std.sys.Fs } fails { haemo.StepFailure } {
+    let w = acceptance.steps.saved_state.World.new()
+    // 26: Given state written by a newer version of the app
+    try { acceptance.steps.saved_state.newer_state(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/damaged.feature:26", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/saved_state/damaged.feature:26", 0, "failed with std.sys.IoError or std.json.Bad")
+    }
+    // 27: When the app starts
+    try { acceptance.steps.saved_state.start(mut w)? } catch {
+        e => fail haemo.step_failure("features/saved_state/damaged.feature:27", 1, "$e")
+    }
+    // 28: Then it refuses to change it and says which version is needed
     try { acceptance.steps.saved_state.refuses_newer(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/damaged.feature:17", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/saved_state/damaged.feature:17", 2, "failed with std.sys.IoError or std.Malformed")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/saved_state/damaged.feature:28", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/saved_state/damaged.feature:28", 2, "failed with std.sys.IoError or std.Malformed")
     }
 }
 
 @tag("saved-state")
 test "Damaged state > State from a newer version" {
     provide { std.sys.MemFs, acceptance.steps.saved_state.Device.Test } {
-        try { case_14()? } catch { e => std.test.fail_msg(e.report("features/saved_state/damaged.feature:14")) }
+        try { case_25()? } catch { e => std.test.fail_msg(e.report("features/saved_state/damaged.feature:25")) }
     }
 }

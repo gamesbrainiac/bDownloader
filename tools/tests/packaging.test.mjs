@@ -2,7 +2,7 @@
 // dry runs of the macOS and Windows scripts. packaging/test-linux.sh tests the Linux packages.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -172,4 +172,46 @@ test('packaging: a release whose own code needs AVX is refused', { skip: process
   const newer = check('x86-64-v3');
   assert.equal(newer.status, 1, newer.stdout);
   assert.match(newer.stderr, /needs a newer processor than x86-64-v2: .*bd_add/);
+});
+
+// What the arm64 build needs: Ubuntu's sysroot has absolute links, which lead a linker out of it.
+test('packaging: the links of a sysroot lead into it', { skip: process.platform !== 'linux' }, (t) => {
+  const root = join(scratch(t), 'sysroot');
+  mkdirSync(join(root, 'usr', 'lib', 'arch'), { recursive: true });
+  symlinkSync('usr/lib', join(root, 'lib'));
+  writeFileSync(join(root, 'usr', 'lib', 'arch', 'libm.so.6'), 'the old one');
+  symlinkSync('/lib/arch/libm.so.6', join(root, 'usr', 'lib', 'arch', 'libm.so'));
+  const result = sh('app/sysroot-links', [root]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(root, 'usr', 'lib', 'arch', 'libm.so'), 'utf8'), 'the old one');
+  assert.doesNotMatch(readlinkSync(join(root, 'usr', 'lib', 'arch', 'libm.so')), /^\//);
+});
+
+test('packaging: a build that needs a newer glibc names the symbols and who uses them', { skip: process.platform !== 'linux' }, (t) => {
+  const dir = scratch(t);
+  writeFileSync(join(dir, 'user.c'), '#include <stdio.h>\nint main(void) { puts("x"); return 0; }\n');
+  const clang = (...args) => assert.equal(spawnSync('clang', args, { cwd: dir, encoding: 'utf8' }).status, 0);
+  clang('-c', 'user.c', '-o', 'user.o');
+  clang('user.o', '-o', 'program', '-Wl,-Map=link.map', '-Wl,--cref');
+  const check = (limit) => sh('app/glibc-check', [join(dir, 'program'), join(dir, 'link.map'), limit]);
+  const fine = check('99');
+  assert.equal(fine.status, 0, fine.stderr);
+  assert.match(fine.stdout, /^2\.\d+\n$/);
+  const refused = check('2.0');
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /puts \(GLIBC_[\d.]+\)\n(.*\n)*? +used by .*user\.o/);
+});
+
+test('packaging: the check for AVX leaves an arm64 program alone', (t) => {
+  const dir = scratch(t);
+  const folder = join(dir, 'tree');
+  mkdirSync(folder);
+  // The start of an ELF file for arm64: its machine, 183, is at byte 18.
+  const header = Buffer.alloc(64);
+  header.write('\x7fELF', 'latin1');
+  header.writeUInt16LE(183, 18);
+  writeFileSync(join(folder, 'bdownloader'), header);
+  writeFileSync(join(dir, 'symbols'), header);
+  const result = sh('check.sh', [folder], { BD_SYMBOLS: join(dir, 'symbols') });
+  assert.equal(result.status, 0, result.stderr);
 });

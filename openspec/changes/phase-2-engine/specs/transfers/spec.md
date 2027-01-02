@@ -155,6 +155,11 @@ Transfers SHALL use pure Blood. They SHALL use libcurl only through a proxy, or 
 - **WHEN** a file is downloaded
 - **THEN** the proxy resolves the host name, and this device does not look it up
 
+#### Scenario: Proxy is set during a download
+- **WHEN** the user sets a proxy while a file is downloaded without one
+- **THEN** the download goes on through the proxy at once, and no later request goes another way
+- **AND** the finished file is identical to the server's
+
 #### Scenario: Proxy is down
 - **GIVEN** a proxy that refuses connections
 - **WHEN** a file is requested
@@ -182,6 +187,13 @@ A name from a server SHALL NOT place a file outside the chosen folder or replace
 - **GIVEN** a suggested name of 400 characters that ends in `.zip`
 - **WHEN** the file is saved
 - **THEN** its name fits the file system and still ends in `.zip`
+
+### Requirement: Files are marked as from the internet
+On macOS and Windows, the app SHALL mark every file that it downloads, so that the system warns before it opens a program from the internet. The mark SHALL NOT hold the link or the server. Linux has no such mark.
+
+#### Scenario: Finished file is marked
+- **WHEN** a download finishes
+- **THEN** its file was marked as from the internet before it got its name
 
 ### Requirement: Checksums
 If a checksum is known, the finished file SHALL be checked against it.

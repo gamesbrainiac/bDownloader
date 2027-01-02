@@ -1,0 +1,17 @@
+/// New connections for what runs, such as after the user has changed the proxy.
+namespace bd.runner
+
+/// Ends the connections of every running download, which then goes on where it was with new ones. What failed because of
+/// the proxy waits again. What the user paused stays so.
+pub fn start_anew() needs { Runner } {
+    let parts = Runner.parts()
+    defer Parts.release(move parts)
+    std.sync.Shared.with_mutex(parts.desk) { mut d =>
+        for id in d.runs.keys_view().to_vec() {
+            if d.runs.lookup(id) is .Some(run) { d.runs.insert(id, Run { again: true, ..run }) }
+        }
+        let failed = [it.id for it in d.queue.downloads() if it.state.phase == .Failed { reason: .Proxy }]
+        let _ = d.queue.control(failed.view_of(), .Start)
+    }
+    Runner.changed()
+}

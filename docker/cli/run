@@ -74,6 +74,15 @@ said "Added 1 link"
 ends 0 cli status
 said "Links in the link grabber: 1"
 pass "the same user gets the list, and add works; the socket has mode 0600 in a folder of mode 0700"
+ends 0 cli start --json
+said '{"changed":2,"asking":[]}'
+ends 0 cli status
+said "Links in the link grabber: 0"
+ends 0 cli list
+said "a.zip"
+pass "start without IDs starts what waits in the link grabber, and what was paused"
+# For the checks below, which count one link.
+ends 0 cli add https://files.test/b.zip
 
 # Nothing of it reaches the other user.
 nothing() { if grep -qE 'ubuntu|notes|grabber:' /tmp/out; then fail "the other user got: $(cat /tmp/out)"; fi; }

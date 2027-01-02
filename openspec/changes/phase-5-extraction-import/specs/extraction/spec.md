@@ -76,3 +76,10 @@ An archive SHALL NOT write outside its folder or fill the disk.
 - **GIVEN** a 1 MiB archive of a file of 100 GiB
 - **WHEN** it is unpacked
 - **THEN** it stops at the limit, and the user can choose to go on
+
+### Requirement: Unpacked files keep the mark of the internet
+Where the system marks files as from the internet, unpacked files SHALL get the mark of their archive.
+
+#### Scenario: Files of a marked archive
+- **WHEN** an archive from the internet is unpacked
+- **THEN** each of its files got the archive's mark before it came into the user's folder

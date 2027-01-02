@@ -37,17 +37,25 @@ fn folder_in(list: bd.store.List, id: bd.model.DownloadId) -> Option<str> {
     .None
 }
 
-/// Deletes the `.part` file of a download that was removed or started over, if it is surely its own. It is not if `taken` says that a
-/// download in the list uses the name. A file that cannot be deleted stays.
-fn delete_left(left: bd.store.Removed, taken: |str| -> bool) needs { std.sys.Fs } {
+/// The `.part` files of this download, if they are surely its own. One is not if `taken` says that another download in
+/// the list uses the name.
+fn own_parts(left: bd.store.Removed, taken: |str| -> bool) -> Vec<str> needs { std.sys.Fs } {
+    let own: Vec<str> = []
     for (name, only_empty) in [(left.file_name.clone(), false), (left.claimed.clone(), true)] {
         let .Some(name) = name else { continue }
         // A damaged list must not lead out of the folder.
         if bd.engine.safe_name(name) != name || taken(name) { continue }
         let path = bd.store.part_path(left.folder, name)
         let found = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
-        if found.kind is .File && (found.len == 0 || !only_empty) { let _ = remove(path) }
+        if found.kind is .File && (found.len == 0 || !only_empty) { own.push(path) }
     }
+    own
+}
+
+/// Deletes the `.part` file of a download that was removed or started over, see [[own_parts]]. A file that cannot be
+/// deleted stays.
+fn delete_left(left: bd.store.Removed, taken: |str| -> bool) needs { std.sys.Fs } {
+    for path in own_parts(left, taken) { let _ = remove(path) }
 }
 
 /// Whether the `.part` file of this name belongs to a download in the list: to one that is not finished, or

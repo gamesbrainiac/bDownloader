@@ -1,0 +1,119 @@
+namespace bd.window.passphrase
+
+const SECRET: str = "open sesame"
+
+fn locked() -> bd.window.TestWindow {
+    let e = bd.window.StandIn.new()
+    lock(mut e, SECRET)
+    bd.window.TestWindow.open(move e)
+}
+
+/// The window with the accounts open, with this passphrase for the credentials.
+fn accounts(passphrase: Option<str>) -> bd.window.TestWindow fails { bd.window.NotShown } {
+    let e = bd.window.StandIn.new()
+    e.for_passphrase.passphrase = passphrase.clone()
+    let w = bd.window.TestWindow.open(move e)
+    w.press("Accounts, button")?
+    w
+}
+
+test "with locked accounts the app asks for the passphrase once, with the focus in the field" {
+    let w = locked()
+    assert w.says("Your accounts are locked")
+    assert w.focused().starts_with("Passphrase, text field") && w.focus_is_visible()
+    w.press("Later, button")?
+    assert !w.says("Your accounts are locked")
+    assert w.focused() == "Downloads, button, selected"
+    w.pass(2000)
+    assert !w.says("Your accounts are locked") && w.says("Accounts are locked")
+    // The way back is in every tab.
+    w.press("Settings, button")?
+    w.press("Unlock accounts, button")?
+    assert w.focused().starts_with("Passphrase, text field")
+}
+
+test "a wrong passphrase is answered in words, and the right one unlocks" {
+    let w = locked()
+    w.fill("Passphrase", "open sesam")?
+    assert !w.says("sesam")
+    w.press("Unlock, button")?
+    assert w.says("The passphrase is wrong.") && w.engine.for_passphrase.locked
+    assert w.focused().starts_with("Passphrase, text field")
+    assert w.state.passphrase.first.value.is_empty()
+    w.fill("Passphrase", SECRET)?
+    w.key(.Enter)
+    assert !w.says("The passphrase is wrong.") && !w.says("locked")
+    assert w.focused() == "Downloads, button, selected"
+}
+
+test "adding an account asks for the passphrase first" {
+    let w = locked()
+    w.press("Later, button")?
+    w.press("Accounts, button")?
+    w.press("Add account, button")?
+    assert w.says("Your accounts are locked") && !w.says("Choose the service.")
+}
+
+test "a passphrase is set only if it was typed twice the same" {
+    let w = accounts(.None)?
+    assert w.says("which is not encrypted")
+    w.press("Set a passphrase, button")?
+    assert w.focused().starts_with("New passphrase, text field")
+    assert w.says("Nobody can recover it for you")
+    w.fill("New passphrase", SECRET)?
+    assert !w.controls().view_of().any({ c => c.name == "Save passphrase" })
+    w.fill("The same again", "open sesam")?
+    w.press("Save passphrase, button")?
+    assert w.says("The two were not the same") && w.engine.for_passphrase.passphrase.is_none()
+    w.fill("New passphrase", SECRET)?
+    w.fill("The same again", SECRET)?
+    w.press("Save passphrase, button")?
+    assert w.engine.for_passphrase.passphrase == .Some(SECRET)
+    assert w.says("encrypted with your passphrase") && !w.says(SECRET)
+    assert w.state.passphrase.first.value.is_empty() && w.state.passphrase.second.value.is_empty()
+}
+
+test "a passphrase can be changed and removed" {
+    let w = accounts(.Some("old"))?
+    w.press("Change passphrase, button")?
+    assert w.focused().starts_with("Present passphrase, text field")
+    w.fill("New passphrase", SECRET)?
+    w.fill("The same again", SECRET)?
+    assert !w.controls().view_of().any({ c => c.name == "Save passphrase" })
+    w.fill("Present passphrase", "older")?
+    w.press("Save passphrase, button")?
+    assert w.engine.for_passphrase.passphrase == .Some("old") && w.says("The passphrase is wrong.")
+    w.fill("Present passphrase", "old")?
+    w.fill("New passphrase", SECRET)?
+    w.fill("The same again", SECRET)?
+    w.key(.Enter)
+    assert w.engine.for_passphrase.passphrase == .Some(SECRET)
+    w.press("Remove passphrase, button")?
+    assert w.focused().starts_with("Present passphrase, text field")
+    w.fill("Present passphrase", "old")?
+    w.press("Remove it, button")?
+    assert w.engine.for_passphrase.passphrase == .Some(SECRET) && w.says("The passphrase is wrong.")
+    w.fill("Present passphrase", SECRET)?
+    w.press("Remove it, button")?
+    assert w.engine.for_passphrase.passphrase.is_none() && w.says("which is not encrypted")
+}
+
+test "giving up the logins is asked about first" {
+    let w = locked()
+    w.press("I forgot it, button")?
+    assert w.says("the saved logins are lost") && w.focused() == "Cancel, button"
+    w.press("Cancel, button")?
+    assert w.engine.for_passphrase.given_up == 0
+    w.press("Unlock accounts, button")?
+    w.press("I forgot it, button")?
+    w.press("Give them up, button")?
+    assert w.engine.for_passphrase.given_up == 1 && !w.says("locked")
+}
+
+test "where the system keeps the credentials there is nothing to set" {
+    let e = bd.window.StandIn.new()
+    e.for_passphrase.in_file = false
+    let w = bd.window.TestWindow.open(move e)
+    w.press("Accounts, button")?
+    assert w.says("Your credentials are kept in the Keychain.") && !w.says("passphrase")
+}

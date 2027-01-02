@@ -7,7 +7,7 @@ Feature: Downloads view
     Then the download's row has 50%, 10 MiB/s and 5 seconds left
 
   Scenario: Package sums up its files
-    Given a package with one finished file and one at half, both of 100 MiB
+    Given a package of two files of 100 MiB, one finished and one with 50 MiB downloaded
     When the user closes the package
     Then its row shows 75%
 

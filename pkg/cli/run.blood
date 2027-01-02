@@ -8,7 +8,8 @@ Usage: bdownloader [link or file]
 Commands:
   add <link>...   put links into the link grabber; starts bDownloader if it is not running
   list            show the downloads
-  start [ID...]   start these downloads, or all
+  start [ID...]   start these downloads; without an ID, everything that waits in the
+                  link grabber, and the downloads that were paused all at once
   pause [ID...]   pause these downloads, or all
   status          show how many downloads there are, and the speed
   plugin new NAME     make a folder with a small plugin, for authors
@@ -20,6 +21,9 @@ Exit code: 0 done, 1 refused or failed, 2 wrong use, 3 not running.
 
 /// How long `add` waits for an app that it started: 100 times 100 ms.
 const START_TRIES: u64 = 100
+
+/// How many packages are named for people. JSON has all.
+const MAX_NAMED: u64 = 10
 
 /// What a command line gives back: the exit code and what to print.
 pub struct Outcome {
@@ -65,6 +69,13 @@ struct AddedOut {
 @derive(Copy, std.Json)
 struct ChangedOut {
     changed: u64
+}
+
+/// `asking` has the packages that wait for the user's answer in the window.
+@derive(std.Json)
+struct StartedOut {
+    changed: u64
+    asking: Vec<str>
 }
 
 @derive(std.Json)
@@ -166,6 +177,11 @@ fn shown(reply: Reply, verb: str, json: bool) -> Outcome {
         } else {
             "$verb ${counted(downloads, "download")}.\n"
         }),
+        .Started { all } => ok(if json {
+            document(std.json.encode(StartedOut { changed: all.changed, asking: [without_login(name) for name in all.asking] }))
+        } else {
+            "Started ${counted(all.changed, "download")}.\n${asking_text(all.asking)}"
+        }),
         .List { downloads } => ok(if json { list_json(downloads) } else { list_text(downloads) }),
         .Status { status } => ok(if json { document(std.json.encode(status)) } else { status_text(status) }),
         .Refused { why } => failure(.Failed, why, json),
@@ -174,6 +190,19 @@ fn shown(reply: Reply, verb: str, json: bool) -> Outcome {
 
 fn counted(n: u64, what: str) -> str {
     if n == 1 { "1 $what" } else { "$n ${what}s" }
+}
+
+/// One line, or nothing if no package asks.
+fn asking_text(names: Vec<str>) -> str {
+    if names.is_empty() { return "" }
+    let shown = [printable(name) for name in names.slice(0, std.num.min(names.len(), MAX_NAMED))]
+    let more = names.len() - shown.len()
+    let all = if more == 0 { std.text.join(shown, ", ") } else { "${std.text.join(shown, ", ")} and $more more" }
+    if names.len() == 1 {
+        "1 package waits for your answer in the window, because it asks for another folder: $all\n"
+    } else {
+        "${names.len()} packages wait for your answer in the window, because they ask for another folder: $all\n"
+    }
 }
 
 fn status_text(s: Status) -> str {
@@ -189,7 +218,7 @@ fn state_words(phase: bd.model.Phase) -> (str, Option<str>) {
         .WaitingFor { need } => ("waiting", .Some(match need {
             .Captcha => "captcha",
             .Time { .. } => "time",
-            .Account => "account",
+            .Account => "accounts are locked",
         })),
         .Finished { .. } => ("finished", .None),
         .Failed { reason } => ("failed", .Some(reason.words())),
@@ -249,6 +278,7 @@ fn act(command: Command) -> Reply needs { App } {
                 Reply.Added { links: App.add(links)? }
             },
             .List => Reply.List { downloads: App.list()? },
+            .Start { ids } if ids.is_empty() => Reply.Started { all: App.start_all()? },
             .Start { ids } => Reply.Changed { downloads: App.start(limited(ids)?)? },
             .Pause { ids } => Reply.Changed { downloads: App.pause(limited(ids)?)? },
             .Status => Reply.Status { status: App.status()? },

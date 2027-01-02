@@ -99,7 +99,7 @@ Clipboard watching SHALL be off until the user turns it on, and SHALL keep only 
 #### Scenario: Text without a link is forgotten
 - **GIVEN** clipboard watching is on
 - **WHEN** the user copies a password
-- **THEN** it is not in the grabber, the log or the saved state
+- **THEN** it is not in the grabber, in the saved state or in what the user is told
 
 #### Scenario: Local address from the clipboard
 - **GIVEN** clipboard watching is on

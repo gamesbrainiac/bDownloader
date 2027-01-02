@@ -101,6 +101,7 @@ fn download_with(
                 account.arrived = arrived(bd.engine.Fetch.into_download(move fetch))?
             }
             .Waits { why, .. } => fail haemo.Mismatch { what: "the link", want: "a file", got: "a wait: $why" },
+            .Locked => fail haemo.Mismatch { what: "the link", want: "a file", got: "locked accounts" },
         }
         account.seen = bd.engine.Transfer.FakeControl.seen()
     }

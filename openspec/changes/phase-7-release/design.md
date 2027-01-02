@@ -16,10 +16,12 @@ For the website and the user guide too. `packaging/app/build` and the checks of 
 
 | Systems | Tried |
 |---|---|
-| Ubuntu 22.04 and 24.04, x86-64 | `.deb`, `.tar.gz` and AppImage in empty containers |
-| Debian 12 and later, current Fedora | Not yet: by their glibc they should work |
-| arm64 | Not yet: the release workflow builds and tries it |
+| Ubuntu 22.04 and 24.04, Debian trixie, Fedora 44, x86-64 | All six cases of `packaging/test-app.sh`, in the release workflow ([run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53215932419)) |
+| Debian 12 | Not tried: by its glibc it should work |
+| arm64 | Cross-built on x86-64 and loaded under emulation. The release workflow has not built and tried it yet |
 | macOS arm64 | Not yet |
+
+**The old system's files, on both processors.** The build takes the headers and libraries of Ubuntu 22.04 (`packaging/app/Dockerfile`). Ubuntu's development packages have absolute links, which lead out of that folder into the build image; `packaging/app/sysroot-links` turns them inward. Without it, arm64 took the newer `libm`.
 
 **Software graphics on processors without F16C** (before about 2012). Mesa's software driver lacks a feature there that Blood's shader asked for, and the window stayed black. `third_party/blood-ui/float16.patch` decodes 16-bit floats in the shader instead, and `docker/window/run` draws with such a processor pretended.
 

@@ -24,7 +24,7 @@ struct Unpacking {
 
 /// Until `jobs` is closed. What is being unpacked stops then, and is unpacked at the next start.
 fn unpack(jobs: std.sync.Channel<UnpackJob>)
-    needs { Ways, bd.runner.Runner, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } {
+    needs { Ways, bd.runner.Runner, bd.extract.SevenZip, bd.store.Marks, std.sys.Fs, std.tasks.Tasks } {
     let u = Unpacking { unpacker: bd.extract.Unpacker.new(), typed: Map.new(), told: Set.new() }
     while true {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
@@ -84,10 +84,13 @@ fn Unpacking.unpack_package(
     values: bd.model.SettingValues,
     folder: str,
     jobs: std.sync.Channel<UnpackJob>,
-) needs { Ways, bd.runner.Runner, bd.extract.SevenZip, std.sys.Fs, std.tasks.Tasks } {
+) needs { Ways, bd.runner.Runner, bd.extract.SevenZip, bd.store.Marks, std.sys.Fs, std.tasks.Tasks } {
     let passwords = package.passwords.clone()
     for more in u.typed.get_cloned(package.id.n) ?? [] { passwords.push(more.clone()) }
-    let reports = u.unpacker.finished(package, passwords, list.view_of(), values, folder, { _written => !std.sync.Channel.is_closed(jobs) }, { step => bd.runner.record_unpacking(step) }) catch {
+    let reports = u.unpacker.finished(package, passwords, list.view_of(), values, folder, { _written => !std.sync.Channel.is_closed(jobs) }, { step =>
+        bd.store.mark_unpacked(step, folder_of(package, folder), list)
+        bd.runner.record_unpacking(step)
+    }) catch {
         e => {
             Ways.tell(.Told { words: "${package.name}: an archive could not be unpacked, because ${e.path} cannot be used." })
             return
@@ -108,4 +111,9 @@ fn Unpacking.unpack_package(
         // A part that is missing is reported after each other download of the package.
         if u.told.insert("${report.archive} $words") { Ways.tell(.Told { words: "$name: $words" }) }
     }
+}
+
+/// The folder that the package's files are in, as in bd.extract.
+fn folder_of(package: bd.model.Package, download_folder: str) -> str {
+    if package.folder == "" { download_folder.clone() } else { std.path.join(download_folder, package.folder) }
 }

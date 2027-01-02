@@ -33,6 +33,10 @@ A plugin that asks for more than 50 requests for one link is stopped. Signing in
 
 Blood has no Linux keychain support. Encrypting the file with a key stored beside it would only look safe, so the app says plainly how credentials are stored. The user can set a passphrase, and then the file is encrypted (Argon2id and an authenticated cipher), and the app asks at start.
 
+While the accounts are locked, `bd.pluginhost.find_file` answers `Locked` for a link that an account would be tried for, and asks nobody. Every other link goes on. Which hosts a service takes is known only from the service, so the app saves the last answer in `service-hosts.json` (public lists, without anything of the user's) and reads it only at a start with locked accounts. Without an answer the link waits: taken for a direct one, it would save the host's web page as the file.
+
+Changing or removing the passphrase needs the present one, which `bd.secrets` checks against the file, also while the accounts are unlocked. Otherwise whoever sits at an unlocked computer could turn the encryption off and copy the file. Who forgot it gives up the logins: the locked file is renamed and not deleted, and the accounts are removed from the list.
+
 In memory, credentials are `std.Redacted`, so they cannot be printed by accident.
 
 ## Premium services

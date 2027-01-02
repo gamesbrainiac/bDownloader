@@ -56,3 +56,37 @@ test "settings and consents are saved and read back" {
         assert (load_consents("/state")?.saved ?? "") == "[1]"
     }
 }
+
+fn with_settings(text: str) -> LoadedSettings needs { std.sys.Fs } fails { std.sys.IoError, Newer } {
+    std.sys.Fs.make_dir_all("/state")?
+    std.sys.write_text("/state/settings.json", text)?
+    load_settings("/state")?
+}
+
+test "damaged settings: one value that cannot be read leaves the others, and the user has to look" {
+    provide { std.sys.MemFs } {
+        let proxy = "\"proxy\":{\"kind\":\"Http\",\"host\":\"proxy.test\",\"port\":3128,\"user\":null}"
+        let loaded = with_settings("{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"retries\":\"many\",\"theme\":\"Light\",$proxy}}")?
+        let want = bd.model.SettingValues { theme: .Light, proxy: .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128 }) }
+        assert loaded.settings.values() == want
+        assert loaded.notices == [Notice.Unreadable { setting: "retries" }] && loaded.lost == .Some(.Others)
+
+        loaded = with_settings("{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"retries\":9,\"proxy\":{\"kind\":\"Carrier\"}}}")?
+        assert loaded.settings.values() == bd.model.SettingValues { retries: 9 } && loaded.lost == .Some(.MaybeProxy)
+    }
+}
+
+test "damaged settings: whatever can have had a proxy says so" {
+    provide { std.sys.MemFs } {
+        assert load_settings("/state")?.lost.is_none()
+        assert with_settings("{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"retries\":9}}")?.lost.is_none()
+        assert with_settings("{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"downloads_at_once\":0}}")?.lost == .Some(.Others)
+        let bad = "{\"version\":1,\"app\":\"0.1.0\",\"data\":{\"proxy\":{\"kind\":\"Http\",\"host\":\"\",\"port\":1,\"user\":null}}}"
+        assert with_settings(bad)?.lost == .Some(.MaybeProxy)
+        assert with_settings("{\"version\":1,")?.lost == .Some(.MaybeProxy)
+        // The next one can use the copy before, which can be older than the proxy.
+        save_settings("/state", bd.model.Settings.new())?
+        save_settings("/state", bd.model.Settings.new())?
+        assert with_settings("{")?.lost == .Some(.MaybeProxy)
+    }
+}

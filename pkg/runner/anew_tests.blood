@@ -1,0 +1,30 @@
+namespace bd.runner
+
+test "new connections: a running download goes on where it was, and a paused one stays paused" {
+    provide { bd.engine.Transfer.Fake, std.sys.MemFs, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let list = two_packages()
+        provide { Runner.Live("/state", slow(), bd.consent.Gate.new(), list) } {
+            scope {
+                let work = fork { run() }
+                pause(std.time.seconds(2))
+                let before = bd.engine.Transfer.FakeControl.seen().len()
+                start_anew()
+                pause(std.time.seconds(1))
+                let seen = bd.engine.Transfer.FakeControl.seen()
+                assert seen.len() > before && seen[seen.len() - 1].range is .Some(_)
+                let rows = Runner.snapshot().rows
+                assert rows[1].download.state.phase is .Finished { .. }
+                assert rows[0].download.state.phase == .Running
+                Runner.control([.{ n: 1 }], .Pause)
+                start_anew()
+                pause(std.time.seconds(1))
+                assert Runner.snapshot().rows[0].download.state.phase is .Paused { .. }
+                Runner.control([.{ n: 1 }], .Start)
+                pause(std.time.seconds(60))
+                assert Runner.snapshot().rows[0].download.state.phase is .Finished { .. }
+                Runner.close()
+                work.join_ok()
+            }
+        }
+    }
+}

@@ -141,8 +141,15 @@ pub fn TestWindow.refresh(mut w: TestWindow) {
         w.send(.PictureLoaded { image: ui.ImageId { raw: 1 } })
         return
     }
+    // The app's window gets this message with each snapshot.
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut w.state, .Woken, mut cmds)
+    let focus: Vec<ui.Input> = []
+    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { focus.push(.Focus { id: key }) } }
     w.scene.invalidate()
     w.play([])
+    // What gets the focus may only be there now.
+    if !focus.is_empty() { w.play(move focus) }
 }
 
 fn TestWindow.play(mut w: TestWindow, move steps: Vec<ui.Input>) {

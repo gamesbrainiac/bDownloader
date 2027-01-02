@@ -37,7 +37,7 @@ pub fn copies_password(mut w: World) needs { std.sys.Fs } fails { std.sys.IoErro
     w.user_copies(PASSWORD)?
 }
 
-/// @then it is not in the grabber, the log or the saved state
+/// @then it is not in the grabber, in the saved state or in what the user is told
 pub fn password_nowhere(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed } {
     // The app did read it, so that it is gone is the grabber's doing.
     haemo.equal("times the clipboard was read", w.clipboard.reads, 1)?
@@ -46,11 +46,8 @@ pub fn password_nowhere(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatc
     }
     haemo.equal("links in the grabber", w.grabber.len(), 0)?
     haemo.equal("packages in the grabber", w.grabber.packages().len(), 0)?
-    let lines = w.clipboard.log.lines()
-    haemo.equal("log lines", lines.len(), 1)?
-    for line in lines {
-        haemo.is_false("the log has the password", line.contains(PASSWORD))?
-    }
+    haemo.equal("times the user was told", w.clipboard.told.len(), 1)?
+    haemo.is_false("the user is told the password", w.clipboard.told[0].contains(PASSWORD))?
     let files = std.sys.Fs.list(STATE_FOLDER)?
     haemo.is_false("nothing was saved", files.is_empty())?
     for file in files {

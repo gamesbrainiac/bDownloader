@@ -8,16 +8,16 @@ pub struct ClipboardWorld {
     pub content: str
     /// How often the app read the clipboard.
     pub reads: u64
-    /// The app's log.
-    pub log: bd.consent.Log
+    /// What the app said about each change.
+    pub told: Vec<str>
 }
 
 pub fn ClipboardWorld.new() -> ClipboardWorld {
-    ClipboardWorld { content: "", reads: 0, log: bd.consent.Log.new() }
+    ClipboardWorld { content: "", reads: 0, told: [] }
 }
 
 /// The user copies the text, and the app does what it does when the clipboard changes: it hands
-/// the change to the grabber, logs what came of it, and saves its settings and everything that
+/// the change to the grabber, says what came of it, and saves its settings and everything that
 /// the grabber holds.
 pub fn World.user_copies(mut w: World, text: str) needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
     w.clipboard.content = text.clone()
@@ -30,7 +30,7 @@ pub fn World.user_copies(mut w: World, text: str) needs { std.sys.Fs } fails { s
     }
     w.clipboard.reads += reads
     if added is .Some(result) {
-        w.clipboard.log.write("clipboard: ${result.words()}")
+        w.clipboard.told.push(result.words())
     }
     bd.store.save_settings(STATE_FOLDER, w.settings)?
     bd.store.save(STATE_FOLDER, w.grabber_as_list())?

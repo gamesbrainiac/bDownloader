@@ -1,0 +1,101 @@
+/// Nothing is sent after the settings were damaged, until the user has looked at them: a proxy can be lost, and
+/// without it every server would see the user's address.
+///
+/// Three things see to that. The queue is paused before anything runs, the links in the grabber are not checked, and
+/// [[OnlyAfterLook]] refuses every request that would go out all the same.
+namespace bd.control
+
+/// Where it is kept that the user has still to look, also over a restart.
+const HOLD: str = "hold"
+
+@derive(std.Default, std.Json)
+struct Hold {
+    /// What the user is told. Empty once the user has looked.
+    words: str = ""
+}
+
+/// Says what the user is told, or nothing if all is well. What was left of the settings is saved, so that they are not
+/// damaged at the next start too.
+fn hold_for(state: str, settings: bd.store.LoadedSettings) -> str needs { std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    if settings.lost is .Some(lost) {
+        bd.store.save_file<Hold>(state, HOLD, Hold { words: lost.words() })?
+        bd.store.save_settings(state, settings.settings)?
+        return lost.words()
+    }
+    let (saved, notices) = bd.store.load_file<Hold>(state, HOLD)?
+    if saved is .Some(hold) { return hold.words.clone() }
+    // What it said is lost, so it counts as the worse of both.
+    if notices.is_empty() { "" } else { bd.store.LostSettings.MaybeProxy.words() }
+}
+
+/// Before anything runs.
+fn Control.begin(mut c: Control, start: Start) needs { bd.runner.Runner } {
+    c.hold = start.hold.clone()
+    if c.is_held() { bd.runner.Runner.pause_all() }
+}
+
+/// Whether nothing may be sent yet.
+fn Control.is_held(c: Control) -> bool { c.hold != "" }
+
+/// Whether the user has not closed the message about it. No question is shown before that, as it would be in front.
+fn Control.is_hold_told(c: Control) -> bool { c.is_held() && c.notices.contains(c.hold) }
+
+/// The user wants something that is held: says why not, before all other messages.
+fn Control.tell_hold(mut c: Control) {
+    if c.notices.contains(c.hold) { return }
+    let all: Vec<str> = [c.hold.clone()]
+    for notice in c.notices { all.push(notice.clone()) }
+    c.notices = all
+    c.changed.told = true
+}
+
+/// The user presses something that starts downloads. That says that they have looked, if they have closed the message.
+/// Then all goes on as at every other start.
+fn Control.may_start(mut c: Control) -> bool needs { std.sys.Fs } {
+    if !c.is_held() { return true }
+    if c.is_hold_told() { return false }
+    c.end_hold()
+    c.orders.start_all = true
+    true
+}
+
+/// From now on the app sends again. Downloads stay paused until the user starts them.
+fn Control.end_hold(mut c: Control) needs { std.sys.Fs } {
+    bd.store.save_file<Hold>(c.places.state, HOLD, Hold {}) catch {
+        std.sys.IoError { .. } | bd.store.Newer { .. } => c.tell("It could not be saved that you looked at the settings, so you are asked again at the next start."),
+    }
+    c.notices = [n.clone() for n in c.notices if n != c.hold]
+    c.hold = ""
+    c.orders.send_again = true
+    c.changed.told = true
+    c.changed.questions = true
+    // Its links are to be checked now.
+    c.changed.grabber = true
+}
+
+/// After the proxy is as the user wants it, and before any check goes out.
+fn let_go(orders: Orders) needs { Ways, bd.runner.Runner } {
+    if orders.send_again {
+        let held = Ways.held()
+        defer Held.release(move held)
+        std.sync.Shared.with_mutex(held.board) { mut b => b.held = false }
+    }
+    if orders.start_all { bd.runner.Runner.start_all() }
+}
+
+/// Around everything that sends. Nobody gets here while the app is held, unless the user asks a service or for a new
+/// version by hand, or something was forgotten.
+layer OnlyAfterLook: bd.engine.Transfer needs { bd.engine.Transfer, Ways } {
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        if is_sending_held() { fail .Invalid { detail: "nothing is sent before the user has looked at the settings" } }
+        bd.engine.Transfer.open(request)?
+    }
+    ..
+}
+
+fn is_sending_held() -> bool needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b => b.held }
+}

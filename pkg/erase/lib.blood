@@ -34,6 +34,7 @@ pub enum Outcome {
 struct Note {
     downloads: Vec<str>
     accounts: Vec<str>
+    unfinished: Vec<str> = []
 }
 
 const NOTE: str = "deleting.json"
@@ -45,25 +46,34 @@ const OWN_NAME: str = "bdownloader"
 ///
 /// `downloads` are all folders that downloads are saved to: that of the settings, and that of each package in the list.
 /// They stay, with everything in them. `accounts` are the ids of all accounts, which are the names of their
-/// credentials in the system's store.
+/// credentials in the system's store. `unfinished` are the `.part` files of the app, from
+/// `bd.runner.unfinished_files`. They go too, if they are in one of `downloads`.
 ///
-/// Before you call this, stop everything that writes, and remove the downloads from the queue with
-/// `bd.runner.Runner.remove`: that deletes unfinished `.part` files, which are in the user's folders and so stay here.
-/// Keep the claim of `bd.store.start` until this returns.
-pub fn delete_all(folders: Folders, downloads: Vec<str>, place: bd.secrets.Place, accounts: Vec<str>) -> Outcome
+/// Before you call this, stop everything that writes, and save everything: if something is in doubt or refuses, the app
+/// goes on with it at its next start. Keep the claim of `bd.store.start` until this returns.
+pub fn delete_all(folders: Folders, downloads: Vec<str>, place: bd.secrets.Place, accounts: Vec<str>, unfinished: Vec<str> = []) -> Outcome
     needs { std.sys.Fs, bd.secrets.SystemStore } {
-    let plan = plan_for(folders, downloads) catch { Doubt { why } => return .Failed { why: "Nothing was deleted. $why" } }
+    let plan = plan_for(folders, downloads, unfinished) catch { Doubt { why } => return .Failed { why: "Nothing was deleted. $why" } }
     let note = std.path.join(plan.data, NOTE)
-    let text = std.json.encode(Note { downloads: downloads.clone(), accounts: accounts.clone() })
-    std.sys.write_text(note, text) catch {
+    let text = std.json.encode(Note { downloads: downloads.clone(), accounts: accounts.clone(), unfinished: plan.unfinished.clone() })
+    write_note(note, text) catch {
         e => return .Failed { why: "Nothing was deleted. ${cannot("write", e.path)}" }
     }
-    if forget(place, accounts) is .Some(why) {
+    if forget(place, accounts) is .Some(refusal) {
+        let why = refusal.words("Nothing was deleted")
         // Nothing else has begun, so the next start must not go on with it.
         std.sys.Fs.remove(note) catch { e => return .Failed { why: "$why ${cannot("delete", e.path)}" } }
         return .Failed { why }
     }
     carry_out(plan)
+}
+
+/// Only the user may read it: it names folders and accounts. 0o600.
+fn write_note(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
 }
 
 /// Finishes a deletion that was interrupted, or none if there is none. Call this at every start, after `bd.store.start`
@@ -78,8 +88,8 @@ pub fn unfinished(folders: Folders, place: bd.secrets.Place) -> Option<Outcome> 
     let note = std.json.decode<Note>(text) catch {
         std.json.Bad { .. } => return .Some(.Failed { why: not_all(cannot("read", path)) })
     }
-    let plan = plan_for(folders, note.downloads) catch { Doubt { why } => return .Some(.Failed { why: not_all(why) }) }
-    if forget(place, note.accounts) is .Some(why) { return .Some(.Failed { why: not_all(why) }) }
+    let plan = plan_for(folders, note.downloads, note.unfinished) catch { Doubt { why } => return .Some(.Failed { why: not_all(why) }) }
+    if forget(place, note.accounts) is .Some(refusal) { return .Some(.Failed { why: refusal.words("Not everything was deleted") }) }
     .Some(carry_out(plan))
 }
 
@@ -87,22 +97,63 @@ fn not_all(why: str) -> str { "Not everything was deleted. $why" }
 
 fn cannot(what: str, path: str) -> str { "bDownloader cannot $what $path." }
 
-/// Deletes the credentials in the system's store, and says why if it refuses. In a file, they are in the folder that
-/// goes first.
-fn forget(place: bd.secrets.Place, accounts: Vec<str>) -> Option<str> needs { bd.secrets.SystemStore } {
+/// Deletes the credentials in the system's store, and says why if it refuses. Then it has put back what it had deleted
+/// before. In a file, they are in the folder that goes first.
+fn forget(place: bd.secrets.Place, accounts: Vec<str>) -> Option<Refusal> needs { bd.secrets.SystemStore } {
     let .System { name } = place else { return .None }
+    let gone: Vec<(str, Vec<u8>)> = []
+    let refused: Option<str> = .None
     for account in accounts {
-        match try bd.secrets.SystemStore.delete(account) {
-            .Ok(()) | .Err(.NotFound) => {}
-            .Err(_) => return .Some("$name did not delete what you signed in to $account with. Your other data is still there.")
+        // Read first, so that it can be put back.
+        let secret = bd.secrets.SystemStore.get(account) catch {
+            bd.secrets.SystemStore.Error.NotFound => continue,
+            bd.secrets.SystemStore.Error.Denied | bd.secrets.SystemStore.Error.Failed => {
+                refused = .Some(account.clone())
+                break
+            }
         }
+        let kept: Option<bd.secrets.SystemStore.Error> = (try bd.secrets.SystemStore.delete(account)).err()
+        if kept is .Some(error) && error != .NotFound {
+            secret.zeroize()
+            refused = .Some(account.clone())
+            break
+        }
+        gone.push((account.clone(), secret))
     }
-    .None
+    let lost: Vec<str> = []
+    for i in 0..gone.len() {
+        if refused.is_some() {
+            bd.secrets.SystemStore.set(gone[i].0, gone[i].1.view_of()) catch {
+                bd.secrets.SystemStore.Error.NotFound | bd.secrets.SystemStore.Error.Denied | bd.secrets.SystemStore.Error.Failed =>
+                    lost.push(gone[i].0.clone()),
+            }
+        }
+        gone[i].1.zeroize()
+    }
+    let .Some(account) = refused else { return .None }
+    .Some(Refusal { why: "$name did not delete what you signed in to $account with.", lost })
+}
+
+/// The system's store did not let go of a secret.
+struct Refusal {
+    why: str
+    /// The accounts whose secrets were deleted before and could not be put back.
+    lost: Vec<str>
+}
+
+/// `so_far` is how much was deleted, without a full stop.
+fn Refusal.words(r: Refusal, so_far: str) -> str {
+    if r.lost.is_empty() { return "$so_far, because ${r.why}" }
+    "Not everything was deleted, because ${r.why} What you signed in to ${std.text.join(r.lost, " and ")} with is gone, so sign in there again. Your other data is still there."
 }
 
 fn carry_out(plan: Plan) -> Outcome needs { std.sys.Fs } {
     try { plan.carry_out()? } catch {
         e => return .Failed { why: not_all("${cannot("delete", e.path)} Start bDownloader again to go on.") }
+    }
+    let left = [path.clone() for path in plan.unfinished if std.sys.Fs.exists(path) ?? true]
+    if !left.is_empty() {
+        return .Failed { why: "All of it was deleted but these files of unfinished downloads, which you can delete yourself: ${std.text.join(left, ", ")}." }
     }
     .Done
 }

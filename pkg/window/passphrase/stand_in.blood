@@ -1,0 +1,74 @@
+namespace bd.window.passphrase
+
+/// What the stand-in keeps in place of a vault.
+pub struct Made {
+    /// The passphrase that the made-up file is encrypted with.
+    pub passphrase: Option<str> = .None
+    pub locked: bool = false
+    /// Whether the credentials are in a file, as on Linux.
+    pub in_file: bool = true
+    pub last: Option<Progress> = .None
+    /// How often the locked credentials were given up.
+    pub given_up: u64 = 0
+}
+
+/// A made-up app that starts with this passphrase.
+pub fn lock(mut engine: bd.window.StandIn, passphrase: str) {
+    engine.for_passphrase.passphrase = .Some(passphrase.clone())
+    engine.for_passphrase.locked = true
+}
+
+pub fn show(engine: bd.window.StandIn) -> Shown {
+    let made = engine.for_passphrase
+    let file = "/home/you/.local/share/bdownloader/credentials/accounts"
+    let (protection, words): (bd.secrets.Protection, str) = if !made.in_file {
+        (.System, "Your credentials are kept in the Keychain.")
+    } else if made.passphrase.is_none() {
+        (.None, "Your credentials are in $file, which is not encrypted. Other users of this computer cannot open it. Programs that you run, administrators, and anyone with your disk or a backup can read it. Set a passphrase to encrypt it.")
+    } else {
+        (
+            if made.locked { .Locked } else { .Unlocked },
+            "Your credentials are in $file, encrypted with your passphrase. Whoever gets the file has to guess it, so a short one protects little. Nobody can recover it for you.",
+        )
+    }
+    Shown { words, protection, last: made.last.clone() }
+}
+
+pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
+    let (attempt, step): (u64, Step) = match move request {
+        .Unlock { attempt, passphrase } => {
+            let right = engine.for_passphrase.passphrase is .Some(known) && passphrase.expose() == known
+            if right { engine.for_passphrase.locked = false }
+            (attempt, if right { .Done } else { wrong() })
+        },
+        .Set { attempt, passphrase } => {
+            engine.for_passphrase.passphrase = .Some(passphrase.expose().to_owned())
+            (attempt, .Done)
+        },
+        .Change { attempt, present, passphrase } => {
+            let right = engine.for_passphrase.passphrase is .Some(known) && present.expose() == known
+            if right { engine.for_passphrase.passphrase = .Some(passphrase.expose().to_owned()) }
+            (attempt, if right { .Done } else { wrong() })
+        },
+        .Remove { attempt, present } => {
+            let right = engine.for_passphrase.passphrase is .Some(known) && present.expose() == known
+            if right { engine.for_passphrase.passphrase = .None }
+            (attempt, if right { .Done } else { wrong() })
+        },
+        .GiveUp { attempt } => {
+            engine.for_passphrase.passphrase = .None
+            engine.for_passphrase.locked = false
+            engine.for_passphrase.given_up += 1
+            engine.for_accounts.accounts = []
+            (attempt, .Done)
+        },
+    }
+    engine.for_passphrase.last = .Some(Progress { attempt, step })
+}
+
+fn wrong() -> Step { .Failed { words: bd.secrets.Error.words(.WrongPassphrase) } }
+
+/// Something to see in a picture.
+pub fn sample(mut engine: bd.window.StandIn, picture: str) {
+    if picture.starts_with("passphrase") && picture != "passphrase-set" { lock(mut engine, "open sesame") }
+}

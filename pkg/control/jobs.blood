@@ -11,13 +11,16 @@ enum Job {
     KeepProxyPassword { password: std.Redacted<str>, login: (str, u64, str) }
     /// The proxy is another one now, so its password is forgotten.
     ForgetProxyPassword
+    /// What is typed for it is on the [[Board]].
+    Passphrase { attempt: u64, job: PassphraseJob }
     ReadPlugin { attempt: u64, path: str }
     InstallPlugin { attempt: u64 }
     EnablePlugin { id: str, enabled: bool }
     RemovePlugin { id: str }
     UsePlugin { first: str, second: str, use: str }
     ReadJDownloader { folder: str }
-    CheckForUpdate { request: bd.engine.Transfer.Request, by_hand: bool }
+    /// With the request of the user's own check, or none for the daily one.
+    CheckForUpdate { request: Option<bd.engine.Transfer.Request> }
 }
 
 /// Whether the job waits for a service, a plugin or a disk. The others are done one after the other, in the user's order.
@@ -45,13 +48,14 @@ fn work(jobs: std.sync.Channel<Job>, proxy: std.sync.Shared<std.sync.Mutex<Optio
             .RemoveAccount { id } => remove_account(id),
             .KeepProxyPassword { password, login } => keep_proxy_password(password, login, proxy),
             .ForgetProxyPassword => forget_proxy_password(),
+            .Passphrase { attempt, job: what } => do_passphrase(attempt, what, proxy),
             .ReadPlugin { attempt, path } => read_plugin(attempt, path),
             .InstallPlugin { attempt } => install_plugin(attempt),
             .EnablePlugin { id, enabled } => { let _ = change_plugins { mut p => enable_plugin(mut p, id, enabled) } }
             .RemovePlugin { id } => remove_plugin(id),
             .UsePlugin { first, second, use } => use_plugin(first, second, use),
             .ReadJDownloader { folder } => read_jdownloader(folder),
-            .CheckForUpdate { request, by_hand } => ask_for_update(request, by_hand),
+            .CheckForUpdate { request } => ask_for_update(request),
         }
     }
 }
@@ -190,7 +194,7 @@ fn keep_proxy_password(password: std.Redacted<str>, login: (str, u64, str), prox
     change_accounts { mut p =>
         std.sync.Shared.with_mutex(held.board) { mut b =>
             if proxy_login(b.settings) != .Some(login.clone()) { return }
-            p.vault.set(PROXY_SECRET, password) catch {
+            p.vault.set(PROXY_SECRET, kept_for(login, password)) catch {
                 error => {
                     Ways.tell(.Told { words: "The proxy's password was not saved. ${error.words()}" })
                     return

@@ -109,11 +109,11 @@ fn captcha_over(id: bd.model.DownloadId, outcome: bd.plugin.Outcome, looked: Loo
 }
 
 /// Downloads that waited for a captcha when the app ended have no plugin that waits with them. So their plugins
-/// start anew, and they wait for a new captcha.
+/// start anew, and they wait for a new captcha. Those that waited for the accounts look whether they still have to.
 fn ask_again() needs { bd.runner.Runner } {
     bd.runner.with_queue { mut q =>
         for d in q.downloads().to_vec() {
-            if d.state.phase is .WaitingFor { need: .Captcha } { change(mut q, d.id, .Unblock) }
+            if d.state.phase is .WaitingFor { need: .Captcha | .Account } { change(mut q, d.id, .Unblock) }
         }
     }
 }

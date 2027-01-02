@@ -172,6 +172,13 @@ test "the file that a plugin finds is requested in place of its page, and the en
             while move inbox.try_recv() is .Ok(event) { c.take(move event) }
             let found = c.intake.links()
             assert found.len() == 1 && found[0].link.source is .Page { .. }
+
+            // The user sees whom the app asked, and why, the last one first.
+            let shown = bd.window.Snapshot {}
+            c.show_choices(mut shown)
+            let .Some(privacy) = shown.privacy else { fail std.NotFound {} }
+            let asked = ["${a.host} ${a.reason} ${a.times}" for a in privacy.contacts]
+            assert asked == ["cdn.files.test for the link $FILE 1", "files.test for the link $PAGE 1"]
         }
     }
 }
@@ -289,6 +296,39 @@ test "a package that asks for another folder is not started before the user has 
             let now = bd.runner.Runner.snapshot()
             assert c.intake.asks_folder(asking) == .Some("/elsewhere") && c.notices.len() == 1
             assert now.packages.len() == 1 && now.packages[0].name == "Work"
+        }
+    }
+}
+
+test "start without ids does what both Start all buttons do, for links that are not checked yet too, and agrees to nothing" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let _ = add(1, "https://direct.test/old.zip")
+            bd.runner.Runner.pause_all()
+            assert bd.runner.Runner.snapshot().hold != .Open
+            c.intake.add(bd.grabber.Batch {
+                text: "https://direct.test/a.zip", source: .WatchFolder, package_name: .Some("Holiday"), asks_folder: .Some("/elsewhere"),
+            })
+            let _ = c.serve_line(.Add { links: ["https://direct.test/b.zip", "https://other.test/c.zip"] })
+            assert c.intake.unchecked().len() == 3
+            let .Started { all } = c.serve_line(.Start { ids: [] }) else { assert false; return }
+            assert all.asking == ["Holiday"] && all.changed == 3
+            let now = bd.runner.Runner.snapshot()
+            assert now.hold == .Open && now.rows.view_of().all({ r => r.download.state.phase is .Running | .Waiting })
+            assert [r.download.link.url.clone() for r in now.rows] == ["https://direct.test/old.zip", "https://direct.test/b.zip", "https://other.test/c.zip"]
+            // The package that asks is as it was, and the window says why.
+            assert c.intake.len() == 1 && c.intake.asks_folder(c.intake.packages()[0].id) == .Some("/elsewhere")
+            assert c.notices.len() == 1 && c.notices[0].starts_with("Holiday was not started.") && c.changed.grabber && c.changed.downloads
+            // A second time changes nothing more.
+            let .Started { all: again } = c.serve_line(.Start { ids: [] }) else { assert false; return }
+            assert again.changed == 0 && again.asking == ["Holiday"]
         }
     }
 }

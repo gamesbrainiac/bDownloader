@@ -184,7 +184,7 @@ test "the credentials in the system's store go, or nothing else does" {
         bd.secrets.SystemStore.FakeControl.refuse(.Some(.Denied))
         let before = below("/")?
         let refused = delete_all(folders(), saved_to(), KEYCHAIN, ["sample/1", "sample/2"])
-        assert refused == .Failed { why: "the Keychain did not delete what you signed in to sample/1 with. Your other data is still there." }
+        assert refused == .Failed { why: "Nothing was deleted, because the Keychain did not delete what you signed in to sample/1 with." }
         assert below("/")? == before && unfinished(folders(), KEYCHAIN).is_none()
 
         bd.secrets.SystemStore.FakeControl.refuse(.None)
@@ -205,10 +205,10 @@ layer KilledAfter(changes: u64): std.sys.Fs needs { std.sys.Fs } {
         std.sys.Fs.remove(path)?
     }
 
-    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
-        if std.sync.Atomic.load(left, .SeqCst) == 0 { fail std.sys.io(.Denied, path) }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if std.sync.Atomic.load(left, .SeqCst) == 0 { fail std.sys.io(.Denied, path.to_str_lossy()) }
         let _ = std.sync.Atomic.fetch_sub(left, 1, .SeqCst)
-        std.sys.Fs.write(path, bytes)?
+        std.sys.Fs.open_mode_os(path, how, mode)?
     }
     ..
 }
@@ -240,6 +240,38 @@ test "after a kill anywhere, the next start has the old app or a new one" {
         changes += 1
     }
     assert changes > 15
+}
+
+test "a store that refuses half-way gets back what it had let go" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Fake } {
+        set_up()?
+        for id in ["sample/1", "sample/2"] { bd.secrets.SystemStore.set(id, std.bytes.of_str("made up")) ?? () }
+        let refused = provide { Keeps("sample/2") } { delete_all(folders(), saved_to(), KEYCHAIN, ["sample/1", "sample/2"]) }
+        assert refused is .Failed { why } && why.starts_with("Nothing was deleted, because ") && why.contains("sample/2")
+        for id in ["sample/1", "sample/2"] { assert bd.secrets.SystemStore.FakeControl.held(id) == .Some("made up") }
+    }
+}
+
+/// A store that does not let go of this one.
+layer Keeps(account: str): bd.secrets.SystemStore needs { bd.secrets.SystemStore } {
+    fn delete(wanted: str) fails { bd.secrets.SystemStore.Error } {
+        if wanted == account { fail .Denied }
+        bd.secrets.SystemStore.delete(wanted)?
+    }
+    ..
+}
+
+test "unfinished files go, and nothing else in a download folder, also after a kill" {
+    provide { std.sys.MemFs, bd.secrets.SystemStore.Absent } {
+        set_up()?
+        let part: str = "$HOME/Downloads/film.bin.part"
+        let asked: Vec<str> = [part.clone(), "$HOME/Downloads/a.zip", "$HOME/letter.part", "$HOME/Downloads/deep/x.part"]
+        for path in [part.clone(), "$HOME/letter.part", "$HOME/Downloads/deep/x.part"] { put(path)? }
+        assert provide { KilledAfter(1) } { delete_all(folders(), saved_to(), .File, [], asked) } is .Failed { .. }
+        assert std.sys.Fs.exists(part)?
+        assert unfinished(folders(), .File) == .Some(.Done) && !std.sys.Fs.exists(part)?
+        assert is_clean()? && std.sys.Fs.exists("$HOME/letter.part")? && std.sys.Fs.exists("$HOME/Downloads/deep/x.part")?
+    }
 }
 
 test "an interrupted deletion that cannot go on says so" {

@@ -32,6 +32,8 @@ enum Look {
     Plugin { looked: Looked }
     /// Nobody can be asked before then.
     Later { until_ms: i64, why: str }
+    /// The user has to enter the passphrase first.
+    Locked
 }
 
 fn find_for(download: bd.model.Download) -> bd.runner.Go needs {
@@ -54,12 +56,16 @@ fn find_for(download: bd.model.Download) -> bd.runner.Go needs {
         }
     }
     if file is .Some(found) { return start(found) }
-    let looked = look(download.id, download.link.url, download.link.source)
+    let looked: Look = if proxy_is_locked() { .Locked } else { look(download.id, download.link.url, download.link.source) }
     std.sync.Shared.with_mutex(held.board) { mut b => let _ = b.notes.remove(n) }
     match move looked {
         .Direct => .Start { name: .None, size: .None, connections: .None },
         .Later { until_ms, why } => {
             hold(download.id, until_ms, why)
+            .End { event: .None }
+        }
+        .Locked => {
+            wait_for_passphrase(download.id)
             .End { event: .None }
         }
         .Plugin { looked: found } => settle(download, move found),
@@ -125,6 +131,7 @@ fn look_with_accounts(request: bd.pluginhost.Request, own: Option<bd.plugin.Mani
     std.sync.Shared.with_mutex(held.waiting) { mut n => n += 1 }
     let looked: Look = std.sync.Shared.with_mutex(held.people) { mut p =>
         std.sync.Shared.with_mutex(held.waiting) { mut n => n -= 1 }
+        let hosts = p.services.known()
         let found = bd.pluginhost.find_file(mut p.list, mut p.vault, mut p.jars, mut p.services, request, gate) { left, why =>
             note_wait(held.board, id, "", left, why)
             if why is .NotReady { .. } && std.sync.Shared.with_mutex(held.waiting, |mut n: u64| { n > 0 }) {
@@ -134,7 +141,9 @@ fn look_with_accounts(request: bd.pluginhost.Request, own: Option<bd.plugin.Mani
             bd.runner.goes_on(id)
         }
         publish(p.list, held.board)
+        save_hosts(hosts, p.services.known())
         match move found {
+            .Locked => .Locked,
             .Direct { notices } => {
                 tell_all(notices)
                 .Direct
@@ -290,7 +299,7 @@ fn open_file(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, b
             std.sync.Shared.with_mutex(held.board) { mut b => b.files.insert(link, next.clone()) }
             again = .Some(next)
         },
-        .Direct | .Later { .. } => {},
+        .Direct | .Later { .. } | .Locked => {},
     }
     let .Some(newer) = again else { return (head, move body) }
     bd.engine.Transfer.close(move body)

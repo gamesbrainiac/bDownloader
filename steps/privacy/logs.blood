@@ -1,14 +1,53 @@
+/// The steps of features/privacy/logs.feature. That the app's output and the crash file have no link, and
+/// that only the user can read the list, is tried in the real app, by docker/app/part-downloads.
 namespace acceptance.steps.privacy
 
-/// @when a download of {string} is logged
-pub fn log_download(mut w: World, url: str) {
-    w.log.write("downloading $url")
+/// The runner and the store are the app's own. Only the server is simulated.
+///
+/// @when {string} is downloaded and the app saves its data
+pub fn downloaded_and_saved(mut w: World, url: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let download = bd.model.Download.new(.{ n: 1 }, .{ url: url.clone(), source: .User })
+    let list = bd.store.List { packages: [.{ id: .{ n: 1 }, name: "a", folder: "$HOME/Downloads", downloads: [download.id] }], downloads: [download] }
+    provide { bd.engine.Transfer.Fake, bd.runner.Runner.Live(DATA, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        bd.engine.Transfer.FakeControl.serve(url, .{ bytes: std.bytes.of_str("the file") })
+        scope {
+            let work = fork { bd.runner.run() }
+            for _ in 0..4_000 {
+                if bd.runner.Runner.snapshot().rows[0].download.state.phase is .Finished { .. } { break }
+                std.tasks.sleep(std.time.millis(5)) catch { std.tasks.Cancelled {} => break }
+            }
+            bd.runner.Runner.close()
+            work.join_ok()
+        }
+        haemo.is_true("the file is downloaded", bd.runner.Runner.snapshot().rows[0].download.state.phase is .Finished { .. })?
+        let gate = bd.runner.gate()
+        defer std.sync.Shared.release_mutex(move gate)
+        w.gate = std.sync.Shared.with_mutex(gate) { mut g => g.clone() }
+    }
+    bd.store.save_settings(DATA, bd.model.Settings.new())?
+    bd.store.save_consents(DATA, w.gate.saved())?
 }
 
-/// @then the log has {string} and not {string}
-pub fn log_has(mut w: World, kept: str, gone: str) fails { haemo.Mismatch } {
-    let lines = w.log.lines()
-    haemo.equal("log lines", lines.len(), 1)?
-    haemo.contains_text("log line", lines[0], kept)?
-    haemo.is_false("the log line has the token", lines[0].contains(gone))?
+/// @then of the saved files, only the download list has {string}
+pub fn only_the_download_list_has(mut _w: World, secret: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let in_the_list = false
+    let other_files_with_it: Vec<str> = []
+    let files = std.sys.Fs.list(DATA)?
+    haemo.is_true("more than the list is saved", files.len() > 2)?
+    for file in files {
+        if file.kind == .Dir { continue }
+        if !std.text.from_utf8_lossy(std.sys.Fs.read("$DATA/${file.name}")?).contains(secret) { continue }
+        // The download list, and its copy from before.
+        if file.name == "downloads.json" || file.name == "downloads.previous.json" { in_the_list = true } else { other_files_with_it.push(file.name.clone()) }
+    }
+    haemo.is_true("the download list has it", in_the_list)?
+    haemo.equal("other saved files that have it", other_files_with_it, [])?
+}
+
+/// @then the privacy view names {string}, and not {string}
+pub fn view_names(mut w: World, kept: str, gone: str) fails { haemo.Mismatch } {
+    let contacts = bd.window.privacy.Shown.of(w.gate, .None, .None).contacts
+    haemo.equal("lines of the privacy view", contacts.len(), 1)?
+    haemo.contains_text("its line", contacts[0].reason, kept)?
+    haemo.is_false("its line has the token", contacts[0].reason.contains(gone))?
 }

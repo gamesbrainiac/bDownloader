@@ -187,6 +187,8 @@ fn app_runs(
                         direct = true
                         done = true
                     }
+                    // These accounts have no passphrase.
+                    .Locked => done = true,
                 }
             }
             let seen = bd.engine.Transfer.FakeControl.seen()

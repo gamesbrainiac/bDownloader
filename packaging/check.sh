@@ -5,7 +5,7 @@
 #   packaging/check.sh <unpacked folder> [<licences folder in it>]
 #
 # Always: nothing of the tests is in it, neither the fake host nor its plugin.
-# With BD_SYMBOLS: a released x86-64 program runs on processors without AVX. No function of Blood's or of
+# With BD_SYMBOLS, unless the program is for arm64: a released x86-64 program runs on processors without AVX. No function of Blood's or of
 # our C code in it uses AVX, AVX2 or another instruction above x86-64-v2. BD_SYMBOLS is the same program
 # with its names, as packaging/app/build keeps it.
 # With a licences folder: it has bundled.txt, a licence for each part that it names, and libcurl's.
@@ -49,6 +49,8 @@ if [ -n "${BD_SYMBOLS:-}" ]; then
     trap 'rm -rf "$scratch"' EXIT
     program=$(cd "$1" && find . -type f -name bdownloader | head -n 1)
     [ -n "$program" ] || { echo "check: no program to look at" >&2; exit 2; }
+    # AVX is x86's. An arm64 program, ELF machine 183, is not looked at, and these tools could not.
+    [ "$(od -An -j18 -N2 -tu2 "$1/$program" | tr -d ' ')" != 183 ] || { [ $failed = 0 ]; exit; }
     # The names are only right for this program if the code is the same.
     for file in "$1/$program" "$BD_SYMBOLS"; do
         objcopy -O binary --only-section=.text "$file" "$scratch/$((++n))" || exit 2

@@ -1,0 +1,20 @@
+/// The unfinished files on the disk, for "Delete all app data".
+namespace bd.runner
+
+/// The `.part` file of every download in the list that is not finished, if it is surely its own. Ask this after
+/// [[run]] has ended, because a download can get another name until then.
+pub fn unfinished_files() -> Vec<str> needs { Runner, std.sys.Fs } {
+    let now = Runner.snapshot()
+    let finished = [row.download.clone() for row in now.rows if row.download.state.phase is .Finished]
+    let found: Vec<str> = []
+    for row in now.rows {
+        let d = row.download.clone()
+        if d.state.phase is .Finished { continue }
+        for package in now.packages {
+            if !package.downloads.contains(d.id) { continue }
+            let left = bd.store.Removed { id: d.id, folder: package.folder.clone(), file_name: d.file_name.clone(), claimed: d.claimed.clone() }
+            for path in own_parts(left, { name => is_taken(now.packages, finished.view_of(), package.folder, name) }) { found.push(path.clone()) }
+        }
+    }
+    found
+}

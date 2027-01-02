@@ -183,6 +183,20 @@ test "a message takes no control's place" {
     none(problems(mut w))
 }
 
+test "a message covers no control of a dialog" {
+    let found: Vec<str> = []
+    for place in every_dialog() {
+        let w = go(full(), place.steps.split(";").view_of())?
+        w.send(.Say { text: "A download is finished." })
+        let said = w.place("A download is finished.") ?? ui.Rect.zero()
+        for c in w.controls() {
+            let at = w.place(c.words) ?? ui.Rect.zero()
+            if at.y < said.y + said.h && at.y + at.h > said.y { found.push("${place.steps}: ${c.words}") }
+        }
+    }
+    none(found)
+}
+
 test "the same holds with our own title bar" {
     let w = bd.window.TestWindow.open_framed(full(), ui.WaylandFrame { app_draws: true })
     none(problems(mut w))
@@ -398,6 +412,29 @@ test "in every dialog Tab stays inside, reaches everything, and Escape closes it
             },
             .Err(e) => found.push("${d.steps}: nothing says ${e.words}"),
         }
+    }
+    none(found)
+}
+
+test "the dialogs about the passphrase are like the others" {
+    let found: Vec<str> = []
+    for (locked, steps) in [
+        (true, "Accounts, button"),
+        (true, "Accounts, button;Add account, button"),
+        (true, "Accounts, button;Unlock accounts, button;I forgot it, button"),
+        (false, "Accounts, button;Set a passphrase, button"),
+        (false, "Accounts, button;Set a passphrase, button;fill New passphrase|one;fill The same again|two;Save passphrase, button"),
+        (false, "Accounts, button;Set a passphrase, button;fill New passphrase|one;fill The same again|one;Save passphrase, button;Remove passphrase, button"),
+        (false, "Accounts, button;Set a passphrase, button;fill New passphrase|one;fill The same again|one;Save passphrase, button;Change passphrase, button"),
+    ] {
+        let e = full()
+        if locked { bd.window.passphrase.lock(mut e, "open sesame") }
+        let w = bd.window.TestWindow.open(move e)
+        if locked { w.press("Later, button")? }
+        for step in steps.split(";") { act(mut w, step)? }
+        // Without a dialog, the view itself is checked, with the locked accounts in the status line.
+        if dialog_open(w) { for p in dialog_problems(mut w, "Accounts, button, selected") { found.push("$steps: $p") } }
+        for p in problems(mut w) { found.push("$steps: $p") }
     }
     none(found)
 }

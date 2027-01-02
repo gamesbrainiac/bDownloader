@@ -1,0 +1,150 @@
+namespace acceptance.steps.desktop_app
+
+const RIGHT: str = "open sesame"
+const ASKING: str = "Your accounts are locked, heading"
+
+/// @when the app starts with locked accounts
+pub fn starts_with_locked_accounts(mut w: World) {
+    let engine = bd.window.StandIn.new()
+    bd.window.passphrase.lock(mut engine, RIGHT)
+    w.window = bd.window.TestWindow.open(move engine)
+}
+
+/// @then a dialog asks for the passphrase, with the keyboard in its field
+pub fn dialog_asks_for_passphrase(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the dialog is open", w.window.says(ASKING))?
+    haemo.is_true("the field has the keyboard: ${w.window.focused()}", w.window.focused().starts_with("Passphrase, text field"))?
+}
+
+/// @given the dialog that asks for the passphrase
+pub fn the_passphrase_dialog(mut w: World) fails { haemo.Mismatch } {
+    starts_with_locked_accounts(mut w)
+    dialog_asks_for_passphrase(mut w)?
+}
+
+/// @when the user presses `Later`
+pub fn presses_later(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Later, button")?
+}
+
+/// @then the dialog is gone
+pub fn passphrase_dialog_gone(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_false("the dialog is open", w.window.says(ASKING))?
+}
+
+/// @then the window shows the text `{}`
+pub fn window_shows_the_text(mut w: World, words: str) fails { haemo.Mismatch } {
+    haemo.is_true("the window shows the text: $words", w.window.says("$words, text"))?
+}
+
+/// @then the button `Unlock accounts` opens the dialog again
+pub fn unlock_button_opens_the_dialog(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    haemo.is_false("the dialog is open before", w.window.says(ASKING))?
+    w.window.press("Unlock accounts, button")?
+    haemo.is_true("the dialog is open after the button", w.window.says(ASKING))?
+}
+
+/// @when the user enters a wrong one
+pub fn enters_wrong_passphrase(mut w: World) fails { bd.window.NotShown } {
+    w.window.fill("Passphrase", "open sesam")?
+    w.window.press("Unlock, button")?
+}
+
+/// @then the dialog says that the passphrase is wrong
+pub fn says_passphrase_wrong(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the dialog is open", w.window.says(ASKING))?
+    haemo.is_true("it says what is wrong", w.window.says("The passphrase is wrong."))?
+}
+
+/// @then the accounts are still locked
+pub fn accounts_still_locked(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the accounts are locked", w.window.engine.for_passphrase.locked)?
+}
+
+/// Opens the dialog for a new passphrase, types both and saves.
+fn save_passphrase(mut w: World, first: str, second: str) fails { bd.window.NotShown } {
+    w.window.press("Accounts, button")?
+    w.window.press("Set a passphrase, button")?
+    w.window.fill("New passphrase", first)?
+    w.window.fill("The same again", second)?
+    w.window.press("Save passphrase, button")?
+}
+
+/// @when the user types the new passphrase `{}` twice and saves it
+pub fn types_passphrase_twice(mut w: World, passphrase: str) fails { bd.window.NotShown } {
+    save_passphrase(mut w, passphrase, passphrase)?
+}
+
+/// @then the saved logins are encrypted with `{}`
+pub fn logins_encrypted_with(mut w: World, passphrase: str) fails { haemo.Mismatch } {
+    haemo.equal("the passphrase of the saved logins", w.window.engine.for_passphrase.passphrase.clone(), .Some(passphrase.clone()))?
+    // An open dialog covers the words for it.
+    let shown = w.window.state.shown.passphrase.protection
+    haemo.equal("what the window was told of them", shown, bd.secrets.Protection.Unlocked)?
+}
+
+/// @then the window does not show `{}`
+pub fn window_does_not_show(mut w: World, text: str) fails { haemo.Mismatch } {
+    haemo.is_false("the window shows it", w.window.says(text))?
+}
+
+/// @when the user types `{}` and then `{}` as the new passphrase
+pub fn types_two_passphrases(mut w: World, first: str, second: str) fails { bd.window.NotShown } {
+    save_passphrase(mut w, first, second)?
+}
+
+/// @then the dialog says that the two were not the same
+pub fn says_not_the_same(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the dialog is open", w.window.says("Set a passphrase, heading"))?
+    haemo.is_true("it says what is wrong", w.window.says("The two were not the same"))?
+}
+
+/// @then no passphrase is set
+pub fn no_passphrase_set(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the passphrase of the saved logins", w.window.engine.for_passphrase.passphrase.clone(), .None)?
+}
+
+/// @when the user says that they forgot it
+pub fn forgot_the_passphrase(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("I forgot it, button")?
+}
+
+/// @then the dialog warns that the saved logins will be lost
+pub fn warns_logins_lost(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the dialog says it", w.window.says("the saved logins are lost"))?
+}
+
+/// @then no saved login is deleted, and the accounts are still locked
+pub fn no_login_deleted_and_still_locked(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("how often the saved logins were deleted", w.window.engine.for_passphrase.given_up, 0)?
+    haemo.is_true("the accounts are locked", w.window.engine.for_passphrase.locked)?
+}
+
+/// @given unlocked accounts with the passphrase `{}`
+pub fn unlocked_accounts(mut w: World, passphrase: str) fails { bd.window.NotShown } {
+    w.window.engine.for_passphrase.passphrase = .Some(passphrase.clone())
+    w.window.refresh()
+    w.window.press("Accounts, button")?
+}
+
+/// @when the user enters `{}` and twice the new passphrase `{}`
+pub fn changes_passphrase(mut w: World, present: str, next: str) fails { bd.window.NotShown } {
+    w.window.press("Change passphrase, button")?
+    w.window.fill("Present passphrase", present)?
+    w.window.fill("New passphrase", next)?
+    w.window.fill("The same again", next)?
+    w.window.press("Save passphrase, button")?
+}
+
+/// @when the user tries to remove the passphrase with `{}`
+pub fn tries_to_remove(mut w: World, present: str) fails { bd.window.NotShown } {
+    w.window.press("Remove passphrase, button")?
+    w.window.fill("Present passphrase", present)?
+    w.window.press("Remove it, button")?
+}
+
+/// @then the dialog to remove it says that the passphrase is wrong
+pub fn removing_says_wrong(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_true("the dialog is open", w.window.says("Remove the passphrase?, heading"))?
+    haemo.is_true("it says what is wrong", w.window.says("The passphrase is wrong."))?
+}

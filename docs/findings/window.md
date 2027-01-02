@@ -35,6 +35,8 @@ To take them again: `docker/window/run --pictures docs/findings/ui/views`. Each 
 | What a service will see, before its account is added | ![What a service will see, before its account is added, light](ui/views/accounts-notice-light.png) | ![What a service will see, before its account is added, dark](ui/views/accounts-notice-dark.png) |
 | Signing in with a code | ![Signing in with a code, light](ui/views/accounts-code-light.png) | ![Signing in with a code, dark](ui/views/accounts-code-dark.png) |
 | No accounts | ![No accounts, light](ui/views/accounts-empty-light.png) | ![No accounts, dark](ui/views/accounts-empty-dark.png) |
+| Setting a passphrase for saved logins | ![Setting a passphrase for saved logins, light](ui/views/passphrase-set-light.png) | ![Setting a passphrase for saved logins, dark](ui/views/passphrase-set-dark.png) |
+| Locked accounts, after the start | ![Locked accounts, after the start, light](ui/views/passphrase-locked-light.png) | ![Locked accounts, after the start, dark](ui/views/passphrase-locked-dark.png) |
 
 ## Plugins
 

@@ -86,7 +86,7 @@ fn counted(e: Event, n: u64) -> str {
     match e {
         .Finished { .. } => if n == 1 { "A download is finished." } else { "$n downloads are finished." },
         .PackageFinished { .. } => if n == 1 { "A package is finished." } else { "$n packages are finished." },
-        .AllFinished => "All downloads are finished.",
+        .AllFinished => bd.window.ALL_FINISHED,
         .Failed { .. } => if n == 1 { "A download failed." } else { "$n downloads failed." },
         .Captcha { .. } => "A captcha waits for your answer.",
         .Password { .. } => if n == 1 { "An archive needs a password." } else { "$n archives need a password." },

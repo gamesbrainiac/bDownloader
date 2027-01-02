@@ -1,0 +1,39 @@
+/// The passphrase for stored credentials: a line under the accounts that says how they are stored, and the dialogs to set,
+/// enter and remove it. The one to enter it opens by itself when the app starts with locked accounts, over any tab.
+namespace bd.window.passphrase
+
+pub struct Shown {
+    /// How the credentials are stored, from `bd.secrets.Vault.words`.
+    pub words: str = ""
+    pub protection: bd.secrets.Protection = .System
+    /// How far the last request has come.
+    pub last: Option<Progress> = .None
+}
+
+/// `attempt` is the number from the [[Request]].
+pub struct Progress {
+    pub attempt: u64
+    pub step: Step
+}
+
+@derive(Eq)
+pub enum Step {
+    /// The passphrase takes a moment, which is what makes guessing it slow.
+    Working
+    Done
+    /// Nothing was changed, and `words` say why.
+    Failed { words: str }
+}
+
+/// What the user wants from the engine. Give each passphrase to `bd.secrets.wipe` after use.
+pub enum Request {
+    Unlock { attempt: u64, passphrase: std.Redacted<str> }
+    /// Encrypt the credentials, which have no passphrase yet.
+    Set { attempt: u64, passphrase: std.Redacted<str> }
+    /// Encrypt them with `passphrase` in place of `present`.
+    Change { attempt: u64, present: std.Redacted<str>, passphrase: std.Redacted<str> }
+    /// Store the credentials without encryption.
+    Remove { attempt: u64, present: std.Redacted<str> }
+    /// The user forgot it: move the locked credentials out of the way, and remove the accounts that they were for.
+    GiveUp { attempt: u64 }
+}

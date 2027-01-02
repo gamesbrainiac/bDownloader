@@ -1,0 +1,131 @@
+/// Downloads while the accounts are locked. The accounts, the vault and the search for a file are the real ones.
+namespace acceptance.steps.accounts
+
+/// Looks for the file of a link as the app does, with the accounts as they are now.
+fn look_for(mut w: World, url: str) -> bd.pluginhost.Found
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch } {
+    let vault = w.vault()?
+    let manifest = bd.plugins.fakehost.MANIFEST.clone()
+    let own: Option<bd.plugin.Manifest> = if manifest.takes(url) { .Some(manifest) } else { .None }
+    let gate = std.sync.Shared.new_mutex<bd.consent.Gate>(w.using.gate.clone())
+    defer std.sync.Shared.release_mutex(move gate)
+    let services = bd.pluginhost.Services.new()
+    let found: bd.pluginhost.Found = .Locked
+    provide { ServiceRuns(w.using.host), FakehostCode } {
+        let request = bd.pluginhost.Request { own, services: [], link: 1, url: url.clone(), now_ms: 0 }
+        found = bd.pluginhost.find_file(mut w.using.list, mut vault, mut w.using.jars, mut services, request, gate) { _, _ => true }
+        w.using.asked = Served.asked()
+    }
+    found
+}
+
+/// @given locked accounts, one of which is for `{word}`
+pub fn locked_accounts_for(
+    mut w: World,
+    host: str,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    haemo.equal("the host of the plugin", bd.plugins.fakehost.MANIFEST.links, [host.clone()])?
+    add_for(mut w, "premium")?
+    let vault = w.vault()?
+    vault.set_passphrase(std.Redacted.new(PASSPHRASE.clone()))?
+    vault.lock()
+    // The app starts again.
+    open_credentials(mut w, .Linux)?
+    haemo.is_true("the accounts are locked", w.vault()?.locked())?
+}
+
+/// @when the app looks for a file of `{word}` and for one of `{word}`
+pub fn looks_for_two_files(
+    mut w: World,
+    first: str,
+    second: str,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch } {
+    for host in [first.clone(), second.clone()] {
+        let words = match look_for(mut w, "https://$host/f/1")? {
+            .Locked => "waits for the passphrase",
+            .Direct { .. } => "goes on",
+            _ => "goes through a plugin",
+        }
+        w.using.looked.insert(host.clone(), words.clone())
+        haemo.equal("requests while the accounts are locked", w.using.asked.len(), 0)?
+    }
+}
+
+/// @then the file of `{word}` has to wait for the passphrase
+pub fn file_has_to_wait(mut w: World, host: str) fails { haemo.Mismatch } {
+    haemo.equal("the file of $host", w.using.looked.lookup(host), .Some("waits for the passphrase"))?
+}
+
+/// @then the file of `{word}` does not have to wait
+pub fn file_does_not_wait(mut w: World, host: str) fails { haemo.Mismatch } {
+    haemo.equal("the file of $host", w.using.looked.lookup(host), .Some("goes on"))?
+}
+
+/// @given a file that has to wait because the accounts are locked
+pub fn file_waits_for_accounts(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, bd.accounts.Error, bd.secrets.Error,
+} {
+    locked_accounts_for(mut w, "fakehost.test")?
+    haemo.is_true("the file has to wait", look_for(mut w, FILE_PAGE)? is .Locked)?
+}
+
+/// @when the user enters the right passphrase
+pub fn right_passphrase(mut w: World) needs { std.sys.Fs, crypto.Crypto } fails { haemo.Mismatch, bd.secrets.Error } {
+    let vault = w.vault()?
+    vault.unlock(std.Redacted.new(PASSPHRASE.clone()))?
+    w.protected.vault = .Some(vault.clone())
+}
+
+/// @then the file is downloaded with the account
+pub fn downloaded_with_account(
+    mut w: World,
+) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, crypto.Crypto, bd.secrets.SystemStore } fails {
+    haemo.Mismatch, std.sys.IoError,
+} {
+    download_file(mut w)?
+    haemo.equal("the account that was used", w.using.account, FIRST_ACCOUNT)?
+    haemo.is_true("the file arrived", file_arrived()?)?
+}
+
+/// @given unlocked accounts with the passphrase `{}`
+pub fn unlocked_accounts_with(
+    mut w: World,
+    passphrase: str,
+) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, bd.secrets.Error } {
+    add_account_on(mut w, .Linux)?
+    let vault = w.vault()?
+    vault.set_passphrase(std.Redacted.new(passphrase.clone()))?
+    haemo.is_false("the accounts are locked", vault.locked())?
+    w.protected.vault = .Some(vault.clone())
+}
+
+/// @when someone tries to change and to remove the passphrase with a wrong one
+pub fn tries_with_wrong_passphrase(mut w: World) needs { std.sys.Fs, std.sys.Random, crypto.Crypto } fails { haemo.Mismatch } {
+    let vault = w.vault()?
+    let wrong = std.Redacted.new("open sesam")
+    let changed = try vault.change_passphrase(wrong, std.Redacted.new("another one"))
+    let removed = try vault.remove_passphrase(wrong)
+    w.protected.refused = [changed is .Err(bd.secrets.Error.WrongPassphrase), removed is .Err(bd.secrets.Error.WrongPassphrase)]
+}
+
+/// @then both are refused
+pub fn both_refused(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("whether changing and removing were refused", w.protected.refused, [true, true])?
+}
+
+/// @then the saved logins are still encrypted with `{}`
+pub fn still_encrypted_with(
+    mut w: World,
+    passphrase: str,
+) needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } fails { haemo.Mismatch, std.sys.IoError, bd.secrets.Error } {
+    haemo.equal("files with the password", files_with(PASSWORD)?, [])?
+    // The app starts again.
+    open_credentials(mut w, .Linux)?
+    let vault = w.vault()?
+    vault.unlock(std.Redacted.new(passphrase.clone()))?
+    haemo.is_true("the password can be read with it", vault.get(ACCOUNT)?.eq_str(PASSWORD))?
+}

@@ -38,6 +38,11 @@ Feature: Backend choice
     When a file is downloaded
     Then the proxy resolves the host name, and this device does not look it up
 
+  Scenario: Proxy is set during a download
+    When the user sets a proxy while a file is downloaded without one
+    Then the download goes on through the proxy at once, and no later request goes another way
+    And the finished file is identical to the server's
+
   Scenario: Proxy is down
     Given a proxy that refuses connections
     When a file is requested

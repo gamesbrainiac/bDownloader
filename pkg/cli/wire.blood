@@ -4,7 +4,7 @@
 namespace bd.cli
 
 /// Raise it when a message changes.
-pub const VERSION: u64 = 1
+pub const VERSION: u64 = 2
 
 /// 1 MiB.
 pub const MAX_REQUEST: u64 = 1_048_576
@@ -37,6 +37,7 @@ enum Reply {
     Added { links: u64 }
     List { downloads: Vec<Entry> }
     Changed { downloads: u64 }
+    Started { all: Started }
     Status { status: Status }
     Refused { why: str }
 }
@@ -56,6 +57,7 @@ fn encode_request(command: Command) -> Vec<u8> {
 fn encode_answer(move reply: Reply) -> Vec<u8> {
     let sent: Reply = match move reply {
         .List { downloads } => .List { downloads: [cut(entry) for entry in downloads] },
+        .Started { all } => .Started { all: Started { changed: all.changed, asking: [cut_name(name) for name in all.asking] } },
         other => other,
     }
     std.bytes.of_str(std.json.encode(Answer { v: VERSION, reply: sent }))
@@ -63,8 +65,12 @@ fn encode_answer(move reply: Reply) -> Vec<u8> {
 
 fn cut(entry: Entry) -> Entry {
     let short = entry.clone()
-    if entry.name.len() > MAX_NAME { short.name = entry.name[0..entry.name.floor_char_boundary(MAX_NAME)].clone() }
+    short.name = cut_name(entry.name)
     short
+}
+
+fn cut_name(name: str) -> str {
+    if name.len() > MAX_NAME { name[0..name.floor_char_boundary(MAX_NAME)].clone() } else { name.clone() }
 }
 
 fn decode_request(bytes: [u8]) -> Result<Command, BadMessage> {

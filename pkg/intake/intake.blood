@@ -49,6 +49,8 @@ pub struct Intake {
     /// There is something that is not saved yet.
     priv changed: bool
     priv messages: Vec<str>
+    /// The links whose check is to be made again, see [[Intake.take_forgotten]].
+    priv forgotten: Vec<bd.model.DownloadId> = []
     /// What the last [[Intake.add]] did.
     priv last_added: Option<bd.grabber.Added> = .None
 }
@@ -119,7 +121,12 @@ pub fn Intake.links(i: Intake) -> Vec<bd.grabber.Entry> { i.grabber.links() }
 pub fn Intake.packages(i: Intake) -> Vec<bd.model.Package> { i.grabber.packages() }
 
 /// For the window, which shows all of it: the grabber, what the checks found, and what the last
-/// [[Intake.add]] did.
+/// [[Intake.add]] did. Nothing is copied, as there can be 100,000 links.
+pub fn Intake.see(i: Intake, act: |bd.grabber.Grabber, bd.grabber.Checks, Option<bd.grabber.Added>| -> ()) {
+    act(i.grabber, i.checks, i.last_added)
+}
+
+/// A copy of what [[Intake.see]] shows.
 pub fn Intake.parts(i: Intake) -> (bd.grabber.Grabber, bd.grabber.Checks, Option<bd.grabber.Added>) {
     (i.grabber.clone(), i.checks.clone(), i.last_added.clone())
 }
@@ -133,8 +140,25 @@ pub fn Intake.with_grabber(mut i: Intake, act: |mut bd.grabber.Grabber| -> ()) {
 /// The links that were not checked yet, for who checks them in another task with [[bd.grabber.check_links]],
 /// and gives each result to [[Intake.record]]. [[Intake.check]] does both and waits for the servers.
 pub fn Intake.unchecked(i: Intake) -> Vec<bd.grabber.Entry> {
-    [entry.clone() for entry in i.grabber.links() if i.checks.state(entry.id) is .None]
+    i.checks.unchecked(i.grabber, Set.new())
 }
+
+/// [[Intake.unchecked]] without the links that somebody is asking a server about.
+pub fn Intake.unasked(i: Intake, asked: Set<bd.model.DownloadId>) -> Vec<bd.grabber.Entry> { i.checks.unchecked(i.grabber, asked) }
+
+/// Forgets the checks that failed because of the proxy, so that they are made again.
+pub fn Intake.forget_proxy_failures(mut i: Intake) {
+    for id in [it.id for it in i.grabber.links() if i.checks.why(it.id) == .Some(.Proxy)] { i.forget_check(id) }
+}
+
+fn Intake.forget_check(mut i: Intake, id: bd.model.DownloadId) {
+    i.checks.forget(id)
+    i.forgotten.push(id)
+}
+
+/// The links whose check was forgotten since the last call, such as one that the user has now pasted. Whoever remembers
+/// what it has asked has to ask about them again.
+pub fn Intake.take_forgotten(mut i: Intake) -> Vec<bd.model.DownloadId> { std.mem.replace(mut i.forgotten, []) }
 
 pub fn Intake.record(mut i: Intake, found: bd.grabber.Checked) {
     i.checks.record(mut i.grabber, found)
@@ -155,7 +179,7 @@ pub fn Intake.take_messages(mut i: Intake) -> Vec<str> { std.mem.replace(mut i.m
 pub fn Intake.add(mut i: Intake, move batch: bd.grabber.Batch) needs { bd.runner.Runner } {
     let added = i.grabber.add(move batch, downloads().view_of())
     i.note(added.added.len() + added.own.len())
-    for id in added.own { i.checks.forget(id) }
+    for id in added.own { i.forget_check(id) }
     i.messages.push(added.words())
     i.last_added = .Some(added)
 }
@@ -289,6 +313,15 @@ pub fn Intake.start(mut i: Intake, package: bd.model.PackageId) -> bool
     let started = i.grabber.start_package(package, mut queue, now.next_download) catch { NotFound {} => return false }
     i.hand_over(queue, [started.clone()], now.next_download, now.next_package)?
     true
+}
+
+/// The user starts every package. Those that wait for their folder stay, see [[Intake.asks_folder]]. If the state
+/// cannot be saved, nothing moves.
+pub fn Intake.start_all(mut i: Intake) needs { std.sys.Fs, bd.runner.Runner } fails { std.sys.IoError, bd.store.Newer } {
+    let now = bd.runner.Runner.snapshot()
+    let queue = holding_queue()
+    let started = i.grabber.start_all(mut queue, now.next_download)
+    i.hand_over(queue, started, now.next_download, now.next_package)?
 }
 
 /// The user agrees to the folder that a job asked for.

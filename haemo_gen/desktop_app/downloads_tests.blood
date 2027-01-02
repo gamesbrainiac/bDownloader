@@ -27,8 +27,8 @@ test "Downloads view > Running download" {
 
 priv fn case_9() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 10: Given a package with one finished file and one at half, both of 100 MiB
-    try { acceptance.steps.desktop_app.package_with_one_and_a_half(mut w)? } catch {
+    // 10: Given a package of two files of 100 MiB, one finished and one with 50 MiB downloaded
+    try { acceptance.steps.desktop_app.package_of_a_finished_and_a_half_file(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/downloads.feature:10", 0, "$e")
     }
     // 11: When the user closes the package

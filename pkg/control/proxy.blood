@@ -33,3 +33,28 @@ fn proxy_login(values: bd.model.SettingValues) -> Option<(str, u64, str)> {
     let .Some(p) = values.proxy else { return .None }
     .Some((p.host.clone(), p.port, p.user.clone() ?? ""))
 }
+
+/// The password as the vault has it, together with whom it is for. The settings can change while the vault is locked and
+/// the old password cannot be deleted. It must not go to the next proxy then.
+fn kept_for(login: (str, u64, str), password: std.Redacted<str>) -> std.Redacted<str> {
+    std.Redacted.new("${login.0}\n${login.1}\n${login.2}\n${password.expose()}")
+}
+
+/// The password in `kept`, if it is for the proxy of these settings.
+fn password_for(values: bd.model.SettingValues, kept: std.Redacted<str>) -> Option<std.Redacted<str>> {
+    let .Some(login) = proxy_login(values) else { return .None }
+    let whom = "${login.0}\n${login.1}\n${login.2}\n"
+    let text = kept.expose()
+    if !text.starts_with(whom) { return .None }
+    .Some(std.Redacted.new(text[whom.len()..text.len()].clone()))
+}
+
+/// Reads the password of the settings' proxy from the vault. `.None` if it is locked, or has none for this proxy.
+fn saved_password(vault: bd.secrets.Vault, values: bd.model.SettingValues) -> Option<std.Redacted<str>>
+    needs { std.sys.Fs, crypto.Crypto, bd.secrets.SystemStore } {
+    let kept: Option<std.Redacted<str>> = try vault.get(PROXY_SECRET)
+    let .Some(secret) = move kept else { return .None }
+    let password = password_for(values, secret)
+    bd.secrets.wipe(move secret)
+    password
+}
