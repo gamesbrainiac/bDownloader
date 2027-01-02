@@ -239,6 +239,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     // A text field has this key for itself.
     v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .PickAll)
     v.key(.F { n: 10 }, ui.Mods { shift: true }, .MenuAsked)
+    v.key(.Char { ch: bd.window.parts.MENU_KEY }, ui.Mods {}, .MenuAsked)
     v.key(.Left, ui.Mods {}, .Close)
     v.key(.Right, ui.Mods {}, .Open)
 }

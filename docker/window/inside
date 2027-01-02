@@ -57,6 +57,25 @@ xdotool mousemove --window "$win" 450 300 key ctrl+v
 says "a link that is pasted anywhere is in the link grabber" "Link grabber: 1 in the grabber, 0 running"
 shut
 
+# The menu, with the right mouse button, with the key for it, and for several rows that are picked with Shift.
+at() { xdotool mousemove --window "$win" "$1" "$2" click "${3:-1}"; sleep 0.5; } # at X Y [BUTTON]
+open dark live
+printf 'https://files.test/big.part1.rar https://files.test/big.part2.rar' | xclip -selection clipboard
+xdotool mousemove --window "$win" 450 300 key ctrl+v
+says "two links of one package are in the link grabber" "Link grabber: 1 in the grabber, 0 running" # It counts packages.
+at 100 130 3 # the package
+xdotool key Down Return # from Hide links to Start package
+says "a right click opens a menu, which starts the package" "Link grabber: 0 in the grabber, 2 running"
+at 55 22 # Downloads
+at 100 210
+xdotool keydown Shift_L
+at 100 250
+xdotool keyup Shift_L key Menu
+sleep 0.5
+xdotool key Return # Pause 2
+says "the key for menus opens one for both downloads, which pauses them" "Downloads: 0 in the grabber, 0 running"
+shut
+
 # A processor of before about 2012 has no F16C, and Mesa's software driver then no 16-bit floats in a shader. Mesa is
 # told here to use no more than SSE4.1.
 GALLIUM_OVERRIDE_CPU_CAPS=sse4.1 open dark downloads

@@ -102,6 +102,12 @@ const PROGRESS_W: f32 = BAR_W + 8.0 + PERCENT_W
 const SPEED_W: f32 = 84.0
 const LEFT_W: f32 = 104.0
 const STATE_W: f32 = 226.0
+const HOST_W: f32 = 150.0
+/// From this width on, the sites have a column. In a narrower window, the line under the list says that of the picked row.
+const HOST_FROM_W: f32 = 1100.0
+/// The room in that line for the site, and for the word before it.
+const HOST_MAX_W: f32 = 200.0
+const FROM_W: f32 = 40.0
 /// How far the names of files are set in from those of packages.
 const INDENT: f32 = 16.0
 const NAME_MIN_W: f32 = 150.0
@@ -110,16 +116,18 @@ const NAME_MIN_W: f32 = 150.0
 @derive(Copy)
 struct Columns {
     name: f32
+    host: bool
     size: bool
     left: bool
 }
 
 fn Columns.of(room_w: f32) -> Columns {
-    let rest = room_w - 2.0 * EDGE - MARK_W - PROGRESS_W - SPEED_W - STATE_W - 4.0 * GAP
+    let host = room_w >= HOST_FROM_W
+    let rest = room_w - 2.0 * EDGE - MARK_W - PROGRESS_W - SPEED_W - STATE_W - 4.0 * GAP - if host { HOST_W + GAP } else { 0.0 }
     let (both, left) = (rest - SIZE_W - LEFT_W - 2.0 * GAP, rest - LEFT_W - GAP)
-    if both >= NAME_MIN_W { return Columns { name: both, size: true, left: true } }
-    if left >= NAME_MIN_W { return Columns { name: left, size: false, left: true } }
-    Columns { name: std.num.max<f32>(rest, NAME_MIN_W), size: false, left: false }
+    if both >= NAME_MIN_W { return Columns { name: both, host, size: true, left: true } }
+    if left >= NAME_MIN_W { return Columns { name: left, host, size: false, left: true } }
+    Columns { name: std.num.max<f32>(rest, NAME_MIN_W), host, size: false, left: false }
 }
 
 /// A row that is shown.
@@ -235,6 +243,7 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         v.on_key(.Delete, ui.Mods {}, .Do { act: .Remove })
         v.on_key(.Backspace, ui.Mods {}, .Do { act: .Remove })
         v.key(.F { n: 10 }, ui.Mods { shift: true }, .MenuAsked)
+        v.key(.Char { ch: bd.window.parts.MENU_KEY }, ui.Mods {}, .MenuAsked)
     }
     if line is .Some(.Package { .. }) {
         // Enter only while the list has the focus, so that on a button it presses the button.
@@ -242,7 +251,8 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         v.key(.Left, ui.Mods {}, .Close)
         v.key(.Right, ui.Mods {}, .Open)
     }
-    explained(if lines.len() == 1 { shown.explanation(lines[0]) } else { "" }, look, mut v)
+    let (words, host) = if lines.len() == 1 { (shown.explanation(lines[0]), shown.host(lines[0])) } else { ("", "") }
+    explained(words, if cols.host { "" } else { host }, look, mut v)
 }
 
 fn actions_height(shown: Shown, look: bd.window.parts.Look) -> f32 {
@@ -266,13 +276,22 @@ fn below_row(shown: Shown, s: State, look: bd.window.parts.Look) -> (f32, f32) {
     (EDGE + MARK_W + GAP, top + std.num.clamp<f32>(y, 0.0, rows.h))
 }
 
-/// Why the picked row has stopped, and what to do about it. It is marked to be read out by itself, which Blood's `ui` takes
+/// Why the picked row has stopped, and what to do about it, and at the right the site it is from. The first is marked to be read out by itself, which Blood's `ui` takes
 /// but does not pass on to a screen reader yet.
-fn explained(words: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    v.row("explained", ui.Box { h: .Fixed(EXPLAINED_H), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        if words.is_empty() { return }
-        bd.window.parts.cut_text(mut v, "words", words, look.room.w - 2.0 * EDGE, v.style(ui.Style {}), ui.Font {})
-        v.describe_live_polite()
+fn explained(words: str, host: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    v.row("explained", ui.Box { h: .Fixed(EXPLAINED_H), gap: 4.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        let host_w = std.num.min<f32>(v.measure_text(host, ui.Font {}).ceil() + 1.0, HOST_MAX_W)
+        let w = look.room.w - 2.0 * EDGE - if host.is_empty() { 0.0 } else { host_w + FROM_W + GAP }
+        if !words.is_empty() {
+            bd.window.parts.cut_text(mut v, "words", words, w, v.style(ui.Style {}), ui.Font {})
+            v.describe_live_polite()
+        }
+        if !host.is_empty() {
+            v.space()
+            let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+            v.text("from", "From", soft)
+            bd.window.parts.cut_host(mut v, "host", host, host_w, soft, ui.Font {})
+        }
     }
 }
 
@@ -330,6 +349,7 @@ fn header(cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { h: .Fixed(HEAD_H), gap: GAP, align: .Center, style }) { mut v =>
         v.spacer("mark", .Fixed(MARK_W), .Hug)
         v.text_box("name", "Name", .Fixed(cols.name), .Hug, soft)
+        if cols.host { v.text_box("host", "Site", .Fixed(HOST_W), .Hug, soft) }
         if cols.size { v.text_box("size", "Size", .Fixed(SIZE_W), .Hug, soft) }
         v.text_box("progress", "Progress", .Fixed(PROGRESS_W), .Hug, soft)
         v.text_box("speed", "Speed", .Fixed(SPEED_W), .Hug, soft)
@@ -369,6 +389,7 @@ fn file_row(f: FileRow, cols: Columns, look: bd.window.parts.Look, mut v: ui.Vie
 /// The columns between the name and the state.
 fn cells(c: Cells, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
+    if cols.host { bd.window.parts.cut_host(mut v, "host", c.host, HOST_W, soft, ui.Font {}) }
     if cols.size { cell(mut v, "size", c.size, SIZE_W, soft) }
     v.row("progress", ui.Box { w: .Fixed(PROGRESS_W), gap: 8.0, align: .Center }) { mut v =>
         v.col("bar", ui.Box { w: .Fixed(BAR_W) }) { mut v =>

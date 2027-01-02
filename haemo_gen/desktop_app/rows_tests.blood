@@ -70,3 +70,43 @@ priv fn case_15() fails { haemo.StepFailure } {
 test "Downloads view > A row is picked" {
     try { case_15()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/rows.feature:15")) }
 }
+
+priv fn case_20() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 21: Given the download `film.mkv` from `files.test`
+    try { acceptance.steps.desktop_app.film_from_files_test(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/rows.feature:21", 0, "$e")
+    }
+    // 22: When the user makes the window 1100 points wide
+    acceptance.steps.desktop_app.user_makes_the_window_wide(mut w)
+    // 23: Then the row of `film.mkv` shows `files.test`
+    try { acceptance.steps.desktop_app.row_shows_the_site(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/rows.feature:23", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Downloads view > Site of a download in a wide window" {
+    try { case_20()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/rows.feature:20")) }
+}
+
+priv fn case_25() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 26: Given the download `film.mkv` from `files.test`, in a window 900 points wide
+    try { acceptance.steps.desktop_app.film_in_a_narrow_window(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/rows.feature:26", 0, "$e")
+    }
+    // 27: When the user clicks the row of `film.mkv`
+    try { acceptance.steps.desktop_app.user_clicks_film(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/rows.feature:27", 1, "$e")
+    }
+    // 28: Then the line under the list says that it is from `files.test`
+    try { acceptance.steps.desktop_app.line_says_the_site(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/rows.feature:28", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Downloads view > Site of a download in a narrow window" {
+    try { case_25()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/rows.feature:25")) }
+}

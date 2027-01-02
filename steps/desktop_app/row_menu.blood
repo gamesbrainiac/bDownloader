@@ -1,0 +1,67 @@
+namespace acceptance.steps.desktop_app
+
+/// @when the user clicks the row of `b.bin` with the right mouse button
+pub fn user_right_clicks_b(mut w: World) fails { bd.window.NotShown } {
+    w.window.click("b.bin, text", true, ui.Mods {})?
+}
+
+/// @then only the row of `b.bin` is picked
+pub fn only_b_is_picked(mut w: World) fails { haemo.Mismatch } {
+    // A screen reader does not say the rows behind an open menu, so this is what the window draws them from.
+    let list = w.window.state.downloads
+    let b = haemo.some("the download b.bin", download_of(w.window, "b.bin"))?
+    haemo.is_true("the picked row is that of b.bin", list.picked == .Some(.File { id: b.id }))?
+    haemo.is_true("no other row is picked", list.also.rows.is_empty())?
+}
+
+/// @then a menu is open that has `Pause`, `Move to bottom` and `Remove`
+pub fn menu_is_open(mut w: World) fails { haemo.Mismatch } {
+    let menu = dialog_words(w.window)
+    haemo.contains("what is open", menu, "Actions, dialog")?
+    for action in ["Pause", "Move to bottom", "Remove"] { haemo.contains("the menu", menu, "$action, button")? }
+}
+
+/// @when the user presses Shift+F10
+pub fn user_presses_shift_f10(mut w: World) {
+    w.window.input([.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }])
+}
+
+/// @then the keyboard focus is on an action of the menu
+pub fn focus_is_in_the_menu(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the menu", dialog_words(w.window), w.window.focused())?
+}
+
+/// @given the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+pub fn menu_of_a(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    let _ = w.window.engine.put("Films", ABC)
+    w.window.refresh()
+    haemo.equal("the files in the list", files_in_order(w.window), ["a.bin", "b.bin", "c.bin"])?
+    w.window.click("a.bin, text", true, ui.Mods {})?
+    haemo.contains("the window", w.window.words(), "Actions, dialog")?
+}
+
+/// @when the user chooses `Move to bottom` in the menu
+pub fn user_chooses_move_to_bottom(mut w: World) fails { bd.window.NotShown } {
+    w.window.press("Move to bottom, button")?
+}
+
+/// @then the list has `b.bin`, `c.bin` and `a.bin`, in this order
+pub fn a_is_last(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the files in the list", files_in_order(w.window), ["b.bin", "c.bin", "a.bin"])?
+}
+
+/// @when the user presses Escape
+pub fn user_presses_escape(mut w: World) {
+    w.window.key(.Escape)
+}
+
+/// @then the menu is closed, and the keyboard focus is on the download list
+pub fn menu_is_closed(mut w: World) fails { haemo.Mismatch } {
+    haemo.is_false("a menu is open", w.window.says("Actions, dialog"))?
+    haemo.equal("the keyboard focus", w.window.focused(), "Download list, list")?
+}
+
+/// The names of the files that the window shows, from top to bottom.
+fn files_in_order(window: bd.window.TestWindow) -> Vec<str> {
+    [said.replace(", text", "") for said in window.words() if said.ends_with(".bin, text")]
+}

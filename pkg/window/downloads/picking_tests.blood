@@ -79,3 +79,41 @@ test "10,000 picked rows are counted in a few steps each" {
     for f in 0..shown.files(0) { s.also.rows.insert(.File { id: shown.file_id(0, f) }) }
     assert offer_of_all(shown, s) == MANY
 }
+
+test "a right click on one of the picked rows keeps them all, and on another row picks that one" {
+    let w = four()
+    w.click("a.bin, text", false, ui.Mods {})?
+    w.click("c.bin, text", false, ui.Mods { cmd: true })?
+    w.click("a.bin, text", true, ui.Mods {})?
+    assert w.says("Actions for 2 downloads, dialog") && w.says("Move to bottom 2, button")
+    w.key(.Escape)
+    w.click("b.bin, text", true, ui.Mods {})?
+    assert w.says("Actions, dialog") && !w.says("Remove 2")
+    // The other way to open it, on a Mac.
+    w.key(.Escape)
+    w.click("d.bin, text", false, ui.Mods { ctrl: true })?
+    assert w.says("Actions, dialog")
+}
+
+test "the key for menus opens the menu" {
+    let w = four()
+    w.key(.Down)
+    w.key(.Char { ch: bd.window.parts.MENU_KEY })
+    assert w.says("Actions, dialog") && w.focused() == "Pause, button"
+}
+
+test "the site of a row is in a column of a wide window, and else under the list" {
+    let engine = bd.window.StandIn.new()
+    let _ = engine.put("both", ["https://files.test/a.bin", "https://other.test/b.bin"])
+    let w = bd.window.TestWindow.open(move engine)
+    assert !w.says("files.test")
+    w.click("a.bin, text", false, ui.Mods {})?
+    assert w.says("files.test, text") && !w.says("other.test")
+    w.click("both, text", false, ui.Mods {})?
+    assert w.says("2 sites, text")
+    w.input([.Resize { width: 1100.0, height: 600.0 }])
+    assert w.says("Site, text") && w.around("a.bin").contains("files.test, text") && w.around("b.bin").contains("other.test, text")
+    assert w.around("both").contains("2 sites, text") && !w.says("From, text")
+    w.input([.Resize { width: 1099.0, height: 600.0 }])
+    assert !w.says("Site, text") && w.says("From, text")
+}

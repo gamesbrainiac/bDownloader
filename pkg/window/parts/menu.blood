@@ -18,13 +18,17 @@ pub enum Spot {
     Row
 }
 
+/// The key that opens a menu, beside the right Ctrl key. `ui.KeyIn` has no name for it, so it is the character that
+/// `third_party/blood-ui` sends. A Mac has no such key.
+pub const MENU_KEY: u32 = 0xF735
+
 const ITEM_H: f32 = 30.0
 const MENU_PAD: f32 = 5.0
 /// What the menu leaves free at the edges of the window.
 const MENU_ROOM: f32 = 4.0
 
-/// Draws a menu with its corner at `x` and `y`, or as near to it as it fits into the window. Up, Down, Home and End
-/// send `go` of an item that is to get the focus. Escape, and a press beside the menu, send `close`.
+/// Draws a menu with its corner at `x` and `y`, or as near to it as it fits into the window. Up, Down, Tab, Home and
+/// End send `go` of an item that is to get the focus. Escape, and a press beside the menu, send `close`.
 ///
 /// It lies over the whole window, so that nothing behind it is pressed by mistake. The view puts the focus on
 /// [[menu_item]] when it opens it.
@@ -61,6 +65,8 @@ pub fn menu<Msg, Act: std.Copy>(
             // While no item has the focus, the keys begin at an end.
             v.key(.Down, ui.Mods {}, go(next_usable(items, n - 1, true)))
             v.key(.Up, ui.Mods {}, go(next_usable(items, 0, false)))
+            v.key(.Tab, ui.Mods {}, go(next_usable(items, n - 1, true)))
+            v.key(.Tab, ui.Mods { shift: true }, go(next_usable(items, 0, false)))
             v.key(.Home, ui.Mods {}, go(next_usable(items, n - 1, true)))
             v.key(.End, ui.Mods {}, go(next_usable(items, 0, false)))
             for i in 0..n {
@@ -77,6 +83,9 @@ pub fn menu<Msg, Act: std.Copy>(
                 if !items[i].usable { v.describe(ui.DISABLED, "") }
                 v.on_key(.Down, ui.Mods {}, go(next_usable(items, i, true)))
                 v.on_key(.Up, ui.Mods {}, go(next_usable(items, i, false)))
+                // Tab would also stop at the menu itself and at what lies behind it, because both take presses.
+                v.on_key(.Tab, ui.Mods {}, go(next_usable(items, i, true)))
+                v.on_key(.Tab, ui.Mods { shift: true }, go(next_usable(items, i, false)))
             }
         }
         // A press between the items does nothing.

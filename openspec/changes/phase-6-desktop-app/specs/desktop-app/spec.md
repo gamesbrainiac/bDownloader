@@ -96,6 +96,75 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **WHEN** the user clicks the row of `film.mkv`
 - **THEN** there are buttons to pause and to remove it
 
+#### Scenario: Site of a download in a wide window
+- **GIVEN** the download `film.mkv` from `files.test`
+- **WHEN** the user makes the window 1100 points wide
+- **THEN** the row of `film.mkv` shows `files.test`
+
+#### Scenario: Site of a download in a narrow window
+- **GIVEN** the download `film.mkv` from `files.test`, in a window 900 points wide
+- **WHEN** the user clicks the row of `film.mkv`
+- **THEN** the line under the list says that it is from `files.test`
+
+### Requirement: Picking several rows
+The user SHALL be able to pick several rows of the downloads and of the link grabber, with the mouse and with the keyboard. Each action SHALL be for all of them, and SHALL ask at most once.
+
+#### Scenario: Pick a second row
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user holds Ctrl and clicks the row of `c.bin`
+- **THEN** the rows of `a.bin` and `c.bin` are picked, and that of `b.bin` is not
+
+#### Scenario: Pick a range
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user holds Shift and clicks the row of `c.bin`
+- **THEN** the rows of `a.bin`, `b.bin` and `c.bin` are picked
+
+#### Scenario: Pick everything
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user presses Ctrl+A
+- **THEN** every row of the list is picked
+
+#### Scenario: Pause several downloads
+- **GIVEN** the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
+- **WHEN** the user presses the button `Pause 2`
+- **THEN** `a.bin` and `c.bin` are paused, and `b.bin` is still running
+
+#### Scenario: Remove several downloads
+- **GIVEN** the running downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` and `c.bin` are picked
+- **WHEN** the user presses Delete
+- **THEN** one question asks whether to remove 2 downloads
+- **AND** all three downloads are still in the list
+
+#### Scenario: Remove several links
+- **GIVEN** a question whether to remove the links `a.bin` and `c.bin` from a link grabber that also has `b.bin`
+- **WHEN** the user presses the button `Remove`
+- **THEN** only `b.bin` is left in the link grabber
+
+### Requirement: Menu of a row
+The actions for what is picked SHALL also be in a menu, which the mouse and the keyboard can open and use.
+
+#### Scenario: Open the menu with the mouse
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user clicks the row of `b.bin` with the right mouse button
+- **THEN** only the row of `b.bin` is picked
+- **AND** a menu is open that has `Pause`, `Move to bottom` and `Remove`
+
+#### Scenario: Open the menu with the keyboard
+- **GIVEN** the downloads `a.bin`, `b.bin` and `c.bin`, of which `a.bin` is picked
+- **WHEN** the user presses Shift+F10
+- **THEN** a menu is open that has `Pause`, `Move to bottom` and `Remove`
+- **AND** the keyboard focus is on an action of the menu
+
+#### Scenario: Move a download to the end
+- **GIVEN** the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+- **WHEN** the user chooses `Move to bottom` in the menu
+- **THEN** the list has `b.bin`, `c.bin` and `a.bin`, in this order
+
+#### Scenario: Close the menu
+- **GIVEN** the open menu of the download `a.bin`, which is before `b.bin` and `c.bin` in the list
+- **WHEN** the user presses Escape
+- **THEN** the menu is closed, and the keyboard focus is on the download list
+
 ### Requirement: Title bar
 The window SHALL always have a title bar with which the user can move, maximise, minimise and close it.
 

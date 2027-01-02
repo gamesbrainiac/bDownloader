@@ -52,3 +52,40 @@ pub fn buttons_for_the_row(mut w: World) fails { haemo.Mismatch } {
     haemo.contains("the window", w.window.words(), "Pause, button")?
     haemo.contains("the window", w.window.words(), "Remove, button")?
 }
+
+/// @given the download `film.mkv` from `files.test`
+pub fn film_from_files_test(mut w: World) fails { haemo.Mismatch } {
+    let _ = put_film(mut w)
+    w.window.refresh()
+    haemo.is_true("the row of film.mkv is shown", w.window.says("film.mkv, text"))?
+    haemo.equal("the address of film.mkv", w.window.engine.downloads()[0].link.url, "https://files.test/film.mkv")?
+}
+
+/// @when the user makes the window 1100 points wide
+pub fn user_makes_the_window_wide(mut w: World) {
+    w.window.input([.Resize { width: 1100.0, height: 600.0 }])
+}
+
+/// @then the row of `film.mkv` shows `files.test`
+pub fn row_shows_the_site(mut w: World) fails { haemo.Mismatch } {
+    haemo.contains("the row of film.mkv", w.window.around("film.mkv"), "files.test, text")?
+}
+
+/// @given the download `film.mkv` from `files.test`, in a window 900 points wide
+pub fn film_in_a_narrow_window(mut w: World) fails { haemo.Mismatch } {
+    w.window.input([.Resize { width: 900.0, height: 600.0 }])
+    let _ = put_film(mut w)
+    w.window.refresh()
+    haemo.is_true("the row of film.mkv is shown", w.window.says("film.mkv, text"))?
+    haemo.equal("the address of film.mkv", w.window.engine.downloads()[0].link.url, "https://files.test/film.mkv")?
+}
+
+/// @then the line under the list says that it is from `files.test`
+pub fn line_says_the_site(mut w: World) fails { haemo.Mismatch } {
+    let words = w.window.words()
+    let after: Vec<str> = []
+    for i in 1..words.len() { if words[i - 1] == "From, text" { after.push(words[i].clone()) } }
+    haemo.equal("what comes after the word From", std.text.join(after, " "), "files.test, text")?
+    let (row, line) = (haemo.some("the row of film.mkv", w.window.place("film.mkv, text"))?, haemo.some("the line", w.window.place("From, text"))?)
+    haemo.is_true("the line is under the row", line.y > row.y + row.h)?
+}
