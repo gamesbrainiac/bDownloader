@@ -49,7 +49,7 @@ bDownloader does not have these:
 
 **In the app**
 - Changing the name, folder or password of a package in the link grabber, or moving a link there to a new package
-- Priorities, other than **Move to top**
+- Priorities, other than **Move to top** and **Move to bottom**
 - Downloading at set times, and getting a new internet address by itself (reconnect)
 - Control from a phone or a browser (MyJDownloader)
 - A symbol in the system tray. When you close the window, the app ends.

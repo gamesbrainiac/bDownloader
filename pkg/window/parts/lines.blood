@@ -35,8 +35,8 @@ pub fn Lines.text(l: Lines) -> view str from { l } { l.doc.text() }
 
 pub fn Lines.apply(mut l: Lines, move change: LinesChange) {
     match move change {
-        .Edit { change } => {
-            let _ = l.doc.apply_change(change)
+        .Edit { change: edit } => {
+            let _ = l.doc.apply_change(edit)
             let at = l.caret_line()
             l.top = std.num.clamp(l.top, at.saturating_sub(LINES_SHOWN - 1), at)
         },

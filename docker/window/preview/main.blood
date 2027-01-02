@@ -3,7 +3,7 @@
 ///     preview dark|light NAME [WORDS]...
 ///
 /// NAME is the picture, for the sample that is shown. WORDS are the controls to use before the window
-/// opens, such as `Settings, button`, or `Down` for that key. The time of the engine stands still. With the name `live` it goes on,
+/// opens, such as `Settings, button`, or `Down`, `Shift+Down` or `Shift+F10` for these keys. The time of the engine stands still. With the name `live` it goes on,
 /// and each change of what is shown is said on standard error. So is each message in the window.
 namespace bd.preview
 
@@ -30,9 +30,15 @@ pub fn main() -> u8 {
                 closing = true
                 continue
             }
-            // A list's row is picked with the keys.
-            if args[i] == "Down" {
-                used.key(.Down)
+            // A list's rows are picked with the keys.
+            let keys: Option<ui.Input> = match args[i] {
+                "Down" => .Some(.Key { key: .Down }),
+                "Shift+Down" => .Some(.Key { key: .Down, mods: ui.Mods { shift: true } }),
+                "Shift+F10" => .Some(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }),
+                _ => .None,
+            }
+            if move keys is .Some(press) {
+                used.input([move press])
                 continue
             }
             used.press(args[i]) catch {

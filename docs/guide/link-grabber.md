@@ -22,10 +22,12 @@ New links wait in the **Link grabber**. Nothing is downloaded before you start i
 
 Files that belong together are in one package. The parts of an archive, such as `film.part1.rar` and `film.part2.rar`, get one package with the name `film`.
 
-- **Start package** moves the picked package to the downloads. **Start all** moves all of them.
+- **Start package** moves the picked package to the downloads. **Start all** moves all of them. The link grabber then says how many links went there, and **Go to downloads** shows them.
 - **Hide links** and **Show links** close and open a package.
 - **Move link** moves the picked link to another package. Pick that one in the list, and press **Move here**.
 - **Remove package**, or **Remove link** for a single link, takes it out. Nothing was downloaded yet, so nothing is lost.
+
+You can pick several links and packages, and open a menu with the right mouse button, [as in the download list](first-download.md#several-files-at-once).
 
 To choose the name, the folder or the password of a package, use **Add links** and fill them in there. Changing them later is not possible yet.
 

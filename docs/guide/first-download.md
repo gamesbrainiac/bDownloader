@@ -9,7 +9,7 @@
 
 You can paste a whole text with many links. bDownloader finds the links in it.
 
-If you would rather type, or choose a folder and a name first, press **Add links**.
+If you would rather type, or choose a folder and a name first, press **Add links**. The field there has room for many links, each on its own line. Under it you see how many links were found, and what is no link. Press **Add**, or **Ctrl+Enter** in that field (**Cmd+Enter** on a Mac).
 
 The link must lead to the file itself. If the link grabber says **a page, not a file**, open the link in your browser and copy the address of the download button there.
 
@@ -20,7 +20,7 @@ The link must lead to the file itself. If the link grabber says **a page, not a 
   <img alt="The list of downloads, with the progress, speed, time left and state of each file" src="../findings/ui/views/downloads-light.png" width="720">
 </picture>
 
-Click a file or a package to pick it. The buttons above the list are for what you picked.
+Click a file or a package to pick it. Then the buttons for it appear above the list. The arrow before a package, or a double-click, closes and opens it.
 
 | Button | What it does |
 |---|---|
@@ -31,6 +31,25 @@ Click a file or a package to pick it. The buttons above the list are for what yo
 | **Try again** | For a download that failed. |
 | **Remove** | Takes it off the list. A finished file stays on your disk. An unfinished one is deleted, and the app asks first. |
 | **Open folder** | Shows the folder with the files. |
+
+The line under the list says which site a picked file is from. In a wide window, every row says it.
+
+### Several files at once
+
+- Hold **Ctrl** (**Cmd** on a Mac) and click, to add a row to what you picked or to take it out again.
+- Hold **Shift** and click, to pick all rows up to that one. **Shift** with the arrow keys does the same.
+- **Ctrl+A**, or **Cmd+A** on a Mac, picks the whole list.
+
+The buttons then say for how many files they are, such as **Remove 4**. If there is something to ask, the app asks once for all of them.
+
+A click with the right mouse button opens a menu with the same actions, and with **Move to bottom**. **Shift+F10** opens it too.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/downloads-menu-dark.png">
+  <img alt="Two picked files in the download list, with the menu of what can be done to both" src="../findings/ui/views/downloads-menu-light.png" width="720">
+</picture>
+
+### When something goes wrong
 
 If a download has failed, pick it: the line under the list says what happened and what you can do.
 
@@ -46,7 +65,16 @@ If a file with the same name is there already, the new one gets a number in its 
 
 ## Speed and limits
 
-At first bDownloader downloads 3 files at once, with up to 4 connections for each, and as fast as it can. You can change the numbers in **Settings**, under **Limits**. Under **Connection** you can set a **Speed limit**, so that other programs get their share.
+At first bDownloader downloads 3 files at once, with up to 4 connections for each, and as fast as it can. You can change the numbers in **Settings**, under **Limits**. To leave some speed for other programs, click the speed at the bottom right of the window and type a limit in KiB/s: 2048 are 2 MiB/s. The limit then stands beside the speed. **No limit** in the same place takes it away.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../findings/ui/views/downloads-limit-dark.png">
+  <img alt="The small dialog for the speed limit, with one field and the buttons Cancel, No limit and Use this limit" src="../findings/ui/views/downloads-limit-light.png" width="720">
+</picture>
+
+## Light or dark
+
+The window is dark at first. You can choose light in **Settings**, under **Colours**.
 
 ## Closing the window
 
