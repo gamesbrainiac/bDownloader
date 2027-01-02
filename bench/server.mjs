@@ -1,6 +1,7 @@
 // The server of the benchmark and the network in front of it: apps/fakehost behind HAProxy, in a Docker network without
 // a way out.
 import { spawn } from 'node:child_process';
+import { connect as dial } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { OTHER_CPUS } from './cases.mjs';
@@ -49,8 +50,8 @@ export class Server {
     await inside('sysctl', '-q', '-w', 'net.ipv4.tcp_no_metrics_save=1');
     server.log = spawn('docker', ['logs', '-f', server.front], { stdio: ['ignore', 'pipe', 'ignore'] });
     createInterface({ input: server.log.stdout }).on('line', (line) => {
-      const [begin, end, bytes, status, how, method, path] = line.split(' ');
-      if (path?.startsWith('/')) server.answers.push({ begin: +begin, end: +end, bytes: +bytes, status: +status, how, method, path });
+      const [begin, end, bytes, status, how, method, path, range] = line.split(' ');
+      if (path?.startsWith('/')) server.answers.push({ begin: +begin, end: +end, bytes: +bytes, status: +status, how, method, path, range });
     });
     await until('the server answers', 20, () => ask(`http://${server.address}/health`).then((a) => a.status === 200, () => false));
     return server;
@@ -68,10 +69,10 @@ export class Server {
   }
 
   resetPeak() { return this.own('/log/reset'); }
-  /** The most file requests at once since then, and how many requests came in all. */
+  /** The most file requests at once since then, how many requests came in all, and what the first of them asked for. */
   async seen() {
     const { peak, requests } = JSON.parse(await this.own('/log'));
-    return { peak, requests: requests.length };
+    return { peak, requests: requests.length, asked: requests.slice(0, 12).map((r) => `${r.method} ${r.range} ${r.status}`) };
   }
 
   /** The answers for files of this folder that began at `from` or later. */
@@ -134,16 +135,55 @@ export class Server {
     return { found, problems };
   }
 
-  /** Waits until all answers of the folder are in the log, and a moment longer. */
-  async quiet(folder) {
-    let last = -1;
-    const from = now();
-    while (now() - from < 10_000) {
-      const count = this.answersFor(folder).length;
-      if (count === last) return;
-      last = count;
+  /** What the front's admin socket says to one command. */
+  admin(command) {
+    return new Promise((done, failed) => {
+      let said = '';
+      const socket = dial(9999, this.address, () => socket.write(`${command}\n`));
+      socket.on('data', (data) => { said += data; }).on('end', () => done(said)).on('error', failed);
+      socket.setTimeout(5000, () => socket.destroy(new Error('the front does not answer')));
+    });
+  }
+
+  /** Ends every connection of a program at the front. The front then writes what it sent on it. */
+  async hangUp() {
+    const open = (await this.admin('show sess')).split('\n').filter((line) => / fe=files /.test(line));
+    for (const line of open) await this.admin(`shutdown session ${line.split(':')[0]}`);
+  }
+
+  /**
+   * The front's log of all that was asked since `since`, once it has as many lines as the server counted requests. The
+   * front writes a line when an answer ends, and a program may leave a connection open after it has its files: then the
+   * connections are ended here, and those answers are `held`. `evidence` is what the server and the log had before.
+   */
+  async complete(since) {
+    const logged = () => this.answers.filter((a) => a.begin >= since - 1 && a.path !== '/health');
+    const all = async () => {
+      const from = now();
+      let seen = await this.seen();
+      while (logged().length < seen.requests && now() - from < 5000) {
+        await sleep(200);
+        seen = await this.seen();
+      }
+      // A moment longer, for a line that is on its way.
       await sleep(300);
+      return this.seen();
+    };
+    let seen = await all();
+    let evidence;
+    if (logged().length < seen.requests) {
+      evidence = { server: seen.asked, log: logged().map((a) => `${a.method} ${a.range ?? ''} ${a.status} ${a.bytes} ${a.how}`).slice(0, 12) };
+      await this.hangUp();
+      seen = await all();
     }
+    const answers = logged();
+    if (answers.length !== seen.requests) {
+      const error = new Error(`the log has ${answers.length} of ${seen.requests} answers`);
+      error.found = evidence;
+      throw error;
+    }
+    // `K`: the front ended it because it was told to.
+    return { answers, peak: seen.peak, held: answers.filter((a) => a.how?.startsWith('K')), evidence };
   }
 
   async stop() {

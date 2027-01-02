@@ -16,10 +16,9 @@ For the website and the user guide too. `packaging/app/build` and the checks of 
 
 | Systems | Tried |
 |---|---|
-| Ubuntu 22.04 and 24.04, Debian trixie, Fedora 44, x86-64 | All six cases of `packaging/test-app.sh`, in the release workflow ([run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53215932419)) |
+| Ubuntu 22.04 and 24.04, Debian trixie, Fedora 44, each on x86-64 and arm64 | All six cases of `packaging/test-app.sh`, in the release workflow ([run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53226827848)) |
 | Debian 12 | Not tried: by its glibc it should work |
-| arm64 | Cross-built on x86-64 and loaded under emulation. The release workflow has not built and tried it yet |
-| macOS arm64 | Not yet |
+| macOS 15, arm64 | The unsigned `.dmg` installs, the app starts and is removed, in the same run |
 
 **The old system's files, on both processors.** The build takes the headers and libraries of Ubuntu 22.04 (`packaging/app/Dockerfile`). Ubuntu's development packages have absolute links, which lead out of that folder into the build image; `packaging/app/sysroot-links` turns them inward. Without it, arm64 took the newer `libm`.
 

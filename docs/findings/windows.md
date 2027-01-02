@@ -82,6 +82,11 @@ Two mistakes were found in this way and are fixed: the app could not make its da
 
 If the app cannot start at all, it says why only in a terminal. A double click then shows nothing.
 
+## Left by the review
+What [the review](review.md) found and is still open on Windows. The mark of the internet (finding 5) and the folders (finding 13) are done: `bd.windows.mark_from_internet` and `bd.store.folder_problem`.
+
+- **No memory in a file after a crash** (finding 4). `bd_own_keep_memory` does nothing there. Windows Error Reporting can write a dump, and can send it to Microsoft if the user's settings allow that. To look at: `WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)`, `WerAddExcludedApplication` and `SetErrorMode(SEM_NOGPFAULTERRORBOX)`, and whether the crash watch still hears of the crash.
+
 ## What the installer has to know
 - **The program needs no DLL of Visual C++.** Blood always compiles for the DLL runtime (`-fms-runtime-lib=dll` in `compiler/emit/cc.blood`) and has no option for the static one. But the linker reads the variable `LINK`, and Blood passes it on. [`packaging/windows/runtime.ps1`](../../packaging/windows/runtime.ps1) uses it to put Microsoft's small static `libvcruntime.lib` and `libcmt.lib` into the program, while the universal C runtime stays a part of Windows. This is the only way that the app is built now: 10.03 MB instead of 10.00. `packaging/windows.sh` refuses a program that needs `VCRUNTIME140`. For the record: these libraries come with Visual Studio, so its licence applies to them. We could not read it from here.
 - **Release builds need a processor with AVX2**, on every x86-64 system and not only Windows: Blood compiles for `x86-64-v3`. Without it the program would stop with an illegal instruction. `BLOOD_CPU` changes that. Read, not tried.

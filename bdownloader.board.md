@@ -1620,10 +1620,10 @@ Log:
 - 2027-01-01T15:11:25Z sonnet-15: done
 
 ### P7R-102 Build the Linux archives in Docker with licences
-status: ready
+status: done
 depends: P7R-101, P6DA-402
 group: phase-7-release
-updated: 2027-01-01T15:20:25Z
+updated: 2027-01-02T01:19:41Z
 x-model: sonnet
 x-openspec: phase-7-release#1.2
 
@@ -1633,12 +1633,13 @@ verify: those scenarios pass in empty containers on both architectures
 
 Log:
 - 2027-01-01T15:20:25Z architect: dependencies changed to match tasks.md
+- 2027-01-02T01:19:41Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-103 Write the release job for macOS, with optional signing
-status: ready
+status: done
 depends: P7R-101, P6DA-402
 group: phase-7-release
-updated: 2027-01-01T15:20:25Z
+updated: 2027-01-02T01:19:41Z
 x-model: sonnet
 x-openspec: phase-7-release#1.3
 
@@ -1648,6 +1649,7 @@ verify: a run by hand builds an archive that starts
 
 Log:
 - 2027-01-01T15:20:25Z architect: dependencies changed to match tasks.md
+- 2027-01-02T01:19:41Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-104 Add the update check
 status: done

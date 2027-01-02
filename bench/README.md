@@ -28,18 +28,22 @@ The design asks for 5 GB on each network. At 100 Mbit/s that is 7 minutes for ea
 | Number | How |
 |---|---|
 | Time, speed | From the first request for a file to the last byte, **in the server's log**: the same clock and the same meaning for both |
-| Until done | From the command or click that starts them until all files have their last names on the disk |
+| Until done | From the command that starts them until all files have their last names on the disk |
 | Processor time | The kernel's counter for the program's container, until 2 seconds after the end |
 | Display server | The same for the container of the X server, on its own and counted for nobody |
 | Memory | What the programs hold themselves (`anon` and `shmem`, which has the pictures of a window), read 10 times a second. Without program files, libraries and downloaded files that the kernel keeps in memory, and without what the kernel holds for a program |
 | Start | From the start of the program's container until it has its window, if it has one, and takes commands (`status`, or the API) |
-| Downloaded twice | Killed half way through `large` on the slow network, and started again: what the server sent, less the file's size. That includes what was still on its way at the kill |
+| Downloaded twice | Killed half way through `large` on the slow network (250 MB, also in a quick run), 30 seconds after the links were handed over and so that the program can have saved its list, and started again: what the server sent, less the file's size. That includes what was still on its way at the kill |
 | After a kill | Each program has 30 seconds from its new start to go on by itself. If it does not, start is pressed (`bdownloader start`, or `/downloadcontroller/start`), and the report says so. The time to the end counts from the first bytes after the new start, seen at the server. It is given up when nothing comes for 60 seconds, or after 10 minutes, and the report then has what is on the disk and what the program says about its downloads |
+| Saved | What each had of its list after the kill: bDownloader's saved list; JDownloader's answer when it can first be asked after the new start |
 | Idle | A minute with 0 and with 10,000 links that wait in the link grabber, after 30 seconds of rest. 3 rounds. Memory also with the program files and libraries that are in it (the sum of `Pss`). Afterwards the program must still run and have its links, and the server must not have been asked. A quick run has 1,000 links and says so |
 
 Each file's SHA-256 is compared with the server's. A wrong file, fewer bytes from the server than the files have, a missing line in the
 log or a network that is not as it should be is a problem in the report, and never a number. Neither program is given a hash to check
 (the links have none), and time ends with the server's last byte, whether or not a program then writes to the disk for sure.
+
+A line of the server's log is written when an answer ends. A program may leave a connection open after it has its files. Then the
+front ends it, and the time ends with the last data that the server sent; the report says in how many runs.
 
 ## The desktop
 Both programs show their window on the same X server (Xvfb, 1100 x 800, no window manager), in a container of its own, from the image
@@ -55,13 +59,21 @@ keep what they have downloaded in their lists.
 | | bDownloader | JDownloader |
 |---|---|---|
 | Add links | `bdownloader add`, 200 at a time | `/linkgrabberv2/addLinks` |
-| Let them start | A click on **Start all**, by `xdotool`: the command line has no command for what is in the link grabber | `/linkgrabberv2/moveToDownloadlist` and `/downloadcontroller/start` |
+| Let them start | `bdownloader start` | `/linkgrabberv2/moveToDownloadlist` and `/downloadcontroller/start` |
 | Where the files go | The user's downloads folder, a new installation's choice | A folder for each run, by the API |
 | Packages | One for each name, as the app makes them | One for each run |
 
-**What the command line lacks** for the benchmark: a command to start what is in the link grabber, and ones for the download folder, the
-connections for each file and the files at once. The last three are not needed here, as a new installation has the numbers that are compared.
-`docker/app/build` has no release build, so `build` makes one from its workspace.
+The command line has no command for the download folder, the connections for each file or the files at once. None is needed here, as a new
+installation has the numbers that are compared. `docker/app/build` has no release build, so `build` makes one from its workspace.
+
+## When JDownloader's window does not come up
+```sh
+bench/run OUT --only-start       # or the workflow's `only_start`: under 10 minutes, nothing is measured
+node bench/pictures.mjs LOG DIR  # the pictures of the screen out of the run's log
+```
+Each way of `apps/jd-window.mjs` is started at once, and after 20, 60 and 120 seconds the log has its processes, ports, windows, what it
+printed and wrote to its own logs, and at the end a small picture. `redact.mjs` takes out addresses, ids and tokens first. The way that
+works is then `WAY` there. In a measuring run, a program that does not come up is left out after the first time.
 
 ## The networks
 The server sends with CUBIC congestion control, and forgets what it learnt from earlier connections (`tcp_no_metrics_save`), as apps
@@ -100,8 +112,7 @@ most, and calls one faster only if the middle halves of the runs do not overlap.
 | | |
 |---|---|
 | It draws in software, all of it in its own process | So does Java for its part. A computer with a graphics card does better than shown |
-| The click on Start all costs time that a call of an API does not | It is not in the time, but in the time until done |
-| A click could be lost on a busy window | If after 3 seconds nothing is there and the links still wait, it is clicked again |
+| The command to start is a process of its own in the app's container | Its start is in the time until done and, being short, in the processor time |
 | It could not be given other settings | A new installation has those of the comparison |
 | A new installation asks whether web pages may send links | It is not answered, so nothing is changed. The question stays in the window |
 
@@ -125,8 +136,8 @@ The programs do not have the same features: memory, start and idle are those of 
 `report.md` names whoever needs less, in the same words for both. Do not leave out a case when publishing.
 
 ## To change something
-- `apps/bdownloader.mjs` is the only file that knows how bDownloader is run. Its first lines say what an adapter has. Its clicks
-  are at places in the window as `docker/app/hands.sh` has them: a change of the window's layout breaks them.
+- `apps/bdownloader.mjs` is the only file that knows how bDownloader is run. Its first lines say what an adapter has. It uses only the
+  app's command line, and looks for its window.
 - `apps/jdownloader.mjs` is the same for JDownloader, `cases.mjs` has the cases, and `server.mjs` the server and the networks.
 - The workflow's rules are in `tools/workflows.mjs`.
 
@@ -135,6 +146,7 @@ Tried on Linux x86-64 with the stand-in, which has no window: every case on all 
 outside the repository took its place there, which delays, limits and drops the server's packets in the same way.
 
 Only a run on GitHub shows:
+- **Why JDownloader's window did not answer** in the first run: `--only-start` is for that.
 - **JDownloader's window:** whether an installation that was made without a screen opens it, what it is called and how large it is, and
   whether it asks something at its first start.
 - **JDownloader's side.** Most of its API calls are as in `docs/findings/jdownloader/agent.mjs`, which was written for runs there. New are `isCollecting`, 1,000 and 10,000 links,

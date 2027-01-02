@@ -245,6 +245,49 @@ test "the window is only sent what has changed, and nothing if nothing has" {
     }
 }
 
+/// A turn, 150 ms after the last one, in which the link `n` is found online, if it is not 0. Gives how many links of the
+/// snapshot have a state, and 0 if there is no snapshot of the link grabber.
+fn known_after(mut c: Control, n: u64, snapshots: std.sync.Channel<bd.window.Snapshot>) -> u64
+    needs { Screen, Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
+    std.time.sleep(std.time.millis(150))
+    if n > 0 { c.take(.Checked { found: bd.grabber.Checked { id: .{ n: CHECK_IDS + n }, state: .Online } }) }
+    c.look()
+    c.show(snapshots)
+    let count: u64 = 0
+    while snapshots.try_recv() is .Ok(next) {
+        let .Some(shown) = next.grabber else { continue }
+        for p in shown.packages { for l in p.links { if l.state.is_some() { count += 1 } } }
+    }
+    count
+}
+
+test "what the checks find is shown at once, and then twice a second at most" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let snapshots: std.sync.Channel<bd.window.Snapshot> = std.sync.Channel.new(2)
+        defer std.sync.Channel.release(move snapshots)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            let _ = c.serve_line(.Add { links: ["https://direct.test/a.zip", "https://direct.test/b.zip", "https://direct.test/c.zip"] })
+            provide { std.sys.Clock.Test } {
+                std.time.sleep(std.time.seconds(1))
+                c.look()
+                c.show(snapshots)
+                assert snapshots.try_recv() is .Ok(first) && first.grabber.is_some()
+                assert known_after(mut c, 1, snapshots) == 1
+                assert known_after(mut c, 2, snapshots) == 0 && known_after(mut c, 3, snapshots) == 0 && c.wait_ms() < LOOK_EVERY_MS
+                assert known_after(mut c, 0, snapshots) == 0
+                assert known_after(mut c, 0, snapshots) == 3
+            }
+        }
+    }
+}
+
 test "the app's own watch folder is there once it is watched, and servers are asked about its links" {
     provide { Device } {
         let start = load(places(), system())?

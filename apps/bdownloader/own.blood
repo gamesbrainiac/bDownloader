@@ -8,6 +8,8 @@ shareable extern service Own {
     fn close_folder(path: [u8]) -> i32 = "bd_own_close_folder"
     fn mark(path: [u8]) -> i32 = "bd_own_mark"
     fn copy_mark(from: [u8], to: [u8]) -> i32 = "bd_own_copy_mark"
+    /// See [[give_memory_back]]. With another C library than glibc it does nothing.
+    fn give_back() -> i32 = "bd_own_give_back"
 }
 
 layer SystemMarks: bd.store.Marks needs { Own, bd.windows.Sys } {
@@ -26,4 +28,14 @@ layer SystemMarks: bd.store.Marks needs { Own, bd.windows.Sys } {
             let _ = Own.copy_mark(std.bytes.of_str(from).view_of(), std.bytes.of_str(to).view_of())
         }
     }
+}
+
+/// Has large blocks go back to the system when they are free. Blood has glibc keep up to 64 MB of them for each thread,
+/// which is fast for a program that soon needs them again. Here they are mostly the lists for the window, which are made
+/// anew after each change: with 10,000 links, 30 MB stayed that nobody used.
+fn give_memory_back() needs { Own } {
+    // Blood tells glibc so once, when the program takes its first large block. Only what is said after that counts.
+    let block: Vec<u8> = Vec.with_capacity<u8>(8_388_608)
+    let _ = block.len().black_box()
+    let _ = Own.give_back()
 }
