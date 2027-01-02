@@ -1,11 +1,39 @@
-/// What is different on Windows: the layers of bd.windows in the place of the Keychain and of the Unix socket, and no
-/// pair of sockets to wake the window. docs/findings/windows.md says why.
+/// What is different on Windows: the layers of bd.windows in the place of the Keychain and of the Unix socket, and another
+/// way to wake the window. docs/findings/windows.md says why.
 namespace bd.app
 
 fn on_windows() -> bool { std.os.target() is .Windows }
 
-/// How often the window looks for something new, where it cannot be woken.
-const LOOK_EVERY_MS: i64 = 200
+/// The one function of Blood's window host that other tasks may call too. `ui.WindowHost` has it as well, but only for the
+/// task of the window.
+shareable extern service Waker {
+    fn post_event(window: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+/// How other tasks wake the window where it cannot wait for a socket. `Shell.fd` would look every 4 ms there.
+@derive(Copy)
+struct Door {
+    /// The window's handle, and 0 before it is open.
+    window: u64 = 0
+    /// Somebody has knocked, and the window has not seen to it yet.
+    knocked: bool = false
+}
+
+/// Ends the window's wait with an event of no meaning. The window asks [[somebody_knocked]] in each turn, so a turn without
+/// news draws nothing. It learns its handle only after its first turn, and then has another one before it waits.
+fn knock(door: std.sync.Shared<std.sync.Mutex<Door>>) needs { Waker } {
+    let window: u64 = std.sync.Shared.with_mutex(door) { mut d =>
+        d.knocked = true
+        d.window
+    }
+    // No file has the number -1.
+    if window != 0 { let _ = Waker.post_event(window, ui.app.FD_WAKE_EVENT_KIND.to_u64(), 0, -1, 0) }
+}
+
+fn somebody_knocked(door: std.sync.Shared<std.sync.Mutex<Door>>) -> bool { std.sync.Shared.with_mutex(door) { mut d => d.knocked } }
+
+/// Before the window looks what is new, so that a knock while it looks counts for the next turn.
+fn open_door(door: std.sync.Shared<std.sync.Mutex<Door>>) { std.sync.Shared.with_mutex(door) { mut d => d.knocked = false } }
 
 /// [[bd.control.load]], with the system's store for credentials.
 fn load(places: bd.control.Places, system: bd.control.System) -> bd.control.Start

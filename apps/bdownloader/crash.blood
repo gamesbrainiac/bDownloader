@@ -15,7 +15,11 @@ extern service Ends {
 /// cannot be started, the app runs without it.
 ///
 /// The app must have no other thread yet, because standard input is another file for a moment.
-fn start_crash_watch(program: str, state: str) needs { Ends, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Unix } {
+fn start_crash_watch(program: str, state: str) needs { Ends, bd.windows.Sys, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Unix } {
+    if on_windows() {
+        let _ = bd.windows.heard_by(program, [CRASH_WATCH.clone(), state.clone()])
+        return
+    }
     let (mine, its) = std.sys.Unix.pair() catch { std.sys.IoError { .. } => return }
     defer std.sys.Net.close_quiet(move mine)
     defer std.sys.Net.close_quiet(move its)
