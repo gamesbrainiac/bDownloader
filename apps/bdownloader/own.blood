@@ -10,7 +10,20 @@ shareable extern service Own {
     fn copy_mark(from: [u8], to: [u8]) -> i32 = "bd_own_copy_mark"
 }
 
-layer SystemMarks: bd.store.Marks needs { Own } {
-    fn mark(path: str) { let _ = Own.mark(std.bytes.of_str(path).view_of()) }
-    fn copy(from: str, to: str) { let _ = Own.copy_mark(std.bytes.of_str(from).view_of(), std.bytes.of_str(to).view_of()) }
+layer SystemMarks: bd.store.Marks needs { Own, std.sys.Fs } {
+    fn mark(path: str) {
+        if std.os.target() is .Windows {
+            let _ = bd.windows.mark_from_internet(path)
+        } else {
+            let _ = Own.mark(std.bytes.of_str(path).view_of())
+        }
+    }
+    fn copy(from: str, to: str) {
+        // What the app unpacks on Windows is from the internet, whatever became of the archive's own mark.
+        if std.os.target() is .Windows {
+            let _ = bd.windows.mark_from_internet(to)
+        } else {
+            let _ = Own.copy_mark(std.bytes.of_str(from).view_of(), std.bytes.of_str(to).view_of())
+        }
+    }
 }

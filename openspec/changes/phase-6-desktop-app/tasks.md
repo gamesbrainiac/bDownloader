@@ -27,4 +27,9 @@
 ## 4. Gate
 
 - [x] 4.1 [model:sonnet] [after:2.1,2.2,2.3,2.4,2.5,2.6,2.7,2.8,2.9] Check keyboard use and names in every view. Cover "Keyboard and readability"; verify: those scenarios pass
-- [ ] 4.2 [model:opus] [after:1.3,3.1,3.2,3.3,4.1] Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view; verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change
+- [x] 4.2 [model:opus] [after:1.3,3.1,3.2,3.3,4.1] Run the whole app in the container, replace the stand-in in the privacy test with it, and take pictures of each view; verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 with trace strict for this change
+
+## 5. What somebody from JDownloader misses
+- [ ] 5.1 [model:opus] [after:4.2] Close a package with its arrow, say where started links went, let Delete work in every list, show row actions only for a pick, and fit small windows; verify: scenarios and unit tests pass, and `docker/window/run` exits 0
+- [ ] 5.2 [model:opus] [after:5.1] Pick several rows with mouse and keyboard, act on all of them, and offer the actions in a menu on right-click; verify: scenarios and unit tests pass with 10,000 rows, and `docker/app/run` exits 0
+- [ ] 5.3 [model:opus] [after:5.2] Add links in a field of several lines, open the speed limit with a click on the speed, and move the theme into the settings; verify: scenarios and unit tests pass, and `docker/app/run` exits 0

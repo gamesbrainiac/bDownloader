@@ -4,13 +4,13 @@ namespace acceptance.haemo_gen.command_line.starting
 // If this does not compile, the `haemo` package does not fit the command that wrote this file.
 priv fn check_runtime() { haemo.interface_1() }
 
-// acceptance.steps.command_line.running_app_with_empty_grabber needs bd.cli.Launch.
-// acceptance.steps.command_line.running_app_with_empty_grabber needs std.sys.Clock.
-// acceptance.steps.command_line.running_app_with_empty_grabber needs std.sys.Fs.
+// acceptance.steps.command_line.app_with_no_link_in_its_grabber needs bd.cli.Launch.
+// acceptance.steps.command_line.app_with_no_link_in_its_grabber needs std.sys.Clock.
+// acceptance.steps.command_line.app_with_no_link_in_its_grabber needs std.sys.Fs.
 priv fn case_4() needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { haemo.StepFailure } {
     let w = acceptance.steps.command_line.World.new()
-    // 5: Given a running app whose link grabber is empty
-    try { acceptance.steps.command_line.running_app_with_empty_grabber(mut w)? } catch {
+    // 5: Given an app with no link in its link grabber
+    try { acceptance.steps.command_line.app_with_no_link_in_its_grabber(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/command_line/starting.feature:5", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/command_line/starting.feature:5", 0, "failed with std.sys.IoError or bd.store.Newer")
     }

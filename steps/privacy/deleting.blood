@@ -142,9 +142,10 @@ fn unfinished_in(mut w: World, folder: str) needs { std.sys.Fs } fails { haemo.M
     w.unfinished.push(part)
 }
 
-/// @given an unfinished download in another folder
-pub fn unfinished_elsewhere(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+/// @given an unfinished download in the user's `Downloads` folder
+pub fn unfinished_in_downloads(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
     unfinished_in(mut w, "$HOME/Downloads")?
+    haemo.is_true("the unfinished file is there", std.sys.Fs.exists("$HOME/Downloads/film.bin.part")?)?
 }
 
 /// @given an unfinished download next to a file of the user

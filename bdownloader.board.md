@@ -1585,10 +1585,10 @@ Log:
 - 2027-01-01T19:37:18Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-402 Run the whole app in the container, replace the stand-in in the privacy test…
-status: ready
+status: done
 depends: P6DA-103, P6DA-301, P6DA-302, P6DA-303, P6DA-401
 group: phase-6-desktop-app
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-02T00:42:57Z
 x-model: opus
 x-openspec: phase-6-desktop-app#4.2
 
@@ -1599,6 +1599,7 @@ verify: an idle app makes no requests, and `scripts/verify --docker` exits 0 wit
 Log:
 - 2027-01-01T13:50:50Z architect: dependencies changed to match tasks.md
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-02T00:42:57Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-101 Build libcurl from a pinned source with the smallest set of features, and…
 status: done
@@ -1649,9 +1650,10 @@ Log:
 - 2027-01-01T15:20:25Z architect: dependencies changed to match tasks.md
 
 ### P7R-104 Add the update check
-status: ready
+status: done
 depends: P6DA-402
 group: phase-7-release
+updated: 2027-01-02T00:42:57Z
 x-model: sonnet
 x-openspec: phase-7-release#1.4
 
@@ -1659,11 +1661,14 @@ Add the update check. Cover "Update check by choice"
 
 verify: those scenarios pass
 
+Log:
+- 2027-01-02T00:42:57Z board-sync: moved to done: ticked in tasks.md
+
 ### P7R-105 Write the user guide: install, first download, accounts, privacy, and moving…
-status: ready
+status: done
 depends: P6DA-402, P8PS-401
 group: phase-7-release
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-02T00:42:57Z
 x-model: haiku
 x-openspec: phase-7-release#1.5
 
@@ -1673,6 +1678,7 @@ verify: every command in it runs in the container
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-02T00:42:57Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-106 Write `scripts/prepare-release`
 status: done
@@ -1691,10 +1697,10 @@ Log:
 - 2027-01-01T23:12:28Z board-sync: moved to done: ticked in tasks.md
 
 ### P7R-107 Review the whole app against the privacy and security specs, and list what the…
-status: ready
+status: done
 depends: P7R-104, P7R-105, P7R-106, P8PS-501
 group: phase-7-release
-updated: 2027-01-01T15:42:06Z
+updated: 2027-01-02T00:42:57Z
 x-model: opus
 x-openspec: phase-7-release#1.7
 
@@ -1704,6 +1710,7 @@ verify: `scripts/verify --docker` exits 0 with trace strict for this change
 
 Log:
 - 2027-01-01T15:42:06Z architect: dependencies changed to match tasks.md
+- 2027-01-02T00:42:57Z board-sync: moved to done: ticked in tasks.md
 
 ### P4AP-205 Add the manifest rules for plugins to `tools/access.mjs`
 status: done
@@ -1979,15 +1986,19 @@ Log:
 - 2027-01-01T18:53:46Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-302 Add `bdownloader plugin new` and `plugin check`
-status: ready
+status: done
 depends: P8PS-202, P8PS-301, P6DA-302
 group: phase-8-plugin-sdk
+updated: 2027-01-02T00:42:57Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.2
 
 Add `bdownloader plugin new` and `plugin check`. Cover the rest of "Writing a plugin"
 
 verify: those scenarios pass
+
+Log:
+- 2027-01-02T00:42:57Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-303 Make the reference from the doc comments, and check that it is complete
 status: done
@@ -2023,15 +2034,19 @@ Log:
 - 2027-01-01T19:09:08Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-305 Run the tutorial in a container, and put the pages on the website
-status: ready
+status: done
 depends: P8PS-302, P8PS-303, P8PS-304
 group: phase-8-plugin-sdk
+updated: 2027-01-02T00:42:57Z
 x-model: sonnet
 x-openspec: phase-8-plugin-sdk#3.5
 
 Run the tutorial in a container, and put the pages on the website. Cover "Tutorial from start to end"
 
 verify: that scenario passes, and the website's own scenarios still do
+
+Log:
+- 2027-01-02T00:42:57Z board-sync: moved to done: ticked in tasks.md
 
 ### P8PS-306 Keep a built plugin of the first SDK as a test file
 status: done
@@ -2154,4 +2169,37 @@ x-openspec: phase-7-release#1.14
 Fix what the review of the whole app found (docs/findings/review.md), each with a test that failed before
 
 verify: `scripts/verify --docker`, `scripts/privacy-test --app` and `docker/app/run` exit 0
+
+### P6DA-501 Close a package with its arrow, say where started links went, let Delete work…
+status: ready
+depends: P6DA-402
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#5.1
+
+Close a package with its arrow, say where started links went, let Delete work in every list, show row actions only for a pick, and fit small windows
+
+verify: scenarios and unit tests pass, and `docker/window/run` exits 0
+
+### P6DA-502 Pick several rows with mouse and keyboard, act on all of them, and offer the…
+status: ready
+depends: P6DA-501
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#5.2
+
+Pick several rows with mouse and keyboard, act on all of them, and offer the actions in a menu on right-click
+
+verify: scenarios and unit tests pass with 10,000 rows, and `docker/app/run` exits 0
+
+### P6DA-503 Add links in a field of several lines, open the speed limit with a click on…
+status: ready
+depends: P6DA-502
+group: phase-6-desktop-app
+x-model: opus
+x-openspec: phase-6-desktop-app#5.3
+
+Add links in a field of several lines, open the speed limit with a click on the speed, and move the theme into the settings
+
+verify: scenarios and unit tests pass, and `docker/app/run` exits 0
 

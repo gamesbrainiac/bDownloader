@@ -33,10 +33,14 @@ priv fn case_8() fails { haemo.StepFailure } {
     try { acceptance.steps.desktop_app.passphrase_dialog_gone(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/passphrase.feature:11", 2, "$e")
     }
-    // 12: And the window says that the accounts are locked, and has a button to unlock them
-    try { acceptance.steps.desktop_app.says_locked_with_button(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/passphrase.feature:12", 3, "${haemo.Mismatch { what, want, got, diff }}")
+    // 12: And the window shows the text `Accounts are locked`
+    try { acceptance.steps.desktop_app.window_shows_the_text(mut w, "Accounts are locked")? } catch {
         e => fail haemo.step_failure("features/desktop_app/passphrase.feature:12", 3, "$e")
+    }
+    // 13: And the button `Unlock accounts` opens the dialog again
+    try { acceptance.steps.desktop_app.unlock_button_opens_the_dialog(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/passphrase.feature:13", 4, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:13", 4, "$e")
     }
 }
 
@@ -45,140 +49,140 @@ test "Passphrase for saved logins > Passphrase put off" {
     try { case_8()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:8")) }
 }
 
-priv fn case_14() fails { haemo.StepFailure } {
+priv fn case_15() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 15: Given the dialog that asks for the passphrase
+    // 16: Given the dialog that asks for the passphrase
     try { acceptance.steps.desktop_app.the_passphrase_dialog(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:15", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:16", 0, "$e")
     }
-    // 16: When the user enters a wrong one
+    // 17: When the user enters a wrong one
     try { acceptance.steps.desktop_app.enters_wrong_passphrase(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:16", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:17", 1, "$e")
     }
-    // 17: Then the dialog says that the passphrase is wrong
+    // 18: Then the dialog says that the passphrase is wrong
     try { acceptance.steps.desktop_app.says_passphrase_wrong(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:17", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:18", 2, "$e")
     }
-    // 18: And the accounts are still locked
+    // 19: And the accounts are still locked
     try { acceptance.steps.desktop_app.accounts_still_locked(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:18", 3, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:19", 3, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Passphrase for saved logins > Wrong passphrase" {
-    try { case_14()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:14")) }
+    try { case_15()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:15")) }
 }
 
-priv fn case_20() fails { haemo.StepFailure } {
+priv fn case_21() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 21: When the user types the new passphrase `open sesame` twice and saves it
+    // 22: When the user types the new passphrase `open sesame` twice and saves it
     try { acceptance.steps.desktop_app.types_passphrase_twice(mut w, "open sesame")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:21", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:22", 0, "$e")
     }
-    // 22: Then the saved logins are encrypted with `open sesame`
+    // 23: Then the saved logins are encrypted with `open sesame`
     try { acceptance.steps.desktop_app.logins_encrypted_with(mut w, "open sesame")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:22", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:23", 1, "$e")
     }
-    // 23: And the window does not show `open sesame`
+    // 24: And the window does not show `open sesame`
     try { acceptance.steps.desktop_app.window_does_not_show(mut w, "open sesame")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:23", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:24", 2, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Passphrase for saved logins > Setting a passphrase" {
-    try { case_20()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:20")) }
+    try { case_21()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:21")) }
 }
 
-priv fn case_25() fails { haemo.StepFailure } {
+priv fn case_26() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 26: When the user types `open sesame` and then `open sesam` as the new passphrase
+    // 27: When the user types `open sesame` and then `open sesam` as the new passphrase
     try { acceptance.steps.desktop_app.types_two_passphrases(mut w, "open sesame", "open sesam")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:26", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:27", 0, "$e")
     }
-    // 27: Then the dialog says that the two were not the same
+    // 28: Then the dialog says that the two were not the same
     try { acceptance.steps.desktop_app.says_not_the_same(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:27", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:28", 1, "$e")
     }
-    // 28: And no passphrase is set
+    // 29: And no passphrase is set
     try { acceptance.steps.desktop_app.no_passphrase_set(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:28", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:29", 2, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Passphrase for saved logins > Typing mistake in a new passphrase" {
-    try { case_25()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:25")) }
+    try { case_26()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:26")) }
 }
 
-priv fn case_30() fails { haemo.StepFailure } {
+priv fn case_31() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 31: Given unlocked accounts with the passphrase `open sesame`
+    // 32: Given unlocked accounts with the passphrase `open sesame`
     try { acceptance.steps.desktop_app.unlocked_accounts(mut w, "open sesame")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:31", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:32", 0, "$e")
     }
-    // 32: When the user enters `open sesame` and twice the new passphrase `open barley`
+    // 33: When the user enters `open sesame` and twice the new passphrase `open barley`
     try { acceptance.steps.desktop_app.changes_passphrase(mut w, "open sesame", "open barley")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:32", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:33", 1, "$e")
     }
-    // 33: Then the saved logins are encrypted with `open barley`
+    // 34: Then the saved logins are encrypted with `open barley`
     try { acceptance.steps.desktop_app.logins_encrypted_with(mut w, "open barley")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:33", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:34", 2, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Passphrase for saved logins > Changing the passphrase" {
-    try { case_30()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:30")) }
+    try { case_31()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:31")) }
 }
 
-priv fn case_35() fails { haemo.StepFailure } {
+priv fn case_36() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 36: Given unlocked accounts with the passphrase `open sesame`
+    // 37: Given unlocked accounts with the passphrase `open sesame`
     try { acceptance.steps.desktop_app.unlocked_accounts(mut w, "open sesame")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:36", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:37", 0, "$e")
     }
-    // 37: When the user tries to remove the passphrase with `open sesam`
+    // 38: When the user tries to remove the passphrase with `open sesam`
     try { acceptance.steps.desktop_app.tries_to_remove(mut w, "open sesam")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:37", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:38", 1, "$e")
     }
-    // 38: Then the dialog to remove it says that the passphrase is wrong
+    // 39: Then the dialog to remove it says that the passphrase is wrong
     try { acceptance.steps.desktop_app.removing_says_wrong(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:38", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:39", 2, "$e")
     }
-    // 39: And the saved logins are encrypted with `open sesame`
+    // 40: And the saved logins are encrypted with `open sesame`
     try { acceptance.steps.desktop_app.logins_encrypted_with(mut w, "open sesame")? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:39", 3, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:40", 3, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Passphrase for saved logins > Removing without knowing the passphrase" {
-    try { case_35()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:35")) }
+    try { case_36()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:36")) }
 }
 
-priv fn case_41() fails { haemo.StepFailure } {
+priv fn case_42() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 42: Given the dialog that asks for the passphrase
+    // 43: Given the dialog that asks for the passphrase
     try { acceptance.steps.desktop_app.the_passphrase_dialog(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:42", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:43", 0, "$e")
     }
-    // 43: When the user says that they forgot it
+    // 44: When the user says that they forgot it
     try { acceptance.steps.desktop_app.forgot_the_passphrase(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:43", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:44", 1, "$e")
     }
-    // 44: Then the dialog warns that the saved logins will be lost
+    // 45: Then the dialog warns that the saved logins will be lost
     try { acceptance.steps.desktop_app.warns_logins_lost(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:44", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:45", 2, "$e")
     }
-    // 45: And the saved logins are still there
-    try { acceptance.steps.desktop_app.logins_still_there(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:45", 3, "$e")
+    // 46: And no saved login is deleted, and the accounts are still locked
+    try { acceptance.steps.desktop_app.no_login_deleted_and_still_locked(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/passphrase.feature:46", 3, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Passphrase for saved logins > Forgotten passphrase" {
-    try { case_41()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:41")) }
+    try { case_42()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/passphrase.feature:42")) }
 }

@@ -37,7 +37,7 @@ pub struct State {
     pub dialogs: bool = false
     /// Whether the system shows notifications. Without them, the settings have nothing about them.
     pub notifications: bool = true
-    /// What the window says in place of the status line, such as a notification that the system cannot show.
+    /// What the status line says for a while, such as a notification that the system cannot show.
     pub message: Option<str> = .None
     /// How many messages there were. A message's end is only for the last one.
     priv said: u64 = 0
@@ -100,7 +100,13 @@ pub fn State.theme(s: State) -> ui.tokens.Theme {
 /// Takes over what the engine sent. Draw the window again after it.
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
     let Snapshot { status, downloads, grabber, accounts, passphrase, plugins, settings, privacy, questions, importing, told } = move snapshot
-    if status is .Some(part) { s.shown.status = part }
+    if status is .Some(part) {
+        s.shown.status = part
+        if part.running + part.waiting > 0 && s.message is .Some(text) {
+            let rest = std.text.trim(text.replace(ALL_FINISHED, "")).clone()
+            s.message = if rest.is_empty() { .None } else { .Some(rest) }
+        }
+    }
     if move downloads is .Some(part) { s.shown.downloads.take(move part) }
     if move grabber is .Some(part) { s.shown.grabber = move part }
     if move accounts is .Some(part) { s.shown.accounts = move part }
@@ -134,9 +140,12 @@ pub fn State.take_desktop(mut s: State) -> Vec<Desktop> {
 
 const TABS_H: f32 = 44.0
 const STATUS_H: f32 = 30.0
+/// What a message says when nothing is left to do. It goes when something is again.
+pub const ALL_FINISHED: str = "All downloads are finished."
 /// How long a message stays.
 pub const MESSAGE_MS: u64 = 15000
-const MESSAGE_PAD: f32 = 12.0
+const STATUS_GAP: f32 = 16.0
+const STATUS_PAD: f32 = 12.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let bar_h: f32 = if s.frame.app_draws { BAR_H } else { 0.0 }
@@ -150,7 +159,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("layers", ui.Box { h: .Fill, style: root }) { mut v =>
         window(s, room, look, mut v)
         dialogs(s, look, mut v)
-        if s.message is .Some(text) { message_line(text, look, mut v) }
+        // Over the dialogs, as some messages are about what was pressed there.
+        if s.message.is_some() {
+            v.col("said", ui.Box { h: .Fill, justify: .End }) { mut v => status_line(s, look, mut v) }
+            v.key(.Escape, ui.Mods {}, .Dismiss)
+        }
     }
     v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, .PasteAsked)
 }
@@ -164,7 +177,7 @@ fn window(s: State, room: ui.Size, look: bd.window.parts.Look, mut v: ui.View<Ms
         v.scope("questions", |move msg: bd.window.questions.Msg| -> Msg { .Questions { msg } }) { mut v =>
             bd.window.questions.draw(s.shown.questions, s.questions, look, mut v)
         }
-        status_line(s, bd.window.questions.put_off(s.questions), look, mut v)
+        if s.message.is_none() { status_line(s, look, mut v) }
     }
 }
 
@@ -260,39 +273,45 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     }
 }
 
-/// The message, over the status line and any dialog, so that it covers no control.
-fn message_line(text: str, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    v.col("said", ui.Box { h: .Fill, justify: .End }) { mut v =>
-        let strip = v.style(ui.Style {
-            overlay: true,
-            bg: .Some(look.paint(look.colours.chosen)),
-            color: .Some(look.paint(look.colours.text)),
-            pad: ui.Insets.xy(MESSAGE_PAD, 0.0),
-        })
-        v.row("line", ui.Box { h: .Fixed(STATUS_H), align: .Center, style: strip }) { mut v =>
+/// What goes on, and a message if there is one. It stands between the numbers and the speed, so that it covers nothing
+/// and nothing moves for it.
+fn status_line(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let status = s.shown.status
+    let back = if s.message.is_some() { look.colours.chosen } else { look.colours.surface }
+    let strip = v.style(ui.Style {
+        overlay: s.message.is_some(),
+        bg: .Some(look.paint(back)),
+        color: .Some(look.paint(look.colours.text)),
+        pad: ui.Insets.xy(STATUS_PAD, 0.0),
+    })
+    let soft = v.style(ui.Style { color: .Some(look.paint(if s.message.is_some() { look.colours.text } else { look.colours.soft })) })
+    let counts = "${status.running} running, ${status.waiting} waiting"
+    // Opening a view shows it again.
+    let later = match bd.window.questions.put_off(s.questions) {
+        0 => "",
+        1 => "1 question put off",
+        n => "$n questions put off",
+    }
+    let speed = bd.window.parts.speed(status.speed)
+    let locked = if s.shown.passphrase.protection == .Locked { "Accounts are locked" } else { "" }
+    v.row("status", ui.Box { h: .Fixed(STATUS_H), gap: STATUS_GAP, align: .Center, style: strip }) { mut v =>
+        v.text("counts", counts, soft)
+        if !later.is_empty() { v.text("later", later, soft) }
+        if !locked.is_empty() { v.text("locked", locked, soft) }
+        if s.message is .Some(text) {
             let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
             let style = v.style(ui.Style { font })
-            bd.window.parts.cut_text(mut v, "message", text, look.room.w - 2.0 * MESSAGE_PAD, style, font)
+            let room = look.room.w - 2.0 * STATUS_PAD
+            for other in [counts.clone(), later.clone(), locked.clone(), speed.clone()] {
+                if !other.is_empty() { room -= v.measure_text(other, ui.Font.sized(13.0, ui.FACE_MEDIUM)) + STATUS_GAP }
+            }
+            // A little more, as each width is rounded.
+            bd.window.parts.cut_text(mut v, "message", text, std.num.max<f32>(room - 4.0, 0.0), style, font)
             v.describe_live_polite()
+        } else {
+            v.space()
         }
-        v.key(.Escape, ui.Mods {}, .Dismiss)
-    }
-}
-
-fn status_line(s: State, put_off: u64, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
-    let status = s.shown.status
-    let strip = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)), pad: ui.Insets.xy(12.0, 0.0) })
-    let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    v.row("status", ui.Box { h: .Fixed(STATUS_H), gap: 16.0, align: .Center, style: strip }) { mut v =>
-        v.text("counts", "${status.running} running, ${status.waiting} waiting", soft)
-        // Opening a view shows it again.
-        if put_off > 0 {
-            let words = if put_off == 1 { "1 question put off" } else { "$put_off questions put off" }
-            v.text("later", words, soft)
-        }
-        if s.shown.passphrase.protection == .Locked { v.text("locked", "Accounts are locked", soft) }
-        v.space()
-        v.text("speed", bd.window.parts.speed(status.speed), ui.StyleId.none())
+        v.text("speed", speed, ui.StyleId.none())
     }
 }
 

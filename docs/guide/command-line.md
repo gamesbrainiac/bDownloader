@@ -24,9 +24,8 @@ Start everything that waits in the link grabber. You do not have to wait until t
 ```sh
 bdownloader start
 ```
-```text
-Started 1 download.
-```
+
+The answer says how many downloads it started.
 
 If a package asks to be saved outside your download folder, it stays in the link grabber. The command says so and names it. Open the window and press **Start package** to decide: no command answers that for you.
 

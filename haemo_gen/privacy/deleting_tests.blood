@@ -148,8 +148,8 @@ priv fn case_29() needs { bd.secrets.SystemStore, std.sys.Fs } fails { haemo.Ste
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/deleting.feature:30", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/privacy/deleting.feature:30", 0, "failed with std.sys.IoError or std.NotFound")
     }
-    // 31: And an unfinished download in another folder
-    try { acceptance.steps.privacy.unfinished_elsewhere(mut w)? } catch {
+    // 31: And an unfinished download in the user's `Downloads` folder
+    try { acceptance.steps.privacy.unfinished_in_downloads(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/deleting.feature:31", 1, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/privacy/deleting.feature:31", 1, "$e")
     }

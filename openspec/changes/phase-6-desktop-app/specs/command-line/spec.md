@@ -25,7 +25,7 @@ The app SHALL offer `add`, `list`, `start`, `pause` and `status`, each with `--j
 `bdownloader start` without IDs SHALL do what **Start all** does in the link grabber, and then what it does in the download list. Links that are still being checked SHALL start too. A package that asks for a folder outside the download folder SHALL stay in the link grabber, and the command SHALL name it: it never agrees to anything for the user.
 
 #### Scenario: Start right after adding
-- **GIVEN** a running app whose link grabber is empty
+- **GIVEN** an app with no link in its link grabber
 - **WHEN** the user runs `bdownloader add https://files.test/a.zip`, and then `bdownloader start` before the link is checked
 - **THEN** the link is in the download list, and no longer in the link grabber
 - **AND** the last command says that it started 1 download

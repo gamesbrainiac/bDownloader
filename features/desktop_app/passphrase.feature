@@ -9,7 +9,8 @@ Feature: Passphrase for saved logins
     Given the dialog that asks for the passphrase
     When the user presses `Later`
     Then the dialog is gone
-    And the window says that the accounts are locked, and has a button to unlock them
+    And the window shows the text `Accounts are locked`
+    And the button `Unlock accounts` opens the dialog again
 
   Scenario: Wrong passphrase
     Given the dialog that asks for the passphrase
@@ -42,4 +43,4 @@ Feature: Passphrase for saved logins
     Given the dialog that asks for the passphrase
     When the user says that they forgot it
     Then the dialog warns that the saved logins will be lost
-    And the saved logins are still there
+    And no saved login is deleted, and the accounts are still locked

@@ -82,7 +82,7 @@ through_proxy() {
 }
 not_through_proxy() { ! through_proxy; }
 check "without a proxy nothing goes there" not_through_proxy
-paste_link "$direct/files/8000000/moving.bin?rate=200000"
+paste_link "$direct/files/32000000/moving.bin?rate=200000"
 start_all
 within 30 parts || bad "a slow download runs"
 click 492 22
@@ -122,7 +122,7 @@ click 60 173
 click 249 201 # No proxy
 click 60 71   # Links
 sleep 1
-check "  and the one that runs goes on without it, and is whole" within 90 same moving.bin 8000000
+check "  and the one that runs goes on without it, and is whole" within 90 same moving.bin 32000000
 check "  and is forgotten with the proxy" sh -c "! grep -rq proxy-pass $data"
 close_messages
 

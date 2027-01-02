@@ -14,8 +14,8 @@ priv fn case_4() needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { ha
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/logs.feature:5", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/privacy/logs.feature:5", 0, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 6: Then only the saved download list has "abc"
-    try { acceptance.steps.privacy.only_in_the_list(mut w, "abc")? } catch {
+    // 6: Then of the saved files, only the download list has "abc"
+    try { acceptance.steps.privacy.only_the_download_list_has(mut w, "abc")? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/privacy/logs.feature:6", 1, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/privacy/logs.feature:6", 1, "$e")
     }

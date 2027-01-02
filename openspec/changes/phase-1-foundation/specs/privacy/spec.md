@@ -67,7 +67,7 @@ The app SHALL write no log. Nothing that it writes to standard output, to standa
 
 #### Scenario: Link with a token
 - **WHEN** `https://files.test/a.zip?token=abc` is downloaded and the app saves its data
-- **THEN** only the saved download list has `abc`
+- **THEN** of the saved files, only the download list has `abc`
 - **AND** the privacy view names `https://files.test/a.zip`, and not `abc`
 
 ### Requirement: Deleting all app data
@@ -100,7 +100,7 @@ The app SHALL delete all data that it keeps on the device when the user asks for
 
 #### Scenario: Download folder that cannot be found
 - **GIVEN** the download folder `/media/disk/films` on a disk that is not connected
-- **AND** an unfinished download in another folder
+- **AND** an unfinished download in the user's `Downloads` folder
 - **WHEN** the user chooses to delete all app data
 - **THEN** nothing is deleted
 - **AND** the message names the folder `/media/disk/films`

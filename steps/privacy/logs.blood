@@ -28,19 +28,20 @@ pub fn downloaded_and_saved(mut w: World, url: str) needs { std.sys.Fs, std.sys.
     bd.store.save_consents(DATA, w.gate.saved())?
 }
 
-/// @then only the saved download list has {string}
-pub fn only_in_the_list(mut _w: World, secret: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
-    let found = false
+/// @then of the saved files, only the download list has {string}
+pub fn only_the_download_list_has(mut _w: World, secret: str) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError } {
+    let in_the_list = false
+    let other_files_with_it: Vec<str> = []
     let files = std.sys.Fs.list(DATA)?
     haemo.is_true("more than the list is saved", files.len() > 2)?
     for file in files {
         if file.kind == .Dir { continue }
-        let path = "$DATA/${file.name}"
-        if !std.text.from_utf8_lossy(std.sys.Fs.read(path)?).contains(secret) { continue }
-        found = true
-        haemo.is_true("${file.name} is the download list", file.name == "downloads.json" || file.name == "downloads.previous.json")?
+        if !std.text.from_utf8_lossy(std.sys.Fs.read("$DATA/${file.name}")?).contains(secret) { continue }
+        // The download list, and its copy from before.
+        if file.name == "downloads.json" || file.name == "downloads.previous.json" { in_the_list = true } else { other_files_with_it.push(file.name.clone()) }
     }
-    haemo.is_true("the download list has the whole link", found)?
+    haemo.is_true("the download list has it", in_the_list)?
+    haemo.equal("other saved files that have it", other_files_with_it, [])?
 }
 
 /// @then the privacy view names {string}, and not {string}

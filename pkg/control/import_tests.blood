@@ -2,7 +2,7 @@ namespace bd.control
 
 /// Imports these settings of JDownloader into the app with `mine`, and says what came of it.
 fn imported(mine: bd.model.SettingValues, general: str) -> (bd.model.SettingValues, bd.window.importing.Stage)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore }
+    needs { std.sys.Fs, std.sys.Clock, bd.secrets.SystemStore }
     fails { std.sys.IoError, bd.store.Newer, bd.secrets.Error, bd.importer.NotJDownloader, bd.importer.CloseFirst } {
     let start = load(places(), system())?
     let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()

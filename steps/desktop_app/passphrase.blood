@@ -32,11 +32,16 @@ pub fn passphrase_dialog_gone(mut w: World) fails { haemo.Mismatch } {
     haemo.is_false("the dialog is open", w.window.says(ASKING))?
 }
 
-/// @then the window says that the accounts are locked, and has a button to unlock them
-pub fn says_locked_with_button(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
-    haemo.is_true("the window says it", w.window.says("Accounts are locked, text"))?
+/// @then the window shows the text `{}`
+pub fn window_shows_the_text(mut w: World, words: str) fails { haemo.Mismatch } {
+    haemo.is_true("the window shows the text: $words", w.window.says("$words, text"))?
+}
+
+/// @then the button `Unlock accounts` opens the dialog again
+pub fn unlock_button_opens_the_dialog(mut w: World) fails { haemo.Mismatch, bd.window.NotShown } {
+    haemo.is_false("the dialog is open before", w.window.says(ASKING))?
     w.window.press("Unlock accounts, button")?
-    haemo.is_true("the button opens the dialog", w.window.says(ASKING))?
+    haemo.is_true("the dialog is open after the button", w.window.says(ASKING))?
 }
 
 /// @when the user enters a wrong one
@@ -109,9 +114,9 @@ pub fn warns_logins_lost(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the dialog says it", w.window.says("the saved logins are lost"))?
 }
 
-/// @then the saved logins are still there
-pub fn logins_still_there(mut w: World) fails { haemo.Mismatch } {
-    haemo.equal("how often they were given up", w.window.engine.for_passphrase.given_up, 0)?
+/// @then no saved login is deleted, and the accounts are still locked
+pub fn no_login_deleted_and_still_locked(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("how often the saved logins were deleted", w.window.engine.for_passphrase.given_up, 0)?
     haemo.is_true("the accounts are locked", w.window.engine.for_passphrase.locked)?
 }
 

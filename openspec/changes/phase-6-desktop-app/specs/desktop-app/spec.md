@@ -9,7 +9,7 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **THEN** the download's row has 50%, 10 MiB/s and 5 seconds left
 
 #### Scenario: Package sums up its files
-- **GIVEN** a package with one finished file and one at half, both of 100 MiB
+- **GIVEN** a package of two files of 100 MiB, one finished and one with 50 MiB downloaded
 - **WHEN** the user closes the package
 - **THEN** its row shows 75%
 
@@ -184,7 +184,8 @@ Where saved logins are in a file, the user SHALL be able to set, change and remo
 - **GIVEN** the dialog that asks for the passphrase
 - **WHEN** the user presses `Later`
 - **THEN** the dialog is gone
-- **AND** the window says that the accounts are locked, and has a button to unlock them
+- **AND** the window shows the text `Accounts are locked`
+- **AND** the button `Unlock accounts` opens the dialog again
 
 #### Scenario: Wrong passphrase
 - **GIVEN** the dialog that asks for the passphrase
@@ -217,7 +218,7 @@ Where saved logins are in a file, the user SHALL be able to set, change and remo
 - **GIVEN** the dialog that asks for the passphrase
 - **WHEN** the user says that they forgot it
 - **THEN** the dialog warns that the saved logins will be lost
-- **AND** the saved logins are still there
+- **AND** no saved login is deleted, and the accounts are still locked
 
 ### Requirement: Privacy view
 The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.

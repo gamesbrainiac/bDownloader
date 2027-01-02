@@ -28,7 +28,7 @@ Feature: Deleting all app data
 
   Scenario: Download folder that cannot be found
     Given the download folder `/media/disk/films` on a disk that is not connected
-    And an unfinished download in another folder
+    And an unfinished download in the user's `Downloads` folder
     When the user chooses to delete all app data
     Then nothing is deleted
     And the message names the folder `/media/disk/films`

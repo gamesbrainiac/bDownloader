@@ -69,8 +69,9 @@ fn World.commands(mut w: World, commands: Vec<Vec<str>>) needs { bd.cli.Launch, 
     }
 }
 
-/// @given a running app whose link grabber is empty
-pub fn running_app_with_empty_grabber(mut w: World) needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+/// @given an app with no link in its link grabber
+pub fn app_with_no_link_in_its_grabber(mut w: World) needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    // Opens the app with nothing saved, and runs no command.
     w.commands([])?
     haemo.equal("the links in the link grabber", w.starting.waiting, [])?
 }

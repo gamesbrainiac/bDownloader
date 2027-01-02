@@ -143,7 +143,33 @@ test "a later message stays its own time" {
     assert w.says("second")
 }
 
-test "the message is over the status line alone, also with a dialog open" {
+test "a message that all is finished goes when something is to be downloaded again" {
+    let w = TestWindow.open(StandIn.new())
+    say(mut w, "All downloads are finished. A captcha waits for your answer.")
+    w.refresh()
+    assert w.says("All downloads are finished.")
+    let _ = w.engine.put("more", ["https://files.test/more.bin"])
+    w.refresh()
+    assert !w.says("All downloads are finished.") && w.says("A captcha waits for your answer.")
+    say(mut w, "All downloads are finished.")
+    w.refresh()
+    assert !w.says("All downloads are finished.")
+}
+
+test "a message covers neither the numbers nor the speed, and moves nothing" {
+    let w = TestWindow.open(StandIn.sample("downloads"))
+    let (counts, speed) = (w.place("2 running, 1 waiting"), w.place("20 MiB/s, text"))
+    assert counts.is_some() && speed.is_some()
+    let before = [w.place(c.words) for c in w.controls()]
+    say(mut w, "A download is finished. ".repeat(20))
+    assert w.place("2 running, 1 waiting") == counts
+    let (left, right) = (counts ?? ui.Rect.zero(), w.place("20 MiB/s, text") ?? ui.Rect.zero())
+    let said = w.place("A download is finished.") ?? ui.Rect.zero()
+    assert said.w > 0.0 && said.x >= left.x + left.w && said.x + said.w <= right.x && right.x + right.w <= SMALLEST.w
+    assert [w.place(c.words) for c in w.controls()] == before
+}
+
+test "the message is in the status line alone, also with a dialog open" {
     let w = with_dialogs()
     press_all(mut w, ["Link grabber, button", "Add links, button"])
     say(mut w, "A download is finished. ".repeat(20))
