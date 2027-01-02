@@ -11,6 +11,9 @@
 #   docker/premium_live/run SERVICE hosts                 the hosts that the service supports: 2 requests
 #   docker/premium_live/run SERVICE link URL [SHA256]     downloads the file of a link through the service, and deletes
 #                                                         at TorBox what this made there: up to 18 requests
+#   docker/premium_live/run torbox left SINCE URL..       deletes what earlier runs left at TorBox of these links, if
+#                                                         it was made after SINCE, such as 2030-01-02T10:00:00Z: 2
+#                                                         requests, and 2 for each one found
 #
 # Take a small file that its makers publish freely. Each run may send 18 requests to the service and load 50 MB.
 #

@@ -93,7 +93,7 @@ So status 429 alone does not mean "retry soon".
 
 ## Checked with a real account (2027-01-02)
 With `docker/premium_live/run`: the real plugin in the app's worker process, accounts, network (libcurl, through
-a proxy) and engine, with releases of `jq` on GitHub.
+a proxy) and engine, with releases of `jq` on GitHub, and a file of 0.6 MB on MediaFire that its author publishes.
 
 | | Result |
 |---|---|
@@ -103,8 +103,10 @@ a proxy) and engine, with releases of `jq` on GitHub.
 | A file of 2 MB that TorBox did not have | The plugin asked `mylist`, and waited five minutes for an old answer. Fixed: with `myitem` the file was there at the second question, 10 s later |
 | The link, just after that | 404 `DOWNLOAD_NOT_CACHED`, which failed the download for good. Fixed, but the fix has only been tried with made-up answers |
 | The link for a file that TorBox has | An `https` address on a host under `tb-cdn.io`. The plugin did not send `file_id`. Fixed, and the name and size are known now |
+| After these fixes, a link to MediaFire | Found: the file was at TorBox at the second question, 10 s later, and `file_id` gave its name and size |
+| The file host | A name such as `nexus-NUMBER.REGION.tb-cdn.io`. Two links had two numbers and two regions, so a network that allows only exact names cannot allow it |
 | Wrong key | 401 `BAD_TOKEN`. The plugin says that the login is refused |
-| Deleting | 200. A file that TorBox had was gone at the next question. One that it was still working on was not |
+| Deleting | 200. A file that TorBox had was gone at the next question. One that it was still working on was there a little longer, and gone from the list half an hour later |
 
 Not checked: the file itself, because this test's network does not allow its host, so neither ranges nor four
 connections; the device flow, which needs a person; several files in one link; and every other error code.

@@ -107,13 +107,6 @@ fn plain_words(message: str) -> str {
     std.text.join(out, " ")
 }
 
-/// The last two parts of a host's name: enough to allow it in a network, without the server's own name.
-fn wide_host(host: str) -> str {
-    let parts = host.split(".")
-    if parts.len() <= 2 { return host.clone() }
-    "*.${parts[parts.len() - 2]}.${parts[parts.len() - 1]}"
-}
-
 test "a shape has no values but those of open fields" {
     let text = "{\"success\":true,\"error\":null,\"detail\":\"x\",\"data\":{\"email\":\"a@example.test\",\"plan\":2,\"premium_expires_at\":\"2030-01-02T00:00:00Z\",\"download_state\":\"downloading\",\"progress\":0.5,\"hosts\":{\"a.test\":[1,-2,0.5]},\"link\":\"https://a.test/1\"}}"
     let shape = Shape.new()
@@ -134,9 +127,4 @@ test "a code that could be a secret is not shown" {
 
 test "messages keep only plain words" {
     assert plain_words("The key abc123 of a@example.test, by Someone, is not valid.") == "The key (..) of (..) by (..) is not valid."
-}
-
-test "a server's own name is left out" {
-    assert wide_host("s17.cdn.example.test") == "*.example.test"
-    assert wide_host("example.test") == "example.test"
 }

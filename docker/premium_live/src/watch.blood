@@ -53,7 +53,7 @@ layer Watched(api: str, key: std.Redacted<str>): bd.engine.Transfer, Watch
         })
         if !allowed { fail .Invalid { detail: "this test has asked enough" } }
         let method = if request.method is .Get { "GET" } else { "POST" }
-        let place = if to_api { "$host${path_of(request.permit.url())}" } else { "file host ${wide_host(host)}" }
+        let place = if to_api { "$host${path_of(request.permit.url())}" } else { "file host $host" }
         let from_ns = std.sys.Clock.now()
         let (head, body) = bd.engine.Transfer.open(request) catch {
             error => {
@@ -62,7 +62,8 @@ layer Watched(api: str, key: std.Redacted<str>): bd.engine.Transfer, Watch
             }
         }
         say("$method $place: ${head.status} after ${(std.sys.Clock.now() - from_ns) / 1_000_000} ms")
-        say_headers(head)
+        // The list is about what the owner has there.
+        if !place.ends_with("/webdl/mylist") { say_headers(head) }
         if to_api {
             let arriving = Arriving { path: path_of(request.permit.url()), status: head.status, from_ns, bytes: std.bytes.Bytes.new() }
             let id = body.id()
@@ -139,6 +140,10 @@ fn say_headers(head: bd.engine.Transfer.Head) needs { std.sys.Stdio } {
 }
 
 fn say_answer(answer: Arriving, read: Option<std.json.Value>) needs { std.sys.Stdio, std.sys.Clock } {
+    if answer.status < 400 && answer.path.ends_with("/webdl/mylist") {
+        say("    the list, which is not shown")
+        return
+    }
     say("    ${answer.bytes.len()} bytes, all there after ${(std.sys.Clock.now() - answer.from_ns) / 1_000_000} ms")
     let .Some(json) = read else {
         say("    not JSON")
@@ -170,6 +175,35 @@ fn Made.learn(mut made: Made, path: str, json: std.json.Value) {
     }
 }
 
+/// A web download in TorBox's list.
+struct Item {
+    id: u64
+    link: str
+    at_ns: i64
+}
+
+/// The web downloads of an answer with a list. One without a number, a link or a time is passed over.
+fn items_of(body: [u8]) -> Option<Vec<Item>> {
+    let read: Option<std.json.Value> = try std.json.Value.parse_bytes(body)
+    let .Some(json) = read else { return .None }
+    let .Some(view) = json.get_view("data") else { return .None }
+    let data = view.to_owned()
+    if !data.is_array() { return .None }
+    let items: Vec<Item> = []
+    for i in 0..data.len() {
+        let .Some(one) = data.at_view(i) else { continue }
+        let item = one.to_owned()
+        let id: Option<u64> = if item.get_view("id") is .Some(v) { v.to_owned().as_u64() } else { .None }
+        let link: Option<str> = if item.get_view("original_url") is .Some(v) { v.to_owned().as_str() } else { .None }
+        let at: Option<i64> = if item.get_view("created_at") is .Some(v) { time_of(v.to_owned().as_str() ?? "") } else { .None }
+        let .Some(number) = id else { continue }
+        let .Some(url) = link else { continue }
+        let .Some(at_ns) = at else { continue }
+        items.push(Item { id: number, link: url, at_ns })
+    }
+    .Some(items)
+}
+
 /// A time without a zone counts as UTC.
 fn time_of(text: str) -> Option<i64> {
     let given: Option<std.time.Timestamp> = try std.time.parse_rfc3339(text)
@@ -197,4 +231,11 @@ test "what was made is learned from the answers" {
     made.learn("/v1/api/webdl/myitem", std.json.Value.parse("{\"data\":{\"created_at\":\"1970-01-01T00:00:01\"}}")?)
     assert made.id == .Some(7)
     assert made.at_ns == .Some(1_000_000_000)
+}
+
+test "the items of a list have their number, link and time" {
+    let first = "{\"id\":7,\"original_url\":\"https://a.test/f\",\"created_at\":\"1970-01-01T00:00:01Z\"}"
+    let items = items_of(std.bytes.of_str("{\"data\":[$first,{\"id\":8,\"original_url\":null}]}")) ?? []
+    assert items.len() == 1 && items[0].id == 7 && items[0].link == "https://a.test/f" && items[0].at_ns == 1_000_000_000
+    assert items_of(std.bytes.of_str("{\"data\":null}")).is_none()
 }

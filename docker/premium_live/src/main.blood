@@ -7,6 +7,8 @@
 ///   premium_live SERVICE hosts                lists the hosts that the service supports
 ///   premium_live SERVICE link URL [SHA256]    finds the file of a link and downloads it, and then deletes what the
 ///                                             service made for it
+///   premium_live torbox left SINCE URL..      deletes the web downloads of these links that are still at TorBox, if
+///                                             they were made after SINCE
 ///   premium_live worker                       a worker process for plugins
 ///
 /// SERVICE is `premiumize` or `torbox`. Exit: 0 as it should be, 1 not, 2 could not run.
@@ -231,22 +233,51 @@ fn clean_up(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, ke
         say("the web download was there before this run, so it stays")
         return
     }
+    // One that TorBox still works on can be there again after it was deleted.
+    let words = if delete(app, gate, key, id, [5, 30]) { "was deleted, and TorBox does not have it any more" } else { "is LEFT at TorBox. Delete it on the website" }
+    say("the web download of this run $words")
+}
+
+/// Deletes the web download with this number, and looks after so many seconds whether TorBox still has it: once for
+/// each of `waits`, until it is gone.
+fn delete(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>, id: u64, waits: [i64]) -> bool needs { bd.engine.Transfer, std.sys.Clock } {
     let api = "https://${app.service.api}/v1/api/webdl"
     let body = "{\"webdl_id\":$id,\"operation\":\"delete\"}"
-    // One that TorBox still works on can be there again after it was deleted.
-    for seconds in [5i64, 30] {
+    for seconds in waits {
         let _ = ask(app, gate, key, "$api/controlwebdownload", .Some(body.clone()))
         std.sys.Clock.sleep(std.time.seconds(seconds))
-        if ask(app, gate, key, "$api/myitem?id=$id&bypass_cache=true", .None) == .Some(404) {
-            say("the web download of this run was deleted, and TorBox does not have it any more")
-            return
+        if ask(app, gate, key, "$api/myitem?id=$id&bypass_cache=true", .None) is .Some((404, _)) { return true }
+    }
+    false
+}
+
+/// Deletes what earlier runs left. Of TorBox's list it says only whether these links are in it: the rest of the list
+/// is the owner's.
+fn left(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>, since_ns: i64, links: [str]) -> bool needs {
+    bd.engine.Transfer, std.sys.Clock, std.sys.Stdio,
+} {
+    let list = ask(app, gate, key, "https://${app.service.api}/v1/api/webdl/mylist?bypass_cache=true&limit=1000", .None)
+    let items: Option<Vec<Item>> = if list is .Some((200, body)) { items_of(body) } else { .None }
+    let .Some(all) = items else {
+        say("TorBox's list could not be read")
+        return false
+    }
+    let clean = true
+    for link in links {
+        let of_link = all.filter { item => item.link == link }
+        let ours = of_link.filter { item => item.at_ns >= since_ns }
+        say("$link: ${ours.len()} made since then, and ${of_link.len() - ours.len()} before, which stay")
+        for item in ours {
+            let gone = delete(app, gate, key, item.id, [30])
+            say(if gone { "    deleted, and TorBox does not have it any more" } else { "    LEFT at TorBox" })
+            clean = clean && gone
         }
     }
-    say("LEFT: the web download of this run is still at TorBox. Delete it on the website")
+    clean
 }
 
 /// A request of this test itself, with the key in a header. The answer is shown as any other.
-fn ask(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>, url: str, body: Option<str>) -> Option<u16> needs { bd.engine.Transfer } {
+fn ask(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: std.Redacted<str>, url: str, body: Option<str>) -> Option<(u16, Vec<u8>)> needs { bd.engine.Transfer } {
     let account = app.list.accounts()[0].id.clone()
     let permit: Option<bd.consent.Permit> = std.sync.Shared.with_mutex(gate) { mut g => try g.permit(.Account { account: account.clone() }, url) }
     let .Some(allowed) = permit else { return .None }
@@ -256,13 +287,14 @@ fn ask(app: App, gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>, key: st
         request.headers.push(bd.consent.Header { name: "Content-Type", value: "application/json" })
         request.method = .Post { body: std.bytes.of_str(text) }
     }
-    let status: Option<u16> = try {
+    let answered: Option<(u16, Vec<u8>)> = try {
         let (head, answer) = bd.engine.Transfer.open(request)?
         defer bd.engine.Transfer.close(move answer)
-        while bd.engine.Transfer.read(mut answer, 65_536)? is .Some(_) {}
-        head.status
+        let got: Vec<u8> = []
+        while bd.engine.Transfer.read(mut answer, 65_536)? is .Some(part) { got.append_cloned(part) }
+        (head.status, got)
     }
-    status
+    answered
 }
 
 fn run(service: Service, key: std.Redacted<str>, args: Vec<str>) -> bool needs {
@@ -287,6 +319,7 @@ fn run(service: Service, key: std.Redacted<str>, args: Vec<str>) -> bool needs {
             again is .Valid { .. }
         }
         "hosts" => hosts(app, gate)?,
+        "left" => left(app, gate, key, time_of(args[2]) ?? std.i64.MAX, args.slice(3, args.len())),
         _ => {
             std.sys.Fs.make_dir_all("$STATE/downloads")?
             let arrived = link(mut app, gate, args[2], if args.len() > 3 { args[3] } else { "" })
@@ -322,6 +355,7 @@ fn is_right(args: Vec<str>) -> bool {
     match args[1] {
         "account" | "wrong-key" | "hosts" => args.len() == 2,
         "link" => args.len() == 3 || args.len() == 4,
+        "left" => args[0] == "torbox" && args.len() > 3 && time_of(args[2]).is_some(),
         _ => false,
     }
 }
