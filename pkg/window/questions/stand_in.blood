@@ -12,6 +12,8 @@ pub struct Made {
     pub given: Vec<std.Redacted<str>> = []
     /// The captcha answers that the user gave, such as `typed 4821` or `clicked 12, 30`.
     pub answers: Vec<str> = []
+    /// The downloads for which the user wanted a new captcha.
+    pub renewed: Vec<bd.model.DownloadId> = []
     last_archive: u64 = 0
     /// What the right typed answer of each download is.
     codes: Map<bd.model.DownloadId, str> = Map.new()
@@ -70,6 +72,7 @@ pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
             engine.apply(download, .Unblock)
             engine.start_waiting()
         },
+        .NewPicture { download } => if engine.captchas.renew(engine.queue, download, engine.now_ms) { engine.for_questions.renewed.push(download) },
         .SkipCaptcha { download } => {
             let _ = engine.captchas.skip(mut engine.queue, download)
             engine.start_waiting()

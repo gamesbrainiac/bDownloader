@@ -291,6 +291,11 @@ The app SHALL show its consents, and the hosts it has contacted and why. The use
 - **WHEN** the user opens the activity list
 - **THEN** it has `files.test` and the link it was for
 
+#### Scenario: Long activity list
+- **GIVEN** an app that has made 5003 requests
+- **WHEN** the user opens the activity list
+- **THEN** it has the newest 5000, and says that 3 older ones are left out
+
 #### Scenario: Consents in one place
 - **WHEN** the user opens the privacy settings
 - **THEN** every consent is listed with its text and a switch

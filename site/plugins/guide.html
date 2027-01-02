@@ -58,7 +58,7 @@
 <li>With the kind <code>.Text</code>, the answer comes as <code>.Typed { text }</code>. With <code>.Click</code>, it comes as <code>.Clicked { x, y }</code>, in the pixels of the picture.</li>
 <li>Set <code>wrong</code> if the site refused the last answer. After the fourth wrong one the app gives up.</li>
 <li>If the site says how long the captcha is valid, set <code>seconds</code>. They count from when the app gets the picture, and not from when the site made the page: for 120 seconds with a wait of 45 before the captcha, set 75.</li>
-<li>When they are over you get <code>.CaptchaExpired</code>. Show a new captcha, with <code>wrong: false</code>. If the site gives one only with a new page or another wait, start over, as the tutorial does. Each new one counts for the 50 requests of a link.</li>
+<li>When they are over, the app waits for the user. You get <code>.CaptchaExpired</code> only when they want a new picture, which can be hours later. Show a new captcha, with <code>wrong: false</code>. If the site gives one only with a new page or another wait, start over, as the tutorial does. Each new one counts for the 50 requests of a link.</li>
 <li>For a captcha that is not a picture, end with the reason <code>CaptchaNotSupported</code>.</li>
 </ul>
 <p>A click goes to the site as text, because all values in a form or a JSON body are text:</p>

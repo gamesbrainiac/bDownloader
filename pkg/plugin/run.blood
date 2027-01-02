@@ -64,8 +64,8 @@ pub enum Next {
     Wait { seconds: u64, why: Why }
     /// Show this until the run ends, and after this time call `waited`.
     ShowCode { page: str, code: str, seconds: u64 }
-    /// Ask the user, and call `typed` or `clicked`. After `seconds`, call `captcha_expired` once the
-    /// user is there to see the new one. The picture is from the site, in any format.
+    /// Ask the user, and call `typed` or `clicked`. After `seconds`, call `captcha_expired` if the
+    /// user wants a new one. The picture is from the site, in any format.
     Captcha { picture: Vec<u8>, kind: CaptchaKind, seconds: Option<u64> }
     /// The run is over.
     Done { outcome: Outcome }

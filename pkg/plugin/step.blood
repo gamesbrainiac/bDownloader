@@ -49,8 +49,8 @@ pub enum Event {
     Typed { text: str }
     /// Where the user clicked, in the picture's own pixels from its top left corner.
     Clicked { x: u64, y: u64 }
-    /// The captcha is no longer valid. Show a new one, with `wrong: false`. If the site gives one only with a
-    /// new page or another wait, start over as for `Start`.
+    /// The captcha is no longer valid, and the user wants another. Show a new one, with `wrong: false`. If the
+    /// site gives one only with a new page or another wait, start over as for `Start`.
     CaptchaExpired
 }
 

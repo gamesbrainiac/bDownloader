@@ -68,6 +68,7 @@ A captcha is a small puzzle with which a site checks that you are a person. bDow
 
 - Type what the picture shows and press **Send answer**. If you have to click in the picture, you can also move the cross with the arrow keys and press Enter.
 - After a wrong answer there is a new captcha, up to 3 times.
+- Some captchas are valid for a short time only. Then the picture goes away, and **New picture** gets another one. Until you press it, the site is asked for nothing.
 - **Skip captcha** passes over this download until you start it again.
 - Other downloads go on while a captcha waits.
 

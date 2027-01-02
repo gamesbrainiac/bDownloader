@@ -27,67 +27,67 @@ test "Privacy view > Activity list" {
 
 priv fn case_9() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 10: When the user opens the privacy settings
-    try { acceptance.steps.desktop_app.opens_the_privacy_settings(mut w)? } catch {
+    // 10: Given an app that has made 5003 requests
+    try { acceptance.steps.desktop_app.has_made_requests(mut w, 5003)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:10", 0, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:10", 0, "$e")
     }
-    // 11: Then every consent is listed with its text and a switch
-    try { acceptance.steps.desktop_app.lists_every_consent(mut w)? } catch {
+    // 11: When the user opens the activity list
+    try { acceptance.steps.desktop_app.opens_the_activity_list(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:11", 1, "$e")
+    }
+    // 12: Then it has the newest 5000, and says that 3 older ones are left out
+    try { acceptance.steps.desktop_app.has_the_newest(mut w, 5000, 3)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:12", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:12", 2, "$e")
+    }
+}
+
+@tag("desktop-app")
+test "Privacy view > Long activity list" {
+    try { case_9()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:9")) }
+}
+
+priv fn case_14() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 15: When the user opens the privacy settings
+    try { acceptance.steps.desktop_app.opens_the_privacy_settings(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:15", 0, "$e")
+    }
+    // 16: Then every consent is listed with its text and a switch
+    try { acceptance.steps.desktop_app.lists_every_consent(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:16", 1, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Privacy view > Consents in one place" {
-    try { case_9()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:9")) }
+    try { case_14()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:14")) }
 }
 
-priv fn case_13() fails { haemo.StepFailure } {
+priv fn case_18() fails { haemo.StepFailure } {
     let w = acceptance.steps.desktop_app.World.new()
-    // 14: When the user presses `Delete all app data`
+    // 19: When the user presses `Delete all app data`
     try { acceptance.steps.desktop_app.presses_delete_all(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:14", 0, "$e")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:19", 0, "$e")
     }
-    // 15: Then the app asks whether to delete it, with the focus on `Keep my data`
+    // 20: Then the app asks whether to delete it, with the focus on `Keep my data`
     try { acceptance.steps.desktop_app.asks_with_focus_on_keeping(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:15", 1, "$e")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:20", 1, "$e")
     }
-    // 16: And the question names the settings, the download list, the accounts, the plugins and the crash details
+    // 21: And the question names the settings, the download list, the accounts, the plugins and the crash details
     try { acceptance.steps.desktop_app.question_names_what_goes(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:16", 2, "$e")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:21", 2, "$e")
     }
-    // 17: And the question says that unfinished downloads are deleted, and that finished files stay
+    // 22: And the question says that unfinished downloads are deleted, and that finished files stay
     try { acceptance.steps.desktop_app.question_says_files_stay(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:17", 3, "$e")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:22", 3, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Privacy view > Deleting all app data asks first" {
-    try { case_13()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:13")) }
-}
-
-priv fn case_19() fails { haemo.StepFailure } {
-    let w = acceptance.steps.desktop_app.World.new()
-    // 20: Given an app with a download, which asks whether to delete all app data
-    try { acceptance.steps.desktop_app.app_asks_about_deleting(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:20", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:20", 0, "$e")
-    }
-    // 21: When the user presses `Keep my data`
-    try { acceptance.steps.desktop_app.presses_keep(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:21", 1, "$e")
-    }
-    // 22: Then the question is gone, and the download is still in the list
-    try { acceptance.steps.desktop_app.download_is_still_listed(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:22", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:22", 2, "$e")
-    }
-}
-
-@tag("desktop-app")
-test "Privacy view > User keeps the app data" {
-    try { case_19()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:19")) }
+    try { case_18()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:18")) }
 }
 
 priv fn case_24() fails { haemo.StepFailure } {
@@ -97,21 +97,44 @@ priv fn case_24() fails { haemo.StepFailure } {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:25", 0, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:25", 0, "$e")
     }
-    // 26: When the user presses `Delete the data`
-    try { acceptance.steps.desktop_app.presses_delete(mut w)? } catch {
+    // 26: When the user presses `Keep my data`
+    try { acceptance.steps.desktop_app.presses_keep(mut w)? } catch {
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:26", 1, "$e")
     }
-    // 27: Then the download list is empty
-    try { acceptance.steps.desktop_app.download_list_is_empty(mut w)? } catch {
+    // 27: Then the question is gone, and the download is still in the list
+    try { acceptance.steps.desktop_app.download_is_still_listed(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:27", 2, "${haemo.Mismatch { what, want, got, diff }}")
         e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:27", 2, "$e")
     }
-    // 28: And the app says that finished files are still there
+}
+
+@tag("desktop-app")
+test "Privacy view > User keeps the app data" {
+    try { case_24()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:24")) }
+}
+
+priv fn case_29() fails { haemo.StepFailure } {
+    let w = acceptance.steps.desktop_app.World.new()
+    // 30: Given an app with a download, which asks whether to delete all app data
+    try { acceptance.steps.desktop_app.app_asks_about_deleting(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/desktop_app/privacy_view.feature:30", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:30", 0, "$e")
+    }
+    // 31: When the user presses `Delete the data`
+    try { acceptance.steps.desktop_app.presses_delete(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:31", 1, "$e")
+    }
+    // 32: Then the download list is empty
+    try { acceptance.steps.desktop_app.download_list_is_empty(mut w)? } catch {
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:32", 2, "$e")
+    }
+    // 33: And the app says that finished files are still there
     try { acceptance.steps.desktop_app.says_files_are_still_there(mut w)? } catch {
-        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:28", 3, "$e")
+        e => fail haemo.step_failure("features/desktop_app/privacy_view.feature:33", 3, "$e")
     }
 }
 
 @tag("desktop-app")
 test "Privacy view > User deletes the app data" {
-    try { case_24()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:24")) }
+    try { case_29()? } catch { e => std.test.fail_msg(e.report("features/desktop_app/privacy_view.feature:29")) }
 }

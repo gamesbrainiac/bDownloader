@@ -23,7 +23,7 @@ Captchas SHALL be shown to the user, and never sent to a third party.
 - **THEN** the link fails with `captcha not supported`, and the user can open the page in a browser
 
 ### Requirement: Not in the way
-Waiting captchas SHALL NOT block other downloads.
+Waiting captchas SHALL NOT block other downloads. When a captcha's time is over, its host SHALL be asked for a new one only if the user wants it.
 
 #### Scenario: Others go on
 - **GIVEN** a download that waits for a captcha
@@ -40,6 +40,12 @@ Waiting captchas SHALL NOT block other downloads.
 - **THEN** that download is passed over until the user starts it again
 
 #### Scenario: Captcha runs out
-- **GIVEN** a captcha that is shown after two wrong answers
-- **WHEN** the time in which it is valid runs out
-- **THEN** it is replaced by a new one, without counting as a wrong answer
+- **GIVEN** a captcha that is shown
+- **WHEN** its time runs out, and nobody does anything for 10 hours
+- **THEN** the app says that the picture has run out, and has asked its host for nothing
+
+#### Scenario: New picture
+- **GIVEN** a captcha whose time ran out after two wrong answers
+- **WHEN** the user presses `New picture`
+- **THEN** its host is asked once for a new captcha, and the app shows it
+- **AND** the one that ran out does not count as a wrong answer

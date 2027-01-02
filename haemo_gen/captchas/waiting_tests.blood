@@ -69,21 +69,48 @@ test "Not in the way > Skipped captcha" {
 
 priv fn case_18() fails { haemo.StepFailure } {
     let w = acceptance.steps.captchas.World.new()
-    // 19: Given a captcha that is shown after two wrong answers
-    try { acceptance.steps.captchas.shown_after_two_wrong(mut w)? } catch {
+    // 19: Given a captcha that is shown
+    try { acceptance.steps.captchas.captcha_shown(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/captchas/waiting.feature:19", 0, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/captchas/waiting.feature:19", 0, "failed with acceptance.steps.captchas.NotFound or bd.model.Refused")
     }
-    // 20: When the time in which it is valid runs out
-    acceptance.steps.captchas.runs_out(mut w)
-    // 21: Then it is replaced by a new one, without counting as a wrong answer
-    try { acceptance.steps.captchas.replaced_without_counting(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/captchas/waiting.feature:21", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/captchas/waiting.feature:21", 2, "failed with acceptance.steps.captchas.NotFound or bd.model.Refused")
+    // 20: When its time runs out, and nobody does anything for 10 hours
+    acceptance.steps.captchas.nobody_there(mut w, 10)
+    // 21: Then the app says that the picture has run out, and has asked its host for nothing
+    try { acceptance.steps.captchas.says_run_out(mut w)? } catch {
+        e => fail haemo.step_failure("features/captchas/waiting.feature:21", 2, "$e")
     }
 }
 
 @tag("captchas")
 test "Not in the way > Captcha runs out" {
     try { case_18()? } catch { e => std.test.fail_msg(e.report("features/captchas/waiting.feature:18")) }
+}
+
+priv fn case_23() fails { haemo.StepFailure } {
+    let w = acceptance.steps.captchas.World.new()
+    // 24: Given a captcha whose time ran out after two wrong answers
+    try { acceptance.steps.captchas.ran_out_after_two_wrong(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/captchas/waiting.feature:24", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/captchas/waiting.feature:24", 0, "failed with acceptance.steps.captchas.NotFound or bd.model.Refused")
+    }
+    // 25: When the user presses `New picture`
+    try { acceptance.steps.captchas.presses_new_picture(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/captchas/waiting.feature:25", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/captchas/waiting.feature:25", 1, "failed with acceptance.steps.captchas.NotFound or bd.model.Refused or bd.window.NotShown")
+    }
+    // 26: Then its host is asked once for a new captcha, and the app shows it
+    try { acceptance.steps.captchas.asked_once_and_shown(mut w)? } catch {
+        e => fail haemo.step_failure("features/captchas/waiting.feature:26", 2, "$e")
+    }
+    // 27: And the one that ran out does not count as a wrong answer
+    try { acceptance.steps.captchas.does_not_count(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/captchas/waiting.feature:27", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/captchas/waiting.feature:27", 3, "failed with acceptance.steps.captchas.NotFound or bd.model.Refused")
+    }
+}
+
+@tag("captchas")
+test "Not in the way > New picture" {
+    try { case_23()? } catch { e => std.test.fail_msg(e.report("features/captchas/waiting.feature:23")) }
 }

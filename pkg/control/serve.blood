@@ -302,6 +302,7 @@ fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Req
     match move request {
         .Typed { download, answer } => c.answer_captcha(download, .Typed { text: answer }),
         .Clicked { download, x, y } => c.answer_captcha(download, .Clicked { x, y }),
+        .NewPicture { download } => c.answer_captcha(download, .CaptchaExpired),
         .SkipCaptcha { download } => {
             let held = Ways.held()
             defer Held.release(move held)
@@ -329,13 +330,16 @@ fn Control.serve_questions(mut c: Control, move request: bd.window.questions.Req
     }
 }
 
+/// What the user did goes to the download's plugin, if its captcha still takes it.
 fn Control.answer_captcha(mut c: Control, id: bd.model.DownloadId, did: bd.pluginhost.Did)
     needs { Ways, bd.runner.Runner, std.sys.Clock } {
     let held = Ways.held()
     defer Held.release(move held)
     let now = now_ms().to_i64()
     let given = false
-    bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b => given = b.captchas.answer(q, id, now) } }
+    bd.runner.see_queue { q => std.sync.Shared.with_mutex(held.board) { mut b =>
+        given = if did is .CaptchaExpired { b.captchas.renew(q, id, now) } else { b.captchas.answer(q, id, now) }
+    } }
     if given { c.orders.answers.push(Answer { id, did: did.clone() }) }
     c.look_at_captchas()
 }

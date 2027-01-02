@@ -136,6 +136,23 @@ test "only the rows that can be seen are drawn, and End shows the oldest" {
     assert w.says("host0.test, text")
 }
 
+test "a list that leaves out older requests says so, and still shows its last row" {
+    let w = opened(false)
+    for i in 0..5000 { link(mut w, i, "https://host$i.test/a.bin") }
+    w.refresh()
+    w.press("Activity, button")?
+    assert !w.says("left out")
+    link(mut w, 5000, "https://host5000.test/a.bin")
+    w.refresh()
+    assert w.says("Only the newest 5000 requests are listed. 1 older one is left out.")
+    link(mut w, 5001, "https://host5001.test/a.bin")
+    w.refresh()
+    assert w.says("2 older ones are left out.") && w.says("host5001.test, text")
+    w.key(.End)
+    let last = w.place("host2.test, text") ?? ui.Rect.zero()
+    assert last.h > 0.0 && last.y + last.h <= bd.window.SMALLEST.h - 30.0 && !w.says("host1.test, text")
+}
+
 test "the keyboard reaches both parts and every switch, and all are in the window" {
     let w = opened(true)
     for id in ["update-check", "crash-report"] {

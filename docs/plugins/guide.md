@@ -31,8 +31,9 @@ Return `.Captcha` with the request for its picture, and the app shows it:
 - Set `wrong` if the site refused the last answer. After the fourth wrong one the app gives up.
 - If the site says how long the captcha is valid, set `seconds`. They count from when the app gets the picture, and not from
   when the site made the page: for 120 seconds with a wait of 45 before the captcha, set 75.
-- When they are over you get `.CaptchaExpired`. Show a new captcha, with `wrong: false`. If the site gives one only with a new
-  page or another wait, start over, as the tutorial does. Each new one counts for the 50 requests of a link.
+- When they are over, the app waits for the user. You get `.CaptchaExpired` only when they want a new picture, which can be
+  hours later. Show a new captcha, with `wrong: false`. If the site gives one only with a new page or another wait, start
+  over, as the tutorial does. Each new one counts for the 50 requests of a link.
 - For a captcha that is not a picture, end with the reason `CaptchaNotSupported`.
 
 A click goes to the site as text, because all values in a form or a JSON body are text:

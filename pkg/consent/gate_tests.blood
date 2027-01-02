@@ -80,6 +80,21 @@ test "a consent allows only its recipient" {
     assert outcome(.Consented { consent: "c" }, "https://stats.test:81/p") == .Some(.WrongRecipient)
 }
 
+test "the activity list has the newest 5,000 requests, and all are counted" {
+    let gate = test_gate()
+    // More than are thrown away at once, several times.
+    let made = 3 * ACTIVITY_KEPT + 7
+    for n in 1..=made {
+        gate.add_link(n + 100, "https://host$n.test/a")
+        assert (try gate.permit(.UserLink { link: n + 100, url: "https://host$n.test/a" }, "https://host$n.test/a")) is .Ok(_)
+        assert gate.requests() == n && gate.activity().len() == std.num.min(n, ACTIVITY_KEPT)
+        assert gate.activity()[gate.activity().len() - 1].host == "host$n.test"
+    }
+    assert gate.activity()[0].host == "host${made - ACTIVITY_KEPT + 1}.test"
+    // What may be sent does not depend on the list.
+    assert outcome(.Consented { consent: "c" }, "https://stats.test/p") is .None
+}
+
 test "a redirect keeps the reason and lists the new host" {
     let gate = test_gate()
     try {

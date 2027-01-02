@@ -69,8 +69,55 @@ pub fn passed_over_until_started(mut w: World) fails { haemo.Mismatch, NotFound 
     haemo.is_true("it runs once the user starts it", w.phase(id)? == .Running)?
 }
 
-/// @given a captcha that is shown after two wrong answers
-pub fn shown_after_two_wrong(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+/// The app's window over the downloads and captchas of `w`. [[take_back]] takes them out of it again.
+fn open_window(mut w: World) -> bd.window.TestWindow {
+    let engine = bd.window.StandIn.new()
+    engine.now_ms = w.now_ms
+    std.mem.swap(mut engine.queue, mut w.queue)
+    std.mem.swap(mut engine.captchas, mut w.captchas)
+    bd.window.TestWindow.open(move engine)
+}
+
+/// Returns the downloads for which the user wanted a new captcha.
+fn take_back(mut w: World, move window: bd.window.TestWindow) -> Vec<bd.model.DownloadId> {
+    let (engine, _, _) = window.into_parts()
+    std.mem.swap(mut engine.queue, mut w.queue)
+    std.mem.swap(mut engine.captchas, mut w.captchas)
+    engine.for_questions.renewed.clone()
+}
+
+/// @given a captcha that is shown
+pub fn captcha_shown(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.add("text")
+    w.start()?
+    haemo.is_true("a captcha is shown", w.captchas.show(w.queue, w.now_ms) is .Ask { .. })?
+    haemo.equal("pictures that its host was asked for", w.pictures, 1)?
+}
+
+/// The app looks at the captchas again and again meanwhile.
+///
+/// @when its time runs out, and nobody does anything for {int} hours
+pub fn nobody_there(mut w: World, hours: u64) {
+    w.now_ms += VALID_SECONDS.to_i64() * 1000
+    for _ in 0..hours * 60 {
+        w.now_ms += 60_000
+        let _ = w.captchas.show(w.queue, w.now_ms)
+    }
+}
+
+/// @then the app says that the picture has run out, and has asked its host for nothing
+pub fn says_run_out(mut w: World) fails { haemo.Mismatch } {
+    let window = open_window(mut w)
+    let words = window.words()
+    let wanted = take_back(mut w, move window)
+    haemo.is_true("the window says that the picture has run out", words.view_of().any({ said => said.starts_with("The picture has run out.") }))?
+    haemo.is_true("the window has the button for a new one", words.contains("New picture, button"))?
+    haemo.equal("new captchas that the app wants", wanted.len(), 0)?
+    haemo.equal("pictures that its host was asked for, with the first one", w.pictures, 1)?
+}
+
+/// @given a captcha whose time ran out after two wrong answers
+pub fn ran_out_after_two_wrong(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
     let id = w.add("text")
     w.start()?
     w.type_in(id, "wrong")?
@@ -80,26 +127,40 @@ pub fn shown_after_two_wrong(mut w: World) fails { haemo.Mismatch, NotFound, bd.
         return
     }
     w.before = picture
-}
-
-/// @when the time in which it is valid runs out
-pub fn runs_out(mut w: World) {
     w.now_ms += VALID_SECONDS.to_i64() * 1000
+    haemo.is_true("its time is over", w.captchas.show(w.queue, w.now_ms) is .TimeOver { .. })?
 }
 
-/// A third wrong answer still brings a captcha, so the one that ran out did not count.
+/// The plugin of each captcha that the window wants anew goes on, as in the app.
 ///
-/// @then it is replaced by a new one, without counting as a wrong answer
-pub fn replaced_without_counting(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
-    let id = bd.model.DownloadId { n: 1 }
-    haemo.is_true("the old one is to be renewed", w.captchas.show(w.queue, w.now_ms) is .Renew { .. })?
-    let next = w.runs[0].captcha_expired()
-    w.follow(id, move next)?
+/// @when the user presses `New picture`
+pub fn presses_new_picture(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused, bd.window.NotShown } {
+    let window = open_window(mut w)
+    window.press("New picture, button")?
+    for id in take_back(mut w, move window) {
+        let next = w.runs[id.n - 1].captcha_expired()
+        w.follow(id, move next)?
+    }
+}
+
+/// @then its host is asked once for a new captcha, and the app shows it
+pub fn asked_once_and_shown(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("pictures asked for: the first, one after each of two wrong answers, and the new one", w.pictures, 4)?
     let .Ask { picture, .. } = w.captchas.show(w.queue, w.now_ms) else {
         haemo.equal("shown", "no captcha", "a new captcha")?
         return
     }
-    haemo.is_true("it is a new one", picture != w.before)?
-    w.type_in(id, "wrong")?
+    haemo.is_true("it is not the one that ran out", picture != w.before)?
+    let window = open_window(mut w)
+    let words = window.words()
+    let _ = take_back(mut w, move window)
+    haemo.is_true("the window takes an answer to it", words.contains("Characters in the picture, text field"))?
+}
+
+/// Each of three wrong answers brings a new captcha, and the fourth ends it. Two were given before the time ran out.
+///
+/// @then the one that ran out does not count as a wrong answer
+pub fn does_not_count(mut w: World) fails { haemo.Mismatch, NotFound, bd.model.Refused } {
+    w.type_in(bd.model.DownloadId { n: 1 }, "wrong")?
     haemo.is_true("a third wrong answer still brings a captcha", w.captchas.show(w.queue, w.now_ms) is .Ask { .. })?
 }
