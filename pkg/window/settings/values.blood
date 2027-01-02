@@ -29,6 +29,7 @@ pub enum Setting {
     Clipboard
     StartAutomatically
     NotificationNames
+    Colours
 }
 
 /// The name in `Reset <name>`.
@@ -54,6 +55,7 @@ pub fn Setting.name(s: Setting) -> str {
         .Clipboard => "clipboard watching",
         .StartAutomatically => "automatic start",
         .NotificationNames => "names in notifications",
+        .Colours => "colours",
     }
 }
 
@@ -81,6 +83,7 @@ pub fn Setting.reset(s: Setting, mut v: bd.model.SettingValues) {
         .Clipboard => v.clipboard_watching = first.clipboard_watching,
         .StartAutomatically => v.start_automatically = first.start_automatically,
         .NotificationNames => v.notification_names = first.notification_names,
+        .Colours => v.theme = first.theme,
     }
 }
 

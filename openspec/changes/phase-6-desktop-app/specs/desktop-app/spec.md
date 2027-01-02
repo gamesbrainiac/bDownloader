@@ -80,6 +80,22 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **WHEN** the user enables it
 - **THEN** its row says that it is waiting
 
+#### Scenario: Close a package with its arrow
+- **GIVEN** a package `Films` with the file `film.mkv`
+- **WHEN** the user clicks the arrow in the row of `Films`
+- **THEN** the row of `film.mkv` is hidden
+- **AND** the row of `Films` is still shown
+
+#### Scenario: Nothing is picked
+- **GIVEN** a list in which no row is picked
+- **WHEN** the user opens the downloads
+- **THEN** there is no button to pause or to remove a row
+
+#### Scenario: A row is picked
+- **GIVEN** a list in which no row is picked
+- **WHEN** the user clicks the row of `film.mkv`
+- **THEN** there are buttons to pause and to remove it
+
 ### Requirement: Title bar
 The window SHALL always have a title bar with which the user can move, maximise, minimise and close it.
 
@@ -94,6 +110,29 @@ The window SHALL always have a title bar with which the user can move, maximise,
 - **WHEN** the window opens
 - **THEN** the window draws no title bar of its own
 
+### Requirement: Tab bar
+The tab bar SHALL have only what the user needs again and again. Anything else SHALL be in the settings.
+
+#### Scenario: Import is a tab before the first import
+- **GIVEN** an app in which nothing was ever imported
+- **WHEN** the user opens the downloads
+- **THEN** the tab `Import` is in the tab bar
+
+#### Scenario: After an import
+- **GIVEN** an app in which something was imported from JDownloader before
+- **WHEN** the user opens the downloads
+- **THEN** the tab `Import` is not in the tab bar
+
+#### Scenario: Import again
+- **GIVEN** an app in which something was imported from JDownloader before
+- **WHEN** the user presses `Import from JDownloader` in the settings
+- **THEN** the window shows the field for the JDownloader folder
+
+#### Scenario: Light colours
+- **GIVEN** a window with dark colours
+- **WHEN** the user picks `Light` in the settings, under Colours
+- **THEN** the window has light colours
+
 ### Requirement: Adding links
 The user SHALL be able to add links by pasting them anywhere or through a dialog.
 
@@ -104,6 +143,30 @@ The user SHALL be able to add links by pasting them anywhere or through a dialog
 #### Scenario: Add dialog
 - **WHEN** the user adds links with a folder, a package name and a password
 - **THEN** the new package has all three
+
+### Requirement: Link grabber view
+The link grabber SHALL show what it collects, and SHALL say where links go when they leave it.
+
+#### Scenario: Start all links
+- **GIVEN** three links in the link grabber
+- **WHEN** the user starts all links
+- **THEN** the link grabber has no links any more
+- **AND** it says that 3 links went to the downloads
+
+#### Scenario: Go to the started links
+- **GIVEN** three links that went from the link grabber to the downloads, while the link grabber is still open
+- **WHEN** the user presses the button `Go to downloads`
+- **THEN** the downloads are shown, with the three links
+
+#### Scenario: Remove a link with the keyboard
+- **GIVEN** a picked link in the link grabber
+- **WHEN** the user presses Delete
+- **THEN** the link is gone from the link grabber
+
+#### Scenario: Narrow window
+- **GIVEN** three links in the link grabber
+- **WHEN** the user makes the window 640 points wide
+- **THEN** the file name of each link is inside the window, and wide enough to read
 
 ### Requirement: Questions
 Questions SHALL wait for the user without stopping downloads that do not need an answer.

@@ -10,6 +10,8 @@ pub struct Made {
     /// Every folder that was asked for, oldest first.
     pub asked: Vec<str> = []
     stage: Stage = .Folder { wrong: "" }
+    /// Whether something was ever imported.
+    pub ever_imported: bool = false
     reads: u64 = 0
     waiting: Option<str> = .None
     preview: Option<bd.importer.Preview> = .None
@@ -25,7 +27,7 @@ const USUAL_FOLDER: str = "/downloads"
 
 pub fn show(engine: bd.window.StandIn) -> Shown {
     let made = engine.for_importing
-    Shown.of(suggestion(made.home), made.reads, made.stage)
+    Shown.of(suggestion(made.home), made.reads, made.stage, made.ever_imported)
 }
 
 pub fn serve(mut engine: bd.window.StandIn, move request: Request) {
@@ -81,6 +83,7 @@ fn agree(mut engine: bd.window.StandIn) {
     let links = added.len() + engine.grabber.len() - grabbed
     engine.take_over(move listed, added)
     engine.queue.limits = bd.engine.Limits.at_once(engine.settings.values().downloads_at_once)
+    engine.for_importing.ever_imported = true
     engine.for_importing.stage = .Imported { packages, links, settings: done.settings, left: done.left, refused: done.refused }
 }
 

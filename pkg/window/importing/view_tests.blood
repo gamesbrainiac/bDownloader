@@ -54,6 +54,28 @@ test "the user goes from the folder to the preview to the result" {
     assert w.around("forest.mkv").contains("stopped, text")
 }
 
+test "after an import the tab goes with the view, and the settings and the empty list lead there" {
+    let engine = bd.window.StandIn.new()
+    let w = open_with(move engine)?
+    w.press("Read folder, button")?
+    w.press("Import now, button")?
+    // The result can still be read.
+    assert w.says("Import, button, selected") && w.says("Imported 5 links in 2 packages.")
+    w.press("Go to downloads, button")?
+    assert !w.says("Import, button") && !w.says("Import from JDownloader")
+    w.press("Settings, button")?
+    w.press("JDownloader, button")?
+    w.press("Import from JDownloader, button")?
+    assert w.state.tab == .Importing && w.says("Import, button, selected")
+
+    let again = bd.window.StandIn.new()
+    again.for_importing.ever_imported = true
+    let w = bd.window.TestWindow.open(move again)
+    assert !w.says("Import, button")
+    w.press("Import from JDownloader, button")?
+    assert w.state.tab == .Importing
+}
+
 test "what is not imported is all in the preview" {
     let w = open_view()?
     read(mut w, FOUND)?

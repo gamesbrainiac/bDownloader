@@ -76,11 +76,13 @@ test "the sample for pictures has something in the download list and the grabber
 
 test "the colours that the user picks are a setting" {
     let w = TestWindow.open(StandIn.new())
-    w.press("Light colours, button")?
+    w.press("Settings, button")?
+    w.press("Colours, button")?
+    w.press("Light, radio button")?
     assert w.engine.settings.values().theme == .Light
     assert w.state.theme() is .Light
-    w.press("Dark colours, button")?
-    assert w.engine.settings.values().theme == .Dark
+    w.press("Dark, radio button")?
+    assert w.engine.settings.values().theme == .Dark && w.state.theme() is .Dark
 }
 
 test "the user is told what happened, one message after the other, and closes each" {

@@ -45,7 +45,7 @@ fn Control.show(mut c: Control, snapshots: std.sync.Channel<bd.window.Snapshot>)
         snapshot.passphrase = .Some(show_passphrase())
     }
     if c.changed.plugins { snapshot.plugins = .Some(show_plugins()) }
-    if c.changed.importing { snapshot.importing = .Some(bd.window.importing.Shown.of(c.suggested, c.import_reads, c.import_stage)) }
+    if c.changed.importing { snapshot.importing = .Some(bd.window.importing.Shown.of(c.suggested, c.import_reads, c.import_stage, c.imported)) }
     if c.changed.told { snapshot.told = .Some(c.notices.clone()) }
     c.changed = Changed {
         downloads: false, grabber: false, accounts: false, plugins: false, settings: false, privacy: false, questions: false,

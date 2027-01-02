@@ -98,7 +98,7 @@ check "with locked accounts a download without one goes on" within 20 same unloc
 check "  and one that needs an account waits" sh -c "/app/bdownloader list | grep -q 'waiting: accounts are locked'"
 check "  which scripts can see" sh -c "/app/bdownloader list --json | grep -q '\"reason\":\"accounts are locked\"'"
 check "  and its site is asked nothing" not_asked "/f/locked"
-click 720 22 # Unlock accounts
+click 826 22 # Unlock accounts
 xdotool type "open sesame"
 xdotool key Return
 check "  until the passphrase is entered" within 30 same file-locked.bin 1200000
@@ -123,7 +123,7 @@ xdotool key Escape
 paste_link "$host/f/changed?size=1100000"
 start_all
 check "  and the old one is refused at the next start" within 10 sh -c "/app/bdownloader list | grep -q 'accounts are locked.*changed'"
-click 720 22 # Unlock accounts
+click 826 22 # Unlock accounts
 type_passphrases "open barley"
 check "  and the new one unlocks" within 30 same file-changed.bin 1100000
 click 259 22

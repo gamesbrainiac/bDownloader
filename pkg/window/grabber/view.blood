@@ -15,6 +15,10 @@ pub struct State {
     pub asking: Option<(bd.model.PackageId, str)> = .None
     /// The dialog for moving a link, while it is open.
     pub moving: Option<Moving> = .None
+    /// The links that the user started last, to say how many of them went to the downloads. The next action empties it.
+    pub sent: Vec<bd.model.DownloadId> = []
+    /// What [[Shown.added]] said then. It is about links that are gone, so it is not said again.
+    pub old_added: str = ""
 }
 
 /// Where a link may go.
@@ -63,8 +67,8 @@ pub enum Msg {
     AddDone
     Cancel
     Scrolled { offset: f32 }
-    /// A line of the list, and the offset at which all of it can be seen.
-    Row { at: u64, offset: f32 }
+    /// The user picked a line of the list, or used its arrow.
+    Row { press: bd.window.parts.Press }
     /// Shows or hides the links of the picked package.
     Toggle
     /// Hides the links around the picked line, and picks their package.
@@ -72,6 +76,8 @@ pub enum Msg {
     Open
     Start
     StartAll
+    /// The user wants to see what was started.
+    ToDownloads
     Remove
     /// The user allows the folder that was asked for, and starts the package.
     AllowFolder
@@ -106,6 +112,7 @@ const WHOLE_CHARS: u64 = 300
 
 const TOOLS_H: f32 = 46.0
 const ADDED_H: f32 = 24.0
+const SENT_H: f32 = 38.0
 const ROW_H: f32 = 32.0
 /// How many packages the dialog for moving a link shows at once.
 const MOVE_ROWS: f32 = 6.0
@@ -113,8 +120,43 @@ const MOVE_ROWS: f32 = 6.0
 const HOST_W: f32 = 160.0
 const SIZE_W: f32 = 80.0
 const COUNT_W: f32 = 80.0
+const ARROW_W: f32 = 12.0
+const CLOSED_W: f32 = 42.0
 const STATE_W: f32 = 150.0
+/// The same when it also says what was downloaded.
+const STATE_ALONE_W: f32 = 175.0
 const DONE_W: f32 = 150.0
+const INDENT: f32 = 24.0
+/// What a row leaves free at its sides.
+const ROW_EDGES: f32 = 24.0
+/// The narrowest column for names, as long as another column can go for it.
+const NAME_MIN_W: f32 = 200.0
+
+/// The columns of a link that there is room for. In a narrow window the names count more than some of the others.
+@derive(Copy)
+struct Columns {
+    name: f32
+    host: bool
+    /// Whether a link was downloaded before. Without this column, the state says it.
+    done: bool
+}
+
+fn Columns.of(room_w: f32) -> Columns {
+    let gap = bd.window.parts.COLUMN_GAP
+    // The indent has the gap before the name in it.
+    let rest = room_w - ROW_EDGES - INDENT - SIZE_W - 2.0 * gap
+    let (both, host) = (rest - STATE_W - HOST_W - DONE_W - 2.0 * gap, rest - STATE_ALONE_W - HOST_W - gap)
+    if both >= NAME_MIN_W { return Columns { name: both, host: true, done: true } }
+    if host >= NAME_MIN_W { return Columns { name: host, host: true, done: false } }
+    Columns { name: std.num.max<f32>(rest - STATE_ALONE_W, 0.0), host: false, done: false }
+}
+
+/// How many of the links that the user started are in the downloads now.
+fn went(shown: Shown, s: State) -> u64 {
+    let n: u64 = 0
+    for id in s.sent { if !shown.places.contains(id) { n += 1 } }
+    n
+}
 
 /// The picked line, its number and what is on it. `.None` if the list is empty.
 fn picked(shown: Shown, s: State, lines: Lines) -> Option<(u64, Line)> {
@@ -136,14 +178,21 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
     let lines = Lines.of(shown, s.closed)
     let now = picked(shown, s, lines)
     tools(shown, lines, now, look, mut v)
-    let note = shown.added.clone()
+    let sent = went(shown, s)
+    let note = if sent > 0 || shown.added == s.old_added { "" } else { shown.added.clone() }
     if now is .Some((_, line)) {
         let p = shown.packages[line.package()]
         if p.missing.count > 0 { note = p.missing_names() }
         if line is .Link { at, .. } && p.links[at].why.is_some() { note = p.links[at].explanation() }
     }
-    let note_h: f32 = if note.is_empty() { 0.0 } else { ADDED_H }
-    if note_h > 0.0 {
+    let note_h: f32 = if sent > 0 { SENT_H } else if note.is_empty() { 0.0 } else { ADDED_H }
+    if sent > 0 {
+        let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+        v.row("sent", ui.Box { h: .Fixed(SENT_H), gap: 12.0, align: .Center, style: pad }) { mut v =>
+            v.text("words", if sent == 1 { "1 link went to Downloads." } else { "$sent links went to Downloads." }, ui.StyleId.none())
+            bd.window.parts.button(mut v, "show", "Go to downloads", .Plain, look, .ToDownloads)
+        }
+    } else if note_h > 0.0 {
         let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), color: .Some(look.paint(look.colours.soft)) })
         v.text_box("added", note, .Fill, .Fixed(ADDED_H), style)
         v.describe_live_polite()
@@ -161,13 +210,16 @@ pub fn draw(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<M
         let (i, _) = pair
         i
     })
-    bd.window.parts.pick_list(mut v, "list", "Waiting links", rows, chosen, look, { offset => .Scrolled { offset } }, { at, offset => .Row { at, offset } }) { i, mut v =>
+    let cols = Columns.of(look.room.w)
+    bd.window.parts.tree_list(mut v, "list", "Waiting links", rows, chosen, look, { offset => .Scrolled { offset } }, { press => .Row { press } }) { i, mut v =>
         match lines.at(shown, i) {
-            .Package { at } => package_row(shown.packages[at], !lines.is_closed(at), look, mut v),
-            .Link { package, at } => link_row(shown.packages[package].links[at], look, mut v),
+            .Package { at } => package_row(shown.packages[at], !lines.is_closed(at), cols, look, mut v),
+            .Link { package, at } => link_row(shown.packages[package].links[at], cols, look, mut v),
         }
     }
-    // Only for the list, so that Enter still presses a button that has the focus.
+    // Only for the list, so that Enter still presses a button that has the focus. A Mac's delete key sends Backspace.
+    v.on_key(.Delete, ui.Mods {}, .Remove)
+    v.on_key(.Backspace, ui.Mods {}, .Remove)
     v.on_key(.Enter, ui.Mods {}, .Toggle)
     v.key(.Left, ui.Mods {}, .Close)
     v.key(.Right, ui.Mods {}, .Open)
@@ -202,38 +254,49 @@ fn cell<Msg>(mut v: ui.View<Msg>, key: str, text: str, full: str, w: ui.Sizing, 
     if full.is_empty() { v.decorative() } else if full != text { v.describe_label(full) }
 }
 
-fn package_row(p: PackageRow, open: bool, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+/// The same for a name of `w` points, which is cut if it is longer.
+fn name_cell<Msg>(mut v: ui.View<Msg>, text: str, full: str, w: f32, style: ui.StyleId, font: ui.Font) {
+    bd.window.parts.cut_text(mut v, "name", text, w, style, font)
+    if full.is_empty() { v.decorative() } else { v.describe_label(full) }
+}
+
+fn package_row(p: PackageRow, open: bool, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    let bold = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
-    v.text_box("arrow", if open { "▾" } else { "▸" }, .Fixed(12.0), .Hug, soft)
+    let font = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+    let bold = v.style(ui.Style { font })
+    v.text_box("arrow", if open { "▾" } else { "▸" }, .Fixed(ARROW_W), .Hug, soft)
     v.decorative()
-    cell(mut v, "name", p.title(), p.name, .Fill, bold)
-    if !open { cell(mut v, "closed", "closed", "closed", .Hug, soft) }
+    // Where a link has its state and whether it was downloaded.
+    let gap = bd.window.parts.COLUMN_GAP
+    let w = if cols.done { STATE_W + gap + DONE_W } else { STATE_ALONE_W }
+    let name_w = look.room.w - ROW_EDGES - ARROW_W - COUNT_W - SIZE_W - w - 4.0 * gap - if open { 0.0 } else { CLOSED_W + gap }
+    name_cell(mut v, p.title(), p.name, std.num.max<f32>(name_w, 0.0), bold, font)
+    if !open { cell(mut v, "closed", "closed", "closed", .Fixed(CLOSED_W), soft) }
     let count = if p.links.len() == 1 { "1 link" } else { "${p.links.len()} links" }
     cell(mut v, "count", count, count, .Fixed(COUNT_W), soft)
     let size = p.size_words()
     cell(mut v, "size", size, size, .Fixed(SIZE_W), soft)
-    // Where a link has its state and whether it was downloaded.
-    let w = STATE_W + bd.window.parts.COLUMN_GAP + DONE_W
     v.row("rest", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
         if p.asks_folder is .Some(_) { bd.window.parts.mark_in(mut v, "asks", .NeedsUser, "asks for a folder", w, look) } else if p.missing.count > 0 { bd.window.parts.mark_in(mut v, "missing", .NeedsUser, p.missing_words(), w, look) }
     }
 }
 
-fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+fn link_row(l: LinkRow, cols: Columns, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let soft = v.style(ui.Style { color: .Some(look.paint(look.colours.soft)) })
-    v.spacer("indent", .Fixed(24.0), .Hug)
+    v.spacer("indent", .Fixed(INDENT - bd.window.parts.COLUMN_GAP), .Hug)
     let name = l.name()
     let host = l.host()
     let size = l.size_words()
-    cell(mut v, "name", link_title(name), name, .Fill, ui.StyleId.none())
-    cell(mut v, "host", host, host, .Fixed(HOST_W), soft)
+    name_cell(mut v, link_title(name), name, cols.name, ui.StyleId.none(), ui.Font {})
+    if cols.host { cell(mut v, "host", host, host, .Fixed(HOST_W), soft) }
     cell(mut v, "size", size, size, .Fixed(SIZE_W), soft)
     // A reason why it is not checked is longer than a state, so it may take the next column too.
-    let wide = l.state.is_none() && !l.already_downloaded
-    let w = if wide { STATE_W + bd.window.parts.COLUMN_GAP + DONE_W } else { STATE_W }
+    let wide = cols.done && l.state.is_none() && !l.already_downloaded
+    let w = if wide { STATE_W + bd.window.parts.COLUMN_GAP + DONE_W } else if cols.done { STATE_W } else { STATE_ALONE_W }
     v.row("state", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
-        if !l.words.is_empty() {
+        if l.already_downloaded && !cols.done {
+            bd.window.parts.mark_in(mut v, "mark", .Finished, "already downloaded", w, look)
+        } else if !l.words.is_empty() {
             let mark: bd.window.parts.Mark = match l.state {
                 .Some(.Online) => .Finished,
                 .Some(.Offline) => .Failed,
@@ -244,7 +307,7 @@ fn link_row(l: LinkRow, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.parts.mark_in(mut v, "mark", mark, l.words, w, look)
         }
     }
-    if wide { return }
+    if wide || !cols.done { return }
     let done = if l.already_downloaded { "already downloaded" } else { "" }
     cell(mut v, "done", done, done, .Fixed(DONE_W), soft)
 }
@@ -386,6 +449,7 @@ fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
         s.dialog = .Some(move d)
         return
     }
+    s.adding()
     focus_add(mut out)
     let passwords: Vec<std.Redacted<str>> = if d.password.value.is_empty() { [] } else { [std.Redacted.new(d.password.value.clone())] }
     out.requests.push(.Add { text: d.links.value.clone(), package_name: typed(d.name), passwords, folder: typed(d.folder) })
@@ -405,6 +469,21 @@ fn neighbour(shown: Shown, line: Line) -> Option<Pick> {
             .Some(.Link { id: p.links[next].id })
         },
     }
+}
+
+/// Notes that the user starts the packages at these places.
+fn State.sending(mut s: State, shown: Shown, packages: [u64]) {
+    s.sent = []
+    for at in packages {
+        for link in shown.packages[at].links { s.sent.push(link.id) }
+    }
+    s.old_added = shown.added.clone()
+}
+
+/// Notes that the user adds links, which is then what there is to say.
+fn State.adding(mut s: State) {
+    s.sent = []
+    s.old_added = ""
 }
 
 fn set_open(mut s: State, id: bd.model.PackageId, open: bool) {
@@ -432,6 +511,7 @@ fn on_picked(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<M
                 out.cmds.focus(ui.key("layers").child("grabber-over").child("folder").child("panel").child("buttons").child("cancel"))
                 return
             }
+            s.sending(shown, [at])
             s.picked = neighbour(shown, .Package { at })
             out.requests.push(.Start { package })
         },
@@ -440,6 +520,7 @@ fn on_picked(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<M
             out.cmds.focus(ui.key("layers").child("grabber-over").child("move").child("panel").child("packages"))
         },
         .Remove => {
+            s.sent = []
             s.picked = neighbour(shown, line)
             match line {
                 .Package { .. } => out.requests.push(.RemovePackage { package }),
@@ -452,7 +533,10 @@ fn on_picked(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<M
 
 pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
     match move msg {
-        .Pasted { text } => out.requests.push(.Add { text, package_name: .None, passwords: [], folder: .None }),
+        .Pasted { text } => {
+            s.adding()
+            out.requests.push(.Add { text, package_name: .None, passwords: [], folder: .None })
+        },
         .AddAsked => {
             if s.dialog.is_none() { s.dialog = .Some(Dialog {}) }
             out.cmds.focus(links_field())
@@ -514,6 +598,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             focus_add(mut out)
             if !can_be_seen(folder) { return }
             let .Some(at) = shown.package_at(package) else { return }
+            s.sending(shown, [at])
             s.picked = neighbour(shown, .Package { at })
             out.requests.push(.AgreeFolder { package, folder })
             out.requests.push(.Start { package })
@@ -522,21 +607,32 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             let .Some((package, _)) = std.mem.take(mut s.asking) else { return }
             focus_add(mut out)
             let .Some(at) = shown.package_at(package) else { return }
+            s.sending(shown, [at])
             s.picked = neighbour(shown, .Package { at })
             out.requests.push(.UseDownloadFolder { package })
             out.requests.push(.Start { package })
         },
         .Scrolled { offset } => s.offset = offset,
-        .Row { at, offset } => {
+        .Row { press } => {
             let lines = Lines.of(shown, s.closed)
-            if at >= lines.count(shown) { return }
-            s.offset = offset
-            s.picked = .Some(match lines.at(shown, at) {
+            if press.row >= lines.count(shown) { return }
+            s.offset = press.offset
+            s.picked = .Some(match lines.at(shown, press.row) {
                 .Package { at } => .Package { id: shown.packages[at].id },
                 .Link { package, at } => .Link { id: shown.packages[package].links[at].id },
             })
+            if press.folds { on_picked(mut s, .Toggle, shown, mut out) }
         },
-        .StartAll => out.requests.push(.StartAll),
+        .StartAll => {
+            s.sending(shown, [at for at in 0..shown.packages.len()])
+            out.requests.push(.StartAll)
+        },
+        .ToDownloads => {
+            s.sent = []
+            out.go = .Some(.Tab { tab: .Downloads })
+            // The button is gone.
+            out.cmds.focus(ui.key("layers").child("window").child("tabs").child("Downloads"))
+        },
         .Toggle => on_picked(mut s, .Toggle, shown, mut out),
         .Close => on_picked(mut s, .Close, shown, mut out),
         .Open => on_picked(mut s, .Open, shown, mut out),

@@ -2173,15 +2173,19 @@ Fix what the review of the whole app found (docs/findings/review.md), each with 
 verify: `scripts/verify --docker`, `scripts/privacy-test --app` and `docker/app/run` exit 0
 
 ### P6DA-501 Close a package with its arrow, say where started links went, let Delete work…
-status: ready
+status: done
 depends: P6DA-402
 group: phase-6-desktop-app
+updated: 2027-01-02T01:42:25Z
 x-model: opus
 x-openspec: phase-6-desktop-app#5.1
 
 Close a package with its arrow, say where started links went, let Delete work in every list, show row actions only for a pick, and fit small windows
 
 verify: scenarios and unit tests pass, and `docker/window/run` exits 0
+
+Log:
+- 2027-01-02T01:42:25Z board-sync: moved to done: ticked in tasks.md
 
 ### P6DA-502 Pick several rows with mouse and keyboard, act on all of them, and offer the…
 status: ready

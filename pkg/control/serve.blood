@@ -383,6 +383,9 @@ fn Control.preview_import(mut c: Control, folder: str, move found: Option<bd.imp
     c.import_preview = .Some(move preview)
 }
 
+/// Says in the app's data folder that something was imported.
+const IMPORTED: str = "imported"
+
 /// Takes over what the preview showed. The importer works on copies, and what is new in them goes into the list.
 fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Clock } {
     let .Some(preview) = c.import_preview.take() else { return }
@@ -431,6 +434,10 @@ fn Control.import_agreed(mut c: Control) needs { Ways, bd.runner.Runner, std.sys
         c.refused.push(one.clone())
     }
     c.use_values(move values)
+    c.imported = true
+    bd.store.save_file<bool>(c.places.state, IMPORTED, true) catch {
+        std.sys.IoError { .. } | bd.store.Newer { .. } => c.tell("The app could not save that something was imported. The tab Import is there again at the next start."),
+    }
     // Only the download folder of JDownloader is taken over, and it was counted as changed.
     c.import_stage = .Imported { packages, links, settings: done.settings - unusable.len(), left: done.left, refused }
     c.changed.downloads = true
