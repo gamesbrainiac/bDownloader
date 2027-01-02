@@ -58,7 +58,7 @@ priv fn case_10() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, 
 }
 
 @tag("premium-services")
-test "Direct links from a service > Site that is not a file host" {
+test "Direct links from a service > Site that the app can download from itself" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.tasks.PoolTasks, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake } {
         try { case_10()? } catch { e => std.test.fail_msg(e.report("features/premium_services/unsupported.feature:10")) }
     }

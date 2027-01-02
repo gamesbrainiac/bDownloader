@@ -32,10 +32,10 @@ It also returns the e-mail address, twice, and a customer number: do not store o
 `GET /v1/api/webdl/hosters` [SDK] (key optional, needed for true usage): `name`, `domains`, `regex`,
 `status`, `note`, `per_link_size_limit`, `daily_link_limit`/`_used`,
 `daily_bandwidth_limit`/`_used` (0 means unlimited). Also `type`, which is `hoster` or `stream` [SDK]. `stream`
-is for sites with video and music. `hoster` has sites too that are no file hosts, such as `github.com`,
-`archive.org`, `huggingface.co` and `t.me` [live, 2027-01-02]. TorBox is not told about links to those: the plugin
-leaves out every `stream`, and the sites in its list `GENERAL_SITES`, which is written by hand from the answer of
-that day. A general site that TorBox adds later is sent until it is in that list.
+is for sites with video and music. `hoster` has sites too that give their files to everybody at a plain address,
+such as `github.com`, `archive.org` and `huggingface.co` [live, 2027-01-02]. TorBox is not told about links to those,
+because the app can download them itself: the plugin leaves out the sites in its list `GENERAL_SITES`, which is written
+by hand from the answer of that day. A site of that kind that TorBox adds later is sent until it is in that list.
 ```json
 {"success": true, "error": null, "detail": "ok",
  "data": [{"name": "Bighost", "domains": ["bighost.test"], "status": true,

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Direct links from a service
-With a working Real-Debrid, TorBox or Premiumize account, links to file hosts that the service supports SHALL be downloaded through it. A link to another site SHALL NOT be sent to the service, also if the service lists that site.
+With a working Real-Debrid, TorBox or Premiumize account, links to hosts that the service supports SHALL be downloaded through it. A link to a site that gives its files to everybody at a plain address SHALL NOT be sent to the service, also if the service lists that site.
 
 #### Scenario: Link through Real-Debrid
 - **GIVEN** a Real-Debrid account that supports `bighost.test`
@@ -28,7 +28,7 @@ With a working Real-Debrid, TorBox or Premiumize account, links to file hosts th
 - **WHEN** a link to `small.test` is downloaded
 - **THEN** the link is not sent to the service
 
-#### Scenario: Site that is not a file host
+#### Scenario: Site that the app can download from itself
 - **GIVEN** a TorBox account, and TorBox's list of hosts names `github.com`
 - **WHEN** a link to `github.com` is downloaded
 - **THEN** the file is downloaded from `github.com`, and TorBox does not get the link

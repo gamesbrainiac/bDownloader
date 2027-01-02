@@ -19,12 +19,11 @@ const KEY: str = "api_key"
 const CONNECTIONS: u64 = 4
 /// The states of a web download whose file will not come, besides those that start with `failed`.
 const GONE_STATES: Vec<str> = ["missing", "expired", "reported missing"]
-/// Sites that TorBox lists as file hosts and that are none: they are open to everybody, and the app can download
-/// their files itself. Sending a link would only tell TorBox what the user downloads.
+/// Sites that TorBox lists and that give their files to everybody at a plain address. The app can download those
+/// itself, and sending a link would only tell TorBox what the user downloads.
 const GENERAL_SITES: Vec<str> = [
-    "archive.org", "bsky.app", "catbox.moe", "cdn.discordapp.com", "deviantart.com", "docker.io", "github.com",
-    "hub.docker.com", "huggingface.co", "imgur.com", "kaggle.com", "modelscope.ai", "modelscope.cn", "ollama.ai",
-    "ollama.com", "t.me",
+    "archive.org", "catbox.moe", "cdn.discordapp.com", "github.com", "huggingface.co", "imgur.com", "modelscope.ai",
+    "modelscope.cn",
 ]
 /// The shortest and longest time between two questions whether the user has entered the code.
 const SHORTEST_POLL: u64 = 5
@@ -183,9 +182,8 @@ fn list_hosts(call: bd.plugin.Call) -> bd.plugin.Step {
     .Hosts { hosts }
 }
 
-/// The domains of a file host, and none for a site that is not one.
+/// The domains that links are taken for.
 fn domains(hoster: std.json.Value) -> Vec<str> {
-    if text_at(hoster, "type") == .Some("stream") { return [] }
     let .Some(view) = hoster.get_view("domains") else { return [] }
     let list = view.to_owned()
     let found: Vec<str> = []

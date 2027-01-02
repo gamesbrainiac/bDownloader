@@ -106,9 +106,9 @@ test "the supported hosts are listed without sign-in data" {
     assert played.sent[0].header("Authorization") is .None
 }
 
-test "the sites for video and music are not among the hosts" {
-    let played = run(.ListHosts, signed(), [bd.plugin.reply(DOMAINS, 200, "[\"bighost.test\",\"YouTube.com\",\"soundcloud.com\"]")])?
-    assert played.outcome == .Hosts { hosts: ["bighost.test"] }
+test "a listed site for videos is among the hosts" {
+    let played = run(.ListHosts, signed(), [bd.plugin.reply(DOMAINS, 200, "[\"bighost.test\",\"youtube.com\"]")])?
+    assert played.outcome == .Hosts { hosts: ["bighost.test", "youtube.com"] }
 }
 
 test "a link becomes a direct link with the file's name, size and connections" {

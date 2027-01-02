@@ -42,9 +42,8 @@ Traffic: `GET /traffic` gives, per limited host: `left`, `bytes`, `links`, `limi
 ## Supported hosts
 `GET /hosts/domains` (domain list) and `GET /hosts/regex` (link patterns), both without sign-in.
 `GET /hosts/status` gives per host `supported` (0/1) and `status` ("up", "down", "unsupported").
-The list of domains does not say what kind of site each is. On 2027-01-02 it had 282 names: file hosts, and 13 sites
-for video and music, such as `youtube.com`. The plugin leaves those out, by its list `MEDIA_SITES`. It had no general
-site such as `github.com`.
+On 2027-01-02 the list of domains had no site such as `github.com`, whose files the app can download itself, so
+nothing is left out.
 
 ## Link to direct link
 1. Match the host list. If unsupported, send nothing.

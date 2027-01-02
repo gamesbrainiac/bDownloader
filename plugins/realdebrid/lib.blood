@@ -21,11 +21,6 @@ const SHORTEST_INTERVAL: u64 = 5
 const LONGEST_INTERVAL: u64 = 60
 /// How long a code is good for at most. With the shortest interval this stays under the app's request limit.
 const LONGEST_CODE: u64 = 1_800
-/// Sites for video and music that Real-Debrid lists. They are no file hosts, so their links are not sent to it.
-const MEDIA_SITES: Vec<str> = [
-    "classicalradio.com", "dailymotion.com", "di.fm", "jazzradio.com", "radiotunes.com", "redtube.com", "rutube.ru",
-    "sky.fm", "soundcloud.com", "vimeo.com", "vk.com", "youporn.com", "youtube.com",
-]
 
 pub fn step(call: bd.plugin.Call) -> bd.plugin.Step {
     match call.task {
@@ -218,9 +213,7 @@ fn list_hosts(call: bd.plugin.Call) -> bd.plugin.Step {
     let hosts: Vec<str> = []
     for at in 0..json.len() {
         if json.at_view(at) is .Some(item) {
-            let .Some(name) = item.as_str() else { continue }
-            let host = std.text.ascii_lower_str(name)
-            if !MEDIA_SITES.contains(host) { hosts.push(host) }
+            if item.as_str() is .Some(host) { hosts.push(host.clone()) }
         }
     }
     .Hosts { hosts }

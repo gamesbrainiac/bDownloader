@@ -79,7 +79,7 @@ test "the listed hosts are those that are up" {
     assert played.outcome == .Hosts { hosts: ["bighost.test"] }
 }
 
-test "a site that is not a file host is neither listed nor sent to TorBox" {
+test "a site that the app can download from itself is neither listed nor sent to TorBox, and one for videos is" {
     let hosters: Vec<str> = [
         "{\"type\":\"hoster\",\"domains\":[\"bighost.test\"],\"status\":true}",
         "{\"type\":\"hoster\",\"domains\":[\"GitHub.com\"],\"status\":true}",
@@ -88,10 +88,14 @@ test "a site that is not a file host is neither listed nor sent to TorBox" {
     ]
     let listed = success("[${std.text.join(hosters, ",")}]")
     let played = play(account_job(.ListHosts), [bd.plugin.reply(HOSTERS, 200, listed)])?
-    assert played.outcome == .Hosts { hosts: ["bighost.test"] }
-    for host in ["github.com", "ia800100.us.archive.org", "videos.test"] {
+    assert played.outcome == .Hosts { hosts: ["bighost.test", "videos.test"] }
+    for host in ["github.com", "ia800100.us.archive.org"] {
         assert unsent("https://$host/f", listed)? == .Failed { reason: .NotSupported { message: "TorBox does not support $host." } }
     }
+    let job = download_job()
+    job.task = .Download { url: "https://videos.test/watch" }
+    let sent = play(move job, [bd.plugin.reply(HOSTERS, 200, listed), bd.plugin.reply(ADD, 400, failure("LINK_OFFLINE", "text"))])?.sent.clone()
+    assert sent.len() == 2 && sent[1].body == "link=https%3A%2F%2Fvideos.test%2Fwatch"
 }
 
 test "the account's plan and end, and never its address" {
