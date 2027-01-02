@@ -17,6 +17,8 @@ pub struct State {
     pub closed: Vec<bd.model.PackageId> = []
     /// The dialog for adding links, while it is open. Closing it drops what was typed.
     pub dialog: Option<Dialog> = .None
+    /// How often it was opened.
+    pub opened: u64 = 0
     /// The package and the folder that the user is asked about.
     pub asking: Option<(bd.model.PackageId, str)> = .None
     /// The dialog for moving links, while it is open.
@@ -43,7 +45,9 @@ pub enum Pick {
 }
 
 pub struct Dialog {
-    pub links: ui.TextField = ui.TextField {}
+    pub links: bd.window.parts.Lines
+    /// How many links that text has, and what in it is none.
+    pub counted: str = ""
     pub folder: ui.TextField = ui.TextField {}
     pub name: ui.TextField = ui.TextField {}
     pub password: ui.TextField = ui.TextField {}
@@ -53,7 +57,6 @@ pub struct Dialog {
 
 @derive(Copy, Eq)
 pub enum Box {
-    Links
     Folder
     Name
     Password
@@ -64,6 +67,7 @@ pub enum Msg {
     Pasted { text: str }
     /// The user wants the dialog for adding links.
     AddAsked
+    TypedLinks { change: bd.window.parts.LinesChange }
     Typed { into: Box, change: ui.FieldChange }
     /// The user wants the system's file window for the folder, and what they chose with it.
     ChooseFolder
@@ -414,12 +418,12 @@ fn folder_dialog(name: str, folder: str, look: bd.window.parts.Look, mut v: ui.V
 fn add_dialog(d: Dialog, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     bd.window.parts.dialog(mut v, "add", "Add links", look, .Cancel,
         { mut v =>
-            let links: bd.window.parts.Note = if d.wrong.is_empty() {
-                .Hint { text: "Paste one or more links" }
-            } else {
+            let links: bd.window.parts.Note = if !d.wrong.is_empty() {
                 .Wrong { text: d.wrong.clone() }
+            } else {
+                .Hint { text: if d.counted.is_empty() { "Paste one or more links" } else { d.counted.clone() } }
             }
-            bd.window.parts.field(mut v, "links", "Links", d.links, links, look, .Some(.AddDone)) { move change => .Typed { into: .Links, change } }
+            bd.window.parts.lines_field(mut v, "links", "Links", d.links, links, look, .AddDone) { move change => .TypedLinks { change } }
             bd.window.parts.choosable(mut v, "Choose folder", true, look, .ChooseFolder) { mut v =>
                 bd.window.parts.field(mut v, "folder", "Folder", d.folder, .Hint { text: "Empty: the usual folder" }, look, .Some(.AddDone)) { move change => .Typed { into: .Folder, change } }
             }
@@ -430,6 +434,28 @@ fn add_dialog(d: Dialog, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
             bd.window.parts.button(mut v, "done", "Add", .Main, look, .AddDone)
         })
+}
+
+/// The longest piece of what is no link that is shown whole.
+const NO_LINK_CHARS: u64 = 30
+
+/// How many links a text has, and which of its lines have none. Empty for an empty text.
+fn counted(text: str) -> str {
+    let (links, others): (u64, u64) = (bd.grabber.find_links(text).links.len(), 0)
+    let first = ""
+    for line in text.split("\n") {
+        let words = line.trim()
+        if words.is_empty() || !bd.grabber.find_links(words).links.is_empty() { continue }
+        if others == 0 { first = bd.window.parts.shorten(words, NO_LINK_CHARS) }
+        others += 1
+    }
+    if links == 0 && others == 0 { return "" }
+    let said = if links == 1 { "1 link" } else { "$links links" }
+    match others {
+        0 => said,
+        1 => "$said. Not a link: $first",
+        _ => "$said. Not a link: $first, and ${others - 1} more",
+    }
 }
 
 /// The field for the links, by the keys that lead to it: the window's layers, this view's dialog, and
@@ -462,7 +488,7 @@ fn focus_list(mut out: bd.window.Out<Msg, Request>) {
 /// Closes the dialog and asks for its links, unless it has none.
 fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
     let .Some(d) = std.mem.take(mut s.dialog) else { return }
-    if bd.grabber.find_links(d.links.value).links.is_empty() {
+    if bd.grabber.find_links(d.links.text()).links.is_empty() {
         d.wrong = bd.grabber.Added { found: 0, added: [], left_out: false }.words()
         s.dialog = .Some(move d)
         return
@@ -470,7 +496,7 @@ fn add(mut s: State, mut out: bd.window.Out<Msg, Request>) {
     s.adding()
     focus_add(mut out)
     let passwords: Vec<std.Redacted<str>> = if d.password.value.is_empty() { [] } else { [std.Redacted.new(d.password.value.clone())] }
-    out.requests.push(.Add { text: d.links.value.clone(), package_name: typed(d.name), passwords, folder: typed(d.folder) })
+    out.requests.push(.Add { text: d.links.text().to_owned(), package_name: typed(d.name), passwords, folder: typed(d.folder) })
 }
 
 /// Notes that the user starts the packages at these places.
@@ -502,16 +528,22 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             out.requests.push(.Add { text, package_name: .None, passwords: [], folder: .None })
         },
         .AddAsked => {
-            if s.dialog.is_none() { s.dialog = .Some(Dialog {}) }
+            if s.dialog.is_none() {
+                s.opened += 1
+                s.dialog = bd.window.parts.Lines.new(s.opened).map({ move links => Dialog { links: move links } })
+            }
             out.cmds.focus(links_field())
+        },
+        .TypedLinks { change } => {
+            let .Some(d) = std.mem.take(mut s.dialog) else { return }
+            d.links.apply(move change)
+            d.wrong = ""
+            d.counted = counted(d.links.text())
+            s.dialog = .Some(move d)
         },
         .Typed { into, change } => {
             let .Some(d) = std.mem.take(mut s.dialog) else { return }
             let _ = match into {
-                .Links => {
-                    d.wrong = ""
-                    d.links.apply_change(change)
-                },
                 .Folder => d.folder.apply_change(change),
                 .Name => d.name.apply_change(change),
                 .Password => d.password.apply_change(change),
@@ -519,8 +551,7 @@ pub fn on(mut s: State, move msg: Msg, shown: Shown, mut out: bd.window.Out<Msg,
             s.dialog = .Some(move d)
         },
         .ChooseFolder => {
-            let .Some(d) = s.dialog.clone() else { return }
-            out.desktop.push(.Choose { into: .NewPackageFolder, start: d.folder.value.clone() })
+            if s.dialog is .Some(d) { out.desktop.push(.Choose { into: .NewPackageFolder, start: d.folder.value.clone() }) }
         },
         .Chosen { path } => {
             let .Some(d) = std.mem.take(mut s.dialog) else { return }

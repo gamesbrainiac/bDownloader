@@ -249,6 +249,8 @@ fn assert_all_fits(w: bd.window.TestWindow) {
             words.contains("radio button")
         if !control { continue }
         let at = w.place(words) ?? ui.Rect.zero()
+        // It is in the line under the group.
+        if words.contains("Change the limit") { continue }
         seen += 1
         let inside = at.h > 0.0 && at.y + at.h <= bd.window.SMALLEST.h - 30.0 && at.x + at.w <= bd.window.SMALLEST.w
         if !inside { let _ = dbg(words.clone()) }
@@ -310,4 +312,29 @@ test "an empty folder field says which folder is used then" {
     assert w.says("Leave it empty for /home/you/Downloads.")
     // Without word from the engine it does not make one up.
     assert empty_is("", "your downloads folder") == "Leave it empty for your downloads folder."
+}
+
+test "the speed opens a small dialog for the limit, also from another tab" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("0 bytes/s. Change the limit, button")?
+    assert w.says("Limit the speed, dialog") && w.focused().starts_with("Speed limit, ") && w.says("No limit, button, dimmed")
+    w.fill("Speed limit", "much")?
+    w.key(.Enter)
+    assert w.says("Limit the speed, dialog") && w.says("Problem: speed limit must be") && values(w).speed_limit == 0
+    w.fill("Speed limit", "2048")?
+    w.key(.Enter)
+    assert !w.says(", dialog") && values(w).speed_limit == 2097152
+    assert w.focused() == "0 bytes/s, limit 2 MiB/s. Change the limit, button"
+    w.press("0 bytes/s, limit")?
+    w.press("No limit, button")?
+    assert values(w).speed_limit == 0 && w.says("0 bytes/s. Change the limit, button") && w.state.tab == .Downloads
+}
+
+test "what was typed into the small dialog for the limit is forgotten with Cancel" {
+    let w = bd.window.TestWindow.open(bd.window.StandIn.new())
+    w.press("0 bytes/s")?
+    w.fill("Speed limit", "77")?
+    w.press("Cancel, button")?
+    w.press("0 bytes/s")?
+    assert !w.says("77") && values(w).speed_limit == 0
 }

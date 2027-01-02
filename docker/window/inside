@@ -76,6 +76,16 @@ xdotool key Return # Pause 2
 says "the key for menus opens one for both downloads, which pauses them" "Downloads: 0 in the grabber, 0 running"
 shut
 
+# The field for links takes several lines, and opens with the keyboard in it.
+open dark live
+at 55 66 # Add links
+xdotool type 'https://files.test/one.bin'
+xdotool key Return
+xdotool type 'https://files.test/two.bin'
+xdotool key ctrl+Return
+says "two links typed on two lines are added" "Link grabber: 2 in the grabber, 0 running"
+shut
+
 # A processor of before about 2012 has no F16C, and Mesa's software driver then no 16-bit floats in a shader. Mesa is
 # told here to use no more than SSE4.1.
 GALLIUM_OVERRIDE_CPU_CAPS=sse4.1 open dark downloads

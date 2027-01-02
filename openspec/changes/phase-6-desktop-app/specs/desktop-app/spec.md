@@ -213,6 +213,35 @@ The user SHALL be able to add links by pasting them anywhere or through a dialog
 - **WHEN** the user adds links with a folder, a package name and a password
 - **THEN** the new package has all three
 
+#### Scenario: Several links in one field
+- **GIVEN** the dialog for adding links, with an empty field for the links
+- **WHEN** the user pastes three links into the field, each on a line of its own
+- **THEN** the dialog says `3 links` under the field
+
+#### Scenario: Text that is not a link
+- **GIVEN** the dialog for adding links, with an empty field for the links
+- **WHEN** the user types `https://files.test/a.bin`, and on the next line `files.test/b.bin`
+- **THEN** the dialog says that there is 1 link, and that `files.test/b.bin` is not a link
+
+### Requirement: Speed limit at hand
+The window SHALL always show the speed of all downloads, and the speed limit if there is one. A click on it SHALL let the user change the limit.
+
+#### Scenario: Open the limit from the status line
+- **GIVEN** an app without a speed limit, with the downloads open
+- **WHEN** the user clicks the speed at the bottom of the window
+- **THEN** a dialog asks for the speed limit, with the keyboard focus in its field
+
+#### Scenario: Set a limit
+- **GIVEN** the dialog that asks for the speed limit, in an app without one
+- **WHEN** the user enters `2048` as the limit in KiB/s
+- **THEN** the speed limit is 2048 KiB/s
+- **AND** the line at the bottom of the window shows the limit as `2 MiB/s`
+
+#### Scenario: Remove the limit
+- **GIVEN** the dialog that asks for the speed limit, in an app with a limit of 2048 KiB/s
+- **WHEN** the user presses the button `No limit`
+- **THEN** the app has no speed limit
+
 ### Requirement: Link grabber view
 The link grabber SHALL show what it collects, and SHALL say where links go when they leave it.
 

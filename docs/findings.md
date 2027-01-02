@@ -25,7 +25,7 @@ only; macOS and Linux arm64 were not tried. Each page says how to run it again a
 - A user needs a display, a Vulkan driver and some system libraries, even for the command line.
 - No screen reader support, and on Linux no file dialogs or notifications.
 - Blood 0.0.30 drops the key for menus. `third_party/blood-ui/menukey.patch` passes it on, checked in X11; for Windows
-  only written, not run. A Mac has no such key. Shift+F10 works everywhere. `ui` has no menu for a window, so ours is drawn.
+  only written, not run. A Mac has no such key. Shift+F10 does the same. `ui` has no menu for a window, so ours is drawn.
 - Blood draws no title bar, so some Wayland desktops give the window none. The owner decided that
   bDownloader draws its own ([phase 6 design](../openspec/changes/phase-6-desktop-app/design.md)).
 
