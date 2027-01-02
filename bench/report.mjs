@@ -2,6 +2,7 @@
 // It compares medians, and calls an app faster only if the middle halves of its runs and of the other's do not overlap.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { tooFew } from './rounds.mjs';
 
 /** The value with this part of the sorted values below it, between two of them if it has to be. */
 export function quantile(values, part) {
@@ -25,8 +26,8 @@ const NOT_COMPARABLE = [
     'It is in the first 3 rounds only.',
   '- **Memory** leaves out program files and libraries, and what the kernel holds for a program, such as the data that waits in a connection. ' +
     'Memory that a program shares, such as for the pictures of its window, is in it.',
-  '- **How links get there.** bDownloader: its command line, and a click on "Start all", which the command line does not have. JDownloader: ' +
-    'its API. Each looks at every link before it starts.',
+  '- **How links get there.** bDownloader: its command line. JDownloader: its API, where its download controller is stopped before the ' +
+    'links are moved to its download list, so that they start with the command. Each looks at every link before it starts.',
   '- **Where files go.** bDownloader puts all into one folder, and its list keeps the finished ones. JDownloader gets a folder for each run.', '',
 ];
 
@@ -98,6 +99,11 @@ export function report(rows) {
             `Processor time: ${compare(values('bdownloader', 'cpu_s'), values(other, 'cpu_s'), both)}.`);
         }
         for (const e of entries) {
+          const early = values(e, 'early').filter(Boolean).length;
+          if (early) {
+            lines.push(`- ${names[e]} asked for files before it was told to start, in ${early} of ${values(e, 'early').length} runs. ` +
+              'There the time begins with the first of those requests.');
+          }
           const held = values(e, 'held').filter((n) => n > 0).length;
           if (held) {
             lines.push(`- ${names[e]} left a connection open after it had its files, in ${held} of ${values(e, 'held').length} runs. ` +
@@ -127,15 +133,31 @@ export function report(rows) {
       (found) => [cell(found.map((r) => r.twice), 1e-6, 1), cell(found.map((r) => r.saved?.links), 1, 0),
         cell(found.map((r) => r.saved?.bytes), 1e-6, 1), `${found.filter((r) => r.pressed).length} of ${found.length}`,
         cell(found.map((r) => r.goes_on_s)), cell(found.map((r) => r.until_done_s))]));
+  for (const e of Object.keys(names)) {
+    const killed = of('killed').filter((r) => r.entry === e);
+    const early = killed.filter((r) => r.early).length;
+    if (early) lines.push(`- ${names[e]} downloaded before it was told to start, in ${early} of ${killed.length} kills. There it may not have had time to save its list.`, '');
+  }
   lines.push('## Idle', '', 'The links wait in each program\'s link grabber. "Memory" is what the programs hold themselves; the other column also has ' +
     'the parts of their program files and libraries that are in memory.', '',
     ...grouped('idle', 'links', ['Percent of a processor', 'Memory, MB', 'With program files, MB', 'Display server, percent of a processor', 'Window'],
       (found) => [cell(found.map((r) => r.cpu_percent)), cell(found.map((r) => r.memory), 1e-6, 1), cell(found.map((r) => r.resident), 1e-6, 1),
         cell(found.map((r) => r.display_cpu_percent)), unique(found, 'window').map((w) => w ?? 'none').join(', ')]));
 
+  const cases = of('case');
+  const where = (r) => `${r.network ? `${r.network}, ${r.load}` : `idle with ${r.links} links`}, ${names[r.entry] ?? r.entry}, round ${r.round}`;
+  const bad = cases.filter((c) => c.outcome !== 'measured');
+  const stopped = of('stopped')[0];
+  const count = (how) => cases.filter((c) => c.outcome === how).length;
+  lines.push('## Rounds repeated or missing', '',
+    ...(stopped ? [`Rounds ${stopped.after + 1} to ${stopped.wanted} were not begun: they would not have ended in time.`, ''] : []),
+    `${count('repeated')} repeated, ${count('missing')} missing, of ${cases.length} cases in all rounds.`, '',
+    ...bad.map((c) => `- ${where(c)}: ${c.outcome}: ${String(c.why).split('\n')[0].slice(0, 300)}`), '',
+    ...tooFew(cases).map((c) => `**Too few rounds to say anything:** ${where({ ...c, round: `${c.good} of ${c.planned} good` })}.`), '');
+
   const problems = of('problem');
   lines.push('## Problems', '', ...(problems.length
-    ? problems.map(({ kind: _kind, why, found, ...where }) => `- ${Object.values(where).join(', ')}: ${String(why).split('\n')[0].slice(0, 300)}` +
+    ? problems.map(({ kind: _kind, why, found, attempt: _attempt, ...where }) => `- ${Object.values(where).join(', ')}: ${String(why).split('\n')[0].slice(0, 300)}` +
       (found ? `\n\n      ${JSON.stringify(found).slice(0, 2000)}\n` : ''))
     : ['None. Every file was the same as the server\'s.']), '');
   return lines.join('\n');

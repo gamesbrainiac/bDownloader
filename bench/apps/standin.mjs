@@ -5,7 +5,7 @@ import { Agent, createServer, get, request } from 'node:http';
 
 const LIST = '/tmp/list.json';
 const settings = { LinkgrabberAutostartEnabled: true, MaxSimultaneDownloads: 2, MaxChunksPerFile: 1 };
-const state = { grabber: [], downloads: [], collecting: 0 };
+const state = { grabber: [], downloads: [], collecting: 0, running: false };
 if (existsSync(LIST)) Object.assign(state, JSON.parse(readFileSync(LIST, 'utf8')));
 const save = () => writeFileSync(LIST, JSON.stringify({ downloads: state.downloads, settings }));
 if (state.settings) Object.assign(settings, state.settings);
@@ -75,12 +75,21 @@ const calls = {
     state.downloads.push(...state.grabber.filter((p) => packages.includes(p.uuid)));
     state.grabber = state.grabber.filter((p) => !packages.includes(p.uuid));
     save();
+    // Its download controller stays on until it is stopped, and then takes what is moved into its list.
+    if (state.running) start();
   },
   '/downloadsV2/queryLinks': () => state.downloads.flatMap((p) => p.links).map((l) => ({
     name: l.url.split('/').pop(), bytesTotal: l.size, finished: !!l.done, running: !!l.running && !l.done,
   })),
-  '/downloadcontroller/getCurrentState': () => (state.downloads.some((p) => p.links.some((l) => l.running && !l.done)) ? 'RUNNING' : 'IDLE'),
-  '/downloadcontroller/start': () => { for (const p of state.downloads) for (const l of p.links) l.running = false; start(); return true; },
+  '/downloadcontroller/getCurrentState': () => (state.running ? 'RUNNING' : 'STOPPED_STATE'),
+  '/downloadcontroller/start': () => {
+    // A start while it is on changes nothing for what is on its way.
+    if (!state.running) for (const p of state.downloads) for (const l of p.links) l.running = false;
+    state.running = true;
+    start();
+    return true;
+  },
+  '/downloadcontroller/stop': () => { state.running = false; return true; },
 };
 
 createServer(async (req, res) => {
