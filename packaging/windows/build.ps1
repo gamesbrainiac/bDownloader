@@ -41,6 +41,9 @@ Use-OurCurl $Workspace $Work
 # Not Blood's default of x86-64-v3, which asks for AVX2, as on Linux.
 $env:BLOOD_CPU = 'x86-64-v2'
 $env:LINK = New-StaticRuntime (Join-Path $Work 'crt')
+# Blood unpacks .zip files with the first `tar` on the PATH. Only Windows' own can do that, and ../app/build runs in Git Bash,
+# which puts its own first.
+$env:PATH = (Join-Path $env:SystemRoot 'System32') + ';' + $env:PATH
 Push-Location -LiteralPath $Workspace
 try {
     Invoke-Step 'blood' @('pkg', 'lock')
