@@ -529,3 +529,30 @@ test "a link whose check failed says why once it is picked, and says nothing if 
     w.key(.Down)
     assert !w.says("The check failed.")
 }
+
+test "several links are removed after one question, and several packages start at once" {
+    let w = open_with("https://files.test/a.bin https://files.test/b.bin https://files.test/c.bin")
+    to_list(mut w)
+    w.input([.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }])
+    assert w.says("Start 3 packages, button") && w.says("Move 3 links, button")
+    w.key(.Delete)
+    assert w.says("Remove 3 links?") && w.engine.grabber.len() == 3
+    w.key(.Escape)
+    assert !w.says(", dialog") && w.engine.grabber.len() == 3
+    w.input([.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }])
+    assert w.says("Actions for 3 links, dialog") && w.focused() == "Start 3 packages, button"
+    w.key(.Enter)
+    assert w.engine.grabber.len() == 0 && w.says("3 links went to Downloads.")
+}
+
+test "picked links move to another package together" {
+    let w = open_with("https://files.test/a.bin https://files.test/b.bin https://files.test/c.bin")
+    to_list(mut w)
+    w.input([.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }])
+    w.press("Move 3 links, button")?
+    w.key(.Down)
+    w.press("Move here, button")?
+    let packages = w.engine.grabber.packages()
+    assert packages.len() == 1 && packages[0].name == "b" && packages[0].downloads.len() == 3
+    assert w.says("Remove 3 links, button")
+}

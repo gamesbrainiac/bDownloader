@@ -1,0 +1,248 @@
+/// What is picked, which may be several lines, and what can be done to it: for the buttons above the list and for the menu.
+namespace bd.window.grabber
+
+/// The layer of the window that this view draws its dialogs and its menu in.
+const OVER: str = "grabber-over"
+
+/// A line by what it shows.
+fn pick_of(shown: Shown, line: Line) -> Pick {
+    match line {
+        .Package { at } => .Package { id: shown.packages[at].id },
+        .Link { package, at } => .Link { id: shown.packages[package].links[at].id },
+    }
+}
+
+/// The number of the line that shows this, if it can be seen.
+fn line_now(shown: Shown, lines: Lines, pick: Pick) -> Option<u64> {
+    match pick {
+        .Package { id } => shown.package_at(id).map({ move at => lines.of_package(shown, at) }),
+        .Link { id } => {
+            let .Some((package, at)) = shown.places.lookup(id) else { return .None }
+            if lines.is_closed(package) { .None } else { .Some(lines.of_package(shown, package) + 1 + at) }
+        },
+    }
+}
+
+/// The lines that are picked and can be seen, in the order of the list. A link is left out if its package is picked too,
+/// so that none is in it twice. Empty only if the list is.
+fn chosen(shown: Shown, s: State, lines: Lines) -> Vec<Line> {
+    let .Some((_, keyed)) = picked(shown, s, lines) else { return [] }
+    if s.also.rows.is_empty() { return [keyed] }
+    let all: Vec<Line> = [keyed]
+    for other in s.also.rows.items_view() {
+        match other {
+            .Package { id } => if shown.package_at(id) is .Some(at) { all.push(.Package { at }) },
+            .Link { id } => {
+                let .Some((package, at)) = shown.places.lookup(id) else { continue }
+                if !lines.is_closed(package) { all.push(.Link { package, at }) }
+            },
+        }
+    }
+    let packages: Set<u64> = Set.new()
+    for line in all { if line is .Package { at } { packages.insert(at) } }
+    // The package, and the place in it from 1 on. The package itself is at 0.
+    let places: Vec<(u64, u64)> = []
+    for line in all {
+        match line {
+            .Package { at } => places.push((at, 0)),
+            .Link { package, at } => if !packages.contains(package) { places.push((package, at + 1)) },
+        }
+    }
+    places.sort()
+    [if at == 0 { Line.Package { at: package } } else { Line.Link { package, at: at - 1 } } for (package, at) in places]
+}
+
+/// The links of these lines.
+fn links_of(shown: Shown, all: [Line]) -> Vec<bd.model.DownloadId> {
+    let links: Vec<bd.model.DownloadId> = []
+    for line in all {
+        match line {
+            .Package { at } => for link in shown.packages[at].links { links.push(link.id) },
+            .Link { package, at } => links.push(shown.packages[package].links[at].id),
+        }
+    }
+    links
+}
+
+/// The places of the packages that these lines are or belong to, each once.
+fn packages_of(all: [Line]) -> Vec<u64> {
+    let places: Vec<u64> = []
+    for line in all {
+        // They are in the order of the list.
+        if places.is_empty() || places[places.len() - 1] != line.package() { places.push(line.package()) }
+    }
+    places
+}
+
+/// The packages of these lines that can start without a question. Of a single one, the user is asked.
+fn ready(shown: Shown, all: [Line]) -> Vec<u64> {
+    [at for at in packages_of(all) if all.len() == 1 || shown.packages[at].asks_folder.is_none()]
+}
+
+fn count_links(shown: Shown, all: [Line]) -> u64 {
+    let n: u64 = 0
+    for line in all { n += if line is .Package { at } { shown.packages[at].links.len() } else { 1 } }
+    n
+}
+
+fn Act.key(act: Act) -> str {
+    match act { .Toggle => "toggle", .Start => "start", .Move => "move", .Remove => "remove" }
+}
+
+/// All that can be done with what is picked. What changes nothing now is in it too, so that nothing moves.
+fn menu_items(shown: Shown, lines: Lines, all: [Line]) -> Vec<bd.window.parts.Item<Act>> {
+    let items: Vec<bd.window.parts.Item<Act>> = []
+    if all.is_empty() { return items }
+    let elsewhere = shown.packages.len() > 1
+    if all.len() > 1 {
+        let (start, links) = (ready(shown, all).len(), count_links(shown, all))
+        items.push(bd.window.parts.Item { label: if start == 1 { "Start 1 package" } else { "Start $start packages" }, act: .Start, usable: start > 0 })
+        items.push(bd.window.parts.Item { label: "Move $links links", act: .Move, usable: elsewhere })
+        items.push(bd.window.parts.Item { label: "Remove $links links", act: .Remove })
+        return items
+    }
+    let package = all[0] is .Package { .. }
+    if package {
+        items.push(bd.window.parts.Item { label: if lines.is_closed(all[0].package()) { "Show links" } else { "Hide links" }, act: .Toggle })
+    }
+    items.push(bd.window.parts.Item { label: "Start package", act: .Start })
+    if !package { items.push(bd.window.parts.Item { label: "Move link", act: .Move, usable: elsewhere }) }
+    items.push(bd.window.parts.Item { label: if package { "Remove package" } else { "Remove link" }, act: .Remove })
+    items
+}
+
+fn items_now(shown: Shown, s: State) -> Vec<bd.window.parts.Item<Act>> {
+    let lines = Lines.of(shown, s.closed)
+    let all = chosen(shown, s, lines)
+    menu_items(shown, lines, all.view_of())
+}
+
+fn open_menu(mut s: State, shown: Shown, spot: bd.window.parts.Spot, mut out: bd.window.Out<Msg, Request>) {
+    let items = items_now(shown, s)
+    if items.is_empty() { return }
+    s.menu = .Some(spot)
+    out.cmds.focus(bd.window.parts.menu_item(OVER, "menu", bd.window.parts.next_usable(items.view_of(), items.len() - 1, true)))
+}
+
+fn draw_menu(shown: Shown, s: State, spot: bd.window.parts.Spot, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let items = items_now(shown, s)
+    if items.is_empty() { return }
+    let (x, y) = match spot {
+        .At { x, y } => (x, y),
+        .Row => below_line(shown, s, look),
+    }
+    let all = chosen(shown, s, Lines.of(shown, s.closed))
+    let name = if all.len() > 1 { "Actions for ${count_links(shown, all.view_of())} links" } else { "Actions" }
+    bd.window.parts.menu(mut v, "menu", name, x, y, items.view_of(), look, { => .MenuClosed }, { item => .MenuTo { item } }, { act => .Do { act } })
+}
+
+fn note_height(note: str, sent: u64) -> f32 {
+    if sent > 0 { SENT_H } else if note.is_empty() { 0.0 } else { ADDED_H }
+}
+
+/// What is said over the list: about the picked line, or else what the last add did.
+fn note_of(shown: Shown, s: State, all: [Line], sent: u64) -> str {
+    if all.len() == 1 {
+        let p = shown.packages[all[0].package()]
+        if all[0] is .Link { at, .. } && p.links[at].why.is_some() { return p.links[at].explanation() }
+        if p.missing.count > 0 { return p.missing_names() }
+    }
+    if sent > 0 || shown.added == s.old_added { "" } else { shown.added.clone() }
+}
+
+fn list_rows(shown: Shown, s: State, lines: Lines, note_h: f32, look: bd.window.parts.Look) -> bd.window.parts.Rows {
+    bd.window.parts.Rows { count: lines.count(shown), row_h: ROW_H, h: look.room.h - TOOLS_H - note_h, offset: s.offset }
+}
+
+/// Where the menu opens without a pointer: under the start of the line that the keys are on.
+fn below_line(shown: Shown, s: State, look: bd.window.parts.Look) -> (f32, f32) {
+    let lines = Lines.of(shown, s.closed)
+    let all = chosen(shown, s, lines)
+    let sent = went(shown, s)
+    let note_h = note_height(note_of(shown, s, all.view_of(), sent), sent)
+    let rows = list_rows(shown, s, lines, note_h, look)
+    let at: u64 = if picked(shown, s, lines) is .Some((i, _)) { i } else { 0 }
+    let y = (at + 1).to_f32() * ROW_H - rows.clamp(rows.offset)
+    (INDENT + ROW_EDGES / 2.0, look.top + TOOLS_H + note_h + std.num.clamp<f32>(y, 0.0, std.num.max<f32>(rows.h, 0.0)))
+}
+
+/// What is picked once these lines are gone: the one below the last, or else the one above the first.
+fn neighbour(shown: Shown, all: [Line]) -> Option<Pick> {
+    let last = all[all.len() - 1]
+    if last is .Link { package, at } && at + 1 < shown.packages[package].links.len() {
+        return .Some(pick_of(shown, .Link { package, at: at + 1 }))
+    }
+    // A link above is in the same package, which would be gone without one.
+    if all[0] is .Link { package, at } && at > 0 && package == last.package() {
+        return .Some(pick_of(shown, .Link { package, at: at - 1 }))
+    }
+    if last.package() + 1 < shown.packages.len() { return .Some(pick_of(shown, .Package { at: last.package() + 1 })) }
+    if all[0].package() == 0 { return .None }
+    .Some(pick_of(shown, .Package { at: all[0].package() - 1 }))
+}
+
+/// Picks what is beside these lines, which go.
+fn State.leave(mut s: State, shown: Shown, all: [Line]) {
+    s.picked = neighbour(shown, all)
+    s.also = bd.window.parts.Also.new<Pick>()
+}
+
+/// Does this to all that is picked.
+fn do(mut s: State, shown: Shown, act: Act, mut out: bd.window.Out<Msg, Request>) {
+    let lines = Lines.of(shown, s.closed)
+    let all = chosen(shown, s, lines)
+    if all.is_empty() { return }
+    match act {
+        .Toggle => if all.len() == 1 && all[0] is .Package { at } { set_open(mut s, shown.packages[at].id, lines.is_closed(at)) },
+        .Start => start(mut s, shown, all.view_of(), mut out),
+        .Move => if shown.packages.len() > 1 {
+            s.moving = .Some(Moving { links: links_of(shown, all.view_of()) })
+            out.cmds.focus(ui.key("layers").child(OVER).child("move").child("panel").child("packages"))
+        },
+        // Several lines are never removed without a question, as they are easily picked by mistake.
+        .Remove => if all.len() == 1 { remove_all(mut s, shown, mut out) } else {
+            s.removing = true
+            out.cmds.focus(ui.key("layers").child(OVER).child("remove").child("panel").child("buttons").child("cancel"))
+        },
+    }
+}
+
+fn start(mut s: State, shown: Shown, all: [Line], mut out: bd.window.Out<Msg, Request>) {
+    let places = ready(shown, all)
+    if places.is_empty() { return }
+    if all.len() == 1 && shown.packages[places[0]].asks_folder is .Some(folder) {
+        s.asking = .Some((shown.packages[places[0]].id, folder.clone()))
+        // On the answer that does no harm.
+        out.cmds.focus(ui.key("layers").child(OVER).child("folder").child("panel").child("buttons").child("cancel"))
+        return
+    }
+    s.sending(shown, places.view_of())
+    let gone = [Line.Package { at } for at in places]
+    s.leave(shown, gone.view_of())
+    for at in places { out.requests.push(.Start { package: shown.packages[at].id }) }
+}
+
+fn remove_all(mut s: State, shown: Shown, mut out: bd.window.Out<Msg, Request>) {
+    let all = chosen(shown, s, Lines.of(shown, s.closed))
+    if all.is_empty() { return }
+    s.sent = []
+    if all.len() == 1 && all[0] is .Package { at } {
+        out.requests.push(.RemovePackage { package: shown.packages[at].id })
+    } else {
+        out.requests.push(.RemoveLinks { links: links_of(shown, all.view_of()) })
+    }
+    s.leave(shown, all.view_of())
+}
+
+fn remove_dialog(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let all = chosen(shown, s, Lines.of(shown, s.closed))
+    if all.is_empty() { return }
+    let n = count_links(shown, all.view_of())
+    let title = if n == 1 { "Remove 1 link?" } else { "Remove $n links?" }
+    bd.window.parts.dialog(mut v, "remove", title, look, .Cancel,
+        { mut v => v.text("what", "They leave the link grabber. Nothing that was downloaded is deleted.", ui.StyleId.none()) },
+        { mut v =>
+            bd.window.parts.button(mut v, "cancel", "Cancel", .Plain, look, .Cancel)
+            bd.window.parts.button(mut v, "confirm", "Remove", .Main, look, .RemoveAgreed)
+        })
+}

@@ -1,0 +1,48 @@
+namespace bd.window.parts
+
+/// A list of the numbers 100 to 109, in which 103 is gone.
+fn press(mut also: Also<u64>, mut keyed: Option<u64>, how: How, row: u64) {
+    also.take(mut keyed, how, row, { i => 100 + i }, { k => if k == 103 { .None } else { .Some(k - 100) } })
+}
+
+fn all(also: Also<u64>, keyed: Option<u64>) -> Vec<u64> {
+    let rows = [k for k in also.rows.items_view()]
+    if keyed is .Some(k) { rows.push(k) }
+    rows.sort()
+    rows
+}
+
+test "a press picks one row, Ctrl adds and takes out, and Shift picks from where it began" {
+    let also = Also.new<u64>()
+    let keyed: Option<u64> = .None
+    press(mut also, mut keyed, .Only, 2)
+    press(mut also, mut keyed, .Toggle, 5)
+    press(mut also, mut keyed, .Toggle, 7)
+    assert all(also, keyed) == [102, 105, 107] && keyed == .Some(107)
+    press(mut also, mut keyed, .Toggle, 7)
+    // The keys go on from the nearest one.
+    assert all(also, keyed) == [102, 105] && keyed == .Some(105)
+    press(mut also, mut keyed, .Extend, 9)
+    assert all(also, keyed) == [107, 108, 109] && keyed == .Some(109)
+    press(mut also, mut keyed, .Extend, 6)
+    assert all(also, keyed) == [106, 107] && keyed == .Some(106)
+    press(mut also, mut keyed, .Only, 1)
+    assert all(also, keyed) == [101]
+    press(mut also, mut keyed, .Toggle, 1)
+    assert all(also, keyed) == [] && keyed.is_none()
+}
+
+test "the menu is for what is picked, or else for the row that was pressed" {
+    let also = Also.new<u64>()
+    let keyed: Option<u64> = .Some(101)
+    press(mut also, mut keyed, .Toggle, 4)
+    press(mut also, mut keyed, .Menu, 1)
+    assert all(also, keyed) == [101, 104] && keyed == .Some(101)
+    press(mut also, mut keyed, .Menu, 8)
+    assert all(also, keyed) == [108]
+}
+
+test "the next item that can be used is found in both directions, round the ends" {
+    let items = [Item<u64> { label: "a", act: 0, usable: false }, Item<u64> { label: "b", act: 1 }, Item<u64> { label: "c", act: 2 }]
+    assert next_usable(items, 2, true) == 1 && next_usable(items, 1, false) == 2 && next_usable(items, 1, true) == 2
+}
