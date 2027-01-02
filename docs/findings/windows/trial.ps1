@@ -589,6 +589,10 @@ function Invoke-PartsPart {
                 foreach ($what in $marks.Keys) {
                     $as, $file = $marks[$what]
                     $run = Invoke-Tool $exe @('mark', $as) 30 "mark $what"
+                    # PowerShell cannot read the streams of a file with a long path. The mark goes along to a short one.
+                    $short = "$there\read.exe"
+                    [System.IO.File]::Move($file, $short, $true)
+                    $file = $short
                     # What Windows itself lists beside the content.
                     $streams = @(Get-Item -LiteralPath $file -Stream * -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Stream) $($_.Length)" }) -join ', '
                     Add-Check ((Get-Mark $file) -ceq $FromInternet) "$what is marked as one from the internet, also after it was renamed" "$($run.Text.Trim()); streams: $streams; content: $(Get-Mark $file)" $run.Log
@@ -873,9 +877,77 @@ function Invoke-AppPart {
             Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    Ask 'the memory of a crash' { Test-Dumps $exe $data }
     Ask 'a download to another drive' {
         $there = Join-Path (Get-OtherDrive) 'bdownloader-trial'
         try { Test-Download $exe $exe $there $data 'the app' } finally { Remove-Item -LiteralPath $there, $data -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Whether Windows writes the memory of a program to a file when it crashes. It is told to, for these programs only. The
+# program `dump` crashes without our function first: if that leaves no file, the other answers would mean nothing.
+function Test-Dumps([string]$Exe, [string]$Data) {
+    $dump = Join-Path $Work 'dump.exe'
+    $run = Invoke-Tool 'clang' @('-O2', '-o', $dump, (Join-Path $PSScriptRoot 'dump/dump.c')) 60 'build dump'
+    if ($run.Code -ne 0) { Add-Run 'the program that crashes builds' $run; return }
+    $to = (New-Item -ItemType Directory -Force -Path (Join-Path $Work 'dumps')).FullName
+    $names = (Split-Path -Leaf $dump), (Split-Path -Leaf $Exe)
+    $keys = $names | ForEach-Object { "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$_" }
+    $reports = Join-Path $env:ProgramData 'Microsoft\Windows\WER'
+    # The files and reports about a program since the last look, within some seconds: Windows writes them after its end.
+    $look = {
+        param([string]$Name, [int]$Seconds)
+        for ($i = 0; $i -lt $Seconds; $i++) {
+            Start-Sleep -Seconds 1
+            $found = @(Get-ChildItem -LiteralPath $to -Filter "$Name*" -ErrorAction SilentlyContinue)
+            if ($found) { Start-Sleep -Seconds 3; break }
+        }
+        $found = @(Get-ChildItem -LiteralPath $to -Filter "$Name*" -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1:n1} MB' -f $_.Name, ($_.Length / 1MB) })
+        $found += @(Get-ChildItem -Path "$reports\ReportQueue", "$reports\ReportArchive" -Filter "*_$Name*" -ErrorAction SilentlyContinue | ForEach-Object Name)
+        Remove-Item -Path "$to\*", "$reports\ReportQueue\*_$Name*", "$reports\ReportArchive\*_$Name*" -Recurse -Force -ErrorAction SilentlyContinue
+        $found
+    }
+    try {
+        foreach ($key in $keys) {
+            [void](New-Item -Path $key -Force)
+            [void](New-ItemProperty -LiteralPath $key -Name DumpFolder -PropertyType ExpandString -Value $to)
+            # 2: all of its memory.
+            [void](New-ItemProperty -LiteralPath $key -Name DumpType -PropertyType DWord -Value 2)
+        }
+        $works = @{}
+        foreach ($kind in 'access', 'abort', 'failfast') {
+            $run = Invoke-Tool $dump @('plain', $kind) 60 "dump plain $kind"
+            $found = @(& $look 'dump.exe' 15)
+            $works[$kind] = [bool]$found
+            Add-Result $(if ($found) { 'yes' } elseif ($kind -eq 'failfast') { 'note' } else { 'unknown' }) "Windows writes the memory of a program that does nothing about it ($kind)" "code $($run.Code); $($found -join ', ')" $run.Log
+            $run = Invoke-Tool $dump @('ours', $kind) 60 "dump ours $kind"
+            $found = @(& $look 'dump.exe' 15)
+            $detail = "code $($run.Code); $($run.Text.Trim()); $(if ($found) { $found -join ', ' } else { 'no file' })"
+            # Nothing that a program does can stop the last kind for sure, so it is only looked at.
+            if ($kind -eq 'failfast') { Add-Result 'note' "the same after our function ($kind)" $detail $run.Log }
+            elseif ($works[$kind]) { Add-Check (-not $found) "but not after our function ($kind)" $detail $run.Log }
+            else { Add-Result 'unknown' "but not after our function ($kind)" "Windows writes none at all here; $detail" $run.Log }
+        }
+        foreach ($kind in 'access', 'abort') {
+            $tool = Start-Tool $Exe
+            Start-Sleep -Seconds 5
+            $run = Invoke-Tool $dump @('remote', $kind, "$($tool.Process.Id)") 60 "dump remote $kind"
+            $ended = $run.Code -eq 0
+            $app = Wait-Tool $tool 10 "the app crashes, $kind"
+            if (-not $ended) { Add-Result 'unknown' "the app crashes ($kind)" $run.Text.Trim() $run.Log; continue }
+            $found = @(& $look (Split-Path -Leaf $Exe) 15)
+            $detail = "code $($app.Code); $(if ($found) { $found -join ', ' } else { 'no file' })"
+            if ($works[$kind]) { Add-Check (-not $found) "a crash of the app leaves none of its memory ($kind)" $detail $app.Log }
+            else { Add-Result 'unknown' "a crash of the app leaves none of its memory ($kind)" "Windows writes none at all here; $detail" $app.Log }
+            $file = Join-Path $Data 'crash-new.txt'
+            $words = if (Test-Path -LiteralPath $file) { (Get-Content -Raw -LiteralPath $file).Trim() } else { 'no crash file' }
+            if ($kind -eq 'access') { Add-Check (Test-Path -LiteralPath $file) 'and the crash watch still hears of it' $words $app.Log }
+            else { Add-Result 'note' 'what the crash watch says after abort()' $words $app.Log }
+            Remove-Item -LiteralPath $Data -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } finally {
+        foreach ($key in $keys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $to, $Data -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
