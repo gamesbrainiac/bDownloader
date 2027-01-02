@@ -49,7 +49,8 @@ case "$(uname -sm)" in
 esac
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Windows cannot delete a file that a program still has open, which is no fault of the build.
+trap 'rm -rf "$work" || :' EXIT
 ws=$work/ws
 # A workspace of its own, because only the app may link native code (as docker/app/build does).
 mkdir -p "$ws/apps" "$ws/blood-ui"

@@ -8,13 +8,21 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+case "$(uname -s)" in
+    MINGW64_NT*) # as in ./build
+        windows=1
+        [ -z "${RUNNER_TEMP:-}" ] || TMPDIR=$(cygpath -u "$RUNNER_TEMP")
+        export TMPDIR
+        ;;
+    *) windows= ;;
+esac
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" || :' EXIT
 mkdir -p "$work/ws"
 cp -R "$root/pkg" "$root/plugins" "$root/apps" "$root/third_party" "$root/package.lock" "$work/ws/"
 # Without the root package and its tests, and without the examples.
 sed -e '/^ *"\."$/d' -e '/"examples\/\*"/d' "$root/workspace.blood" >"$work/ws/workspace.blood"
-if [[ $(uname -s) = MINGW64_NT* ]]; then
+if [ -n "$windows" ]; then
     (cd "$work/ws" && blood pkg lock && blood pkg fetch && blood build --release bd.fakehost.main -o fakehost.exe) >"$work/build.log" 2>&1 ||
         { cat "$work/build.log" >&2; exit 2; }
     cp "$work/ws/fakehost.exe" "$out/"
