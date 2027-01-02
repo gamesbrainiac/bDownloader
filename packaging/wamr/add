@@ -30,3 +30,9 @@ git -C "$cache/$commit" diff --quiet "$commit" -- || cannot "the source in $cach
 mkdir -p "$copy/wamr/core"
 cp -R "$cache/$commit/core/iwasm" "$cache/$commit/core/shared" "$cache/$commit"/core/*.h "$copy/wamr/core/"
 cp "$cache/$commit/LICENSE" "$copy/wamr/"
+# On Apple's processors WAMR asks for memory that could be run later, for its compilers. We have none of them, and the
+# sandbox of a worker refuses such memory (pkg/wasm/rights.c). WAMR's licence wants the change to be marked.
+memory=$copy/wamr/core/shared/platform/common/posix/posix_memmap.c
+sed 's#^\( *int map_flags = MAP_ANONYMOUS | MAP_PRIVATE\) | MAP_JIT;$#\1; /* bDownloader took MAP_JIT away. */#' "$memory" >"$memory.new"
+! grep -q MAP_JIT\; "$memory.new" && grep -q 'bDownloader took' "$memory.new" || cannot "WAMR takes its memory in another way now"
+mv "$memory.new" "$memory"

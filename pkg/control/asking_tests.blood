@@ -1,0 +1,92 @@
+/// Which links servers are asked about, and whose answer is used.
+namespace bd.control
+
+const NAS: str = "https://192.168.1.20/film.bin"
+
+test "checks: a link of a web page to the user's own network is checked when the user pastes it" {
+    provide { Device } {
+        bd.engine.Transfer.FakeControl.serve(NAS, .{ bytes: [1, 2, 3] })
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.intake.add(bd.grabber.Batch { text: NAS, source: .Page { address: "https://page.test" } })
+            answer_checks(mut c)
+            assert bd.engine.Transfer.FakeControl.seen().is_empty()
+            c.intake.add(bd.grabber.Batch { text: NAS, source: .User })
+            answer_checks(mut c)
+            assert bd.engine.Transfer.FakeControl.seen().len() == 1
+            let id = c.intake.parts().0.links()[0].id
+            assert c.intake.parts().1.state(id) == .Some(.Online)
+        }
+    }
+}
+
+/// Has the links checked that the app wants to have checked, and gives it the answers.
+fn answer_checks(mut c: Control) needs { Ways, bd.runner.Runner, bd.engine.Transfer, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    c.changed.grabber = true
+    c.ask_servers()
+    let links = c.orders.checks.clone()
+    c.orders = Orders {}
+    if links.is_empty() { return }
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
+    bd.grabber.check_links(gate, links, .{}, results)
+    while results.try_recv() is .Ok(found) { c.take(.Checked { found: found.clone() }) }
+    std.sync.Channel.release(move results)
+}
+
+test "checks: an answer from before the folders changed is not taken for another link" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.intake.add(bd.grabber.Batch { text: "https://a.test/old.bin https://b.test/new.bin", source: .User })
+            c.changed.grabber = true
+            c.ask_servers()
+            let old = c.orders.checks[0].id
+            c.intake.with_grabber { mut g => let _ = try g.remove(g.links()[0].id) }
+            c.reopen_intake()
+            c.take(.Checked { found: .{ id: old, state: .Offline } })
+            for entry in c.intake.parts().0.links() { assert c.intake.parts().1.state(entry.id).is_none() }
+        }
+    }
+}
+
+test "checks: a check for a new version that waits is not sent after the user has taken the consent back" {
+    provide { Device } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        let consent = bd.update.consent().id
+        gate.answer(consent, .Yes, 0)?
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            c.look_for_update()
+            assert c.orders.jobs.len() == 1
+            let asks = bd.runner.gate()
+            defer std.sync.Shared.release_mutex(move asks)
+            std.sync.Shared.with_mutex(asks) { mut g => let _ = try g.turn_off(consent, 1) }
+            for job in c.orders.jobs { if job is .CheckForUpdate { request } { ask_for_update(request) } }
+            assert bd.engine.Transfer.FakeControl.seen().is_empty()
+            assert std.sync.Shared.with_mutex(asks) { mut g => g.activity().is_empty() }
+            // With the consent it is sent.
+            std.sync.Shared.with_mutex(asks) { mut g => let _ = try g.answer(consent, .Yes, 2) }
+            for job in c.orders.jobs { if job is .CheckForUpdate { request } { ask_for_update(request) } }
+            assert bd.engine.Transfer.FakeControl.seen().len() == 1
+        }
+    }
+}

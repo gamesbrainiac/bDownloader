@@ -9,7 +9,7 @@ The app SHALL show packages and files with their progress, speed, time left and 
 - **THEN** the download's row has 50%, 10 MiB/s and 5 seconds left
 
 #### Scenario: Package sums up its files
-- **GIVEN** a package with one finished file and one at half, both of 100 MiB
+- **GIVEN** a package of two files of 100 MiB, one finished and one with 50 MiB downloaded
 - **WHEN** the user closes the package
 - **THEN** its row shows 75%
 
@@ -235,6 +235,53 @@ The window SHALL ask the user before it saves outside the download folder, goes 
 - **GIVEN** the question about a file that changed on the server
 - **WHEN** the user presses `Start over`
 - **THEN** the download runs again, from the beginning
+
+### Requirement: Passphrase for saved logins
+Where saved logins are in a file, the user SHALL be able to set, change and remove a passphrase in the window. Changing and removing it SHALL need the present one. The window SHALL never show it.
+
+#### Scenario: Passphrase asked at the start
+- **WHEN** the app starts with locked accounts
+- **THEN** a dialog asks for the passphrase, with the keyboard in its field
+
+#### Scenario: Passphrase put off
+- **GIVEN** the dialog that asks for the passphrase
+- **WHEN** the user presses `Later`
+- **THEN** the dialog is gone
+- **AND** the window shows the text `Accounts are locked`
+- **AND** the button `Unlock accounts` opens the dialog again
+
+#### Scenario: Wrong passphrase
+- **GIVEN** the dialog that asks for the passphrase
+- **WHEN** the user enters a wrong one
+- **THEN** the dialog says that the passphrase is wrong
+- **AND** the accounts are still locked
+
+#### Scenario: Setting a passphrase
+- **WHEN** the user types the new passphrase `open sesame` twice and saves it
+- **THEN** the saved logins are encrypted with `open sesame`
+- **AND** the window does not show `open sesame`
+
+#### Scenario: Typing mistake in a new passphrase
+- **WHEN** the user types `open sesame` and then `open sesam` as the new passphrase
+- **THEN** the dialog says that the two were not the same
+- **AND** no passphrase is set
+
+#### Scenario: Changing the passphrase
+- **GIVEN** unlocked accounts with the passphrase `open sesame`
+- **WHEN** the user enters `open sesame` and twice the new passphrase `open barley`
+- **THEN** the saved logins are encrypted with `open barley`
+
+#### Scenario: Removing without knowing the passphrase
+- **GIVEN** unlocked accounts with the passphrase `open sesame`
+- **WHEN** the user tries to remove the passphrase with `open sesam`
+- **THEN** the dialog to remove it says that the passphrase is wrong
+- **AND** the saved logins are encrypted with `open sesame`
+
+#### Scenario: Forgotten passphrase
+- **GIVEN** the dialog that asks for the passphrase
+- **WHEN** the user says that they forgot it
+- **THEN** the dialog warns that the saved logins will be lost
+- **AND** no saved login is deleted, and the accounts are still locked
 
 ### Requirement: Privacy view
 The app SHALL show its consents, and the hosts it has contacted and why. The user SHALL be able to delete all app data there.

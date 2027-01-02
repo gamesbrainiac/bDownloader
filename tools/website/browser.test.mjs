@@ -57,15 +57,13 @@ async function open(t, options = {}, address = home) {
 
 async function scrollToEnd(page) {
   await page.keyboard.press('Home');
-  let last = -1;
-  for (;;) {
+  // Each step waits until the page is at the end or has moved, however busy the machine is.
+  const atEnd = () => page.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 1);
+  while (!(await atEnd())) {
+    const before = await page.evaluate(() => scrollY);
     await page.mouse.wheel(0, 700);
-    await page.waitForTimeout(30);
-    const now = await page.evaluate(() => scrollY);
-    if (now === last) break;
-    last = now;
+    await page.waitForFunction((y) => scrollY > y, before, { timeout: 10_000 });
   }
-  assert.ok(await page.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 1), 'not at the end');
   await page.waitForLoadState('networkidle');
 }
 

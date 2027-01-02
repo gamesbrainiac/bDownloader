@@ -1,0 +1,46 @@
+/// Whether a folder can be used that the user chooses for the app's files.
+namespace bd.store
+
+/// Why the user cannot choose this folder, or none. It is made if it is not there yet.
+pub fn folder_problem(path: str) -> Option<str> needs { std.sys.Fs } {
+    if not_a_folder(std.os.target(), path) is .Some(why) { return .Some(why) }
+    unusable_folder(path)
+}
+
+/// Why this path cannot be the one of a folder on this system, as far as it shows that itself. On Windows a folder is on a
+/// drive (`C:\films`) or on a server (`\\server\share`). `\\.\` and `\\?\` lead to devices and around Windows' own rules for names.
+fn not_a_folder(os: std.os.Os, path: str) -> Option<str> {
+    let not_full = "$path is not a full path"
+    if !(os is .Windows) { return if path.starts_with("/") { .None } else { .Some(not_full) } }
+    let parts = path.replace("/", "\\").split("\\")
+    let names: Vec<str> = if parts.len() >= 2 && is_drive(parts[0]) {
+        parts[1..].to_vec()
+    } else if parts.len() >= 4 && parts[0].is_empty() && parts[1].is_empty() && !parts[2].is_empty() && !parts[3].is_empty() {
+        if parts[2] == "." || parts[2] == "?" { return .Some(not_full) }
+        parts[2..].to_vec()
+    } else {
+        return .Some(not_full)
+    }
+    for name in names {
+        if !name.is_empty() && !bd.model.fits_windows(name) { return .Some("Windows does not allow \"$name\" as the name of a folder") }
+    }
+    .None
+}
+
+fn is_drive(part: str) -> bool { part.len() == 2 && std.text.is_ascii_alpha(part.byte(0)) && part.byte(1) == ':' }
+
+/// Why nothing can be written in this folder, or none. It is made if it is not there yet.
+pub fn unusable_folder(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let tried = std.path.join(folder, ".bdownloader-${std.sys.Fs.temp_seed("try").1}")
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.create_dir_mode(tried, 448)?
+        std.sys.Fs.remove(tried)?
+    } catch {
+        e => return .Some(match e.kind {
+            .Denied => "$folder cannot be written to",
+            _ => "$folder cannot be used: ${e.kind}",
+        }),
+    }
+    .None
+}

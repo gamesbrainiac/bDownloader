@@ -52,6 +52,38 @@ pub fn newer_state(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, st
     haemo.is_true("the state has a newer format", version > bd.store.FORMAT)?
 }
 
+fn my_proxy() -> bd.model.Proxy { bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128 } }
+
+/// Saves settings with [[my_proxy]] twice, so that there is a previous copy.
+fn save_proxy(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer, bd.model.NotAllowed } {
+    let values = w.settings.values()
+    values.proxy = .Some(my_proxy())
+    values.retries = 9
+    w.settings.change(move values)?
+    for _ in 0..2 { bd.store.save_settings("/state", w.settings)? }
+    haemo.is_true("there is a previous copy", std.sys.Fs.exists("/state/settings.previous.json")?)?
+    haemo.is_true("the proxy is saved", bd.store.load_settings("/state")?.settings.values().proxy == .Some(my_proxy()))?
+}
+
+/// @given settings with a proxy, and both copies of them are damaged
+pub fn settings_damaged(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed, bd.store.Newer, bd.model.NotAllowed } {
+    save_proxy(mut w)?
+    for path in ["/state/settings.json", "/state/settings.previous.json"] {
+        let _ = cut_off(path)?
+        haemo.is_true("$path is damaged", is_cut_off(path)?)?
+    }
+}
+
+/// @given settings with a proxy and a number of retries that is not a number
+pub fn retries_not_a_number(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, std.Malformed, bd.store.Newer, bd.model.NotAllowed } {
+    save_proxy(mut w)?
+    let text = std.sys.Fs.read_text("/state/settings.json")?
+    haemo.contains_text("the saved settings", text, "\"retries\":9")?
+    let bad = std.text.replace(text, "\"retries\":9", "\"retries\":\"many\"")
+    std.sys.write_text("/state/settings.json", bad)?
+    haemo.contains_text("the settings now", std.sys.Fs.read_text("/state/settings.json")?, "\"retries\":\"many\"")?
+}
+
 /// The app takes the state folder for itself and reads the state.
 ///
 /// @when the app starts
@@ -59,7 +91,10 @@ pub fn start(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(app) = bd.store.start("/state", .None)? else { return }
     defer app.close()
     w.claimed = true
-    try { w.loaded = .Some(bd.store.load("/state")?) } catch {
+    try {
+        w.found_settings = .Some(bd.store.load_settings("/state")?)
+        w.loaded = .Some(bd.store.load("/state")?)
+    } catch {
         bd.store.Newer { file, needs_version } => w.refusal = .Some(bd.store.Newer { file, needs_version }),
         e => fail e,
     }
@@ -68,6 +103,31 @@ pub fn start(mut w: World) needs { std.sys.Fs } fails { std.sys.IoError } {
 /// All that the user is told after the start.
 fn told(loaded: bd.store.Loaded) -> str {
     std.text.join([n.words() for n in loaded.notices], "\n")
+}
+
+fn settings_found(w: World) -> bd.store.LoadedSettings fails { haemo.Mismatch } {
+    let .Some(found) = w.found_settings else { fail haemo.Mismatch { what: "the settings", want: "read", got: "not read" } }
+    found.clone()
+}
+
+/// @then the user is told that a proxy may be lost, and that nothing is sent until they start
+pub fn told_of_a_lost_proxy(mut w: World) fails { haemo.Mismatch } {
+    let .Some(lost) = settings_found(w)?.lost else { fail haemo.Mismatch { what: "what is lost", want: "settings", got: "nothing" } }
+    haemo.contains_text("what the user is told", lost.words(), "a proxy may have been among them")?
+    haemo.contains_text("what the user is told", lost.words(), "Until you start, nothing is sent")?
+}
+
+/// @then the proxy is kept, and the retries have their first value
+pub fn only_retries_lost(mut w: World) fails { haemo.Mismatch } {
+    let values = settings_found(w)?.settings.values()
+    haemo.is_true("the proxy is the user's", values.proxy == .Some(my_proxy()))?
+    haemo.equal("the retries", values.retries, bd.model.SettingValues {}.retries)?
+}
+
+/// @then the user is told that the retries could not be read
+pub fn told_of_retries(mut w: World) fails { haemo.Mismatch } {
+    let words = std.text.join([n.words() for n in settings_found(w)?.notices], "\n")
+    haemo.contains_text("what the user is told", words, "The saved retries could not be read")?
 }
 
 /// @then it uses the previous copy and tells the user

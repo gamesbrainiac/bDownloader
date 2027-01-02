@@ -324,7 +324,9 @@ priv fn is_plain_name(name: str) -> bool {
 
 /// Where a folder that a job asks for lies. A relative one is taken from the download folder. The
 /// text alone decides: `~` and names that a system could read as another folder ask the user.
-priv fn place(download_folder: str, wanted: str) -> JobFolder {
+priv fn place(download_folder: str, wanted: str) -> JobFolder { place_on(std.os.target(), download_folder, wanted) }
+
+priv fn place_on(os: std.os.Os, download_folder: str, wanted: str) -> JobFolder {
     if wanted.len() > MAX_FOLDER_BYTES || plain_line(wanted, MAX_FOLDER_BYTES + 4) != wanted {
         return .Asks(plain_line(wanted, MAX_FOLDER_BYTES))
     }
@@ -337,7 +339,7 @@ priv fn place(download_folder: str, wanted: str) -> JobFolder {
     let base = folder_parts(root) ?? return .Asks(wanted.clone())
     // Windows: `C:` is the only part that may hold a colon.
     for i in base.len()..parts.len() {
-        if parts[i].contains(":") { return .Asks(joined) }
+        if parts[i].contains(":") || (os is .Windows && !bd.model.fits_windows(parts[i])) { return .Asks(joined) }
     }
     let lead = if joined.starts_with("//") { "//" } else if joined.starts_with("/") { "/" } else { "" }
     let normal: str = "$lead${std.text.join(parts, "/")}"

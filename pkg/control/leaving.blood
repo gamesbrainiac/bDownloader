@@ -7,30 +7,45 @@ pub struct Leaving {
     priv downloads: Vec<str>
     /// The names of everything in the vault.
     priv accounts: Vec<str>
+    /// The files of unfinished downloads.
+    priv unfinished: Vec<str>
 }
 
-fn leaving(c: Control) -> Leaving needs { Ways } {
+/// The last thing before the runner is closed. Everything is saved, also before a deletion: it can refuse, and then
+/// the app goes on with all of it at its next start.
+fn Control.before_closing(mut c: Control) needs { bd.runner.Runner, std.sys.Fs } {
+    c.intake.save() ?? ()
+    if !c.deleting { return }
+    c.download_folders = [c.folders.downloads.clone()]
+    if c.folders.unpack is .Some(folder) { c.download_folders.push(folder.clone()) }
+    for p in bd.runner.Runner.snapshot().packages { if !c.download_folders.contains(p.folder) { c.download_folders.push(p.folder.clone()) } }
+}
+
+/// After the runner has ended.
+fn leaving(c: Control) -> Leaving needs { Ways, bd.runner.Runner, std.sys.Fs } {
     let held = Ways.held()
     defer Held.release(move held)
     let accounts: Vec<str> = [PROXY_SECRET]
     let ids: Vec<str> = std.sync.Shared.with_mutex(held.board) { mut b => [a.id.clone() for a in b.accounts.accounts()] }
     for id in ids { accounts.push(id.clone()) }
-    Leaving { downloads: c.download_folders.clone(), accounts }
+    Leaving { downloads: c.download_folders.clone(), accounts, unfinished: bd.runner.unfinished_files() }
 }
 
 /// Every task has ended and nothing is saved any more. Says how it went, and waits until the user closes the window.
 pub fn delete_all(start: Start, what: Leaving, inbox: std.sync.Channel<Event>, snapshots: std.sync.Channel<bd.window.Snapshot>)
     needs { Screen, bd.secrets.SystemStore, std.sys.Fs } {
-    let (deletion, words): (bd.window.privacy.Deletion, str) = match bd.erase.delete_all(erase_folders(start.places), what.downloads, start.system.vault, what.accounts) {
+    let (deletion, words): (bd.window.privacy.Deletion, str) = match bd.erase.delete_all(erase_folders(start.places), what.downloads, start.system.vault, what.accounts, what.unfinished) {
         .Done => (.Done, "Your data was deleted. bDownloader does nothing any more until you close it and start it again."),
         .Failed { why } => (.Failed { why: why.clone() }, "$why bDownloader does nothing any more until you close it and start it again."),
     }
+    // If it failed, the lists stay in the window, because they are still there at the next start.
+    let gone = deletion is .Done
     let snapshot = bd.window.Snapshot {
         status: .Some(bd.window.Status {}),
-        downloads: .Some(bd.window.downloads.List {}),
-        grabber: .Some(bd.window.grabber.Shown {}),
-        accounts: .Some(bd.window.accounts.Shown {}),
-        plugins: .Some(bd.window.plugins.Shown {}),
+        downloads: if gone { .Some(bd.window.downloads.List {}) } else { .None },
+        grabber: if gone { .Some(bd.window.grabber.Shown {}) } else { .None },
+        accounts: if gone { .Some(bd.window.accounts.Shown {}) } else { .None },
+        plugins: if gone { .Some(bd.window.plugins.Shown {}) } else { .None },
         questions: .Some(bd.window.questions.Shown {}),
         privacy: .Some(bd.window.privacy.Shown.of(bd.consent.Gate.new(), .Some(move deletion), .None)),
         told: .Some([words]),

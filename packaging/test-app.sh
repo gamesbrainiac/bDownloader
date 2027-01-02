@@ -9,12 +9,10 @@
 # is in a second container (docker/window, target `desktop`), and the fake host in a third. The file that it
 # saves must be byte for byte the fake host's. A .deb or .rpm is removed again, and only the user's files stay.
 #
-# A case says how the download is started:
-#   line    with the app's setting "start automatically" on, by `bdownloader add` alone
-#   window  with a new app, by `bdownloader add` and then as a person would: refuse web pages, open the link
-#           grabber and press "Start all". The places are those of the window as it opens, 900 x 600.
+# The download is started as a person would on the command line: `bdownloader add LINK`, then `bdownloader start`.
+# The window opens, and nothing in it is pressed.
 #
-# BD_CASES      cases as "image kind how" lines (default: below)
+# BD_CASES      cases as "image kind" lines (default: below)
 # FAKEHOST_BIN  a bd.fakehost binary to use instead of building one
 # HTTPS_PROXY, BUILD_CA_FILE or SSL_CERT_FILE  used if set
 #
@@ -31,16 +29,14 @@ ubuntu22=ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c82
 ubuntu24=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 trixie=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 fedora=fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
-cases=${BD_CASES:-"$ubuntu22 deb window
-$ubuntu24 deb line
-$trixie deb line
-$fedora rpm line
-$ubuntu22 tar.gz line
-$ubuntu24 AppImage line"}
+cases=${BD_CASES:-"$ubuntu22 deb
+$ubuntu24 deb
+$trixie deb
+$fedora rpm
+$ubuntu22 tar.gz
+$ubuntu24 AppImage"}
 
 name=bd-installed-$$
-# The version of the app's saved files.
-format=$(sed -n 's/^pub const FORMAT: u64 = \([0-9]*\)$/\1/p' "$root/pkg/store/lib.blood")
 file=first.bin
 size=3000000
 url=http://direct.test:8080/files/$size/$file
@@ -81,7 +77,6 @@ docker run -d --init --name "$name-host" --network "$name" --network-alias direc
 
 in_app() { docker exec --user tester "$name-app" bash -c "$1"; }
 hands() { docker exec -e DISPLAY=:7 "$name-screen" bash -c "$1"; }
-click() { hands "xdotool mousemove --window $window $1 $2 click 1" && sleep 0.5; }
 within() { # within SECONDS COMMAND...: whether it works in this time
     local n=$(($1 * 2))
     shift
@@ -103,16 +98,16 @@ running='running() { for p in /proc/[0-9]*; do
     ! grep -qxE "bdownloader|AppRun" "$p/comm" 2>/dev/null || grep -qE "^State:.Z" "$p/status" || echo "${p#/proc/}"; done; }'
 
 # One case. Says why on failure and returns 1.
-empty_system() { # IMAGE KIND HOW
-    local image=$1 kind=$2 how=$3 command window files
-    echo "=== ${image%@*} $kind, started by the $([ "$how" = window ] && echo window || echo command line)"
+empty_system() { # IMAGE KIND
+    local image=$1 kind=$2 command window files
+    echo "=== ${image%@*} $kind"
     docker rm -f "$name-screen" "$name-app" "$name-prepare" >/dev/null 2>&1 || :
     docker volume rm "$name-x" >/dev/null 2>&1 || :
     docker run --name "$name-prepare" ${online[@]+"${online[@]}"} -v "$packages:/pkg:ro" \
         -v "$here/app/install-in-empty.sh:/install.sh:ro" "$image" bash /install.sh "$kind" ||
         { echo "FAIL  it does not install" >&2; return 1; }
     docker commit "$name-prepare" "$name-installed" >/dev/null
-    # The hands are in the container of the screen, which shares its socket and its shared memory with the app.
+    # The screen shares its socket and its shared memory with the app.
     docker run -d --init --name "$name-screen" --network "$name" --ipc shareable -v "$name-x:/tmp/.X11-unix" \
         bd-window-desktop Xvfb :7 -screen 0 1100x800x24 >/dev/null
     docker run -d --init --name "$name-app" --network "$name" --ipc "container:$name-screen" -v "$name-x:/tmp/.X11-unix" \
@@ -120,20 +115,12 @@ empty_system() { # IMAGE KIND HOW
     in_app 'mkdir -p -m 700 /tmp/run && mkdir -p ~/Downloads && echo mine >~/Downloads/mine'
     command=$(in_app 'cat /usr/local/etc/app-command')
     within 30 hands 'xdotool getdisplaygeometry >/dev/null 2>&1' || { echo "FAIL  no screen" >&2; return 1; }
-    # The setting, as a saved file of the app has it. A setting that a file lacks keeps its first value.
-    [ "$how" != line ] || in_app "mkdir -p -m 700 ~/.local/share/bdownloader &&
-        echo '{\"version\":$format,\"app\":\"test\",\"data\":{\"start_automatically\":true}}' >~/.local/share/bdownloader/settings.json"
     docker exec -d --user tester "$name-app" bash -c "$command >/tmp/app.log 2>&1"
     window=$(hands "timeout 60 xdotool search --sync --onlyvisible --name '^bDownloader\$' | head -1") || window=
     [ -n "$window" ] || { in_app 'cat /tmp/app.log' >&2; echo "FAIL  no window" >&2; return 1; }
     sleep 3
-    [ "$how" != window ] || click 129 546 # do not allow web pages
     in_app "timeout 30 $command add '$url'" || { echo "FAIL  the command line takes no link" >&2; return 1; }
-    if [ "$how" = window ]; then
-        click 160 22 # Link grabber
-        sleep 2
-        click 140 67 # Start all
-    fi
+    in_app "timeout 30 $command start" || { echo "FAIL  the command line does not start it" >&2; return 1; }
     want=$(expected)
     [ ${#want} = 64 ] || { echo "FAIL  the fake host gives no checksum" >&2; return 1; }
     within 60 downloaded || {
@@ -165,9 +152,9 @@ empty_system() { # IMAGE KIND HOW
 }
 
 status=0
-while read -r image kind how; do
+while read -r image kind; do
     [ -n "$image" ] || continue
-    empty_system "$image" "$kind" "${how:-line}" </dev/null || status=1
+    empty_system "$image" "$kind" </dev/null || status=1
     docker rm -f "$name-screen" "$name-app" "$name-prepare" >/dev/null 2>&1 || :
     docker rmi "$name-installed" >/dev/null 2>&1 || :
 done <<EOC

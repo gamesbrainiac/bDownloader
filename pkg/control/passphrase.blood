@@ -1,0 +1,218 @@
+/// The passphrase for stored credentials. Deriving a key from it takes time and 64 MiB, so it is a [[Job]] and never done
+/// by the task that holds the state.
+namespace bd.control
+
+/// What the window says of the credentials.
+struct Stored {
+    words: str
+    protection: bd.secrets.Protection
+    last: Option<bd.window.passphrase.Progress> = .None
+}
+
+fn Stored.of(vault: bd.secrets.Vault) -> Stored { Stored { words: vault.words(), protection: vault.protection() } }
+
+/// What to do with the vault.
+@derive(Copy, Eq)
+enum PassphraseJob {
+    Unlock
+    Set
+    Change
+    Remove
+    GiveUp
+}
+
+/// Each is empty if its job needs none.
+struct Typed {
+    present: std.Redacted<str>
+    next: std.Redacted<str>
+}
+
+fn Typed.none() -> Typed { Typed { present: std.Redacted.new(""), next: std.Redacted.new("") } }
+
+fn Typed.wipe(move typed: Typed) {
+    let Typed { present, next } = move typed
+    bd.secrets.wipe(move present)
+    bd.secrets.wipe(move next)
+}
+
+/// The hosts that each service account takes, as they were when the accounts were last open. While they are locked, the
+/// services cannot be asked, and a link to any other host must not wait for the passphrase.
+@derive(std.Default, std.Json)
+struct KnownHosts {
+    hosts: Map<str, Vec<str>> = Map.new()
+}
+
+const KNOWN_HOSTS: str = "service-hosts"
+
+/// For the start with locked accounts. Without the file, every link that a service could take waits.
+fn remember_hosts(mut services: bd.pluginhost.Services, folder: str) needs { std.sys.Fs } {
+    let saved: Option<KnownHosts> = try { bd.store.load_file<KnownHosts>(folder, KNOWN_HOSTS)?.0 ?? KnownHosts {} }
+    let .Some(known) = saved else { return }
+    for id in known.hosts.keys_view() { services.remember(id, known.hosts.lookup(id) ?? []) }
+}
+
+/// After a service was asked. Nothing is lost if this fails, see [[remember_hosts]].
+fn save_hosts(before: Map<str, Vec<str>>, now: Map<str, Vec<str>>) needs { Ways, std.sys.Fs } {
+    if before == now { return }
+    bd.store.save_file<KnownHosts>(Ways.folder(), KNOWN_HOSTS, KnownHosts { hosts: now.clone() }) ?? ()
+}
+
+fn Control.serve_passphrase(mut c: Control, move request: bd.window.passphrase.Request) needs { Ways } {
+    let typed = Typed.none()
+    let (attempt, job): (u64, PassphraseJob) = match move request {
+        .Unlock { attempt, passphrase } => {
+            typed.present = move passphrase
+            (attempt, .Unlock)
+        }
+        .Set { attempt, passphrase } => {
+            typed.next = move passphrase
+            (attempt, .Set)
+        }
+        .Change { attempt, present, passphrase } => {
+            typed = Typed { present: move present, next: move passphrase }
+            (attempt, .Change)
+        }
+        .Remove { attempt, present } => {
+            typed.present = move present
+            (attempt, .Remove)
+        }
+        .GiveUp { attempt } => (attempt, .GiveUp),
+    }
+    let held = Ways.held()
+    defer Held.release(move held)
+    // Not in the job: jobs are copied on their way.
+    let fresh: Option<Typed> = .Some(move typed)
+    let old: Option<Typed> = std.sync.Shared.with_mutex(held.board) { mut b =>
+        b.stored.last = .Some(bd.window.passphrase.Progress { attempt, step: .Working })
+        std.mem.replace(mut b.typed, fresh.take())
+    }
+    if move old is .Some(left) { Typed.wipe(move left) }
+    c.orders.jobs.push(.Passphrase { attempt, job })
+}
+
+/// Does it, shows how it went, and has the downloads that waited go on once the accounts are open.
+fn do_passphrase(attempt: u64, job: PassphraseJob, proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>) needs {
+    Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore,
+} {
+    let held = Ways.held()
+    defer Held.release(move held)
+    let taken: Option<Typed> = std.sync.Shared.with_mutex(held.board) { mut b => b.typed.take() }
+    let typed = move taken ?? Typed.none()
+    let failed: Option<str> = .None
+    let opened = false
+    change_accounts { mut p =>
+        let was_locked = p.vault.locked()
+        failed = match job {
+            .Unlock => why_not(try p.vault.unlock(typed.present)),
+            .Set => why_not(try p.vault.set_passphrase(typed.next)),
+            .Change => why_not(try p.vault.change_passphrase(typed.present, typed.next)),
+            .Remove => why_not(try p.vault.remove_passphrase(typed.present)),
+            .GiveUp => give_up(mut p),
+        }
+        opened = was_locked && !p.vault.locked()
+        let stored = Stored.of(p.vault)
+        if opened {
+            // They are asked anew, as at a start without a passphrase.
+            p.services.forget_hosts()
+            forget_other_proxy(mut p, held.board)
+        }
+        std.sync.Shared.with_mutex(held.board) { mut b =>
+            b.stored = Stored { last: b.stored.last.clone(), ..stored }
+            if opened && saved_password(p.vault, b.settings) is .Some(secret) {
+                b.proxy_password_stored = true
+                std.sync.Shared.with_mutex(proxy) { mut now => now = proxy_of(b.settings, .Some(secret.clone())) }
+            }
+        }
+    }
+    Typed.wipe(move typed)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        // Another request may have come meanwhile.
+        if b.stored.last is .Some(last) && last.attempt == attempt {
+            b.stored.last = .Some(.{ attempt, step: if failed is .Some(words) { .Failed { words: words.clone() } } else { .Done } })
+        }
+    }
+    if opened { release_locked() }
+    Ways.tell(.Changed { part: .Accounts })
+    Ways.tell(.Changed { part: .Settings })
+}
+
+/// The user has chosen another proxy while the old one's password could not be deleted.
+fn forget_other_proxy(mut p: People, board: std.sync.Shared<std.sync.Mutex<Board>>)
+    needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    let values: bd.model.SettingValues = std.sync.Shared.with_mutex(board) { mut b => b.settings.clone() }
+    if saved_password(p.vault, values) is .Some(wanted) { return bd.secrets.wipe(wanted.clone()) }
+    p.vault.remove(PROXY_SECRET) ?? ()
+}
+
+fn why_not(result: Result<(), bd.secrets.Error>) -> Option<str> {
+    match result {
+        .Ok(_) => .None,
+        .Err(error) => .Some(error.words()),
+    }
+}
+
+/// For the user who forgot the passphrase. The file is kept under another name. Says why if nothing was done.
+fn give_up(mut p: People) -> Option<str> needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore } {
+    if !p.vault.locked() { return .None }
+    let folder = credentials_in(Ways.folder())
+    let moved: Result<Option<str>, bd.secrets.Error> = try bd.secrets.set_aside(folder)
+    let kept: Option<str> = match moved {
+        .Ok(file) => file,
+        .Err(error) => return .Some(error.words()),
+    }
+    let fresh: Result<bd.secrets.Opened, bd.secrets.Error> = try bd.secrets.open(.File, folder)
+    match move fresh {
+        .Ok(opened) => p.vault = move opened.vault,
+        .Err(error) => return .Some(error.words()),
+    }
+    let gate = bd.runner.gate()
+    defer std.sync.Shared.release_mutex(move gate)
+    for id in [a.id.clone() for a in p.list.accounts()] {
+        // There is nothing left of them in the vault.
+        std.sync.Shared.with_mutex(gate) { mut g => p.list.remove(mut p.vault, mut g, id) ?? () }
+        let _ = p.jars.remove(id)
+    }
+    if kept is .Some(file) { Ways.tell(.Told { words: "Your saved logins are given up, so add your accounts again. The locked file is now $file. Delete it if you will not remember the passphrase." }) }
+    .None
+}
+
+/// Has the download wait for the passphrase, without a place in the queue.
+fn wait_for_passphrase(id: bd.model.DownloadId) needs { Ways, bd.runner.Runner } {
+    bd.runner.with_queue { mut q => change(mut q, id, .Block { need: .Account }) }
+    Ways.tell(.Changed { part: .Downloads })
+    // They may have been unlocked while this was on its way.
+    if !locked() { release_locked() }
+}
+
+/// Every download that waits for the accounts looks for its file again.
+fn release_locked() needs { Ways, bd.runner.Runner } {
+    bd.runner.with_queue { mut q =>
+        for d in q.downloads().to_vec() {
+            if d.state.phase is .WaitingFor { need: .Account } { change(mut q, d.id, .Unblock) }
+        }
+    }
+    Ways.tell(.Changed { part: .Downloads })
+}
+
+fn locked() -> bool needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b => b.stored.protection == .Locked }
+}
+
+/// Whether the proxy asks for a password that is locked. Then nothing can be downloaded through it.
+fn proxy_is_locked() -> bool needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        b.stored.protection == .Locked && b.settings.proxy is .Some(p) && p.user.is_some()
+    }
+}
+
+fn show_passphrase() -> bd.window.passphrase.Shown needs { Ways } {
+    let held = Ways.held()
+    defer Held.release(move held)
+    std.sync.Shared.with_mutex(held.board) { mut b =>
+        bd.window.passphrase.Shown { words: b.stored.words.clone(), protection: b.stored.protection, last: b.stored.last.clone() }
+    }
+}

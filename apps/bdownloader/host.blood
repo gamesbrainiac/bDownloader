@@ -18,21 +18,33 @@ fn places() -> Result<bd.control.Places, str> needs { std.sys.Env } {
     .Ok(bd.control.Places { state, downloads: std.path.join(home, "Downloads"), watch: std.path.join(state, "watch"), home })
 }
 
-/// Makes the folder for the app's data, which only the user can open.
-fn make_private(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(folder)? { return }
-    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), folder) ?? "/")?
-    // 0700
-    std.sys.Fs.create_dir_mode(folder, 448)?
+/// Makes the folder for the app's data, which only the user can open. One that is there already is closed to others, who
+/// could delete or swap the files in it. Says why if it cannot be used.
+fn make_private(folder: str) -> Option<str> needs { std.sys.Fs, Own } {
+    try {
+        if !std.sys.Fs.exists(folder)? {
+            std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), folder) ?? "/")?
+            // 0700
+            std.sys.Fs.create_dir_mode(folder, 448)?
+        }
+    } catch { e => return .Some("$folder cannot be made: ${e.kind}") }
+    match Own.close_folder(std.bytes.of_str(folder).view_of()) {
+        0 => .None,
+        1 => .Some("the folder $folder belongs to another user, who could read and change your data in it. Move it away, and start bDownloader again."),
+        _ => .Some("the folder $folder cannot be closed to other users. Its disk may not know permissions."),
+    }
 }
 
 /// Starts the app for a command, without a tie to the terminal.
 layer StartApp(program: str): bd.cli.Launch needs { std.sys.Process } {
-    fn start() fails { bd.cli.Refusal } {
-        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
-        let child = std.sys.spawn_io(std.sys.command(program), options) catch { e => fail bd.cli.Refusal { words: "${e.kind}" } }
-        runs_on(move child)
-    }
+    fn start() fails { bd.cli.Refusal } { start_app(program, .None) catch { std.sys.IoError { kind, .. } => fail bd.cli.Refusal { words: "$kind" } } }
+}
+
+fn start_app(program: str, link: Option<str>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+    let command = std.sys.command(program)
+    if link is .Some(address) { command.args.push(address.clone()) }
+    runs_on(std.sys.spawn_io(command, options)?)
 }
 
 /// Lets this process run on by itself.

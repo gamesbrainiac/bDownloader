@@ -105,14 +105,8 @@ if [ -n "$awslc" ]; then
     "${inside[@]}" --network none -e BLOOD_CC=/usr/local/bin/bd-cc -e "BLOOD_CPU=$cpu" bd-app-build \
         sh -c '[ -n "$BLOOD_CPU" ] || unset BLOOD_CPU; blood build bd.app.main --symbols -o /work/bdownloader.symbols && strip -o /work/bdownloader /work/bdownloader.symbols' >"$work/build.log" 2>&1 ||
         { cat "$work/build.log" >&2; cannot "the app does not build"; }
-    needs=$("${inside[@]}" --network none bd-app-build sh -c \
-        "readelf -V bdownloader | grep -o 'GLIBC_[A-Z0-9_.]*' | sort -uV")
-    # A need that is no version, such as GLIBC_ABI_DT_RELR, is newer than its name says.
-    ! grep -q '^GLIBC_[A-Z]' <<<"$needs" || { echo "app build: the program needs $(grep '^GLIBC_[A-Z]' <<<"$needs")" >&2; exit 1; }
-    glibc=$(tail -n 1 <<<"$needs")
-    glibc=${glibc#GLIBC_}
-    [ -n "$glibc" ] && [ "$(printf '%s\n' "$glibc" "$GLIBC_LIMIT" | sort -V | tail -n 1)" = "$GLIBC_LIMIT" ] ||
-        { echo "app build: the program needs glibc ${glibc:-?}, more than $GLIBC_LIMIT" >&2; exit 1; }
+    glibc=$("${inside[@]}" --network none -v "$here/glibc-check:/glibc-check:ro" bd-app-build \
+        /glibc-check bdownloader link.map "$GLIBC_LIMIT") || { echo "app build: refused, see above" >&2; exit 1; }
     echo "app build: the program needs glibc $glibc"
     id=$(docker create bd-app-build)
     mkdir -p "$work/blood" "$work/wgpu"

@@ -29,6 +29,7 @@ layer Says(words: str): App {
             size: .None,
         }]
     }
+    fn start_all() -> Started fails { Refusal } { Started { changed: 3, asking: [words.clone(), "Work"] } }
     fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } { 1 }
     fn pause(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } { 2 }
     fn status() -> Status fails { Refusal } { fail Refusal { words: words.clone() } }
@@ -82,7 +83,7 @@ test "start, pause and status speak of what the stand-in keeps" {
         assert missing.code == 1 && missing.err == "bDownloader: There is no download 9.\n" && missing.out == ""
         assert command(["status", "--json"]).out == "{\"running\":0,\"waiting\":0,\"paused\":2,\"finished\":0,\"failed\":0,\"speed\":0,\"grabbed\":0}\n"
         assert command(["add", "x", "--json"]).out == "{\"added\":1}\n"
-        assert command(["start", "--json"]).out == "{\"changed\":2}\n"
+        assert command(["start", "--json"]).out == "{\"changed\":3,\"asking\":[]}\n"
     }
 }
 
@@ -126,7 +127,7 @@ test "a request that is too long is not sent" {
 
 test "the app answers what it cannot read with words, and does nothing" {
     provide { App.Made } {
-        assert decode_answer(answer(std.bytes.of_str("{\"v\":1,\"ask\":\"Fly\"}"))) is .Ok(.Refused { .. })
+        assert decode_answer(answer(std.bytes.of_str("{\"v\":2,\"ask\":\"Fly\"}"))) is .Ok(.Refused { .. })
         assert decode_answer(answer(std.bytes.of_str("{\"v\":9,\"ask\":\"List\"}"))) is .Ok(.Refused { why }) && why.contains("version")
         assert decode_answer(answer(encode_request(.Add { links: [] }))) is .Ok(.Refused { .. })
         assert Made.grabbed().is_empty()
@@ -139,4 +140,24 @@ test "JSON keeps a hostile name, escaped" {
         assert json.out.contains("\"name\":\"a\\u001b[2J\\u202e\\n\\\"b\"")
         assert command(["list"]).out.ends_with("  a\"b\n")
     }
+}
+
+test "start names the packages that wait for the user, with one line for all" {
+    provide { std.sys.Clock.Test, Says("a\u{1b}[2J\nhttps://u:pw@a.test/x"), Line.Memory, Starts } {
+        assert command(["start"]).out == "Started 3 downloads.\n2 packages wait for your answer in the window, because they ask for another folder: ahttps://…@a.test/x, Work\n"
+        assert command(["start", "--json"]).out == "{\"changed\":3,\"asking\":[\"ahttps://…@a.test/x\",\"Work\"]}\n"
+        assert command(["start", "7"]).out == "Started 1 download.\n"
+        assert command(["start", "7", "--json"]).out == "{\"changed\":1}\n"
+    }
+    assert asking_text([]) == ""
+    assert asking_text(["A"]) == "1 package waits for your answer in the window, because it asks for another folder: A\n"
+    assert asking_text(["p$n" for n in 0..12]).ends_with("p8, p9 and 2 more\n")
+}
+
+test "the list says of a download that the accounts are locked, as text and in the JSON" {
+    let state = bd.model.State { phase: .WaitingFor { need: .Account }, disabled: false }
+    let waits: Vec<Entry> = [Entry { id: .{ n: 7 }, name: "film.mkv", state, done: 0, size: .None }]
+    assert list_text(waits) == "7  waiting: accounts are locked  0 bytes  film.mkv\n"
+    let json = list_json(waits)
+    assert json.contains("\"state\":\"waiting\"") && json.contains("\"reason\":\"accounts are locked\"")
 }

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Refuses a program that needs a newer glibc than the oldest that a release supports, and says which symbols
+# need it and which files use them, so that a log of a build is enough to find the cause.
+#
+#   glibc-check <program> <link map> <limit, such as 2.35>
+#
+# The link map is lld's, with its cross reference table (-Map=FILE --cref).
+# Exit: 0 prints the version that the program needs, 1 refused, 2 could not check.
+set -eu
+[ $# = 3 ] && [ -f "$1" ] || { echo "usage: $0 <program> <link map> <limit>" >&2; exit 2; }
+program=$1 map=$2 limit=$3
+# Whether a need is more than the limit. One that is no number, such as ABI_DT_RELR, is.
+over() {
+    case $1 in [0-9]*) [ "$(printf '%s\n%s\n' "$1" "$limit" | sort -V | tail -n 1)" != "$limit" ] ;; *) true ;; esac
+}
+needs=$(readelf -V "$program" | grep -o 'GLIBC_[A-Z0-9_.]*' | sort -uV | sed 's/^GLIBC_//')
+[ -n "$needs" ] || { echo "glibc-check: the program names no glibc version" >&2; exit 2; }
+worst=
+newest=
+for need in $needs; do
+    if over "$need"; then worst="$worst $need"; else newest=$need; fi
+done
+if [ -z "$worst" ]; then
+    echo "$newest"
+    exit 0
+fi
+echo "the program needs glibc$worst, more than $limit:" >&2
+readelf --dyn-syms -W "$program" | awk '$8 ~ /@GLIBC_/ { sub(/@@/, "@", $8); print $8 }' | sort -u |
+    while IFS=@ read -r symbol version; do
+        over "${version#GLIBC_}" || continue
+        echo "  $symbol ($version)" >&2
+        # Its entry in the table: a line with the name and the defining file, then a line for each user.
+        [ -f "$map" ] && awk -v name="$symbol" '
+            /^[^ \t]/ { on = ($1 == name || index($1, name "@") == 1); if (on) print "    from " $NF; next }
+            on && NF { print "    used by " $NF }
+            !NF { on = 0 }' "$map" >&2
+    done
+exit 1

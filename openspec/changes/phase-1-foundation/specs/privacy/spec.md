@@ -62,12 +62,13 @@ Each outbound request SHALL be tied to a link the user added, an account the use
 - **WHEN** the app requests a link
 - **THEN** the request has no device name, user name or installation ID
 
-### Requirement: Logs stay private
-Logs SHALL stay on the device, and SHALL NOT contain passwords, tokens or the query part of links.
+### Requirement: No log
+The app SHALL write no log. Nothing that it writes to standard output, to standard error or to the crash file SHALL have a link, a password or a token. Links SHALL be saved only in the download list and the link grabber, in files that only the user can read.
 
 #### Scenario: Link with a token
-- **WHEN** a download of `https://files.test/a.zip?token=abc` is logged
-- **THEN** the log has `https://files.test/a.zip` and not `abc`
+- **WHEN** `https://files.test/a.zip?token=abc` is downloaded and the app saves its data
+- **THEN** of the saved files, only the download list has `abc`
+- **AND** the privacy view names `https://files.test/a.zip`, and not `abc`
 
 ### Requirement: Deleting all app data
 The app SHALL delete all data that it keeps on the device when the user asks for it, and SHALL NOT delete files of the user.
@@ -76,6 +77,11 @@ The app SHALL delete all data that it keeps on the device when the user asks for
 - **GIVEN** app data and downloaded files on disk, one of them inside the data folder
 - **WHEN** the user chooses to delete all app data
 - **THEN** only the downloaded file is left in the data folder, and all downloaded files are kept
+
+#### Scenario: Unfinished downloads
+- **GIVEN** an unfinished download next to a file of the user
+- **WHEN** the user chooses to delete all app data
+- **THEN** its `.part` file is removed, and the file of the user is kept
 
 #### Scenario: Plugins are deleted too
 - **GIVEN** an installed plugin
@@ -94,6 +100,7 @@ The app SHALL delete all data that it keeps on the device when the user asks for
 
 #### Scenario: Download folder that cannot be found
 - **GIVEN** the download folder `/media/disk/films` on a disk that is not connected
+- **AND** an unfinished download in the user's `Downloads` folder
 - **WHEN** the user chooses to delete all app data
 - **THEN** nothing is deleted
 - **AND** the message names the folder `/media/disk/films`

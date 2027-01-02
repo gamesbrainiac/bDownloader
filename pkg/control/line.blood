@@ -13,6 +13,8 @@ pub struct LineReply {
 
 enum Reply {
     Count { n: u64 }
+    Started { all: bd.cli.Started }
+    Refused { why: str }
     List { entries: Vec<bd.cli.Entry> }
     Status { status: bd.cli.Status }
 }
@@ -26,6 +28,13 @@ pub layer ByControl(inbox: std.sync.Channel<Event>, replies: std.sync.Channel<Li
         match asked(.List, last, inbox, replies)? {
             .List { entries } => entries.clone(),
             _ => [],
+        }
+    }
+    fn start_all() -> bd.cli.Started fails { bd.cli.Refusal } {
+        match asked(.Start { ids: [] }, last, inbox, replies)? {
+            .Started { all } => all.clone(),
+            .Refused { why } => fail bd.cli.Refusal { words: why.clone() },
+            _ => fail bd.cli.Refusal { words: "The app gave another answer." },
         }
     }
     fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { bd.cli.Refusal } { count_of(asked(.Start { ids: ids.clone() }, last, inbox, replies)?) }
@@ -54,7 +63,7 @@ fn asked(command: bd.cli.Command, last: std.sync.Mutex<u64>, inbox: std.sync.Cha
     fail bd.cli.Refusal { words: "The app is busy or has just ended." }
 }
 
-fn Control.serve_line(mut c: Control, command: bd.cli.Command) -> Reply needs { bd.runner.Runner } {
+fn Control.serve_line(mut c: Control, command: bd.cli.Command) -> Reply needs { bd.runner.Runner, std.sys.Fs } {
     match command {
         .Add { links } => {
             let before = c.intake.len()
@@ -63,7 +72,20 @@ fn Control.serve_line(mut c: Control, command: bd.cli.Command) -> Reply needs { 
             .Count { n: c.intake.len() - before }
         }
         .List => .List { entries: [entry_of(row) for row in bd.runner.Runner.snapshot().rows] },
-        .Start { ids } => changed_by({ => if ids.is_empty() { bd.runner.Runner.start_all() } else { bd.runner.Runner.control(ids, .Start) } }),
+        .Start { .. } if c.is_held() => .Refused { why: "${c.hold} Open the window of bDownloader for that." },
+        .Start { ids } if ids.is_empty() => {
+            let before = states()
+            let moved = c.start_grabber()
+            c.changed.grabber = true
+            c.changed.downloads = true
+            let asking = match move moved {
+                .Ok(names) => names,
+                .Err(why) => return .Refused { why },
+            }
+            bd.runner.Runner.start_all()
+            .Started { all: bd.cli.Started { changed: changed_since(before), asking } }
+        }
+        .Start { ids } => changed_by({ => bd.runner.Runner.control(ids, .Start) }),
         .Pause { ids } => changed_by({ => if ids.is_empty() { bd.runner.Runner.pause_all() } else { bd.runner.Runner.control(ids, .Pause) } }),
         .Status => .Status { status: c.status() },
     }
@@ -71,12 +93,22 @@ fn Control.serve_line(mut c: Control, command: bd.cli.Command) -> Reply needs { 
 
 /// How many downloads have another state after `act`.
 fn changed_by(act: || -> ()) -> Reply needs { bd.runner.Runner } {
-    let before: Map<u64, bd.model.State> = Map.new()
-    for row in bd.runner.Runner.snapshot().rows { before.insert(row.download.id.n, row.download.state) }
+    let before = states()
     act()
+    .Count { n: changed_since(before) }
+}
+
+fn states() -> Map<u64, bd.model.State> needs { bd.runner.Runner } {
+    let states: Map<u64, bd.model.State> = Map.new()
+    for row in bd.runner.Runner.snapshot().rows { states.insert(row.download.id.n, row.download.state) }
+    states
+}
+
+/// How many downloads are new or have another state than in `before`.
+fn changed_since(before: Map<u64, bd.model.State>) -> u64 needs { bd.runner.Runner } {
     let n: u64 = 0
     for row in bd.runner.Runner.snapshot().rows { if before.lookup(row.download.id.n) != .Some(row.download.state) { n += 1 } }
-    .Count { n }
+    n
 }
 
 fn entry_of(row: bd.runner.Row) -> bd.cli.Entry {

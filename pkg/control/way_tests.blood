@@ -1,0 +1,140 @@
+namespace bd.control
+
+const BIG: str = "https://direct.test/big.bin"
+
+fn a_while() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.seconds(1)) catch { std.tasks.Cancelled {} => return } }
+
+/// The proxies of all requests so far, each only once in a row.
+fn ways() -> Vec<str> needs { bd.engine.Transfer.FakeControl } {
+    let all: Vec<str> = []
+    for seen in bd.engine.Transfer.FakeControl.seen() {
+        let way = seen.proxy.clone() ?? "direct"
+        if all.is_empty() || all[all.len() - 1] != way { all.push(way) }
+    }
+    all
+}
+
+test "a proxy: a running download goes on over it at once, over another one, and directly when it is turned off" {
+    provide { Device } {
+        bd.engine.Transfer.FakeControl.serve(BIG, .{ bytes: Vec.filled(200_000, 7), validator: .Some(.ETag("\"v1\"")) })
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        let slow = bd.model.Settings.restore(.{ speed_limit: 20_000 }).settings.clone()
+        let way = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move way)
+        provide {
+            bd.runner.Runner.Live(STATE, slow, bd.consent.Gate.new(), bd.store.List.new()),
+            Ways.Live(start, open_vault(start)?, plugins, inbox),
+        } {
+            provide { ThroughProxy(proxy) } {
+                let c = control()?
+                c.settings = slow.clone()
+                let _ = add(1, BIG)
+                scope {
+                    let runner = fork { bd.runner.run() }
+                    a_while()
+                    assert ways() == ["direct"]
+                    for host in ["one.test", "two.test", ""] {
+                        let values = c.settings.values()
+                        values.proxy = if host == "" { .None } else { .Some(bd.model.Proxy { kind: .Http, host: host.clone(), port: 3128, user: .Some("me") }) }
+                        c.serve(.Settings { request: .Change { values } })
+                        if host != "" { c.serve(.Settings { request: .ProxyPassword { password: std.Redacted.new("$host-pass") } }) }
+                        let orders = move std.mem.take(mut c.orders)
+                        c.follow_proxy(proxy, way, orders)
+                        // The password is there at once, and not only when it is saved.
+                        if host != "" { assert std.sync.Shared.with_mutex(proxy) { mut p => p is .Some(now) && now.login is .Some(l) && l.password.expose() == "$host-pass" } }
+                        a_while()
+                        assert phase(1) == .Some(.Running)
+                    }
+                    bd.runner.Runner.close()
+                    runner.join_ok()
+                }
+                assert ways() == ["direct", "one.test:3128", "two.test:3128", "direct"]
+            }
+        }
+    }
+}
+
+fn end_never(move never: std.sync.Channel<u64>) { std.sync.Channel.release(move never) }
+
+/// `slow.test` answers only through a proxy. Without one, a request ends only when it is cancelled.
+layer OnlyThroughProxy: bd.engine.Transfer needs { bd.engine.Transfer } {
+    let never: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+    defer end_never(move never)
+    fn open(request: bd.engine.Transfer.Request) -> (bd.engine.Transfer.Head, bd.engine.Transfer.Body)
+        fails { bd.engine.Transfer.Error } {
+        if request.proxy.is_none() && request.permit.host() == "slow.test" && (try never.recv()).is_err() { fail .Cancelled }
+        bd.engine.Transfer.open(request)?
+    }
+    ..
+}
+
+test "a proxy: checks that wait for a server end, and ask again over it, but not about links with an answer" {
+    provide { Device } {
+        let g = bd.grabber.Grabber.new()
+        let _ = g.add(bd.grabber.Batch { text: "https://quick.test/a.bin https://slow.test/b.bin", source: .User }, [])
+        for url in ["https://quick.test/a.bin", "https://slow.test/b.bin"] { bd.engine.Transfer.FakeControl.serve(url, .{ bytes: [1, 2, 3] }) }
+        let links: std.sync.Channel<Vec<bd.grabber.Entry>> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move links)
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        let way = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move way)
+        provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), bd.store.List.new()), OnlyThroughProxy } {
+            provide { ThroughProxy(proxy) } {
+                scope {
+                    let checker = fork { check(links, way, inbox) }
+                    let _ = links.send(g.links())
+                    a_while()
+                    assert inbox.len() == 1
+                    std.sync.Shared.with_mutex(proxy) { mut p => p = .Some(.{ kind: .Http, host: "one.test", port: 3128 }) }
+                    std.sync.Shared.with_mutex(way) { mut n => n += 1 }
+                    a_while()
+                    assert inbox.len() == 2
+                    std.sync.Channel.close(links)
+                    checker.join_ok()
+                }
+            }
+        }
+        let asked = [(it.url.clone(), it.proxy.clone()) for it in bd.engine.Transfer.FakeControl.seen()]
+        assert asked == [("https://quick.test/a.bin", .None), ("https://slow.test/b.bin", .Some("one.test:3128"))]
+    }
+}
+
+test "a proxy: a link whose check the old proxy refused is checked again by the new way" {
+    provide { Device } {
+        bd.engine.Transfer.FakeControl.serve(BIG, .{ bytes: [1, 2, 3] })
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        provide {
+            bd.runner.Runner.Live(STATE, start.settings, bd.consent.Gate.new(), bd.store.List.new()),
+            Ways.Live(start, open_vault(start)?, plugins, inbox),
+        } {
+            let c = control()?
+            c.intake.add(bd.grabber.Batch { text: BIG, source: .User })
+            c.changed.grabber = true
+            c.ask_servers()
+            assert c.orders.checks.len() == 1
+            let asked = c.orders.checks[0].id
+            c.take(.Checked { found: .{ id: asked, state: .Unknown, why: .Some(.Proxy) } })
+            c.orders = Orders {}
+            c.ask_servers()
+            assert c.orders.checks.is_empty()
+            let values = c.settings.values()
+            values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "one.test", port: 3128 })
+            c.serve(.Settings { request: .Change { values } })
+            c.ask_servers()
+            assert c.orders.checks.len() == 1
+        }
+    }
+}

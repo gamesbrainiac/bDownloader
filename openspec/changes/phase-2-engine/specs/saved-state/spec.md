@@ -25,7 +25,7 @@ The list, progress and settings SHALL be the same after the app closes and start
 - **THEN** the number of downloads at once is the user's, and every other setting has its first value
 
 ### Requirement: Damaged state
-Damaged state SHALL NOT stop the app from starting or cause data to be lost silently.
+Damaged state SHALL NOT stop the app from starting or cause data to be lost silently. If a setting is lost, the app SHALL NOT send anything until the user has read the message about it and starts downloads, or sets a proxy. Otherwise it could go around a proxy that was lost.
 
 #### Scenario: Damaged file
 - **GIVEN** a state file that is cut off
@@ -36,6 +36,17 @@ Damaged state SHALL NOT stop the app from starting or cause data to be lost sile
 - **GIVEN** a state file and a previous copy that are both damaged
 - **WHEN** the app starts
 - **THEN** it starts with an empty list, keeps the damaged files and says where they are
+
+#### Scenario: Damaged settings
+- **GIVEN** settings with a proxy, and both copies of them are damaged
+- **WHEN** the app starts
+- **THEN** the user is told that a proxy may be lost, and that nothing is sent until they start
+
+#### Scenario: One setting that cannot be read
+- **GIVEN** settings with a proxy and a number of retries that is not a number
+- **WHEN** the app starts
+- **THEN** the proxy is kept, and the retries have their first value
+- **AND** the user is told that the retries could not be read
 
 #### Scenario: State from a newer version
 - **GIVEN** state written by a newer version of the app

@@ -1,0 +1,35 @@
+/// The steps of features/transfers/marks.feature. The runner, the engine and the layer that marks files are the app's own.
+/// How macOS keeps the mark is tried by docs/findings/macos/own.c.
+namespace acceptance.steps.transfers
+
+/// Remembers the files that were marked. Only one that is there counts.
+layer MarksSeen(marked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): bd.store.Marks needs { std.sys.Fs } {
+    fn mark(path: str) {
+        if std.sys.Fs.exists(path) ?? false { std.sync.Shared.with_mutex(marked) { mut all => all.push(path.clone()) } }
+    }
+    fn copy(_from: str, _to: str) {}
+}
+
+/// @when a download finishes
+pub fn a_download_finishes(mut w: World) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { haemo.Mismatch } {
+    add_link(mut w.network, NET_URL)
+    let download = haemo.some("the added link", w.network.download.clone())?
+    let list = bd.store.List { packages: [.{ id: .{ n: 1 }, name: "film", folder: NET_FOLDER, downloads: [download.id] }], downloads: [download] }
+    let marked = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move marked)
+    provide { bd.engine.Transfer.Fake, MarksSeen(marked), bd.runner.Runner.Live("/state", bd.model.Settings.new(), w.network.gate.clone(), list) } {
+        bd.engine.Transfer.FakeControl.serve(NET_URL, .{ bytes: w.network.file.clone() })
+        provide { bd.store.MarkFinished } { run_until_it_ends() }
+        w.network.download = .Some(bd.runner.Runner.snapshot().rows[0].download.clone())
+    }
+    w.marked = std.sync.Shared.with_mutex(marked) { mut all => all.clone() }
+    has_the_servers_file(w.network) catch {
+        haemo.Mismatch { what, want, got } => fail haemo.Mismatch { what, want, got },
+        std.sys.IoError { kind, .. } => fail haemo.Mismatch { what: "the file", want: "there", got: "$kind" },
+    }
+}
+
+/// @then its file was marked as from the internet before it got its name
+pub fn marked_before_its_name(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("marked", w.marked, ["$NET_FOLDER/film.bin.part"])?
+}

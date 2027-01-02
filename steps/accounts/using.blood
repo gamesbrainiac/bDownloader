@@ -19,6 +19,8 @@ pub struct UsingWorld {
     pub waits: Vec<u64>
     pub captcha: bool
     pub notices: Vec<str>
+    /// What came of looking for a file of each host.
+    pub looked: Map<str, str>
 }
 
 pub fn UsingWorld.new() -> UsingWorld {
@@ -32,6 +34,7 @@ pub fn UsingWorld.new() -> UsingWorld {
         waits: [],
         captcha: false,
         notices: [],
+        looked: Map.new(),
     }
 }
 

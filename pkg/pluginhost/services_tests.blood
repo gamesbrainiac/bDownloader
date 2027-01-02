@@ -109,3 +109,27 @@ test "a quiet time that ends while the app searches is over" {
         assert resolved.account == "good/2"
     }
 }
+
+test "while the accounts are locked, only links that an account would be tried for wait, and nobody is asked" {
+    provide { Vaulted, std.sys.Clock.Test, bd.engine.Transfer.Fake, ById } {
+        let ids: Vec<str> = ["good"]
+        let none: Vec<str> = []
+        let a = app(ids)?
+        a.vault = bd.secrets.open(.File, "/state")?.vault.clone()
+        a.vault.set_passphrase(std.Redacted.new("open sesame"))?
+        a.vault.lock()
+        assert find(mut a, ids, .None) is .Locked
+        // Of a plugin without an account.
+        assert find(mut a, none, .None) is .Direct { .. }
+        // To a host that the service does not take.
+        a.known.remember("good/1", ["other.test"])
+        assert a.known.known().lookup("good/1") == .Some(["other.test"])
+        assert find(mut a, ids, .None) is .Direct { .. }
+        // Which hosts it takes is not known.
+        a.known.forget_hosts()
+        assert find(mut a, ids, .None) is .Locked
+        // It can be used again, and is asked for its hosts.
+        a.vault.unlock(std.Redacted.new("open sesame"))?
+        assert !(find(mut a, ids, .None) is .Locked)
+    }
+}

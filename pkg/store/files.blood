@@ -16,6 +16,8 @@ pub enum Notice {
     Lost { kept: Vec<str> }
     /// A saved setting is not allowed, so its first value is used.
     FirstValueUsed { setting: str, range: str }
+    /// A saved setting could not be read, so its first value is used.
+    Unreadable { setting: str }
 }
 
 /// The words that the user sees.
@@ -35,6 +37,7 @@ pub fn Notice.words(n: Notice) -> str {
         .FirstValueUsed { setting, range } => {
             "The saved $setting is not allowed, so its first value is used. It must be $range."
         },
+        .Unreadable { setting } => "The saved $setting could not be read, so its first value is used.",
     }
 }
 

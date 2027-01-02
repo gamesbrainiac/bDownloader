@@ -3,6 +3,7 @@
 /// - [[SealedStore]] keeps credentials, encrypted by Windows for this user;
 /// - [[PatientDisk]] waits a little for files that another program holds;
 /// - [[Pipe]] and [[listen]] are the way of the command line to the running app;
+/// - [[mark_from_internet]] is for what was downloaded or unpacked;
 /// - [[heard_by]] starts the process that hears of a crash.
 ///
 /// [[Sys]] is the C code behind them. On other systems all of it fails, and the app does not use it.

@@ -44,7 +44,7 @@ The link grabber keeps its links when you close the app.
 
 All of these are off until you turn them on in **Settings**, under **Links**.
 
-- **Watch the clipboard:** every link that you copy, in any program, goes to the link grabber. bDownloader keeps only the links, and forgets the rest.
+- **Watch the clipboard:** every link that you copy, in any program, goes to the link grabber, which asks its server at once whether the file is there. So do not turn it on if you copy links that work only once, such as one to reset a password. bDownloader keeps only the links, and forgets the rest.
 - **Take links from web pages (Click'n'Load)** and **Watch a folder for link files:** see [links from web pages and from a folder](click-n-load.md).
 - **Start downloads without asking:** a package starts by itself when all its links are online. Links from web pages always wait for you.
 

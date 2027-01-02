@@ -43,9 +43,12 @@ Both are in folders that the system hides at first.
 | Settings | The list of archive passwords is among them, and is **not encrypted**. |
 | The download list and the link grabber | With the links. Of a web page that sent links, the download list keeps only the site. |
 | What you signed in to accounts with | See [accounts](accounts.md#where-your-sign-in-is-kept). |
+| Which sites your services support | Only with an account of such a service. It is the service's public list. |
 | Plugin files that you added | |
 | What you allowed | |
 | Your downloads | Not in the app's folder, but in [the one that you chose](first-download.md#where-the-files-are) |
+
+If you turn on **Watch the clipboard**, bDownloader reads every text that you copy, also a password from a password manager. Some password managers mark it as secret, but bDownloader cannot see that mark. It keeps only links, and forgets everything else at once.
 
 There is no log file. Only if the app crashes, it leaves a file `crash.txt` in its own folder. The file says where in the program it happened, and has no links and no names. It is never sent, and **Delete all app data** removes it.
 
@@ -63,8 +66,6 @@ There is no log file. Only if the app crashes, it leaves a file `crash.txt` in i
 This deletes everything in the table above except your finished files. **Downloads that are not finished are deleted too.** It cannot be undone.
 
 Afterwards the app does nothing any more until you close it and start it again. Then it is as new.
-
-Your graphics driver keeps files of its own in `.cache` in your home folder, which other programs share. They stay, and have nothing about you or your downloads.
 
 If your download folder is on a disk that is not connected, nothing is deleted, so that no file of yours is lost by mistake. Connect the disk and try again.
 

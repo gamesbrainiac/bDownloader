@@ -99,6 +99,10 @@ int bd_attempt(const unsigned char *name, size_t size)
     }
     if (IS("signal_app")) return !kill(getppid(), 0);
     if (IS("run_memory")) return mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0) != MAP_FAILED;
+    if (IS("run_memory_later")) {
+        void *p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        return p != MAP_FAILED && !mprotect(p, 4096, PROT_READ | PROT_EXEC);
+    }
     /* Not the pipe to the app, but another file that is open. */
     if (IS("other_output")) return write(2, "", 0) == 0;
     if (IS("map_open_file")) {

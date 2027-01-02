@@ -1,0 +1,55 @@
+namespace bd.store
+
+shareable service MarksControl {
+    /// What was marked, in order: a path, or two with an arrow between.
+    fn marked() -> Vec<str>
+}
+
+/// Remembers each mark of a file that is there.
+layer Marks.Memory: Marks, MarksControl needs { std.sys.Fs } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn mark(path: str) {
+        if std.sys.Fs.exists(path) ?? false { std.sync.Shared.with_mutex(all) { mut a => a.push(path.clone()) } }
+    }
+    fn copy(from: str, to: str) {
+        if std.sys.Fs.exists(to) ?? false { std.sync.Shared.with_mutex(all) { mut a => a.push("$from -> $to") } }
+    }
+    fn marked() -> Vec<str> { std.sync.Shared.with_mutex(all) { mut a => a.clone() } }
+}
+
+test "marks: a file is marked as from the internet before it has its final name, and other files are not" {
+    provide { std.sys.MemFs } {
+        provide { Marks.Memory } {
+            provide { MarkFinished } {
+                std.sys.Fs.make_dir_all("/dl")?
+                for name in ["film.bin.part", "list.tmp", "old.part"] { std.sys.write_text("/dl/$name", "x")? }
+                std.sys.Fs.rename("/dl/film.bin.part", "/dl/film (1).bin")?
+                std.sys.Fs.rename("/dl/list.tmp", "/dl/list.json")?
+                std.sys.Fs.rename("/dl/old.part", "/dl/new.part")?
+                assert std.sys.Fs.exists("/dl/film (1).bin")?
+            }
+            assert MarksControl.marked() == ["/dl/film.bin.part"]
+        }
+    }
+}
+
+test "marks: unpacked files get the mark of their archive before they move into the user's folder" {
+    provide { std.sys.MemFs } {
+        provide { Marks.Memory } {
+            std.sys.Fs.make_dir_all("/s/new/sub")?
+            std.sys.write_text("/s/new/a.app", "a")?
+            std.sys.write_text("/s/new/sub/b", "b")?
+            let part = bd.model.Download.new(.{ n: 2 }, .{ url: "https://files.test/2", source: .User })
+            part.file_name = .Some("x.zip")
+            let other = bd.model.Download.new(.{ n: 1 }, .{ url: "https://files.test/1", source: .User })
+            other.file_name = .Some("other.zip")
+            let plan = bd.model.Unpacking { parts: [.{ n: 2 }], staging: "/s", into: "/dl" }
+            mark_unpacked(.Unpacked(plan.clone()), "/dl", [other.clone(), part.clone()])
+            assert MarksControl.marked().is_empty()
+            mark_unpacked(.Moving(plan), "/dl", [other, part])
+            let marked = MarksControl.marked()
+            marked.sort()
+            assert marked == ["/dl/x.zip -> /s/new/a.app", "/dl/x.zip -> /s/new/sub/b"]
+        }
+    }
+}

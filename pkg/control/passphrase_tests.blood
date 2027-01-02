@@ -1,0 +1,164 @@
+namespace bd.control
+
+const SECRET: str = "open sesame"
+
+/// The same as [[Device]], without what has the tests interpreted: Argon2 is far too slow then.
+layer Fast = {
+    std.sys.MemFs, bd.engine.Transfer.Fake, std.sys.Clock.Test, std.tasks.PoolTasks, bd.secrets.FakeRandom,
+    crypto.Unaudited, bd.secrets.SystemStore.Absent, Site, Silent,
+}
+
+/// Adds an account for `files.test` to what was saved.
+fn with_account(mut start: Start) needs { std.sys.Fs, std.sys.Random, crypto.Crypto, bd.secrets.SystemStore }
+    fails { bd.accounts.Error, bd.secrets.Error } {
+    let vault = open_vault(start)?
+    let typed: Vec<bd.plugin.Secret> = [bd.plugin.Secret { name: "password", value: std.Redacted.new("hunter2") }]
+    let pending = bd.accounts.start_adding(system().built_in[0].clone()).agree(mut start.accounts, mut start.gate, move typed)
+    let _ = start.accounts.finish_add(mut vault, mut start.gate, move pending, .Account { account: .{ premium: true, kind: "Pro" } })?
+    vault.lock()
+}
+
+/// What the window asks, and then the job for it.
+fn ask_vault(mut c: Control, move request: bd.window.passphrase.Request, proxy: std.sync.Shared<std.sync.Mutex<Option<bd.engine.Transfer.Proxy>>>)
+    -> Option<bd.window.passphrase.Step> needs { Ways, bd.runner.Runner, std.sys.Fs, std.sys.Random, std.sys.Clock, crypto.Crypto, bd.secrets.SystemStore } {
+    c.serve(.Passphrase { request: move request })
+    assert show_passphrase().last is .Some(now) && now.step == .Working
+    for job in std.mem.take(mut c.orders.jobs) {
+        if job is .Passphrase { attempt, job: what } { do_passphrase(attempt, what, proxy) }
+    }
+    if show_passphrase().last is .Some(now) { .Some(now.step.clone()) } else { .None }
+}
+
+/// Every file below the app's folder that has this text.
+fn files_with(text: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, entry.name)
+        if entry.kind is .Dir {
+            for inner in files_with(text, path)? { found.push(inner.clone()) }
+        } else if std.text.from_utf8_lossy(std.sys.Fs.read(path)?).contains(text) {
+            found.push(path)
+        }
+    }
+    found
+}
+
+test "a passphrase hides the logins, and only downloads that need an account wait until it is entered" {
+    provide { Fast } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        with_account(mut start)?
+        assert files_with("hunter2", STATE)?.len() == 1
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings.clone(), gate.clone(), list.clone()), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            assert show_passphrase().protection == .None
+            assert ask_vault(mut c, .Set { attempt: 1, passphrase: std.Redacted.new(SECRET.clone()) }, proxy) == .Some(.Done)
+            assert show_passphrase().protection == .Unlocked && !show_passphrase().words.contains(SECRET)
+        }
+        assert files_with("hunter2", STATE)?.is_empty() && files_with(SECRET, STATE)?.is_empty()
+
+        // The next start.
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            assert show_passphrase().protection == .Locked
+            assert find_for(add(1, PAGE)) is .End { event: .None }
+            assert phase(1) == .Some(.WaitingFor { need: .Account })
+            assert find_for(add(2, "https://other.test/a.bin")) is .Start { .. }
+
+            let wrong = ask_vault(mut c, .Unlock { attempt: 1, passphrase: std.Redacted.new("open sesam") }, proxy)
+            assert wrong == .Some(.Failed { words: "The passphrase is wrong." })
+            assert phase(1) == .Some(.WaitingFor { need: .Account })
+            assert ask_vault(mut c, .Unlock { attempt: 2, passphrase: std.Redacted.new(SECRET.clone()) }, proxy) == .Some(.Done)
+            assert !(phase(1) is .Some(.WaitingFor { .. }))
+            assert find_for(link(1, PAGE)) is .Start { name: .Some(name), .. } && name == "real.bin"
+
+            // At the unlocked app nobody can turn it off or change it without knowing it.
+            let guessed = ask_vault(mut c, .Remove { attempt: 3, present: std.Redacted.new("open sesam") }, proxy)
+            assert guessed == .Some(.Failed { words: "The passphrase is wrong." }) && files_with("hunter2", STATE)?.is_empty()
+            let another: bd.window.passphrase.Request = .Change { attempt: 4, present: std.Redacted.new("open sesam"), passphrase: std.Redacted.new("mine") }
+            assert ask_vault(mut c, move another, proxy) is .Some(.Failed { .. })
+            let changed: bd.window.passphrase.Request = .Change { attempt: 5, present: std.Redacted.new(SECRET.clone()), passphrase: std.Redacted.new("open barley") }
+            assert ask_vault(mut c, move changed, proxy) == .Some(.Done)
+            assert ask_vault(mut c, .Remove { attempt: 6, present: std.Redacted.new("open barley") }, proxy) == .Some(.Done)
+            assert show_passphrase().protection == .None && files_with("hunter2", STATE)?.len() == 1
+        }
+    }
+}
+
+test "who forgot the passphrase loses the accounts, and keeps the locked file" {
+    provide { Fast } {
+        let start = load(places(), system())?
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        with_account(mut start)?
+        let vault = open_vault(start)?
+        vault.set_passphrase(std.Redacted.new(SECRET.clone()))?
+        vault.lock()
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            assert find_for(add(1, PAGE)) is .End { event: .None }
+            assert ask_vault(mut c, .GiveUp { attempt: 1 }, proxy) == .Some(.Done)
+            assert show_passphrase().protection == .None && show_accounts().accounts.is_empty()
+            assert std.sys.Fs.exists("$STATE/credentials/accounts.old")?
+            while move inbox.try_recv() is .Ok(event) { c.take(move event) }
+            assert c.notices.len() == 1 && c.notices[0].contains("$STATE/credentials/accounts.old")
+            // It goes on for free.
+            assert !(phase(1) is .Some(.WaitingFor { .. }))
+            assert find_for(link(1, PAGE)) is .Start { .. }
+        }
+    }
+}
+
+test "through a proxy whose password is locked nothing is asked, and the password is used once it is open" {
+    provide { Fast } {
+        let values = bd.model.Settings.new().values()
+        values.proxy = .Some(bd.model.Proxy { kind: .Http, host: "proxy.test", port: 3128, user: .Some("me") })
+        bd.store.save_settings(STATE, bd.model.Settings.restore(values.clone()).settings)?
+        let start = load(places(), system())?
+        let .Some(login) = proxy_login(values) else { fail std.NotFound {} }
+        let vault = open_vault(start)?
+        vault.set(PROXY_SECRET, kept_for(login, std.Redacted.new("hunter2")))?
+        vault.set_passphrase(std.Redacted.new(SECRET.clone()))?
+        vault.lock()
+        let inbox: std.sync.Channel<Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move inbox)
+        let proxy = std.sync.Shared.new_mutex<Option<bd.engine.Transfer.Proxy>>(.None)
+        defer std.sync.Shared.release_mutex(move proxy)
+        let plugins = start.plugins()
+        defer std.sync.Shared.release_mutex(move plugins)
+        let (_, settings, gate, list) = start.saved()
+        provide { bd.runner.Runner.Live(STATE, settings, move gate, list), Ways.Live(start, open_vault(start)?, plugins, inbox) } {
+            let c = control()?
+            read_proxy_password(values, proxy)
+            assert !proxy_password_stored()
+            assert find_for(add(1, "https://other.test/a.bin")) is .End { event: .None }
+            assert ask_vault(mut c, .Unlock { attempt: 1, passphrase: std.Redacted.new(SECRET.clone()) }, proxy) == .Some(.Done)
+            assert proxy_password_stored()
+            assert std.sync.Shared.with_mutex(proxy) { mut p => p is .Some(now) && now.login is .Some(l) && l.password.expose() == "hunter2" }
+            assert find_for(link(1, "https://other.test/a.bin")) is .Start { .. }
+        }
+    }
+}
+
+test "the hosts of services are known at a start with locked accounts" {
+    provide { Fast } {
+        std.sys.Fs.make_dir_all(STATE)?
+        let known: Map<str, Vec<str>> = Map.new()
+        known.insert("box/1", ["files.test"])
+        bd.store.save_file<KnownHosts>(STATE, KNOWN_HOSTS, KnownHosts { hosts: known.clone() })?
+        let services = bd.pluginhost.Services.new()
+        remember_hosts(mut services, STATE)
+        assert services.known() == known
+    }
+}

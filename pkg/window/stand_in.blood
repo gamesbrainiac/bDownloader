@@ -25,6 +25,7 @@ pub struct StandIn {
     pub for_downloads: bd.window.downloads.Made = bd.window.downloads.Made {}
     pub for_grabber: bd.window.grabber.Made = bd.window.grabber.Made {}
     pub for_accounts: bd.window.accounts.Made = bd.window.accounts.Made {}
+    pub for_passphrase: bd.window.passphrase.Made = bd.window.passphrase.Made {}
     pub for_plugins: bd.window.plugins.Made = bd.window.plugins.Made {}
     pub for_settings: bd.window.settings.Made = bd.window.settings.Made {}
     pub for_privacy: bd.window.privacy.Made = bd.window.privacy.Made {}
@@ -78,6 +79,7 @@ pub fn StandIn.sample(picture: str) -> StandIn {
     bd.window.downloads.sample(mut e, picture)
     bd.window.grabber.sample(mut e, picture)
     bd.window.accounts.sample(mut e, picture)
+    bd.window.passphrase.sample(mut e, picture)
     bd.window.plugins.sample(mut e, picture)
     bd.window.settings.sample(mut e, picture)
     bd.window.privacy.sample(mut e, picture)
@@ -208,6 +210,7 @@ pub fn StandIn.serve(mut e: StandIn, move asked: Request) {
         .Downloads { request } => bd.window.downloads.serve(mut e, move request),
         .Grabber { request } => bd.window.grabber.serve(mut e, move request),
         .Accounts { request } => bd.window.accounts.serve(mut e, move request),
+        .Passphrase { request } => bd.window.passphrase.serve(mut e, move request),
         .Plugins { request } => bd.window.plugins.serve(mut e, move request),
         .Settings { request } => bd.window.settings.serve(mut e, move request),
         .Privacy { request } => bd.window.privacy.serve(mut e, move request),
@@ -233,6 +236,7 @@ pub fn StandIn.everything(mut e: StandIn) -> Snapshot {
         downloads: .Some(move list),
         grabber: bd.window.grabber.show_new(mut e),
         accounts: .Some(bd.window.accounts.show(e)),
+        passphrase: .Some(bd.window.passphrase.show(e)),
         plugins: .Some(bd.window.plugins.show(e)),
         settings: .Some(bd.window.settings.show(e)),
         privacy: .Some(bd.window.privacy.show(e)),

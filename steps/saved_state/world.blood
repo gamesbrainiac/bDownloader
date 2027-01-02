@@ -9,6 +9,8 @@ pub struct World {
     pub settings: bd.model.Settings
     /// The settings that a start of the app read.
     pub loaded_settings: Option<bd.model.Settings>
+    /// The same, with what the user has to be told about them.
+    pub found_settings: Option<bd.store.LoadedSettings>
     /// Whether a start of the app got the state folder.
     pub claimed: bool
     /// Whether a second start was told to exit.
@@ -28,6 +30,7 @@ pub fn World.new() -> World {
         list: bd.store.List.new(),
         settings: bd.model.Settings.new(),
         loaded_settings: .None,
+        found_settings: .None,
         claimed: false,
         second_exited: false,
         loaded: .None,

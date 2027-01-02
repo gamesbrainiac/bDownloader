@@ -11,7 +11,7 @@ namespace bd.cli
 pub enum Command {
     Add { links: Vec<str> }
     List
-    /// No ids: all downloads.
+    /// No ids: every package in the link grabber, and then the download list.
     Start { ids: Vec<bd.model.DownloadId> }
     /// No ids: all downloads.
     Pause { ids: Vec<bd.model.DownloadId> }
@@ -44,6 +44,16 @@ pub struct Status {
     pub grabbed: u64
 }
 
+/// What starting everything did.
+@derive(Eq, std.Json)
+pub struct Started {
+    /// How many downloads are new in the download list or have another state there.
+    pub changed: u64
+    /// The names of the packages that stay in the link grabber, because they ask for a folder outside the download folder
+    /// and only the user can agree to that, in the window.
+    pub asking: Vec<str>
+}
+
 /// The app does not do what was asked. `words` is for the user.
 @derive(std.Show)
 pub struct Refusal {
@@ -56,9 +66,11 @@ pub service App {
     fn add(links: Vec<str>) -> u64 fails { Refusal }
     /// The download list, in its order.
     fn list() -> Vec<Entry> fails { Refusal }
-    /// Starts these downloads, or all if none is named, and gives how many changed.
+    /// Does what "Start all" does in the link grabber, and then what it does in the download list.
+    fn start_all() -> Started fails { Refusal }
+    /// Starts these downloads, and gives how many changed.
     fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal }
-    /// The same for pausing.
+    /// Pauses these downloads, or all if none is named, and gives how many changed.
     fn pause(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal }
     fn status() -> Status fails { Refusal }
 }

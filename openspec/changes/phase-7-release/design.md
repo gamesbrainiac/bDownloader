@@ -16,10 +16,12 @@ For the website and the user guide too. `packaging/app/build` and the checks of 
 
 | Systems | Tried |
 |---|---|
-| Ubuntu 22.04 and 24.04, x86-64 | `.deb`, `.tar.gz` and AppImage in empty containers |
-| Debian 12 and later, current Fedora | Not yet: by their glibc they should work |
-| arm64 | Not yet: the release workflow builds and tries it |
+| Ubuntu 22.04 and 24.04, Debian trixie, Fedora 44, x86-64 | All six cases of `packaging/test-app.sh`, in the release workflow ([run](https://github.com/gamesbrainiac/bDownloader/actions/runs/53215932419)) |
+| Debian 12 | Not tried: by its glibc it should work |
+| arm64 | Cross-built on x86-64 and loaded under emulation. The release workflow has not built and tried it yet |
 | macOS arm64 | Not yet |
+
+**The old system's files, on both processors.** The build takes the headers and libraries of Ubuntu 22.04 (`packaging/app/Dockerfile`). Ubuntu's development packages have absolute links, which lead out of that folder into the build image; `packaging/app/sysroot-links` turns them inward. Without it, arm64 took the newer `libm`.
 
 **Software graphics on processors without F16C** (before about 2012). Mesa's software driver lacks a feature there that Blood's shader asked for, and the window stayed black. `third_party/blood-ui/float16.patch` decodes 16-bit floats in the shader instead, and `docker/window/run` draws with such a processor pretended.
 
@@ -42,7 +44,7 @@ The packaging scripts take a built program, so they can be tested with a small s
 | Credentials | **DPAPI**, with the encrypted data in a file of `bd.secrets`. It has no useful size limit, while Credential Manager stops at 2,560 bytes for an entry, and one file is what Linux has too. Like Credential Manager, it does not protect against the user's own programs. If Windows cannot open the file any more, the app asks for the credentials again. Start from `secret.c` of the trial. |
 | Command line to app | A **named pipe** that only the user may open, as in `pipe.c` of the trial. Its name must contain the user's SID, or two users could not both run the app. The client checks who owns the pipe before it sends anything. The trial's C code blocks while it waits, so it needs a thread of its own or a version that the app can poll. |
 | libcurl shim | `InitOnceExecuteOnce` in place of `pthread_once`, and Windows' socket headers. **Blood cannot wait for curl's sockets on Windows**, so the shim waits itself with `curl_multi_poll`, at most 50 ms at a time so that cancelling stays quick. Each waiting transfer then holds a pool thread: measure this with many connections. |
-| Command line program | A second, small console program, `bdownloader-cli.exe`, because a desktop program cannot print in a console. It shares the code of the command line, and only talks to the pipe and starts the app. |
+| Command line program | A desktop program cannot print in a terminal. So the `.msi` has the program twice: `bdownloader.exe`, and `bdownloader.com`, the same file marked as a console program, which terminals start first if somebody types `bdownloader`. The [findings](../../../docs/findings/windows.md) say why this and not a second, small program. |
 | `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` | Put both beside the programs in the `.msi`, from Visual Studio's redistributable folder on the runner. That needs no administrator, unlike Microsoft's own installer. Check Microsoft's terms for these files first, and list them with the licences. |
 | A file that another program holds | **`bd.store` tries the rename again, for 2 seconds in all**, waiting longer each time, only on Windows and only for "permission denied". Blood gives up after about 75 ms. After that the save fails, the last good copy stays, and the next save tries again. The step that gives a finished download its name needs the same, because virus scanners open new files. Neither may run in the window's own task. |
 

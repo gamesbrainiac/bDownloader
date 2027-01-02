@@ -5,7 +5,7 @@
 #
 # Installs for the current user only, so it needs no administrator rights. Builds with WiX 5.0.2,
 # downloaded from nuget.org and checked by its SHA-256. BD_TEST=1 marks a test. BD_LICENSES names
-# the bundled licences. BD_DRY_RUN=1 prints the tool calls and leaves the staged files in the
+# the bundled licences. BD_RUNTIME names a folder with the two VCRUNTIME140 DLLs, if the program needs them. BD_DRY_RUN=1 prints the tool calls and leaves the staged files in the
 # output folder.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -26,7 +26,13 @@ trap 'rm -rf "$work"' EXIT
 stage=$work/stage
 mkdir -p "$stage"
 cp "$program" "$stage/bdownloader.exe"
+if [ -n "${BD_RUNTIME:-}" ]; then
+    for dll in vcruntime140.dll vcruntime140_1.dll; do cp "$BD_RUNTIME/$dll" "$stage/"; done
+fi
 copy_licences "$(dirname "$here")" "$stage/licenses"
+# A stand-in has no window, and is good for both.
+node "$here/windows/console.mjs" "$stage/bdownloader.exe" "$stage/bdownloader.com" ||
+    { [ "${BD_TEST:-}" = 1 ] && cp "$program" "$stage/bdownloader.com"; } || die "the program must have a window"
 node "$here/icon.mjs" ico "$stage/bdownloader.ico"
 # The .msi takes exactly these files, so they are what is checked.
 "$here/check.sh" "$stage" "$(licences_to_check licenses)"
@@ -47,7 +53,7 @@ printf '<configuration><packageSources><clear /><add key="checked" value="%s" />
 run dotnet tool install wix --version "$wix_version" --tool-path "$(winpath "$work/tool")" \
     --configfile "$(winpath "$work/nuget.config")"
 export DOTNET_ROLL_FORWARD=Major
-run "$work/tool/wix" build -arch x64 -d "Version=$numbers" -d "Stage=$(winpath "$stage")" \
+run "$work/tool/wix" build -arch x64 -d "Version=$numbers" -d "Runtime=${BD_RUNTIME:+with}" -d "Stage=$(winpath "$stage")" \
     -o "$(winpath "$msi")" "$(winpath "$here/windows/bdownloader.wxs")"
 
 if [ "${BD_DRY_RUN:-}" = 1 ]; then

@@ -2,11 +2,12 @@
 // dry runs of the macOS and Windows scripts. packaging/test-linux.sh tests the Linux packages.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { withConsole } from '../../packaging/windows/console.mjs';
 
 const packaging = fileURLToPath(new URL('../../packaging', import.meta.url));
 
@@ -111,7 +112,31 @@ test('packaging: the Windows installer is named experimental', (t) => {
   const result = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'out')], { BD_DRY_RUN: '1', BD_TEST: '1' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /bdownloader-1\.2\.3-windows-x86_64-experimental-TEST-NOT-A-RELEASE\.msi/);
-  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader.exe', 'bdownloader.ico', 'licenses']);
+  assert.deepEqual(readdirSync(join(dir, 'out', 'stage')).sort(), ['bdownloader.com', 'bdownloader.exe', 'bdownloader.ico', 'licenses']);
+  // Not without the licences, but that is not what stops it here.
+  const real = sh('windows.sh', [join(dir, 'program'), '1.2.3', join(dir, 'real')], { BD_DRY_RUN: '1', BD_LICENSES: dir });
+  assert.equal(real.status, 1);
+  assert.match(real.stderr, /the program must have a window/);
+});
+
+test('packaging: the program for terminals is the app, marked as one with a console', () => {
+  // The head of a 64-bit program, by Microsoft's "PE Format".
+  const program = (subsystem, { magic = 0x20b, signed = 0 } = {}) => {
+    const file = Buffer.alloc(600, 0x55);
+    file.write('MZ', 0, 'latin1');
+    file.writeUInt32LE(128, 0x3c);
+    file.write('PE\0\0', 128, 'latin1');
+    file.writeUInt16LE(magic, 152);
+    file.writeUInt32LE(0, 152 + 64);
+    file.writeUInt16LE(subsystem, 152 + 68);
+    file.writeUInt32LE(signed, 152 + 144);
+    return file;
+  };
+  assert.deepEqual(withConsole(program(2)), program(3));
+  assert.throws(() => withConsole(program(3)), /with a window/);
+  assert.throws(() => withConsole(program(2, { magic: 0x10b })), /64 bits/);
+  assert.throws(() => withConsole(program(2, { signed: 900 })), /signed/);
+  for (const other of [Buffer.alloc(0), Buffer.from('MZ'), Buffer.alloc(600)]) assert.throws(() => withConsole(other), /not a program for Windows/);
 });
 
 test('packaging: a release without the bundled licences is refused', (t) => {
@@ -143,4 +168,46 @@ test('packaging: a release whose own code needs AVX is refused', { skip: process
   const newer = check('x86-64-v3');
   assert.equal(newer.status, 1, newer.stdout);
   assert.match(newer.stderr, /needs a newer processor than x86-64-v2: .*bd_add/);
+});
+
+// What the arm64 build needs: Ubuntu's sysroot has absolute links, which lead a linker out of it.
+test('packaging: the links of a sysroot lead into it', { skip: process.platform !== 'linux' }, (t) => {
+  const root = join(scratch(t), 'sysroot');
+  mkdirSync(join(root, 'usr', 'lib', 'arch'), { recursive: true });
+  symlinkSync('usr/lib', join(root, 'lib'));
+  writeFileSync(join(root, 'usr', 'lib', 'arch', 'libm.so.6'), 'the old one');
+  symlinkSync('/lib/arch/libm.so.6', join(root, 'usr', 'lib', 'arch', 'libm.so'));
+  const result = sh('app/sysroot-links', [root]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(root, 'usr', 'lib', 'arch', 'libm.so'), 'utf8'), 'the old one');
+  assert.doesNotMatch(readlinkSync(join(root, 'usr', 'lib', 'arch', 'libm.so')), /^\//);
+});
+
+test('packaging: a build that needs a newer glibc names the symbols and who uses them', { skip: process.platform !== 'linux' }, (t) => {
+  const dir = scratch(t);
+  writeFileSync(join(dir, 'user.c'), '#include <stdio.h>\nint main(void) { puts("x"); return 0; }\n');
+  const clang = (...args) => assert.equal(spawnSync('clang', args, { cwd: dir, encoding: 'utf8' }).status, 0);
+  clang('-c', 'user.c', '-o', 'user.o');
+  clang('user.o', '-o', 'program', '-Wl,-Map=link.map', '-Wl,--cref');
+  const check = (limit) => sh('app/glibc-check', [join(dir, 'program'), join(dir, 'link.map'), limit]);
+  const fine = check('99');
+  assert.equal(fine.status, 0, fine.stderr);
+  assert.match(fine.stdout, /^2\.\d+\n$/);
+  const refused = check('2.0');
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /puts \(GLIBC_[\d.]+\)\n(.*\n)*? +used by .*user\.o/);
+});
+
+test('packaging: the check for AVX leaves an arm64 program alone', (t) => {
+  const dir = scratch(t);
+  const folder = join(dir, 'tree');
+  mkdirSync(folder);
+  // The start of an ELF file for arm64: its machine, 183, is at byte 18.
+  const header = Buffer.alloc(64);
+  header.write('\x7fELF', 'latin1');
+  header.writeUInt16LE(183, 18);
+  writeFileSync(join(folder, 'bdownloader'), header);
+  writeFileSync(join(dir, 'symbols'), header);
+  const result = sh('check.sh', [folder], { BD_SYMBOLS: join(dir, 'symbols') });
+  assert.equal(result.status, 0, result.stderr);
 });

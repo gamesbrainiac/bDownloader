@@ -116,6 +116,8 @@ pub struct Start {
     priv checks: Checks
     /// What the user has to be told, such as of a damaged file.
     priv notices: Vec<str>
+    /// What the user has to look at before anything is sent, see [[Hold]].
+    priv hold: str
 }
 
 /// Reads what was saved. Nothing else may use the folder, see `bd.store.start`. A deletion of all data that was
@@ -133,6 +135,9 @@ pub fn load(places: Places, system: System) -> Start needs { std.sys.Fs, bd.secr
         notices.push("bDownloader ended unexpectedly the last time. What it knows about that is in $path, and is sent to nobody.")
     }
     let settings = bd.store.load_settings(places.state)?
+    // Before all others.
+    let hold = hold_for(places.state, settings)?
+    if hold != "" { notices.push(hold.clone()) }
     for n in settings.notices { notices.push("Settings: ${n.words()}") }
     let consents = bd.store.load_consents(places.state)?
     for n in consents.notices { notices.push("Privacy choices: ${n.words()}") }
@@ -165,7 +170,7 @@ pub fn load(places: Places, system: System) -> Start needs { std.sys.Fs, bd.secr
     Start {
         places: places.clone(), system: system.clone(), settings: settings.settings, gate, list: loaded.list,
         accounts, plugins, suggested: found ?? "", imported: imported ?? false,
-        checks: checks ?? Checks {}, notices,
+        checks: checks ?? Checks {}, notices, hold,
     }
 }
 
@@ -190,4 +195,6 @@ fn erase_folders(places: Places) -> bd.erase.Folders {
 }
 
 /// The folder for credentials, where the system has no store of its own.
-pub fn credentials(places: Places) -> str { std.path.join(places.state, "credentials") }
+pub fn credentials(places: Places) -> str { credentials_in(places.state) }
+
+fn credentials_in(state: str) -> str { std.path.join(state, "credentials") }

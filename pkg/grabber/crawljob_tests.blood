@@ -68,3 +68,9 @@ test "the text of a job does not have its passwords" {
     assert !"$batch".contains("hunter2")
     assert "$batch".contains("1 hidden")
 }
+
+test "on Windows a job's folder with a name that Windows reserves or changes asks the user" {
+    for name in ["films", "new films\\2027"] { assert place_on(.Windows, "D:\\dl", name) is .Inside(path) && path.starts_with("D:/dl/") }
+    for name in ["NUL", "films\\con.txt", "what?", "C:\\films", "\\\\server\\share"] { assert place_on(.Windows, "D:\\dl", name) is .Asks(_) }
+    assert place_on(.Linux, "/dl", "what?") == .Inside("/dl/what?")
+}

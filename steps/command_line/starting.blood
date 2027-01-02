@@ -1,0 +1,128 @@
+/// The steps of starting.feature. Behind the commands are the real `bd.intake.Intake` and the real runner, whose state is
+/// on a disk in memory.
+namespace acceptance.steps.command_line
+
+const STATE: str = "/state"
+const DOWNLOADS: str = "/downloads"
+const ELSEWHERE: str = "/archive/films"
+const ADDED: str = "https://files.test/a.zip"
+const ASKING: str = "https://files.test/film.mkv"
+
+/// What the app had after the last command.
+pub struct StartingWorld {
+    /// The addresses in the download list.
+    pub listed: Vec<str>
+    /// The addresses in the link grabber.
+    pub waiting: Vec<str>
+    /// The packages in the link grabber, each with the folder that it asks for.
+    pub packages: Vec<(str, Option<str>)>
+    /// How many links were not checked when `bdownloader start` was run.
+    pub unchecked: u64
+}
+
+pub fn StartingWorld.new() -> StartingWorld { StartingWorld { listed: [], waiting: [], packages: [], unchecked: 0 } }
+
+/// The app behind the commands. It starts everything with the functions that the window's buttons use.
+layer Desktop(intake: std.sync.Shared<std.sync.Mutex<bd.intake.Intake>>): bd.cli.App needs { std.sys.Fs, bd.runner.Runner } {
+    fn add(links: Vec<str>) -> u64 fails { bd.cli.Refusal } {
+        std.sync.Shared.with_mutex(intake) { mut i =>
+            let before = i.len()
+            i.paste(std.text.join(links, "\n"))
+            i.len() - before
+        }
+    }
+    fn start_all() -> bd.cli.Started fails { bd.cli.Refusal } {
+        let before = bd.runner.Runner.snapshot().rows.len()
+        let asking: Option<Vec<str>> = std.sync.Shared.with_mutex(intake) { mut i =>
+            let started: Option<()> = try i.start_all()
+            if started is .None { return .None }
+            .Some([p.name.clone() for p in i.packages() if i.asks_folder(p.id).is_some()])
+        }
+        bd.runner.Runner.start_all()
+        .{ changed: bd.runner.Runner.snapshot().rows.len() - before, asking: asking ?? fail bd.cli.Refusal { words: "not saved" } }
+    }
+    fn list() -> Vec<bd.cli.Entry> fails { bd.cli.Refusal } { fail unused() }
+    fn start(_ids: Vec<bd.model.DownloadId>) -> u64 fails { bd.cli.Refusal } { fail unused() }
+    fn pause(_ids: Vec<bd.model.DownloadId>) -> u64 fails { bd.cli.Refusal } { fail unused() }
+    fn status() -> bd.cli.Status fails { bd.cli.Refusal } { fail unused() }
+}
+
+fn unused() -> bd.cli.Refusal { bd.cli.Refusal { words: "No step of starting.feature asks for this." } }
+
+/// Opens the app with what it has saved, and runs these commands, one after the other.
+fn World.commands(mut w: World, commands: Vec<Vec<str>>) needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    let list = bd.runner.read(STATE)?.list
+    provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = std.sync.Shared.new_mutex<bd.intake.Intake>(bd.intake.Intake.open(STATE, DOWNLOADS, .None, .None)?)
+        defer std.sync.Shared.release_mutex(move intake)
+        provide { Desktop(intake), bd.cli.Line.Memory } {
+            for args in commands {
+                if args[0] == "start" { w.starting.unchecked = std.sync.Shared.with_mutex(intake) { mut i => i.unchecked().len() } }
+                w.command(args)
+            }
+        }
+        w.starting.listed = [row.download.link.url.clone() for row in bd.runner.Runner.snapshot().rows]
+        std.sync.Shared.with_mutex(intake) { mut i =>
+            w.starting.waiting = [entry.link.url.clone() for entry in i.links()]
+            w.starting.packages = [(p.name.clone(), i.asks_folder(p.id)) for p in i.packages()]
+        }
+    }
+}
+
+/// @given an app with no link in its link grabber
+pub fn app_with_no_link_in_its_grabber(mut w: World) needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    // Opens the app with nothing saved, and runs no command.
+    w.commands([])?
+    haemo.equal("the links in the link grabber", w.starting.waiting, [])?
+}
+
+/// @given the package `Holiday` in the link grabber, which asks for a folder outside the download folder
+pub fn package_that_asks(mut w: World) needs { std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    let list = bd.runner.read(STATE)?.list
+    provide { bd.runner.Runner.Live(STATE, bd.model.Settings.new(), bd.consent.Gate.new(), list) } {
+        let intake = bd.intake.Intake.open(STATE, DOWNLOADS, .None, .None)?
+        intake.add(.{ text: ASKING, source: .WatchFolder, package_name: .Some("Holiday"), asks_folder: .Some(ELSEWHERE) })
+        let package = intake.packages()[0].clone()
+        haemo.equal("the package's name", package.name, "Holiday")?
+        haemo.equal("the folder that it asks for", intake.asks_folder(package.id), Option.Some(ELSEWHERE.clone()))?
+        intake.save()?
+    }
+}
+
+/// @when the user runs `bdownloader add https:\/\/files.test\/a.zip`, and then `bdownloader start` before the link is checked
+pub fn adds_and_starts(mut w: World) needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { haemo.Mismatch, std.sys.IoError, bd.store.Newer } {
+    w.commands([["add", ADDED], ["start"]])?
+    haemo.equal("the links that were not checked yet when `start` was run", w.starting.unchecked, 1)?
+}
+
+/// @when the user runs `bdownloader start`
+pub fn runs_start(mut w: World) needs { bd.cli.Launch, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, bd.store.Newer } {
+    w.commands([["start"]])?
+}
+
+/// @then the link is in the download list, and no longer in the link grabber
+pub fn link_moved_to_list(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the download list", w.starting.listed, [ADDED.clone()])?
+    haemo.equal("the links in the link grabber", w.starting.waiting, [])?
+}
+
+/// @then the last command says that it started 1 download
+pub fn says_started_one(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the exit code", w.outcome.code, 0)?
+    haemo.equal("the output", w.outcome.out, "Started 1 download.\n")?
+}
+
+/// @then the package is still in the link grabber, and still asks for that folder
+pub fn package_still_asks(mut w: World) fails { haemo.Mismatch } {
+    haemo.equal("the links in the link grabber", w.starting.waiting, [ASKING.clone()])?
+    let asks: Vec<(str, Option<str>)> = [("Holiday", .Some(ELSEWHERE.clone()))]
+    haemo.equal("the packages, each with the folder that it asks for", w.starting.packages, asks)?
+}
+
+/// @then the command says that 1 package waits for the user's answer in the window, and names `Holiday`
+pub fn names_the_waiting_package(mut w: World) fails { haemo.Mismatch } {
+    let lines = w.outcome.out.split("\n")
+    let waiting = haemo.some("a line about 1 package", lines.find({ line => line.starts_with("1 package ") }))?
+    haemo.is_true("`$waiting` says that it waits for the user's answer in the window", waiting.contains("waits for your answer in the window"))?
+    haemo.is_true("`$waiting` names Holiday", waiting.contains("Holiday"))?
+}

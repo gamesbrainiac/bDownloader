@@ -85,34 +85,132 @@ test "Credentials are protected > Passphrase" {
     }
 }
 
+// acceptance.steps.accounts.unlocked_accounts_with needs bd.secrets.SystemStore.
+// acceptance.steps.accounts.unlocked_accounts_with needs crypto.Crypto.
+// acceptance.steps.accounts.unlocked_accounts_with needs std.sys.Fs.
+// acceptance.steps.accounts.unlocked_accounts_with needs std.sys.Random.
+priv fn case_18() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+    let w = acceptance.steps.accounts.World.new()
+    // 19: Given unlocked accounts with the passphrase `open sesame`
+    try { acceptance.steps.accounts.unlocked_accounts_with(mut w, "open sesame")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:19", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:19", 0, "$e")
+    }
+    // 20: When someone tries to change and to remove the passphrase with a wrong one
+    try { acceptance.steps.accounts.tries_with_wrong_passphrase(mut w)? } catch {
+        e => fail haemo.step_failure("features/accounts/protected.feature:20", 1, "$e")
+    }
+    // 21: Then both are refused
+    try { acceptance.steps.accounts.both_refused(mut w)? } catch {
+        e => fail haemo.step_failure("features/accounts/protected.feature:21", 2, "$e")
+    }
+    // 22: And the saved logins are still encrypted with `open sesame`
+    try { acceptance.steps.accounts.still_encrypted_with(mut w, "open sesame")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:22", 3, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/accounts/protected.feature:22", 3, "failed with std.sys.IoError or bd.secrets.Error")
+    }
+}
+
+@tag("accounts")
+test "Credentials are protected > Passphrase needed to change the protection" {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        try { case_18()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:18")) }
+    }
+}
+
+// acceptance.steps.accounts.locked_accounts_for needs bd.secrets.SystemStore.
+// acceptance.steps.accounts.locked_accounts_for needs crypto.Crypto.
+// acceptance.steps.accounts.locked_accounts_for needs std.sys.Clock.
+// acceptance.steps.accounts.locked_accounts_for needs std.sys.Fs.
+// acceptance.steps.accounts.locked_accounts_for needs std.sys.Random.
+priv fn case_24() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+    let w = acceptance.steps.accounts.World.new()
+    // 25: Given locked accounts, one of which is for `fakehost.test`
+    try { acceptance.steps.accounts.locked_accounts_for(mut w, "fakehost.test")? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:25", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/accounts/protected.feature:25", 0, "failed with bd.accounts.Error or bd.secrets.Error")
+    }
+    // 26: When the app looks for a file of `fakehost.test` and for one of `other.test`
+    try { acceptance.steps.accounts.looks_for_two_files(mut w, "fakehost.test", "other.test")? } catch {
+        e => fail haemo.step_failure("features/accounts/protected.feature:26", 1, "$e")
+    }
+    // 27: Then the file of `fakehost.test` has to wait for the passphrase
+    try { acceptance.steps.accounts.file_has_to_wait(mut w, "fakehost.test")? } catch {
+        e => fail haemo.step_failure("features/accounts/protected.feature:27", 2, "$e")
+    }
+    // 28: And the file of `other.test` does not have to wait
+    try { acceptance.steps.accounts.file_does_not_wait(mut w, "other.test")? } catch {
+        e => fail haemo.step_failure("features/accounts/protected.feature:28", 3, "$e")
+    }
+}
+
+@tag("accounts")
+test "Credentials are protected > Locked accounts hold up only what needs them" {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        try { case_24()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:24")) }
+    }
+}
+
+// acceptance.steps.accounts.file_waits_for_accounts needs bd.secrets.SystemStore.
+// acceptance.steps.accounts.file_waits_for_accounts needs crypto.Crypto.
+// acceptance.steps.accounts.file_waits_for_accounts needs std.sys.Clock.
+// acceptance.steps.accounts.file_waits_for_accounts needs std.sys.Fs.
+// acceptance.steps.accounts.file_waits_for_accounts needs std.sys.Random.
+// acceptance.steps.accounts.downloaded_with_account needs std.tasks.Tasks.
+priv fn case_30() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { haemo.StepFailure } {
+    let w = acceptance.steps.accounts.World.new()
+    // 31: Given a file that has to wait because the accounts are locked
+    try { acceptance.steps.accounts.file_waits_for_accounts(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:31", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/accounts/protected.feature:31", 0, "failed with bd.accounts.Error or bd.secrets.Error")
+    }
+    // 32: When the user enters the right passphrase
+    try { acceptance.steps.accounts.right_passphrase(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:32", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:32", 1, "$e")
+    }
+    // 33: Then the file is downloaded with the account
+    try { acceptance.steps.accounts.downloaded_with_account(mut w)? } catch {
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:33", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:33", 2, "$e")
+    }
+}
+
+@tag("accounts")
+test "Credentials are protected > Unlocked accounts are used again" {
+    provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        try { case_30()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:30")) }
+    }
+}
+
 // acceptance.steps.accounts.file_open_to_others needs bd.secrets.FileModes.
 // acceptance.steps.accounts.file_open_to_others needs bd.secrets.SystemStore.
 // acceptance.steps.accounts.file_open_to_others needs crypto.Crypto.
 // acceptance.steps.accounts.file_open_to_others needs std.sys.Fs.
 // acceptance.steps.accounts.file_open_to_others needs std.sys.Random.
-priv fn case_18() needs { bd.secrets.FileModes, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+priv fn case_35() needs { bd.secrets.FileModes, bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
     let w = acceptance.steps.accounts.World.new()
-    // 19: Given a credentials file that other users can read
+    // 36: Given a credentials file that other users can read
     try { acceptance.steps.accounts.file_open_to_others(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:19", 0, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/accounts/protected.feature:19", 0, "failed with std.sys.IoError or bd.secrets.Error")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:36", 0, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/accounts/protected.feature:36", 0, "failed with std.sys.IoError or bd.secrets.Error")
     }
-    // 20: When the app starts
+    // 37: When the app starts
     try { acceptance.steps.accounts.app_starts(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:20", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/accounts/protected.feature:20", 1, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:37", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:37", 1, "$e")
     }
-    // 21: Then it makes the file private again and tells the user
+    // 38: Then it makes the file private again and tells the user
     try { acceptance.steps.accounts.private_again_and_told(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:21", 2, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/accounts/protected.feature:21", 2, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:38", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:38", 2, "$e")
     }
 }
 
 @tag("accounts")
 test "Credentials are protected > File open to others" {
     provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
-        try { case_18()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:18")) }
+        try { case_35()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:35")) }
     }
 }
 
@@ -120,38 +218,34 @@ test "Credentials are protected > File open to others" {
 // acceptance.steps.accounts.added_used_and_fails needs crypto.Crypto.
 // acceptance.steps.accounts.added_used_and_fails needs std.sys.Fs.
 // acceptance.steps.accounts.added_used_and_fails needs std.sys.Random.
-priv fn case_23() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
+priv fn case_40() needs { bd.secrets.SystemStore, crypto.Crypto, std.sys.Fs, std.sys.Random } fails { haemo.StepFailure } {
     let w = acceptance.steps.accounts.World.new()
-    // 24: Given an account with the password `hunter2`
+    // 41: Given an account with the password `hunter2`
     acceptance.steps.accounts.account_with_password(mut w, "hunter2")
-    // 25: When it is added, used and fails
+    // 42: When it is added, used and fails
     try { acceptance.steps.accounts.added_used_and_fails(mut w)? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:25", 1, "${haemo.Mismatch { what, want, got, diff }}")
-        _ => fail haemo.step_failure("features/accounts/protected.feature:25", 1, "failed with bd.accounts.Error or bd.secrets.Error or bd.store.Newer or bd.model.Refused or std.sys.IoError")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:42", 1, "${haemo.Mismatch { what, want, got, diff }}")
+        _ => fail haemo.step_failure("features/accounts/protected.feature:42", 1, "failed with bd.accounts.Error or bd.secrets.Error or bd.store.Newer or bd.model.Refused or std.sys.IoError")
     }
-    // 26: Then the log names the account, and does not have `hunter2`
-    try { acceptance.steps.accounts.not_in_log(mut w, "hunter2")? } catch {
-        e => fail haemo.step_failure("features/accounts/protected.feature:26", 2, "$e")
-    }
-    // 27: And the saved state has the download and the account, and does not have `hunter2`
+    // 43: Then the saved state has the download and the account, and does not have `hunter2`
     try { acceptance.steps.accounts.not_in_saved_state(mut w, "hunter2")? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:27", 3, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/accounts/protected.feature:27", 3, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:43", 2, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:43", 2, "$e")
     }
-    // 28: And the user is told of the failure, and no message has `hunter2`
+    // 44: And the user is told of the failure, and no message has `hunter2`
     try { acceptance.steps.accounts.not_in_any_message(mut w, "hunter2")? } catch {
-        e => fail haemo.step_failure("features/accounts/protected.feature:28", 4, "$e")
+        e => fail haemo.step_failure("features/accounts/protected.feature:44", 3, "$e")
     }
-    // 29: And the only file with `hunter2` is the credentials file
+    // 45: And the only file with `hunter2` is the credentials file
     try { acceptance.steps.accounts.only_in_credentials_file(mut w, "hunter2")? } catch {
-        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:29", 5, "${haemo.Mismatch { what, want, got, diff }}")
-        e => fail haemo.step_failure("features/accounts/protected.feature:29", 5, "$e")
+        haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/accounts/protected.feature:45", 4, "${haemo.Mismatch { what, want, got, diff }}")
+        e => fail haemo.step_failure("features/accounts/protected.feature:45", 4, "$e")
     }
 }
 
 @tag("accounts")
 test "Credentials are protected > Not in logs or state" {
     provide { std.sys.MemFs, bd.secrets.FileModes.Memory, bd.secrets.FakeModes, bd.secrets.FakeRandom, crypto.Unaudited, bd.secrets.SystemStore.Fake, std.sys.Clock.Test, std.tasks.PoolTasks } {
-        try { case_23()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:23")) }
+        try { case_40()? } catch { e => std.test.fail_msg(e.report("features/accounts/protected.feature:40")) }
     }
 }

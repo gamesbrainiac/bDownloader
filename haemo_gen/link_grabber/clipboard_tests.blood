@@ -39,7 +39,7 @@ priv fn case_10() needs { std.sys.Fs } fails { haemo.StepFailure } {
     try { acceptance.steps.link_grabber.copies_password(mut w)? } catch {
         _ => fail haemo.step_failure("features/link_grabber/clipboard.feature:12", 1, "failed with std.sys.IoError or bd.store.Newer")
     }
-    // 13: Then it is not in the grabber, the log or the saved state
+    // 13: Then it is not in the grabber, in the saved state or in what the user is told
     try { acceptance.steps.link_grabber.password_nowhere(mut w)? } catch {
         haemo.Mismatch { what, want, got, diff } => fail haemo.step_failure("features/link_grabber/clipboard.feature:13", 2, "${haemo.Mismatch { what, want, got, diff }}")
         _ => fail haemo.step_failure("features/link_grabber/clipboard.feature:13", 2, "failed with std.sys.IoError or std.Malformed")

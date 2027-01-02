@@ -27,11 +27,16 @@ pub fn consent() -> bd.consent.Consent {
 /// The request of the daily check, or none if the user has not agreed or a day has not passed. `last_ms` is when the app last
 /// asked, by this clock.
 pub fn daily(mut gate: bd.consent.Gate, last_ms: Option<i64>, now_ms: i64) -> Option<bd.engine.Transfer.Request> {
-    if last_ms is .Some(last) {
-        // A clock that was set back must not stop the checks.
-        if last <= now_ms && now_ms - last < DAY_MS { return .None }
-    }
+    if !is_due(last_ms, now_ms) { return .None }
     try request(mut gate)
+}
+
+/// Whether the user has agreed and a day has passed. It asks for nothing.
+pub fn wanted(gate: bd.consent.Gate, last_ms: Option<i64>, now_ms: i64) -> bool { gate.is_on(ID) && is_due(last_ms, now_ms) }
+
+fn is_due(last_ms: Option<i64>, now_ms: i64) -> bool {
+    // A clock that was set back must not stop the checks.
+    if last_ms is .Some(last) { last > now_ms || now_ms - last >= DAY_MS } else { true }
 }
 
 /// The request for the button "Check now". It is for one check, and the consent stays as it is.

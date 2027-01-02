@@ -32,6 +32,21 @@ fn Grabber.take_by_hand(mut g: Grabber, id: bd.model.PackageId) {
     }
 }
 
+/// [[Grabber.start_package]] for every package but those that wait for their folder.
+pub fn Grabber.start_all(mut g: Grabber, mut queue: bd.engine.Queue, first_id: u64) -> Vec<Started> {
+    let started: Vec<Started> = []
+    let next = first_id
+    for package in g.packages() {
+        g.take_by_hand(package.id)
+        let moved = g.move_package(package.id, mut queue, next) catch { NotFound {} => continue }
+        next += moved.package.downloads.len()
+        started.push(move moved)
+    }
+    // Once for all of them.
+    let _ = queue.fill()
+    started
+}
+
 /// [[Grabber.start_package]] without filling the queue, which goes through the whole list.
 fn Grabber.move_package(mut g: Grabber, id: bd.model.PackageId, mut queue: bd.engine.Queue, first_id: u64)
     -> Started fails { NotFound } {
@@ -74,7 +89,7 @@ pub fn Checks.start_automatically(
         let all_wished = true
         let only_confirm = true
         for member in package.downloads {
-            let .Some(entry) = g.link(member) else { continue }
+            let entry = g.waiting(member) catch { NotFound {} => continue }
             let state = c.state(member)
             let home = !(entry.link.source is .User) && leads_home(entry.link.url)
             if entry.already_downloaded || entry.link.source is .Page { .. } || home {

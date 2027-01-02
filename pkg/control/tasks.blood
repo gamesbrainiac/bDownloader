@@ -1,27 +1,56 @@
 /// The tasks that wait for servers and for web pages.
 namespace bd.control
 
-/// Asks the servers about links until `links` is closed.
-fn check(links: std.sync.Channel<Vec<bd.grabber.Entry>>, inbox: std.sync.Channel<Event>)
+/// How long requests can go on over the old way after the user has changed the proxy.
+const WAY_MS: u64 = 250
+
+/// Asks the servers about links until `links` is closed. `way` grows when the user changes the proxy. Then the requests
+/// end, and the links without an answer are asked about again.
+fn check(links: std.sync.Channel<Vec<bd.grabber.Entry>>, way: std.sync.Shared<std.sync.Mutex<u64>>, inbox: std.sync.Channel<Event>)
     needs { bd.runner.Runner, bd.engine.Transfer, std.tasks.Tasks } {
     let gate = bd.runner.gate()
     defer std.sync.Shared.release_mutex(move gate)
     while true {
-        let some = links.recv() catch { std.sync.ChannelClosed {} => break }
-        let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
-        scope {
-            let work = fork {
-                bd.grabber.check_links(gate, some, .{}, results)
-                std.sync.Channel.close(results)
-            }
-            while true {
-                let found = results.recv() catch { std.sync.ChannelClosed {} => break }
-                let _ = inbox.send(.Checked { found })
-            }
-            work.join_ok()
-        }
-        std.sync.Channel.release(move results)
+        let left = links.recv() catch { std.sync.ChannelClosed {} => break }
+        while !left.is_empty() { left = check_one_way(gate, left, way, inbox) }
     }
+}
+
+/// Returns the links without an answer, if the way has changed.
+fn check_one_way(
+    gate: std.sync.Shared<std.sync.Mutex<bd.consent.Gate>>,
+    links: Vec<bd.grabber.Entry>,
+    way: std.sync.Shared<std.sync.Mutex<u64>>,
+    inbox: std.sync.Channel<Event>,
+) -> Vec<bd.grabber.Entry> needs { bd.engine.Transfer, std.tasks.Tasks } {
+    let began = std.sync.Shared.with_mutex(way) { mut n => n }
+    let answered: Set<u64> = Set.new()
+    let changed = false
+    let results: std.sync.Channel<bd.grabber.Checked> = std.sync.Channel.unbounded()
+    scope {
+        let work = fork {
+            bd.grabber.check_links(gate, links, .{}, results)
+            std.sync.Channel.close(results)
+        }
+        while true {
+            match results.recv_timeout(WAY_MS * MS) {
+                .Ok(found) => {
+                    let _ = answered.insert(found.id.n)
+                    let _ = inbox.send(.Checked { found: found.clone() })
+                }
+                .Err(.Timeout) => {}
+                .Err(.Closed) => break,
+            }
+            let now = std.sync.Shared.with_mutex(way) { mut n => n }
+            if now != began {
+                changed = true
+                break
+            }
+        }
+        if changed { std.tasks.Task.cancel(move work) } else { work.join_ok() }
+    }
+    std.sync.Channel.release(move results)
+    if changed { [it.clone() for it in links if !answered.contains(it.id.n)] } else { [] }
 }
 
 /// How long the listener can take to follow a change of the setting.

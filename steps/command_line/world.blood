@@ -6,10 +6,11 @@ namespace acceptance.steps.command_line
 pub struct World {
     /// What the last command gave back.
     pub outcome: bd.cli.Outcome
+    pub starting: StartingWorld
 }
 
 pub fn World.new() -> World {
-    World { outcome: bd.cli.Outcome { code: 255 } }
+    World { outcome: bd.cli.Outcome { code: 255 }, starting: StartingWorld.new() }
 }
 
 /// Runs the command line with these arguments, as the program does.

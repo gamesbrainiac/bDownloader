@@ -27,7 +27,8 @@ works before a plugin file is opened (`docker/pluginfiles/attempts`).
 | Use a file that the app left open (broken out) | `other_output`, `map_open_file` | The process ends. On macOS a worker has none open |
 | Connect, connect to a local socket, send a packet, be a server, look up a name (broken out) | `connect`, `local_socket`, `send_packet`, `listen`, `find_name` | The process ends |
 | Start a process, become another program, signal the app (broken out) | `start`, `become`, `signal_app` | The process ends |
-| Make memory that can be run (broken out) | `run_memory` | The process ends. On macOS it works, a known difference |
+| Make memory that can be written and run at once (broken out) | `run_memory` | The process ends. On macOS it is refused |
+| Write memory and make it run afterwards (broken out) | `run_memory_later` | The process ends. On macOS it works, a known difference |
 
 ## Memory
 

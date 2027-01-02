@@ -561,3 +561,18 @@ test "a download that waits before its transfer says for what" {
     let shown = Shown.of(move list)
     assert shown.file(0, 0).cells.state == "Files: 20 s left"
 }
+
+test "the widest sizes and speeds stay on one line" {
+    let e = bd.window.StandIn.new()
+    e.speed = 1023
+    e.sizes.insert("https://a.test/small.bin", 1023)
+    e.sizes.insert("https://a.test/large.bin", 1023 * 1024)
+    let _ = e.put("One", ["https://a.test/small.bin"])
+    let _ = e.put("Two", ["https://a.test/large.bin"])
+    let w = bd.window.TestWindow.open(move e)
+    let line = (w.place("Size, text") ?? ui.Rect.zero()).h
+    for words in ["1023 bytes, text", "1023 KiB, text", "1023 bytes/s, text"] {
+        let at = w.place(words) ?? ui.Rect.zero()
+        assert at.h == line
+    }
+}

@@ -219,6 +219,7 @@ fn empty_is(folder: str, otherwise: str) -> str {
 fn links(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
     let values = s.base(shown)
     switch_row(mut v, .Clipboard, "Watch the clipboard", values.clipboard_watching, shown, look)
+    bd.window.parts.soft(mut v, "asks", "Every link that you copy is checked with its server at once.", look)
     switch_row(mut v, .ClickNLoad, PAGES_SWITCH, values.click_n_load == .Allowed, shown, look)
     switch_row(mut v, .WatchOn, "Watch a folder for link files", values.watch_folder_on, shown, look)
     number_row(mut v, .WatchFolder, .WatchFolder, "Watch folder", "A full path. ${empty_is(shown.usual.watch, "a folder of the app")}", shown, s, look)

@@ -8,6 +8,7 @@ pub struct Shown {
     pub downloads: bd.window.downloads.Shown = bd.window.downloads.Shown.new()
     pub grabber: bd.window.grabber.Shown = bd.window.grabber.Shown {}
     pub accounts: bd.window.accounts.Shown = bd.window.accounts.Shown {}
+    pub passphrase: bd.window.passphrase.Shown = bd.window.passphrase.Shown {}
     pub plugins: bd.window.plugins.Shown = bd.window.plugins.Shown {}
     pub settings: bd.window.settings.Shown = bd.window.settings.Shown {}
     pub privacy: bd.window.privacy.Shown = bd.window.privacy.Shown {}
@@ -26,6 +27,7 @@ pub struct State {
     pub downloads: bd.window.downloads.State = bd.window.downloads.State {}
     pub grabber: bd.window.grabber.State = bd.window.grabber.State {}
     pub accounts: bd.window.accounts.State = bd.window.accounts.State {}
+    pub passphrase: bd.window.passphrase.State = bd.window.passphrase.State {}
     pub plugins: bd.window.plugins.State = bd.window.plugins.State {}
     pub settings: bd.window.settings.State = bd.window.settings.State {}
     pub privacy: bd.window.privacy.State = bd.window.privacy.State {}
@@ -48,6 +50,7 @@ pub enum Msg {
     Downloads { msg: bd.window.downloads.Msg }
     Grabber { msg: bd.window.grabber.Msg }
     Accounts { msg: bd.window.accounts.Msg }
+    Passphrase { msg: bd.window.passphrase.Msg }
     Plugins { msg: bd.window.plugins.Msg }
     Settings { msg: bd.window.settings.Msg }
     Privacy { msg: bd.window.privacy.Msg }
@@ -95,7 +98,7 @@ pub fn State.theme(s: State) -> ui.tokens.Theme {
 
 /// Takes over what the engine sent. Draw the window again after it.
 pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
-    let Snapshot { status, downloads, grabber, accounts, plugins, settings, privacy, questions, importing, told } = move snapshot
+    let Snapshot { status, downloads, grabber, accounts, passphrase, plugins, settings, privacy, questions, importing, told } = move snapshot
     if status is .Some(part) {
         s.shown.status = part
         if part.running + part.waiting > 0 && s.message is .Some(text) {
@@ -106,6 +109,10 @@ pub fn State.arrive(mut s: State, move snapshot: Snapshot) {
     if move downloads is .Some(part) { s.shown.downloads.take(move part) }
     if move grabber is .Some(part) { s.shown.grabber = move part }
     if move accounts is .Some(part) { s.shown.accounts = move part }
+    if move passphrase is .Some(part) {
+        s.shown.passphrase = move part
+        bd.window.passphrase.arrived(mut s.passphrase, s.shown.passphrase)
+    }
     if move plugins is .Some(part) { s.shown.plugins = move part }
     if move settings is .Some(part) {
         s.shown.settings = move part
@@ -131,6 +138,8 @@ pub fn State.take_desktop(mut s: State) -> Vec<Desktop> {
 }
 
 const TABS_H: f32 = 44.0
+/// The narrowest window with room for a button beside the tabs.
+const UNLOCK_W: f32 = 750.0
 const STATUS_H: f32 = 30.0
 /// What a message says when nothing is left to do. It goes when something is again.
 pub const ALL_FINISHED: str = "All downloads are finished."
@@ -200,6 +209,9 @@ fn dialogs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             bd.window.plugins.draw_over(s.shown.plugins, s.plugins, look, mut v)
         }
     }
+    v.scope("passphrase-over", |move msg: bd.window.passphrase.Msg| -> Msg { .Passphrase { msg } }) { mut v =>
+        bd.window.passphrase.draw_over(s.shown.passphrase, s.passphrase, look, mut v)
+    }
     if s.tab == .Settings {
         v.scope("settings-over", |move msg: bd.window.settings.Msg| -> Msg { .Settings { msg } }) { mut v =>
             bd.window.settings.draw_over(s.settings, look, mut v)
@@ -218,8 +230,18 @@ fn draw_tab(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         .Grabber => v.scope("grabber", |move msg: bd.window.grabber.Msg| -> Msg { .Grabber { msg } }) { mut v =>
             bd.window.grabber.draw(s.shown.grabber, s.grabber, look, mut v)
         },
-        .Accounts => v.scope("accounts", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
-            bd.window.accounts.draw(s.shown.accounts, s.accounts, look, mut v)
+        .Accounts => {
+            let stored_h = bd.window.passphrase.height(s.shown.passphrase)
+            let above = look
+            above.room.h = std.num.max<f32>(look.room.h - stored_h, 0.0)
+            v.col("above", ui.Box { h: .Fixed(above.room.h) }) { mut v =>
+                v.scope("accounts", |move msg: bd.window.accounts.Msg| -> Msg { .Accounts { msg } }) { mut v =>
+                    bd.window.accounts.draw(s.shown.accounts, s.accounts, above, mut v)
+                }
+            }
+            v.scope("passphrase", |move msg: bd.window.passphrase.Msg| -> Msg { .Passphrase { msg } }) { mut v =>
+                bd.window.passphrase.draw(s.shown.passphrase, look, mut v)
+            }
         },
         .Plugins => v.scope("plugins", |move msg: bd.window.plugins.Msg| -> Msg { .Plugins { msg } }) { mut v =>
             bd.window.plugins.draw(s.shown.plugins, s.plugins, look, mut v)
@@ -245,6 +267,11 @@ fn tabs(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
             if tab == .Importing && s.shown.importing.done && s.tab != .Importing { continue }
             bd.window.parts.tab(mut v, tab.title(), tab == s.tab, look, .Open { tab })
         }
+        v.space()
+        // Without room for it, the tab Accounts still has one, and the line at the end says that they are locked.
+        if s.shown.passphrase.protection == .Locked && look.room.w >= UNLOCK_W {
+            bd.window.parts.button(mut v, "unlock", "Unlock accounts", .Plain, look, .Passphrase { msg: .Open { dialog: .Unlock } })
+        }
     }
 }
 
@@ -268,14 +295,16 @@ fn status_line(s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
         n => "$n questions put off",
     }
     let speed = bd.window.parts.speed(status.speed)
+    let locked = if s.shown.passphrase.protection == .Locked { "Accounts are locked" } else { "" }
     v.row("status", ui.Box { h: .Fixed(STATUS_H), gap: STATUS_GAP, align: .Center, style: strip }) { mut v =>
         v.text("counts", counts, soft)
         if !later.is_empty() { v.text("later", later, soft) }
+        if !locked.is_empty() { v.text("locked", locked, soft) }
         if s.message is .Some(text) {
             let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
             let style = v.style(ui.Style { font })
             let room = look.room.w - 2.0 * STATUS_PAD
-            for other in [counts.clone(), later.clone(), speed.clone()] {
+            for other in [counts.clone(), later.clone(), locked.clone(), speed.clone()] {
                 if !other.is_empty() { room -= v.measure_text(other, ui.Font.sized(13.0, ui.FACE_MEDIUM)) + STATUS_GAP }
             }
             // A little more, as each width is rounded.
@@ -306,9 +335,11 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         .Bar { act } => s.desktop.push(.Bar { act }),
         .CloseTold => {
             s.requests.push(.CloseTold)
-            cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title()))
+            cmds.focus(s.tab_id())
         },
-        .Woken => {},
+        .Woken => {
+            if bd.window.passphrase.take_focus(mut s.passphrase, s.tab_id()) is .Some(id) { cmds.focus(id) }
+        },
         .Chosen { into, path } => s.chosen(into, path, mut cmds),
         .NoDialogs => s.dialogs = false,
         .Say { text } => {
@@ -329,9 +360,19 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
             s.pass_on(mut cmds, move out, { move msg => Msg.Grabber { msg } }, { move request => Request.Grabber { request } })
         },
         .Accounts { msg } => {
+            // What the user signs in with could not be saved.
+            if msg is .Add && s.shown.passphrase.protection == .Locked {
+                cmds.send(.Passphrase { msg: .Open { dialog: .Unlock } })
+                return
+            }
             let out = Out<bd.window.accounts.Msg, bd.window.accounts.Request> { cmds: ui.Cmds.new() }
             bd.window.accounts.on(mut s.accounts, move msg, s.shown.accounts, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Accounts { msg } }, { move request => Request.Accounts { request } })
+        },
+        .Passphrase { msg } => {
+            let out = Out<bd.window.passphrase.Msg, bd.window.passphrase.Request> { cmds: ui.Cmds.new() }
+            bd.window.passphrase.on(mut s.passphrase, move msg, s.tab_id(), mut out)
+            s.pass_on(mut cmds, move out, { move msg => Msg.Passphrase { msg } }, { move request => Request.Passphrase { request } })
         },
         .Plugins { msg } => {
             let out = Out<bd.window.plugins.Msg, bd.window.plugins.Request> { cmds: ui.Cmds.new() }
@@ -353,7 +394,7 @@ pub fn on(mut s: State, move sent: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Questions { msg } => {
             // The question goes away with its button, so the focus goes to the open tab.
-            if msg is .Keep | .AnswerLater | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive | .StartOver | .LeaveChanged { cmds.focus(ui.key("layers").child("window").child("tabs").child(s.tab.title())) }
+            if msg is .Keep | .AnswerLater | .SkipCaptcha | .SkipArchive | .UnpackAnyway | .LeaveArchive | .StartOver | .LeaveChanged { cmds.focus(s.tab_id()) }
             let out = Out<bd.window.questions.Msg, bd.window.questions.Request> { cmds: ui.Cmds.new() }
             bd.window.questions.on(mut s.questions, move msg, s.shown.questions, mut out)
             s.pass_on(mut cmds, move out, { move msg => Msg.Questions { msg } }, { move request => Request.Questions { request } })
@@ -379,11 +420,15 @@ fn State.chosen(s: State, into: Chooser, path: str, mut cmds: ui.Cmds<Msg>) {
     })
 }
 
+/// The id of the open tab, for the focus.
+fn State.tab_id(s: State) -> ui.Id { ui.key("layers").child("window").child("tabs").child(s.tab.title()) }
+
 /// Empties what the views hold of the user's, such as typed text, for when all app data is deleted.
 fn State.forget_views(mut s: State) {
     s.downloads = bd.window.downloads.State {}
     s.grabber = bd.window.grabber.State {}
     s.accounts = bd.window.accounts.State {}
+    s.passphrase = bd.window.passphrase.State {}
     s.plugins = bd.window.plugins.State {}
     s.settings = bd.window.settings.State {}
     s.importing = bd.window.importing.State {}

@@ -1,0 +1,305 @@
+namespace bd.window.passphrase
+
+@derive(Copy, Eq)
+pub enum Dialog {
+    /// Enter it.
+    Unlock
+    /// The user forgot it.
+    GiveUp
+    /// Set the first one.
+    Set
+    /// Set another one.
+    Change
+    Remove
+}
+
+/// Where the focus has to go after something that the engine did.
+@derive(Copy, Eq)
+pub enum Focus {
+    /// On what the open dialog starts with.
+    Dialog
+    /// The dialog is gone.
+    Tab
+}
+
+pub struct State {
+    pub dialog: Option<Dialog> = .None
+    /// The one that is in use, which changing and removing it ask for.
+    present: ui.TextField = ui.TextField {}
+    /// The one to unlock with, or a new one.
+    first: ui.TextField = ui.TextField {}
+    /// A new passphrase is typed twice.
+    second: ui.TextField = ui.TextField {}
+    /// What is wrong with what was typed or sent last.
+    wrong: str = ""
+    /// The number of the last [[Request]].
+    attempt: u64 = 0
+    /// The last request has not ended yet.
+    working: bool = false
+    /// The dialog has opened by itself, which it does once.
+    asked: bool = false
+    focus: Option<Focus> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Field {
+    Present
+    First
+    Second
+}
+
+pub enum Msg {
+    /// Opens this dialog.
+    Open { dialog: Dialog }
+    Typed { field: Field, change: ui.FieldChange }
+    /// Does what the open dialog is for.
+    Go
+    /// Cancel, Later or Escape.
+    Close
+}
+
+const LINE_H: f32 = 40.0
+const PANEL_H: f32 = 92.0
+
+/// How much of the accounts view's height the line takes.
+pub fn height(shown: Shown) -> f32 { if shown.protection == .System { LINE_H } else { PANEL_H } }
+
+/// The line under the accounts.
+pub fn draw(shown: Shown, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { bg: .Some(look.paint(look.colours.surface)) })
+    v.row("stored", ui.Box { h: .Fixed(height(shown)), gap: 16.0, pad: ui.Insets.xy(12.0, 8.0), align: .Center, style: panel }) { mut v =>
+        v.col("words", ui.Box { w: .Fill }) { mut v => bd.window.parts.soft(mut v, "how", shown.words, look) }
+        v.col("buttons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            match shown.protection {
+                .System => {},
+                .None => bd.window.parts.button(mut v, "set", "Set a passphrase", .Plain, look, .Open { dialog: .Set }),
+                .Locked => bd.window.parts.button(mut v, "unlock", "Enter the passphrase", .Main, look, .Open { dialog: .Unlock }),
+                .Unlocked => {
+                    bd.window.parts.button(mut v, "set", "Change passphrase", .Plain, look, .Open { dialog: .Change })
+                    bd.window.parts.button(mut v, "remove", "Remove passphrase", .Plain, look, .Open { dialog: .Remove })
+                },
+            }
+        }
+    }
+}
+
+/// The dialogs, over the whole window.
+pub fn draw_over(shown: Shown, s: State, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let .Some(dialog) = s.dialog else { return }
+    match dialog {
+        .Unlock => question(
+            s, "Your accounts are locked", "Unlock", can_go(s), look, mut v,
+            { mut v =>
+                bd.window.parts.soft(
+                    mut v, "what",
+                    "Enter your passphrase to use them. Until then, downloads that need an account wait, and the others go on.", look,
+                )
+                field(s, .First, "Passphrase", .Some(.Go), look, mut v)
+            },
+            { mut v =>
+                bd.window.parts.button(mut v, "forgot", "I forgot it", .Quiet, look, .Open { dialog: .GiveUp })
+                bd.window.parts.button(mut v, "close", "Later", .Plain, look, .Close)
+            },
+        ),
+        .GiveUp => question(
+            s, "Give up your saved logins?", "Give them up", can_go(s), look, mut v,
+            { mut v =>
+                bd.window.parts.notice(
+                    mut v, "what", .Problem,
+                    "Nobody can recover the passphrase, so the saved logins are lost. Your accounts are removed from the list, and you have to add them again.",
+                    look,
+                )
+                bd.window.parts.soft(mut v, "kept", "The locked file stays on your computer under another name.", look)
+            },
+            { mut v => bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close) },
+        ),
+        .Set => question(
+            s, "Set a passphrase", "Save passphrase", can_go(s), look, mut v,
+            { mut v =>
+                bd.window.parts.soft(
+                    mut v, "what",
+                    "Your saved logins are encrypted with it, and you enter it at each start. Nobody can recover it for you. Whoever gets the file can guess a short one.",
+                    look,
+                )
+                field(s, .First, "New passphrase", .None, look, mut v)
+                field(s, .Second, "The same again", .Some(.Go), look, mut v)
+            },
+            { mut v => bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close) },
+        ),
+        .Change => question(
+            s, "Change the passphrase", "Save passphrase", can_go(s), look, mut v,
+            { mut v =>
+                bd.window.parts.soft(
+                    mut v, "what", "Nobody can recover it for you. Whoever gets the file can guess a short one.", look,
+                )
+                field(s, .Present, "Present passphrase", .None, look, mut v)
+                field(s, .First, "New passphrase", .None, look, mut v)
+                field(s, .Second, "The same again", .Some(.Go), look, mut v)
+            },
+            { mut v => bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close) },
+        ),
+        .Remove => question(
+            s, "Remove the passphrase?", "Remove it", can_go(s), look, mut v,
+            { mut v =>
+                bd.window.parts.soft(
+                    mut v, "what", "Your saved logins are then in a file that is not encrypted, and you are not asked at the start.", look,
+                )
+                field(s, .Present, "Present passphrase", .Some(.Go), look, mut v)
+            },
+            { mut v => bd.window.parts.button(mut v, "close", "Cancel", .Plain, look, .Close) },
+        ),
+    }
+}
+
+/// A dialog that does one thing, after `others`, with what went wrong the last time.
+fn question(
+    s: State,
+    title: str,
+    act: str,
+    usable: bool,
+    look: bd.window.parts.Look,
+    mut v: ui.View<Msg>,
+    body: |mut ui.View<Msg>| -> (),
+    others: |mut ui.View<Msg>| -> (),
+) {
+    bd.window.parts.dialog(
+        mut v, "passphrase", title, look, .Close,
+        { mut v =>
+            body(mut v)
+            if s.working { bd.window.parts.mark(mut v, "state", .Running, "one moment", look) }
+            if !s.wrong.is_empty() { bd.window.parts.notice(mut v, "failed", .Problem, s.wrong, look) }
+        },
+        { mut v =>
+            others(mut v)
+            bd.window.parts.button_if(mut v, "go", act, .Main, usable, look, .Go)
+        },
+    )
+}
+
+fn field(s: State, which: Field, label: str, move enter: Option<Msg>, look: bd.window.parts.Look, mut v: ui.View<Msg>) {
+    let (key, typed) = match which {
+        .Present => ("present", s.present.clone()),
+        .First => ("first", s.first.clone()),
+        .Second => ("second", s.second.clone()),
+    }
+    bd.window.parts.password_field(mut v, key, label, typed, .None, look, move enter) { move change =>
+        .Typed { field: which, change }
+    }
+}
+
+fn can_go(s: State) -> bool {
+    if s.working { return false }
+    match s.dialog {
+        .Some(.Unlock) => !s.first.value.is_empty(),
+        .Some(.Set) => !s.first.value.is_empty() && !s.second.value.is_empty(),
+        .Some(.Change) => !s.present.value.is_empty() && !s.first.value.is_empty() && !s.second.value.is_empty(),
+        .Some(.Remove) => !s.present.value.is_empty(),
+        .Some(.GiveUp) => true,
+        .None => false,
+    }
+}
+
+/// The id of what the dialog starts with: its field, or the button that changes nothing.
+fn start_of(dialog: Dialog) -> ui.Id {
+    let panel = ui.Id.root().child("layers").child("passphrase-over").child("passphrase").child("panel")
+    match dialog {
+        .Unlock | .Set => panel.child("first").child("input"),
+        .Change | .Remove => panel.child("present").child("input"),
+        .GiveUp => panel.child("buttons").child("close"),
+    }
+}
+
+fn State.empty_fields(mut s: State) {
+    bd.secrets.wipe(take(mut s.present))
+    bd.secrets.wipe(take(mut s.first))
+    bd.secrets.wipe(take(mut s.second))
+}
+
+/// What was typed, without a copy that stays in the field.
+fn take(mut field: ui.TextField) -> std.Redacted<str> {
+    let typed = std.mem.take(mut field.value)
+    field.set("")
+    std.Redacted.new(move typed)
+}
+
+/// The engine has sent a new [[Shown]].
+pub fn arrived(mut s: State, shown: Shown) {
+    if s.working && shown.last is .Some(last) && last.attempt == s.attempt {
+        match last.step {
+            .Working => {},
+            .Done => {
+                s.working = false
+                s.dialog = .None
+                s.focus = .Some(.Tab)
+            },
+            .Failed { words } => {
+                s.working = false
+                s.wrong = words.clone()
+                // The user may be elsewhere by now.
+                if s.dialog.is_some() { s.focus = .Some(.Dialog) }
+            },
+        }
+    }
+    if shown.protection == .Locked && !s.asked {
+        s.asked = true
+        s.dialog = .Some(.Unlock)
+        s.focus = .Some(.Dialog)
+    }
+}
+
+/// What has to get the focus since the last [[arrived]], and `tab` if that is the open tab.
+pub fn take_focus(mut s: State, tab: ui.Id) -> Option<ui.Id> {
+    match s.focus.take() {
+        .Some(.Dialog) => if s.dialog is .Some(dialog) { .Some(start_of(dialog)) } else { .None },
+        .Some(.Tab) => .Some(tab),
+        .None => .None,
+    }
+}
+
+/// `tab` is the open tab, which gets the focus when a dialog goes away: a dialog can open over any of them.
+pub fn on(mut s: State, move msg: Msg, tab: ui.Id, mut out: bd.window.Out<Msg, Request>) {
+    match move msg {
+        .Open { dialog } => {
+            s.empty_fields()
+            s.wrong = ""
+            s.dialog = .Some(dialog)
+            out.cmds.focus(start_of(dialog))
+        },
+        .Typed { field, change } => {
+            let _ = match field {
+                .Present => s.present.apply_change(change),
+                .First => s.first.apply_change(change),
+                .Second => s.second.apply_change(change),
+            }
+        },
+        .Close => {
+            s.empty_fields()
+            s.dialog = .None
+            s.wrong = ""
+            out.cmds.focus(tab)
+        },
+        .Go => {
+            if !can_go(s) { return }
+            let .Some(dialog) = s.dialog else { return }
+            if (dialog == .Set || dialog == .Change) && s.first.value != s.second.value {
+                s.empty_fields()
+                s.wrong = "The two were not the same, so nothing was changed. Type it again."
+                out.cmds.focus(start_of(dialog))
+                return
+            }
+            s.wrong = ""
+            s.working = true
+            s.attempt += 1
+            let attempt = s.attempt
+            out.requests.push(match dialog {
+                .Unlock => .Unlock { attempt, passphrase: take(mut s.first) },
+                .Set => .Set { attempt, passphrase: take(mut s.first) },
+                .Change => .Change { attempt, present: take(mut s.present), passphrase: take(mut s.first) },
+                .Remove => .Remove { attempt, present: take(mut s.present) },
+                .GiveUp => .GiveUp { attempt },
+            })
+            s.empty_fields()
+            out.cmds.focus(start_of(dialog))
+        },
+    }
+}

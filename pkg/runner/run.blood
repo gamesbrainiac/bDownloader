@@ -126,7 +126,7 @@ fn Desk.take_starts(mut desk: Desk) -> Vec<bd.model.DownloadId> {
     }
     for id in ids {
         let bytes = (desk.queue.get(id) catch { NotFound {} => continue }).progress.total()
-        desk.runs.insert(id.n, Run { forget: false, shown: .{ bytes, percent: .None }, waiting: .None })
+        desk.runs.insert(id.n, Run { forget: false, again: false, shown: .{ bytes, percent: .None }, waiting: .None })
     }
     ids
 }
@@ -232,7 +232,7 @@ fn download(
         }
         stopped = problem.is_some() || std.sync.Shared.with_mutex(desk) { mut desk =>
             if desk.runs.lookup(id.n) is .Some(run) {
-                desk.runs.insert(id.n, Run { forget: run.forget, shown: f.shown(), waiting: f.waiting() })
+                desk.runs.insert(id.n, Run { forget: run.forget, again: run.again, shown: f.shown(), waiting: f.waiting() })
             }
             desk.must_stop(id)
         }

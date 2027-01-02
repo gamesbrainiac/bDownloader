@@ -42,6 +42,20 @@ pub layer App.Made: App, Made {
         std.sync.Shared.with_mutex(state, |mut k: Kept| { k.downloads.clone() })
     }
 
+    /// Every link becomes a download of its own. No package asks for a folder.
+    fn start_all() -> Started fails { Refusal } {
+        let changed: Result<u64, Refusal> = std.sync.Shared.with_mutex(state, |mut k: Kept| {
+            let moved = std.mem.take(mut k.grabbed)
+            let resumed = try k.change([], .Start)
+            for link in moved { k.downloads.push(made_entry(k.downloads.len() + 1, link, .Waiting, 0, .None)) }
+            match move resumed {
+                .Ok(n) => .Ok(n + moved.len()),
+                .Err(why) => .Err(why),
+            }
+        })
+        Started { changed: changed?, asking: [] }
+    }
+
     fn start(ids: Vec<bd.model.DownloadId>) -> u64 fails { Refusal } {
         let changed: Result<u64, Refusal> = std.sync.Shared.with_mutex(state, |mut k: Kept| { try k.change(ids, .Start) })
         changed?

@@ -84,7 +84,7 @@ fn agree(mut engine: bd.window.StandIn) {
     engine.take_over(move listed, added)
     engine.queue.limits = bd.engine.Limits.at_once(engine.settings.values().downloads_at_once)
     engine.for_importing.done = true
-    engine.for_importing.stage = .Imported { packages, links, settings: done.settings, left: done.left }
+    engine.for_importing.stage = .Imported { packages, links, settings: done.settings, left: done.left, refused: done.refused }
 }
 
 /// What the importer suggests, if anything.

@@ -27,15 +27,15 @@ pub fn shows_progress_speed_and_time(mut w: World) fails { haemo.Mismatch } {
     haemo.is_true("the row of film.mkv has 5 seconds left", row.contains("5 seconds left, text"))?
 }
 
-/// @given a package with one finished file and one at half, both of 100 MiB
-pub fn package_with_one_and_a_half(mut w: World) fails { haemo.Mismatch } {
+/// @given a package of two files of 100 MiB, one finished and one with 50 MiB downloaded
+pub fn package_of_a_finished_and_a_half_file(mut w: World) fails { haemo.Mismatch } {
     let ids = w.window.engine.put("Films", ["https://files.test/one.mkv", "https://files.test/two.mkv"])
     w.window.engine.write(ids[0], 100 * 1048576)
     w.window.engine.write(ids[1], 50 * 1048576)
     w.window.refresh()
     let all = w.window.engine.downloads()
-    haemo.equal("the files", all.len(), 2)?
-    for d in all { haemo.equal("the size", d.link.size ?? 0, 100 * 1048576)? }
+    haemo.equal("the files of the package", all.len(), 2)?
+    for d in all { haemo.equal("the size of each file", d.link.size ?? 0, 100 * 1048576)? }
     haemo.is_true("the first is finished", all[0].state.phase is .Finished)?
     haemo.equal("the bytes of the second", all[1].progress.total(), 50 * 1048576)?
 }

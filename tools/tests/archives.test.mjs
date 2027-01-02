@@ -114,7 +114,7 @@ test('[distribution] Runs on an empty system', (t) => {
       encoding: 'utf8',
       env: {
         PATH: `${bin}:${process.env.PATH}`, LOG: log, WANT: want, GOT: got, FAKEHOST_BIN: host,
-        BD_CASES: 'ubuntu:22.04 tar.gz line',
+        BD_CASES: 'ubuntu:22.04 tar.gz',
       },
     });
     return { ...result, calls: readFileSync(log, 'utf8').split('\n') };
@@ -128,7 +128,8 @@ test('[distribution] Runs on an empty system', (t) => {
   assert.match(good.calls.find((c) => c.includes('bash /install.sh tar.gz')), /ubuntu:22\.04 bash/);
   assert.match(call('network create'), /--internal/);
   assert.match(good.calls.find((c) => c.includes('-app --network')), /-installed sleep/);
-  assert.ok(good.calls.some((c) => c.includes("add 'http://direct.test:8080/files/3000000/first.bin'")));
+  const added = good.calls.findIndex((c) => c.includes("add 'http://direct.test:8080/files/3000000/first.bin'"));
+  assert.ok(added >= 0 && good.calls.findIndex((c) => /bdownloader start$/.test(c)) > added, 'it is added and then started');
 
   const bad = run('a'.repeat(64), 'b'.repeat(64));
   assert.equal(bad.status, 1, bad.stdout);

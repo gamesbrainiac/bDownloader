@@ -1,0 +1,24 @@
+namespace bd.windows
+
+/// What Windows calls zone 3 is the internet. Nothing else is in it: a browser would write the link too, and links must not
+/// lie on the disk.
+const FROM_INTERNET: str = "[ZoneTransfer]\r\nZoneId=3\r\n"
+
+/// Marks a file as one from the internet, so that Windows warns before it runs, and programs open it with care. The mark is
+/// a stream beside the file's content, and stays when the file is renamed on its disk. So mark a file before it gets
+/// its last name.
+///
+/// False if it could not be marked. A disk without streams, as FAT, is no error of the app, so there is nothing to tell the
+/// user. Also false on other systems, where nothing is done.
+pub fn mark_from_internet(path: str) -> bool needs { std.sys.Fs } { mark_on(std.os.target(), path) }
+
+fn mark_on(os: std.os.Os, path: str) -> bool needs { std.sys.Fs } {
+    if !(os is .Windows) { return false }
+    try {
+        // `Fs.write` would make another file and rename it, which a stream cannot do.
+        let fd: std.os.Fd = std.sys.Fs.open("$path:Zone.Identifier", .Truncate)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(FROM_INTERNET))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

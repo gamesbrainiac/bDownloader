@@ -1,0 +1,36 @@
+/// Finished files are marked as from the internet, so that the system asks before it opens a program among them.
+namespace bd.store
+
+/// How the system keeps the mark. It never holds a link, a server or a name of the user's. A disk that cannot keep marks is
+/// no reason for a download to fail, so nothing says whether it worked.
+pub shareable service Marks {
+    /// Marks the file as from the internet.
+    fn mark(path: str)
+    /// Gives `to` the mark of `from`, if that has one.
+    fn copy(from: str, to: str)
+}
+
+/// The disk of the app: a `.part` file gets its mark before it gets its final name, so no finished file is ever without.
+pub layer MarkFinished: std.sys.Fs needs { std.sys.Fs, Marks } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        // Its final name can have another number.
+        if from.ends_with(".part") && !to.ends_with(".part") { Marks.mark(from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+/// Gives the unpacked files the mark of their archive. Call it with each step before the step is saved, because
+/// then the files are all there, and none has moved into the user's folder.
+pub fn mark_unpacked(step: bd.model.UnpackStep, folder: str, list: Vec<bd.model.Download>) needs { Marks, std.sys.Fs } {
+    let .Moving(plan) = step else { return }
+    let archive = list.view_of().find({ it => plan.parts.contains(it.id) })
+    if archive is .Some(part) && part.file_name is .Some(name) { mark_all("${plan.staging}/new", std.path.join(folder, name.clone())) }
+}
+
+fn mark_all(folder: str, archive: str) needs { Marks, std.sys.Fs } {
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        let path = "$folder/${entry.name}"
+        if entry.kind == .Dir { mark_all(path, archive) } else { Marks.copy(archive, path) }
+    }
+}
